@@ -1,0 +1,594 @@
+#include "Renderer.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <regex>
+
+#include "Utf.h"
+
+namespace tn {
+
+namespace {
+
+uint32_t Xterm256ToRgb(int idx, const ColorScheme& scheme) {
+    if (idx < 0) return scheme.foreground;
+    if (idx < 16) return scheme.palette[idx];
+    if (idx < 232) {
+        int n = idx - 16;
+        int r = (n / 36) % 6, g = (n / 6) % 6, b = n % 6;
+        auto comp = [](int v) -> uint32_t { return v == 0 ? 0u : static_cast<uint32_t>(55 + v * 40); };
+        return (comp(r) << 16) | (comp(g) << 8) | comp(b);
+    }
+    uint32_t gray = static_cast<uint32_t>(8 + (idx - 232) * 10);
+    return (gray << 16) | (gray << 8) | gray;
+}
+
+uint32_t KindBadgeColor(const std::string& kind) {
+    if (kind == "wsl") return 0xE95420;
+    if (kind == "ssh") return 0xC0392B;
+    if (kind == "serial") return 0x8E44AD;
+    if (kind == "remote") return 0x16A085;
+    return 0x2D7DD2;
+}
+
+std::string Upper(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return s;
+}
+
+// Mask IPv4 addresses and secret assignments when Privacy / Screen-Share Mode is active.
+std::u32string MaskSensitiveLine(const std::u32string& in) {
+    std::string utf8 = WideToUtf8(U32ToWide(in));
+    static const std::regex kIpRe(R"(\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b)");
+    static const std::regex kSecretRe(R"(((TOKEN|SECRET|PASSWORD|API_KEY|PASS)\s*[=:]\s*)(\S+))", std::regex::icase);
+    std::string masked = std::regex_replace(utf8, kIpRe, "***.***.***.***");
+    masked = std::regex_replace(masked, kSecretRe, "$1********");
+    return DecodeUtf8(masked);
+}
+
+}  // namespace
+
+bool Renderer::Initialize(HWND hwnd) {
+    hwnd_ = hwnd;
+    if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2dFactory_.GetAddressOf()))) return false;
+    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                   reinterpret_cast<IUnknown**>(dwFactory_.GetAddressOf()))))
+        return false;
+    UINT dpi = GetDpiForWindow(hwnd);
+    dpiX_ = dpiY_ = dpi > 0 ? static_cast<float>(dpi) : 96.0f;
+    UpdateTextFormat();
+    return EnsureDeviceResources();
+}
+
+void Renderer::SetFont(const std::string& fontFace, float fontSizeDip) {
+    std::wstring wf = Utf8ToWide(fontFace.empty() ? "Cascadia Mono" : fontFace);
+    float sz = std::clamp(fontSizeDip, 6.0f, 72.0f);
+    if (wf == fontFace_ && std::fabs(sz - fontSizeDip_) < 0.05f && termFormat_) return;
+    fontFace_ = wf;
+    fontSizeDip_ = sz;
+    UpdateTextFormat();
+}
+
+void Renderer::UpdateTextFormat() {
+    if (!dwFactory_) return;
+    termFormat_.Reset();
+    termBoldFormat_.Reset();
+    uiFormat_.Reset();
+    uiSmallFormat_.Reset();
+
+    auto makeTermFmt = [&](DWRITE_FONT_WEIGHT weight, ComPtr<IDWriteTextFormat>& out) {
+        HRESULT hr = dwFactory_->CreateTextFormat(fontFace_.c_str(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+                                                  DWRITE_FONT_STRETCH_NORMAL, fontSizeDip_, L"en-us",
+                                                  out.GetAddressOf());
+        if (FAILED(hr)) {
+            dwFactory_->CreateTextFormat(L"Consolas", nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+                                         DWRITE_FONT_STRETCH_NORMAL, fontSizeDip_, L"en-us", out.GetAddressOf());
+        }
+        if (out) out->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    };
+
+    makeTermFmt(DWRITE_FONT_WEIGHT_NORMAL, termFormat_);
+    makeTermFmt(DWRITE_FONT_WEIGHT_BOLD, termBoldFormat_);
+
+    dwFactory_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL,
+                                 DWRITE_FONT_STRETCH_NORMAL, 12.5f, L"en-us", uiFormat_.GetAddressOf());
+    dwFactory_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                 DWRITE_FONT_STRETCH_NORMAL, 11.0f, L"en-us", uiSmallFormat_.GetAddressOf());
+    if (uiFormat_) uiFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    if (uiSmallFormat_) uiSmallFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+
+    // Measure monospace cell dimensions using an 'M' glyph layout.
+    if (termFormat_) {
+        ComPtr<IDWriteTextLayout> layout;
+        if (SUCCEEDED(dwFactory_->CreateTextLayout(L"M", 1, termFormat_.Get(), 1000.0f, 1000.0f,
+                                                   layout.GetAddressOf()))) {
+            DWRITE_TEXT_METRICS m{};
+            if (SUCCEEDED(layout->GetMetrics(&m))) {
+                cellWidth_ = std::max(4.0f, std::ceil(m.widthIncludingTrailingWhitespace));
+                cellHeight_ = std::max(8.0f, std::ceil(m.height * 1.1f));
+            }
+        }
+    }
+}
+
+bool Renderer::EnsureDeviceResources() {
+    if (rt_) return true;
+    RECT rc{};
+    GetClientRect(hwnd_, &rc);
+    D2D1_SIZE_U size = D2D1::SizeU(static_cast<UINT>(std::max<LONG>(1, rc.right - rc.left)),
+                                   static_cast<UINT>(std::max<LONG>(1, rc.bottom - rc.top)));
+    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties();
+    props.dpiX = dpiX_;
+    props.dpiY = dpiY_;
+    if (FAILED(d2dFactory_->CreateHwndRenderTarget(props, D2D1::HwndRenderTargetProperties(hwnd_, size),
+                                                   rt_.GetAddressOf())))
+        return false;
+    rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+    rt_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), brush_.GetAddressOf());
+    return true;
+}
+
+void Renderer::DiscardDeviceResources() {
+    brush_.Reset();
+    rt_.Reset();
+}
+
+void Renderer::Resize(UINT width, UINT height) {
+    UINT dpi = GetDpiForWindow(hwnd_);
+    if (dpi > 0) dpiX_ = dpiY_ = static_cast<float>(dpi);
+    if (rt_) {
+        rt_->SetDpi(dpiX_, dpiY_);
+        rt_->Resize(D2D1::SizeU(std::max(1u, width), std::max(1u, height)));
+    }
+}
+
+D2D1_COLOR_F Renderer::RgbToD2D(uint32_t rgb, float alpha) {
+    float r = static_cast<float>((rgb >> 16) & 0xFF) / 255.0f;
+    float g = static_cast<float>((rgb >> 8) & 0xFF) / 255.0f;
+    float b = static_cast<float>(rgb & 0xFF) / 255.0f;
+    return D2D1::ColorF(r, g, b, alpha);
+}
+
+D2D1_COLOR_F Renderer::ResolveColor(Color c, const ColorScheme& scheme, bool isForeground, uint16_t attrs) const {
+    uint32_t rgb = isForeground ? scheme.foreground : scheme.background;
+    int kind = ColorKind(c);
+    if (kind == 1) {
+        int idx = static_cast<int>(c & 0xFF);
+        if (isForeground && (attrs & kBold) && idx < 8) idx += 8;
+        rgb = Xterm256ToRgb(idx, scheme);
+    } else if (kind == 2) {
+        rgb = c & 0xFFFFFF;
+    }
+    float alpha = (isForeground && (attrs & kFaint)) ? 0.6f : 1.0f;
+    return RgbToD2D(rgb, alpha);
+}
+
+RectF Renderer::PaneContentRect(const RectF& paneBounds, float padding) const {
+    return RectF{paneBounds.left + padding, paneBounds.top + kPaneHeaderHeight + padding,
+                 std::max(paneBounds.left + padding + cellWidth_, paneBounds.right - padding - 6.0f),
+                 std::max(paneBounds.top + kPaneHeaderHeight + padding + cellHeight_, paneBounds.bottom - padding)};
+}
+
+void Renderer::Render(RenderState& state) {
+    if (!EnsureDeviceResources() || !state.settings || !state.tabs) return;
+
+    D2D1_SIZE_F sz = rt_->GetSize();
+    float width = sz.width;
+    float height = sz.height;
+
+    const Settings& cfg = *state.settings;
+    bool lightUi = (cfg.theme == "light");
+    uint32_t chromeBg = lightUi ? 0xEAECEF : (cfg.theme == "highContrast" ? 0x000000 : 0x14171D);
+
+    rt_->BeginDraw();
+    rt_->Clear(RgbToD2D(chromeBg));
+
+    float topInset = 0.0f;
+    if (!state.focusMode && state.tabBarReveal > 0.01f) {
+        topInset = kTabBarHeight * state.tabBarReveal;
+    }
+
+    RectF workArea{0.0f, topInset, width, height};
+    state.paneLayouts.clear();
+    state.dividerHits.clear();
+
+    if (state.activeTab < state.tabs->size()) {
+        Tab* tab = (*state.tabs)[state.activeTab].get();
+        ComputePaneLayout(tab->root.get(), tab->zoomedPane, workArea, kPaneGap, state.paneLayouts, state.dividerHits);
+
+        for (const auto& pl : state.paneLayouts) {
+            bool isActive = (pl.pane == tab->activePane);
+            bool isZoomed = (tab->zoomedPane == pl.pane);
+            DrawPane(state, pl.pane, pl.bounds, isActive, isZoomed, tab->broadcastInput);
+        }
+
+        // Draw split dividers.
+        brush_->SetColor(RgbToD2D(lightUi ? 0xC8CCD0 : 0x262B36));
+        for (const auto& div : state.dividerHits) {
+            rt_->FillRectangle(D2D1::RectF(div.barRect.left, div.barRect.top, div.barRect.right, div.barRect.bottom),
+                               brush_.Get());
+        }
+    }
+
+    if (!state.focusMode && state.tabBarReveal > 0.01f) {
+        float yOffset = -kTabBarHeight * (1.0f - state.tabBarReveal);
+        DrawTabBar(state, width, yOffset);
+    }
+
+    if (state.overlay != OverlayMode::None) {
+        DrawOverlay(state, width, height);
+    }
+
+    if (!state.statusBanner.empty()) {
+        DrawStatusBanner(state.statusBanner, width, height);
+    }
+
+    if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
+        DiscardDeviceResources();
+    }
+}
+
+void Renderer::DrawTabBar(RenderState& state, float width, float yOffset) {
+    state.tabHits.clear();
+    bool lightUi = (state.settings->theme == "light");
+    brush_->SetColor(RgbToD2D(lightUi ? 0xDFE3E8 : 0x181C24, 0.96f));
+    rt_->FillRectangle(D2D1::RectF(0, yOffset, width, yOffset + kTabBarHeight), brush_.Get());
+
+    float x = 8.0f;
+    const auto& tabs = *state.tabs;
+    float maxTabW = std::clamp((width - 120.0f) / std::max<size_t>(1, tabs.size()), 110.0f, 220.0f);
+
+    for (size_t i = 0; i < tabs.size(); ++i) {
+        const Tab& t = *tabs[i];
+        bool active = (i == state.activeTab);
+        RectF tr{x, yOffset + 4.0f, x + maxTabW, yOffset + kTabBarHeight};
+        RectF closeR{tr.right - 22.0f, tr.top + 6.0f, tr.right - 6.0f, tr.bottom - 6.0f};
+        state.tabHits.push_back({i, tr, closeR});
+
+        uint32_t tabBg = active ? (lightUi ? 0xFFFFFF : 0x232936) : (lightUi ? 0xD2D7DF : 0x1E232E);
+        brush_->SetColor(RgbToD2D(tabBg));
+        rt_->FillRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(tr.left, tr.top, tr.right, tr.bottom), 5.0f, 5.0f), brush_.Get());
+
+        // Top color accent strip per profile or session kind.
+        uint32_t accent = KindBadgeColor(t.activePane ? t.activePane->profile().kind : t.sessionCategory);
+        if (t.activePane && t.activePane->profile().hasTabColor) accent = t.activePane->profile().tabColor;
+        brush_->SetColor(RgbToD2D(accent));
+        rt_->FillRectangle(D2D1::RectF(tr.left + 4.0f, tr.top, tr.right - 4.0f, tr.top + 3.0f), brush_.Get());
+
+        // F-key badge (F1..F12).
+        if (i < 12 && uiSmallFormat_) {
+            std::wstring fk = L"F" + std::to_wstring(i + 1);
+            brush_->SetColor(RgbToD2D(active ? accent : 0x566175));
+            rt_->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(tr.left + 6.0f, tr.top + 7.0f, tr.left + 30.0f, tr.bottom - 5.0f), 3.0f,
+                                  3.0f),
+                brush_.Get());
+            brush_->SetColor(RgbToD2D(0xFFFFFF));
+            rt_->DrawText(fk.c_str(), static_cast<UINT32>(fk.size()), uiSmallFormat_.Get(),
+                          D2D1::RectF(tr.left + 9.0f, tr.top + 8.0f, tr.left + 30.0f, tr.bottom - 5.0f), brush_.Get());
+        }
+
+        // Tab title + optional icon.
+        std::string label;
+        if (t.activePane && !t.activePane->profile().icon.empty()) label += t.activePane->profile().icon + " ";
+        label += t.EffectiveTitle();
+        if (t.broadcastInput) label = "[BC] " + label;
+        std::wstring wlabel = Utf8ToWide(label);
+        brush_->SetColor(RgbToD2D(active ? (lightUi ? 0x111111 : 0xF0F4F8) : (lightUi ? 0x444444 : 0x9AA5B4)));
+        if (uiFormat_) {
+            rt_->DrawText(wlabel.c_str(), static_cast<UINT32>(wlabel.size()), uiFormat_.Get(),
+                          D2D1::RectF(tr.left + 35.0f, tr.top + 7.0f, closeR.left - 4.0f, tr.bottom - 3.0f),
+                          brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
+
+        // Activity / Bell dot on background tabs.
+        if (!active && (t.HasBell() || t.HasUnreadActivity())) {
+            brush_->SetColor(RgbToD2D(t.HasBell() ? 0xF1C40F : 0x3498DB));
+            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(closeR.left - 6.0f, (tr.top + tr.bottom) * 0.5f), 4.0f, 4.0f),
+                             brush_.Get());
+        }
+
+        // Close 'x'.
+        if (uiSmallFormat_) {
+            brush_->SetColor(RgbToD2D(0x8892A0));
+            rt_->DrawText(L"\x00D7", 1, uiFormat_.Get(),
+                          D2D1::RectF(closeR.left + 4.0f, closeR.top, closeR.right, closeR.bottom), brush_.Get());
+        }
+
+        x += maxTabW + 4.0f;
+    }
+
+    // '+' New Tab / Session Launcher button.
+    state.newTabButtonRect = RectF{x, yOffset + 6.0f, x + 28.0f, yOffset + kTabBarHeight - 4.0f};
+    brush_->SetColor(RgbToD2D(lightUi ? 0xC8D0DA : 0x283040));
+    rt_->FillRoundedRectangle(
+        D2D1::RoundedRect(D2D1::RectF(state.newTabButtonRect.left, state.newTabButtonRect.top,
+                                      state.newTabButtonRect.right, state.newTabButtonRect.bottom),
+                          4.0f, 4.0f),
+        brush_.Get());
+    if (uiFormat_) {
+        brush_->SetColor(RgbToD2D(lightUi ? 0x222222 : 0xE2E8F0));
+        rt_->DrawText(L"+", 1, uiFormat_.Get(),
+                      D2D1::RectF(state.newTabButtonRect.left + 9.0f, state.newTabButtonRect.top + 3.0f,
+                                  state.newTabButtonRect.right, state.newTabButtonRect.bottom),
+                      brush_.Get());
+    }
+}
+
+void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& bounds, bool isActive, bool isZoomed,
+                        bool isBroadcast) {
+    if (!pane) return;
+    const Settings& cfg = *state.settings;
+    const Profile& prof = pane->profile();
+    const ColorScheme& scheme = cfg.SchemeFor(prof);
+
+    std::string fontFace = prof.fontFace.empty() ? cfg.fontFace : prof.fontFace;
+    double baseSize = prof.fontSize > 0 ? prof.fontSize : cfg.fontSize;
+    SetFont(fontFace, static_cast<float>(baseSize + state.fontZoomDelta));
+
+    // Pane background.
+    float bgAlpha = static_cast<float>(cfg.opacity);
+    brush_->SetColor(RgbToD2D(scheme.background, bgAlpha));
+    rt_->FillRectangle(D2D1::RectF(bounds.left, bounds.top, bounds.right, bounds.bottom), brush_.Get());
+
+    // Header strip showing session type badge (LOCAL / WSL / SSH / SERIAL), title, CWD, and status.
+    uint32_t headerBg = isActive ? 0x1F2633 : 0x171B24;
+    brush_->SetColor(RgbToD2D(headerBg));
+    rt_->FillRectangle(D2D1::RectF(bounds.left, bounds.top, bounds.right, bounds.top + kPaneHeaderHeight),
+                       brush_.Get());
+
+    uint32_t kindCol = prof.hasTabColor ? prof.tabColor : KindBadgeColor(prof.kind);
+    brush_->SetColor(RgbToD2D(kindCol));
+    rt_->FillRoundedRectangle(
+        D2D1::RoundedRect(D2D1::RectF(bounds.left + 6.0f, bounds.top + 4.0f, bounds.left + 58.0f,
+                                      bounds.top + kPaneHeaderHeight - 4.0f),
+                          3.0f, 3.0f),
+        brush_.Get());
+
+    if (uiSmallFormat_) {
+        std::wstring kindText = Utf8ToWide(Upper(prof.kind));
+        brush_->SetColor(RgbToD2D(0xFFFFFF));
+        rt_->DrawText(kindText.c_str(), static_cast<UINT32>(kindText.size()), uiSmallFormat_.Get(),
+                      D2D1::RectF(bounds.left + 10.0f, bounds.top + 4.0f, bounds.left + 56.0f,
+                                  bounds.top + kPaneHeaderHeight),
+                      brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+
+        std::string info = pane->DisplayTitle();
+        if (!pane->terminal().workingDirectory().empty()) info += "  \xE2\x80\x94  " + pane->terminal().workingDirectory();
+        if (isZoomed) info += "  [ZOOMED]";
+        if (isBroadcast) info += "  [BROADCAST]";
+        if (state.privacyMode) info += "  [PRIVACY]";
+        if (!pane->terminal().commandMarks().empty() && pane->terminal().commandMarks().back().exitCode >= 0) {
+            info += "  (exit " + std::to_string(pane->terminal().commandMarks().back().exitCode) + ")";
+        }
+        std::wstring winfo = Utf8ToWide(info);
+        brush_->SetColor(RgbToD2D(isActive ? 0xE2E8F0 : 0x8A94A6));
+        rt_->DrawText(winfo.c_str(), static_cast<UINT32>(winfo.size()), uiSmallFormat_.Get(),
+                      D2D1::RectF(bounds.left + 64.0f, bounds.top + 4.0f, bounds.right - 8.0f,
+                                  bounds.top + kPaneHeaderHeight),
+                      brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
+
+    // Terminal grid area.
+    RectF content = PaneContentRect(bounds, static_cast<float>(cfg.padding));
+    rt_->PushAxisAlignedClip(D2D1::RectF(content.left, content.top, content.right, content.bottom),
+                             D2D1_ANTIALIAS_MODE_ALIASED);
+
+    const Terminal& term = pane->terminal();
+    int64_t viewTop = term.screenTop() - pane->scrollOffset();
+    int rows = term.rows();
+    int cols = term.cols();
+
+    for (int row = 0; row < rows; ++row) {
+        int64_t absLine = viewTop + row;
+        const Line& line = term.GetLine(absLine);
+        float y = content.top + row * cellHeight_;
+        if (y + cellHeight_ > content.bottom + 1.0f) break;
+
+        std::u32string privacyRow;
+        if (state.privacyMode) privacyRow = MaskSensitiveLine(term.LineText(absLine, false));
+
+        // Background spans, selection, search highlights, and regex trigger highlights.
+        for (int col = 0; col < cols && col < static_cast<int>(line.cells.size()); ++col) {
+            const Cell& cell = line.cells[static_cast<size_t>(col)];
+            if (cell.attrs & kWideSpacer) continue;
+            int spanCols = (cell.attrs & kWide) ? 2 : 1;
+            float x = content.left + col * cellWidth_;
+            float w = spanCols * cellWidth_;
+
+            bool inv = (cell.attrs & kInverse) != 0;
+            Color bgCode = inv ? cell.fg : cell.bg;
+            if (pane->IsCellSelected(absLine, col)) {
+                brush_->SetColor(RgbToD2D(scheme.selection, 0.85f));
+                rt_->FillRectangle(D2D1::RectF(x, y, x + w, y + cellHeight_), brush_.Get());
+            } else if (bgCode != kDefaultColor || inv) {
+                brush_->SetColor(ResolveColor(bgCode, scheme, inv, cell.attrs));
+                rt_->FillRectangle(D2D1::RectF(x, y, x + w, y + cellHeight_), brush_.Get());
+            }
+        }
+
+        // Regex trigger underlines/tint.
+        for (const auto& th : pane->EvaluateTriggers(absLine)) {
+            float tx = content.left + th.col * cellWidth_;
+            float tw = th.length * cellWidth_;
+            brush_->SetColor(RgbToD2D(th.color, 0.25f));
+            rt_->FillRectangle(D2D1::RectF(tx, y, tx + tw, y + cellHeight_), brush_.Get());
+        }
+
+        // Search match highlight.
+        for (size_t mi = 0; mi < pane->searchMatches().size(); ++mi) {
+            const auto& m = pane->searchMatches()[mi];
+            if (m.line != absLine) continue;
+            bool cur = (static_cast<int>(mi) == pane->currentMatchIndex());
+            brush_->SetColor(RgbToD2D(cur ? 0xF39C12 : 0xF1C40F, cur ? 0.75f : 0.4f));
+            rt_->FillRectangle(
+                D2D1::RectF(content.left + m.col * cellWidth_, y, content.left + (m.col + m.length) * cellWidth_,
+                            y + cellHeight_),
+                brush_.Get());
+        }
+
+        // Foreground runs grouped by identical style & color for fast DirectWrite rendering.
+        int col = 0;
+        while (col < cols && col < static_cast<int>(line.cells.size())) {
+            const Cell& first = line.cells[static_cast<size_t>(col)];
+            if ((first.attrs & kWideSpacer) || (first.attrs & kInvisible) ||
+                ((first.ch == U' ' || first.ch == 0) && !(first.attrs & (kUnderline | kStrike)))) {
+                ++col;
+                continue;
+            }
+            int runStart = col;
+            std::wstring runText;
+            while (col < cols && col < static_cast<int>(line.cells.size())) {
+                const Cell& c = line.cells[static_cast<size_t>(col)];
+                if (c.attrs & kWideSpacer) { ++col; continue; }
+                if (c.fg != first.fg || c.bg != first.bg ||
+                    ((c.attrs & ~(kWide | kWideSpacer)) != (first.attrs & ~(kWide | kWideSpacer))))
+                    break;
+                char32_t ch = (state.privacyMode && static_cast<size_t>(col) < privacyRow.size())
+                                  ? privacyRow[static_cast<size_t>(col)]
+                                  : (c.ch ? c.ch : U' ');
+                AppendWide(runText, ch);
+                ++col;
+                if (c.attrs & kWide) break;  // draw wide glyphs individually to preserve grid alignment
+            }
+            float rx = content.left + runStart * cellWidth_;
+            float rw = (col - runStart) * cellWidth_;
+            bool inv = (first.attrs & kInverse) != 0;
+            Color fgCode = inv ? first.bg : first.fg;
+            brush_->SetColor(ResolveColor(fgCode, scheme, !inv, first.attrs));
+            IDWriteTextFormat* fmt = (first.attrs & kBold) ? termBoldFormat_.Get() : termFormat_.Get();
+            if (fmt && !runText.empty()) {
+                rt_->DrawText(runText.c_str(), static_cast<UINT32>(runText.size()), fmt,
+                              D2D1::RectF(rx, y, rx + rw + cellWidth_, y + cellHeight_), brush_.Get());
+            }
+            if (first.attrs & kUnderline) {
+                rt_->DrawLine(D2D1::Point2F(rx, y + cellHeight_ - 2.0f), D2D1::Point2F(rx + rw, y + cellHeight_ - 2.0f),
+                              brush_.Get(), 1.0f);
+            }
+            if (first.attrs & kStrike) {
+                rt_->DrawLine(D2D1::Point2F(rx, y + cellHeight_ * 0.5f), D2D1::Point2F(rx + rw, y + cellHeight_ * 0.5f),
+                              brush_.Get(), 1.0f);
+            }
+        }
+    }
+
+    // Cursor (drawn when at bottom of scrollback and cursor is visible).
+    if (pane->scrollOffset() == 0 && term.cursorVisible() && (!isActive || state.cursorBlinkOn)) {
+        float cx = content.left + term.cursorX() * cellWidth_;
+        float cy = content.top + term.cursorY() * cellHeight_;
+        brush_->SetColor(RgbToD2D(scheme.cursor, isActive ? 0.75f : 0.35f));
+        if (isActive) {
+            rt_->FillRectangle(D2D1::RectF(cx, cy, cx + cellWidth_, cy + cellHeight_), brush_.Get());
+        } else {
+            rt_->DrawRectangle(D2D1::RectF(cx, cy, cx + cellWidth_, cy + cellHeight_), brush_.Get(), 1.5f);
+        }
+    }
+
+    rt_->PopAxisAlignedClip();
+
+    // Scrollbar thumb.
+    int64_t totalLines = term.lineCount();
+    if (totalLines > term.rows()) {
+        float trackTop = bounds.top + kPaneHeaderHeight + 2.0f;
+        float trackH = std::max(10.0f, bounds.bottom - trackTop - 2.0f);
+        float thumbH = std::max(18.0f, trackH * (static_cast<float>(term.rows()) / static_cast<float>(totalLines)));
+        float maxOff = static_cast<float>(totalLines - term.rows());
+        float frac = 1.0f - std::clamp(static_cast<float>(pane->scrollOffset()) / maxOff, 0.0f, 1.0f);
+        float thumbY = trackTop + (trackH - thumbH) * frac;
+        brush_->SetColor(RgbToD2D(0x64748B, 0.55f));
+        rt_->FillRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(bounds.right - 5.0f, thumbY, bounds.right - 1.5f, thumbY + thumbH), 2.0f,
+                              2.0f),
+            brush_.Get());
+    }
+
+    // Active pane border highlight.
+    brush_->SetColor(RgbToD2D(isActive ? kindCol : 0x262C3A, isActive ? 0.9f : 0.6f));
+    rt_->DrawRectangle(D2D1::RectF(bounds.left + 0.5f, bounds.top + 0.5f, bounds.right - 0.5f, bounds.bottom - 0.5f),
+                       brush_.Get(), isActive ? 1.5f : 1.0f);
+}
+
+void Renderer::DrawOverlay(const RenderState& state, float width, float height) {
+    float boxW = std::min(620.0f, width - 40.0f);
+    float boxX = (width - boxW) * 0.5f;
+    float boxY = 48.0f;
+    size_t maxRows = (state.overlay == OverlayMode::SearchBar || state.overlay == OverlayMode::RenameTab) ? 0 : 10;
+    size_t shown = std::min(maxRows, state.overlayItems.size());
+    float boxH = 44.0f + shown * 28.0f + (shown > 0 ? 8.0f : 0.0f);
+
+    brush_->SetColor(RgbToD2D(0x161B24, 0.98f));
+    rt_->FillRoundedRectangle(
+        D2D1::RoundedRect(D2D1::RectF(boxX, boxY, boxX + boxW, boxY + boxH), 8.0f, 8.0f), brush_.Get());
+    brush_->SetColor(RgbToD2D(0x3B82F6, 0.9f));
+    rt_->DrawRoundedRectangle(
+        D2D1::RoundedRect(D2D1::RectF(boxX, boxY, boxX + boxW, boxY + boxH), 8.0f, 8.0f), brush_.Get(), 1.5f);
+
+    std::string prefix;
+    switch (state.overlay) {
+        case OverlayMode::CommandPalette: prefix = "> "; break;
+        case OverlayMode::NewSessionLauncher:
+            prefix = "Session Launcher [" + (state.launcherFilterCategory.empty() ? "All" : state.launcherFilterCategory) +
+                     " - Tab cycles type]: ";
+            break;
+        case OverlayMode::SearchBar: prefix = "Find (Enter/Shift+Enter): "; break;
+        case OverlayMode::ClipboardHistory: prefix = "Clipboard History: "; break;
+        case OverlayMode::CommandHistory: prefix = "Session Command History: "; break;
+        case OverlayMode::RenameTab: prefix = "Rename Working Context / Tab: "; break;
+        default: break;
+    }
+
+    std::wstring prompt = Utf8ToWide(prefix + state.overlayQuery + "_");
+    if (uiFormat_) {
+        brush_->SetColor(RgbToD2D(0xF8FAFC));
+        rt_->DrawText(prompt.c_str(), static_cast<UINT32>(prompt.size()), uiFormat_.Get(),
+                      D2D1::RectF(boxX + 12.0f, boxY + 12.0f, boxX + boxW - 12.0f, boxY + 36.0f), brush_.Get(),
+                      D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
+
+    int startIdx = std::max(0, state.overlaySelected - static_cast<int>(maxRows) + 1);
+    for (size_t i = 0; i < shown; ++i) {
+        size_t itemIdx = static_cast<size_t>(startIdx) + i;
+        if (itemIdx >= state.overlayItems.size()) break;
+        const auto& item = state.overlayItems[itemIdx];
+        float ry = boxY + 42.0f + i * 28.0f;
+        if (static_cast<int>(itemIdx) == state.overlaySelected) {
+            brush_->SetColor(RgbToD2D(0x2563EB, 0.45f));
+            rt_->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(boxX + 6.0f, ry, boxX + boxW - 6.0f, ry + 26.0f), 4.0f, 4.0f),
+                brush_.Get());
+        }
+        if (uiFormat_) {
+            std::wstring wl = Utf8ToWide(item.label);
+            brush_->SetColor(RgbToD2D(0xE2E8F0));
+            rt_->DrawText(wl.c_str(), static_cast<UINT32>(wl.size()), uiFormat_.Get(),
+                          D2D1::RectF(boxX + 14.0f, ry + 4.0f, boxX + boxW - 150.0f, ry + 26.0f), brush_.Get(),
+                          D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
+        if (uiSmallFormat_ && !item.badge.empty()) {
+            std::wstring wb = Utf8ToWide(item.badge);
+            brush_->SetColor(RgbToD2D(0x94A3B8));
+            rt_->DrawText(wb.c_str(), static_cast<UINT32>(wb.size()), uiSmallFormat_.Get(),
+                          D2D1::RectF(boxX + boxW - 145.0f, ry + 5.0f, boxX + boxW - 12.0f, ry + 26.0f), brush_.Get(),
+                          D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
+    }
+    (void)height;
+}
+
+void Renderer::DrawStatusBanner(const std::string& msg, float width, float height) {
+    if (!uiSmallFormat_) return;
+    float bw = std::min(520.0f, width - 24.0f);
+    RectF r{width - bw - 12.0f, height - 36.0f, width - 12.0f, height - 8.0f};
+    brush_->SetColor(RgbToD2D(0x1E293B, 0.95f));
+    rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left, r.top, r.right, r.bottom), 5.0f, 5.0f),
+                              brush_.Get());
+    brush_->SetColor(RgbToD2D(0x38BDF8));
+    std::wstring w = Utf8ToWide(msg);
+    rt_->DrawText(w.c_str(), static_cast<UINT32>(w.size()), uiSmallFormat_.Get(),
+                  D2D1::RectF(r.left + 10.0f, r.top + 6.0f, r.right - 10.0f, r.bottom), brush_.Get(),
+                  D2D1_DRAW_TEXT_OPTIONS_CLIP);
+}
+
+}  // namespace tn

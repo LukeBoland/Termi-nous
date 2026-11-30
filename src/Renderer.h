@@ -1,0 +1,116 @@
+// Direct2D + DirectWrite hardware-accelerated renderer for the terminal grid,
+// auto-sliding tab bar, split-pane chrome, and interactive overlays.
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "Config.h"
+#include "Win32Common.h"
+#include "Workspace.h"
+
+namespace tn {
+
+enum class OverlayMode {
+    None,
+    CommandPalette,
+    NewSessionLauncher,
+    SearchBar,
+    ClipboardHistory,
+    CommandHistory,
+    RenameTab,
+};
+
+struct OverlayItem {
+    std::string label;
+    std::string detail;
+    std::string badge;
+    std::string actionId;
+    int indexPayload = -1;
+};
+
+struct TabHitRect {
+    size_t tabIndex = 0;
+    RectF rect;
+    RectF closeRect;
+};
+
+struct RenderState {
+    const Settings* settings = nullptr;
+    const std::vector<std::unique_ptr<Tab>>* tabs = nullptr;
+    size_t activeTab = 0;
+    float tabBarReveal = 1.0f;  // 0.0 = hidden, 1.0 = fully visible
+    bool focusMode = false;
+    bool privacyMode = false;
+    bool cursorBlinkOn = true;
+    double fontZoomDelta = 0.0;
+
+    OverlayMode overlay = OverlayMode::None;
+    std::string overlayQuery;
+    std::vector<OverlayItem> overlayItems;
+    int overlaySelected = 0;
+    std::string launcherFilterCategory;  // "", "local", "wsl", "ssh", "serial"
+
+    std::string statusBanner;
+
+    // Populated during Render() for mouse hit-testing.
+    std::vector<TabHitRect> tabHits;
+    RectF newTabButtonRect{};
+    std::vector<PaneLayout> paneLayouts;
+    std::vector<DividerHit> dividerHits;
+};
+
+class Renderer {
+public:
+    Renderer() = default;
+    ~Renderer() = default;
+
+    bool Initialize(HWND hwnd);
+    void Resize(UINT width, UINT height);
+    void SetFont(const std::string& fontFace, float fontSizeDip);
+
+    void Render(RenderState& state);
+
+    float cellWidth() const { return cellWidth_; }
+    float cellHeight() const { return cellHeight_; }
+    float dpiScale() const { return dpiX_ / 96.0f; }
+
+    static constexpr float kTabBarHeight = 36.0f;
+    static constexpr float kPaneHeaderHeight = 24.0f;
+    static constexpr float kPaneGap = 4.0f;
+
+    // Compute terminal content rect inside a pane's outer bounds.
+    RectF PaneContentRect(const RectF& paneBounds, float padding) const;
+
+private:
+    bool EnsureDeviceResources();
+    void DiscardDeviceResources();
+    void UpdateTextFormat();
+
+    D2D1_COLOR_F ResolveColor(Color c, const ColorScheme& scheme, bool isForeground, uint16_t attrs) const;
+    static D2D1_COLOR_F RgbToD2D(uint32_t rgb, float alpha = 1.0f);
+
+    void DrawTabBar(RenderState& state, float width, float yOffset);
+    void DrawPane(RenderState& state, PaneSession* pane, const RectF& bounds, bool isActive, bool isZoomed,
+                  bool isBroadcast);
+    void DrawOverlay(const RenderState& state, float width, float height);
+    void DrawStatusBanner(const std::string& msg, float width, float height);
+
+    HWND hwnd_ = nullptr;
+    ComPtr<ID2D1Factory> d2dFactory_;
+    ComPtr<IDWriteFactory> dwFactory_;
+    ComPtr<ID2D1HwndRenderTarget> rt_;
+    ComPtr<ID2D1SolidColorBrush> brush_;
+    ComPtr<IDWriteTextFormat> termFormat_;
+    ComPtr<IDWriteTextFormat> termBoldFormat_;
+    ComPtr<IDWriteTextFormat> uiFormat_;
+    ComPtr<IDWriteTextFormat> uiSmallFormat_;
+
+    std::wstring fontFace_ = L"Cascadia Mono";
+    float fontSizeDip_ = 12.0f;
+    float cellWidth_ = 8.0f;
+    float cellHeight_ = 16.0f;
+    float dpiX_ = 96.0f, dpiY_ = 96.0f;
+};
+
+}  // namespace tn

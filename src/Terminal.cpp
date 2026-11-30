@@ -1,0 +1,798 @@
+#include "Terminal.h"
+
+#include <algorithm>
+#include <cwctype>
+
+#include "Utf.h"
+
+namespace tn {
+
+int CharWidth(char32_t cp) {
+    if (cp == 0) return 0;
+    if (cp < 0x20 || (cp >= 0x7F && cp < 0xA0)) return 0;
+    // Combining marks (approximate).
+    if ((cp >= 0x0300 && cp <= 0x036F) || (cp >= 0x200B && cp <= 0x200F) || (cp >= 0xFE00 && cp <= 0xFE0F) ||
+        (cp >= 0x20D0 && cp <= 0x20FF))
+        return 0;
+    // Wide: CJK, Hangul, fullwidth forms, emoji.
+    if ((cp >= 0x1100 && cp <= 0x115F) || (cp >= 0x2E80 && cp <= 0x303E) || (cp >= 0x3041 && cp <= 0x33FF) ||
+        (cp >= 0x3400 && cp <= 0x4DBF) || (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0xA000 && cp <= 0xA4CF) ||
+        (cp >= 0xAC00 && cp <= 0xD7A3) || (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFE30 && cp <= 0xFE4F) ||
+        (cp >= 0xFF00 && cp <= 0xFF60) || (cp >= 0xFFE0 && cp <= 0xFFE6) || (cp >= 0x1F300 && cp <= 0x1F64F) ||
+        (cp >= 0x1F900 && cp <= 0x1F9FF) || (cp >= 0x20000 && cp <= 0x3FFFD))
+        return 2;
+    return 1;
+}
+
+namespace {
+// DEC Special Graphics (line drawing) mapping for 0x60..0x7E.
+char32_t DecGraphic(char32_t c) {
+    static const char32_t map[] = {
+        U'\u25C6', U'\u2592', U'\u2409', U'\u240C', U'\u240D', U'\u240A', U'\u00B0', U'\u00B1',  // `abcdefg
+        U'\u2424', U'\u240B', U'\u2518', U'\u2510', U'\u250C', U'\u2514', U'\u253C', U'\u23BA',  // hijklmno
+        U'\u23BB', U'\u2500', U'\u23BC', U'\u23BD', U'\u251C', U'\u2524', U'\u2534', U'\u252C',  // pqrstuvw
+        U'\u2502', U'\u2264', U'\u2265', U'\u03C0', U'\u2260', U'\u00A3', U'\u00B7'};            // xyz{|}~
+    if (c >= 0x60 && c <= 0x7E) return map[c - 0x60];
+    return c;
+}
+}  // namespace
+
+Terminal::Terminal(int cols, int rows, size_t maxScrollback)
+    : cols_(std::max(1, cols)), rows_(std::max(1, rows)), maxScrollback_(maxScrollback) {
+    Reset();
+}
+
+Cell Terminal::BlankCell() const {
+    Cell c;
+    c.bg = pen_.bg;  // erase uses current background (BCE)
+    return c;
+}
+
+Line Terminal::BlankLine() const {
+    Line l;
+    l.cells.assign(static_cast<size_t>(cols_), BlankCell());
+    return l;
+}
+
+void Terminal::Reset() {
+    pen_ = Cell();
+    screen_.assign(static_cast<size_t>(rows_), BlankLine());
+    altScreen_.assign(static_cast<size_t>(rows_), BlankLine());
+    cx_ = cy_ = 0;
+    pendingWrap_ = false;
+    scrollTop_ = 0;
+    scrollBottom_ = rows_ - 1;
+    cursorVisible_ = true;
+    appCursorKeys_ = false;
+    bracketedPaste_ = false;
+    autoWrap_ = true;
+    originMode_ = false;
+    insertMode_ = false;
+    usingAlt_ = false;
+    mouseMode_ = 0;
+    decGraphics_ = false;
+    state_ = State::Ground;
+    tabStops_.assign(static_cast<size_t>(cols_), false);
+    for (int i = 0; i < cols_; i += 8) tabStops_[static_cast<size_t>(i)] = true;
+    Touch();
+}
+
+const Line& Terminal::GetLine(int64_t absLine) const {
+    static const Line kEmpty;
+    int64_t idx = absLine - dropped_;
+    const auto& sb = ActiveScrollback();
+    if (idx < 0) return kEmpty;
+    if (idx < static_cast<int64_t>(sb.size())) return sb[static_cast<size_t>(idx)];
+    idx -= static_cast<int64_t>(sb.size());
+    if (idx < rows_) return screen_[static_cast<size_t>(idx)];
+    return kEmpty;
+}
+
+std::u32string Terminal::LineText(int64_t absLine, bool trimRight) const {
+    const Line& l = GetLine(absLine);
+    std::u32string s;
+    s.reserve(l.cells.size());
+    for (const Cell& c : l.cells) {
+        if (c.attrs & kWideSpacer) continue;
+        s += c.ch ? c.ch : U' ';
+    }
+    if (trimRight) {
+        while (!s.empty() && s.back() == U' ') s.pop_back();
+    }
+    return s;
+}
+
+void Terminal::Feed(const char* data, size_t len) {
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char b = static_cast<unsigned char>(data[i]);
+        if (utfNeed_ > 0) {
+            if ((b & 0xC0) == 0x80) {
+                utfCp_ = (utfCp_ << 6) | (b & 0x3F);
+                if (--utfNeed_ == 0) ProcessCodepoint(utfCp_);
+                continue;
+            }
+            utfNeed_ = 0;
+            ProcessCodepoint(0xFFFD);
+        }
+        if (b < 0x80) {
+            ProcessCodepoint(b);
+        } else if ((b & 0xE0) == 0xC0) {
+            utfCp_ = b & 0x1F; utfNeed_ = 1;
+        } else if ((b & 0xF0) == 0xE0) {
+            utfCp_ = b & 0x0F; utfNeed_ = 2;
+        } else if ((b & 0xF8) == 0xF0) {
+            utfCp_ = b & 0x07; utfNeed_ = 3;
+        } else {
+            ProcessCodepoint(0xFFFD);
+        }
+    }
+    Touch();
+}
+
+void Terminal::ProcessCodepoint(char32_t c) {
+    // C0 controls are executed in most states (except inside OSC/DCS strings).
+    switch (state_) {
+        case State::Ground:
+            if (c == 0x1B) { state_ = State::Escape; intermediates_.clear(); return; }
+            if (c < 0x20 || c == 0x7F) { Execute(c); return; }
+            Print(c);
+            return;
+
+        case State::Escape:
+            if (c == 0x1B) return;
+            if (c < 0x20) { Execute(c); return; }
+            if (c == '[') {
+                state_ = State::Csi;
+                params_.clear();
+                paramHasValue_ = false;
+                intermediates_.clear();
+                privateMarker_ = 0;
+                return;
+            }
+            if (c == ']') { state_ = State::Osc; oscBuffer_.clear(); return; }
+            if (c == 'P' || c == 'X' || c == '^' || c == '_') { state_ = State::Dcs; return; }
+            if (c == '(' || c == ')' || c == '*' || c == '+') {
+                intermediates_ = static_cast<char>(c);
+                state_ = State::Charset;
+                return;
+            }
+            if (c >= 0x20 && c <= 0x2F) { intermediates_ += static_cast<char>(c); state_ = State::EscapeIntermediate; return; }
+            state_ = State::Ground;
+            EscDispatch(c);
+            return;
+
+        case State::EscapeIntermediate:
+            if (c >= 0x20 && c <= 0x2F) { intermediates_ += static_cast<char>(c); return; }
+            state_ = State::Ground;
+            EscDispatch(c);
+            return;
+
+        case State::Charset:
+            if (intermediates_ == "(") decGraphics_ = (c == '0');
+            state_ = State::Ground;
+            return;
+
+        case State::Csi:
+            if (c == 0x1B) { state_ = State::Escape; intermediates_.clear(); return; }
+            if (c < 0x20) { Execute(c); return; }
+            if (c >= '0' && c <= '9') {
+                if (!paramHasValue_) { params_.push_back(0); paramHasValue_ = true; }
+                int& p = params_.back();
+                if (p < 100000) p = p * 10 + static_cast<int>(c - '0');
+                return;
+            }
+            if (c == ';' || c == ':') {
+                if (!paramHasValue_) params_.push_back(-1);  // default marker
+                paramHasValue_ = false;
+                return;
+            }
+            if (c == '?' || c == '>' || c == '<' || c == '=') { privateMarker_ = static_cast<char>(c); return; }
+            if (c >= 0x20 && c <= 0x2F) { intermediates_ += static_cast<char>(c); return; }
+            if (c >= 0x40 && c <= 0x7E) {
+                state_ = State::Ground;
+                CsiDispatch(c);
+                return;
+            }
+            state_ = State::Ground;
+            return;
+
+        case State::Osc:
+            if (c == 0x07) { OscDispatch(); state_ = State::Ground; return; }
+            if (c == 0x1B) { state_ = State::OscEscape; return; }
+            if (c == 0x9C) { OscDispatch(); state_ = State::Ground; return; }
+            if (oscBuffer_.size() < 65536) AppendUtf8(oscBuffer_, c);
+            return;
+
+        case State::OscEscape:
+            if (c == '\\') { OscDispatch(); state_ = State::Ground; return; }
+            OscDispatch();
+            state_ = State::Escape;
+            ProcessCodepoint(c);
+            return;
+
+        case State::Dcs:
+            if (c == 0x1B) { state_ = State::DcsEscape; return; }
+            if (c == 0x07 || c == 0x9C) { state_ = State::Ground; }
+            return;
+
+        case State::DcsEscape:
+            state_ = (c == '\\') ? State::Ground : State::Dcs;
+            return;
+    }
+}
+
+void Terminal::Print(char32_t c) {
+    if (decGraphics_) c = DecGraphic(c);
+    int w = CharWidth(c);
+    if (w == 0) return;  // combining characters are dropped in this simple model
+
+    if (pendingWrap_ && autoWrap_) {
+        screen_[static_cast<size_t>(cy_)].wrapped = true;
+        cx_ = 0;
+        LineFeed();
+    }
+    pendingWrap_ = false;
+
+    if (w == 2 && cx_ == cols_ - 1) {
+        // Not enough room: wrap first.
+        if (autoWrap_) {
+            screen_[static_cast<size_t>(cy_)].cells[static_cast<size_t>(cx_)] = BlankCell();
+            screen_[static_cast<size_t>(cy_)].wrapped = true;
+            cx_ = 0;
+            LineFeed();
+        } else {
+            return;
+        }
+    }
+
+    if (insertMode_) InsertChars(w);
+
+    Line& line = screen_[static_cast<size_t>(cy_)];
+    // Overwriting half of a wide char: clear its partner.
+    Cell& target = line.cells[static_cast<size_t>(cx_)];
+    if ((target.attrs & kWideSpacer) && cx_ > 0) line.cells[static_cast<size_t>(cx_ - 1)] = BlankCell();
+    if ((target.attrs & kWide) && cx_ + 1 < cols_) line.cells[static_cast<size_t>(cx_ + 1)] = BlankCell();
+
+    Cell cell = pen_;
+    cell.ch = c;
+    cell.attrs &= static_cast<uint16_t>(~(kWide | kWideSpacer));
+    if (w == 2) cell.attrs |= kWide;
+    line.cells[static_cast<size_t>(cx_)] = cell;
+    if (w == 2) {
+        Cell spacer = pen_;
+        spacer.ch = 0;
+        spacer.attrs = static_cast<uint16_t>((spacer.attrs & ~kWide) | kWideSpacer);
+        line.cells[static_cast<size_t>(cx_ + 1)] = spacer;
+    }
+    lastPrinted_ = c;
+
+    cx_ += w;
+    if (cx_ >= cols_) {
+        cx_ = cols_ - 1;
+        pendingWrap_ = true;
+    }
+}
+
+void Terminal::Execute(char32_t c) {
+    switch (c) {
+        case 0x07:
+            if (onBell) onBell();
+            break;
+        case 0x08:  // BS
+            if (cx_ > 0) --cx_;
+            pendingWrap_ = false;
+            break;
+        case 0x09: {  // HT
+            int x = cx_ + 1;
+            while (x < cols_ - 1 && !tabStops_[static_cast<size_t>(x)]) ++x;
+            cx_ = std::min(x, cols_ - 1);
+            pendingWrap_ = false;
+            break;
+        }
+        case 0x0A: case 0x0B: case 0x0C:
+            LineFeed();
+            break;
+        case 0x0D:
+            cx_ = 0;
+            pendingWrap_ = false;
+            break;
+        case 0x0E: case 0x0F:
+            break;
+        default:
+            break;
+    }
+}
+
+void Terminal::LineFeed() {
+    pendingWrap_ = false;
+    if (cy_ == scrollBottom_) {
+        ScrollUp(scrollTop_, scrollBottom_, 1);
+    } else if (cy_ < rows_ - 1) {
+        ++cy_;
+    }
+}
+
+void Terminal::ReverseIndex() {
+    pendingWrap_ = false;
+    if (cy_ == scrollTop_) {
+        ScrollDown(scrollTop_, scrollBottom_, 1);
+    } else if (cy_ > 0) {
+        --cy_;
+    }
+}
+
+void Terminal::ScrollUp(int top, int bottom, int n) {
+    n = std::min(n, bottom - top + 1);
+    for (int i = 0; i < n; ++i) {
+        // Lines scrolled off the very top of the main screen go to scrollback.
+        if (top == 0 && !usingAlt_ && maxScrollback_ > 0) {
+            scrollback_.push_back(std::move(screen_[static_cast<size_t>(top)]));
+            if (scrollback_.size() > maxScrollback_) {
+                scrollback_.pop_front();
+                ++dropped_;
+            }
+        }
+        screen_.erase(screen_.begin() + top);
+        screen_.insert(screen_.begin() + bottom, BlankLine());
+    }
+}
+
+void Terminal::ScrollDown(int top, int bottom, int n) {
+    n = std::min(n, bottom - top + 1);
+    for (int i = 0; i < n; ++i) {
+        screen_.erase(screen_.begin() + bottom);
+        screen_.insert(screen_.begin() + top, BlankLine());
+    }
+}
+
+void Terminal::ClampCursor() {
+    cx_ = std::clamp(cx_, 0, cols_ - 1);
+    cy_ = std::clamp(cy_, 0, rows_ - 1);
+}
+
+int Terminal::Param(size_t i, int def) const {
+    if (i >= params_.size() || params_[i] < 0) return def;
+    return params_[i];
+}
+
+void Terminal::EscDispatch(char32_t c) {
+    if (!intermediates_.empty()) {
+        if (intermediates_ == "#" && c == '8') {  // DECALN: fill with E
+            for (auto& l : screen_)
+                for (auto& cell : l.cells) { cell = Cell(); cell.ch = U'E'; }
+        }
+        return;
+    }
+    switch (c) {
+        case '7': SaveCursor(); break;
+        case '8': RestoreCursor(); break;
+        case 'D': LineFeed(); break;
+        case 'E': cx_ = 0; LineFeed(); break;
+        case 'M': ReverseIndex(); break;
+        case 'H': if (cx_ < cols_) tabStops_[static_cast<size_t>(cx_)] = true; break;
+        case 'c': Reset(); break;
+        case '=': case '>': break;  // keypad modes
+        case '\\': break;           // stray ST
+        default: break;
+    }
+}
+
+void Terminal::SaveCursor() {
+    Saved& s = usingAlt_ ? altSaved_ : saved_;
+    s.x = cx_; s.y = cy_; s.pen = pen_; s.originMode = originMode_; s.decGraphics = decGraphics_;
+}
+
+void Terminal::RestoreCursor() {
+    const Saved& s = usingAlt_ ? altSaved_ : saved_;
+    cx_ = s.x; cy_ = s.y; pen_ = s.pen; originMode_ = s.originMode; decGraphics_ = s.decGraphics;
+    pendingWrap_ = false;
+    ClampCursor();
+}
+
+void Terminal::CsiDispatch(char32_t c) {
+    if (paramHasValue_ == false && !params_.empty()) params_.push_back(-1);
+    const bool priv = privateMarker_ == '?';
+    int n = std::max(1, Param(0, 1));
+
+    if (!intermediates_.empty()) {
+        if (intermediates_ == " " && c == 'q') return;  // DECSCUSR cursor style (ignored)
+        if (intermediates_ == "!" && c == 'p') {        // DECSTR soft reset
+            pen_ = Cell(); cursorVisible_ = true; originMode_ = false; autoWrap_ = true; insertMode_ = false;
+            scrollTop_ = 0; scrollBottom_ = rows_ - 1;
+        }
+        return;
+    }
+    if (privateMarker_ == '>' || privateMarker_ == '<' || privateMarker_ == '=') {
+        if (c == 'c' && privateMarker_ == '>' && onResponse) onResponse("\x1b[>0;10;1c");
+        return;
+    }
+
+    switch (c) {
+        case '@': InsertChars(n); break;
+        case 'A': cy_ = std::max(cy_ - n, cy_ >= scrollTop_ ? scrollTop_ : 0); pendingWrap_ = false; break;
+        case 'B': case 'e': cy_ = std::min(cy_ + n, cy_ <= scrollBottom_ ? scrollBottom_ : rows_ - 1); pendingWrap_ = false; break;
+        case 'C': case 'a': cx_ = std::min(cx_ + n, cols_ - 1); pendingWrap_ = false; break;
+        case 'D': cx_ = std::max(cx_ - n, 0); pendingWrap_ = false; break;
+        case 'E': cy_ = std::min(cy_ + n, rows_ - 1); cx_ = 0; pendingWrap_ = false; break;
+        case 'F': cy_ = std::max(cy_ - n, 0); cx_ = 0; pendingWrap_ = false; break;
+        case 'G': case '`': cx_ = std::clamp(n - 1, 0, cols_ - 1); pendingWrap_ = false; break;
+        case 'H': case 'f': {
+            int row = std::max(1, Param(0, 1)) - 1;
+            int col = std::max(1, Param(1, 1)) - 1;
+            if (originMode_) row += scrollTop_;
+            cy_ = std::clamp(row, 0, rows_ - 1);
+            cx_ = std::clamp(col, 0, cols_ - 1);
+            pendingWrap_ = false;
+            break;
+        }
+        case 'I': for (int i = 0; i < n; ++i) Execute(0x09); break;
+        case 'J': EraseInDisplay(Param(0, 0)); break;
+        case 'K': EraseInLine(Param(0, 0)); break;
+        case 'L':
+            if (cy_ >= scrollTop_ && cy_ <= scrollBottom_) ScrollDown(cy_, scrollBottom_, n);
+            cx_ = 0;
+            break;
+        case 'M':
+            if (cy_ >= scrollTop_ && cy_ <= scrollBottom_) {
+                // Delete lines inside the region; never pushes to scrollback.
+                int nn = std::min(n, scrollBottom_ - cy_ + 1);
+                for (int i = 0; i < nn; ++i) {
+                    screen_.erase(screen_.begin() + cy_);
+                    screen_.insert(screen_.begin() + scrollBottom_, BlankLine());
+                }
+            }
+            cx_ = 0;
+            break;
+        case 'P': DeleteChars(n); break;
+        case 'S': ScrollUp(scrollTop_, scrollBottom_, n); break;
+        case 'T': if (!priv) ScrollDown(scrollTop_, scrollBottom_, n); break;
+        case 'X': EraseChars(n); break;
+        case 'Z': {  // CBT back tab
+            for (int i = 0; i < n && cx_ > 0; ++i) {
+                --cx_;
+                while (cx_ > 0 && !tabStops_[static_cast<size_t>(cx_)]) --cx_;
+            }
+            break;
+        }
+        case 'b':  // REP
+            for (int i = 0; i < n && i < 65535; ++i) Print(lastPrinted_);
+            break;
+        case 'c':
+            if (onResponse) onResponse("\x1b[?61;6;22c");
+            break;
+        case 'd': cy_ = std::clamp(n - 1, 0, rows_ - 1); pendingWrap_ = false; break;
+        case 'g':
+            if (Param(0, 0) == 0 && cx_ < cols_) tabStops_[static_cast<size_t>(cx_)] = false;
+            else if (Param(0, 0) == 3) std::fill(tabStops_.begin(), tabStops_.end(), false);
+            break;
+        case 'h': case 'l':
+            for (size_t i = 0; i < std::max<size_t>(1, params_.size()); ++i) SetMode(Param(i, 0), priv, c == 'h');
+            break;
+        case 'm': Sgr(); break;
+        case 'n':
+            if (!onResponse) break;
+            if (Param(0, 0) == 5) onResponse("\x1b[0n");
+            else if (Param(0, 0) == 6)
+                onResponse("\x1b[" + std::to_string(cy_ + 1) + ";" + std::to_string(cx_ + 1) + "R");
+            break;
+        case 'r': {
+            int top = std::max(1, Param(0, 1)) - 1;
+            int bottom = (Param(1, rows_) <= 0 ? rows_ : Param(1, rows_)) - 1;
+            bottom = std::min(bottom, rows_ - 1);
+            if (top < bottom) {
+                scrollTop_ = top;
+                scrollBottom_ = bottom;
+                cx_ = 0;
+                cy_ = originMode_ ? scrollTop_ : 0;
+                pendingWrap_ = false;
+            }
+            break;
+        }
+        case 's': if (!priv) SaveCursor(); break;
+        case 'u': if (!priv) RestoreCursor(); break;
+        case 't': break;  // window manipulation (ignored)
+        default: break;
+    }
+    ClampCursor();
+}
+
+void Terminal::SetMode(int mode, bool priv, bool on) {
+    if (!priv) {
+        if (mode == 4) insertMode_ = on;
+        return;
+    }
+    switch (mode) {
+        case 1: appCursorKeys_ = on; break;
+        case 6: originMode_ = on; cx_ = 0; cy_ = on ? scrollTop_ : 0; break;
+        case 7: autoWrap_ = on; break;
+        case 25: cursorVisible_ = on; break;
+        case 47: case 1047: SwitchAltScreen(on, false); break;
+        case 1049: SwitchAltScreen(on, true); break;
+        case 1048: if (on) SaveCursor(); else RestoreCursor(); break;
+        case 2004: bracketedPaste_ = on; break;
+        case 9: case 1000: case 1002: case 1003: mouseMode_ = on ? mode : 0; break;
+        default: break;
+    }
+}
+
+void Terminal::SwitchAltScreen(bool on, bool saveCursor) {
+    if (on == usingAlt_) return;
+    if (on) {
+        if (saveCursor) SaveCursor();
+        std::swap(screen_, altScreen_);
+        usingAlt_ = true;
+        for (auto& l : screen_) l = BlankLine();
+    } else {
+        std::swap(screen_, altScreen_);
+        usingAlt_ = false;
+        if (saveCursor) RestoreCursor();
+    }
+    pendingWrap_ = false;
+    ClampCursor();
+}
+
+void Terminal::EraseInDisplay(int mode) {
+    pendingWrap_ = false;
+    if (mode == 0) {
+        EraseInLine(0);
+        for (int y = cy_ + 1; y < rows_; ++y) screen_[static_cast<size_t>(y)] = BlankLine();
+    } else if (mode == 1) {
+        EraseInLine(1);
+        for (int y = 0; y < cy_; ++y) screen_[static_cast<size_t>(y)] = BlankLine();
+    } else if (mode == 2) {
+        for (auto& l : screen_) l = BlankLine();
+    } else if (mode == 3) {
+        dropped_ += static_cast<int64_t>(scrollback_.size());
+        scrollback_.clear();
+    }
+}
+
+void Terminal::EraseInLine(int mode) {
+    pendingWrap_ = false;
+    Line& line = screen_[static_cast<size_t>(cy_)];
+    int from = 0, to = cols_;
+    if (mode == 0) from = cx_;
+    else if (mode == 1) to = cx_ + 1;
+    for (int x = from; x < to && x < cols_; ++x) line.cells[static_cast<size_t>(x)] = BlankCell();
+    if (mode != 1) line.wrapped = false;
+}
+
+void Terminal::InsertChars(int n) {
+    Line& line = screen_[static_cast<size_t>(cy_)];
+    n = std::min(n, cols_ - cx_);
+    line.cells.insert(line.cells.begin() + cx_, static_cast<size_t>(n), BlankCell());
+    line.cells.resize(static_cast<size_t>(cols_));
+}
+
+void Terminal::DeleteChars(int n) {
+    Line& line = screen_[static_cast<size_t>(cy_)];
+    n = std::min(n, cols_ - cx_);
+    line.cells.erase(line.cells.begin() + cx_, line.cells.begin() + cx_ + n);
+    line.cells.resize(static_cast<size_t>(cols_), BlankCell());
+    pendingWrap_ = false;
+}
+
+void Terminal::EraseChars(int n) {
+    Line& line = screen_[static_cast<size_t>(cy_)];
+    for (int x = cx_; x < cx_ + n && x < cols_; ++x) line.cells[static_cast<size_t>(x)] = BlankCell();
+    pendingWrap_ = false;
+}
+
+void Terminal::Sgr() {
+    if (params_.empty()) { pen_ = Cell(); return; }
+    for (size_t i = 0; i < params_.size(); ++i) {
+        int p = params_[i] < 0 ? 0 : params_[i];
+        switch (p) {
+            case 0: { Cell fresh; pen_ = fresh; break; }
+            case 1: pen_.attrs |= kBold; break;
+            case 2: pen_.attrs |= kFaint; break;
+            case 3: pen_.attrs |= kItalic; break;
+            case 4: pen_.attrs |= kUnderline; break;
+            case 5: case 6: pen_.attrs |= kBlink; break;
+            case 7: pen_.attrs |= kInverse; break;
+            case 8: pen_.attrs |= kInvisible; break;
+            case 9: pen_.attrs |= kStrike; break;
+            case 21: pen_.attrs |= kUnderline; break;
+            case 22: pen_.attrs &= static_cast<uint16_t>(~(kBold | kFaint)); break;
+            case 23: pen_.attrs &= static_cast<uint16_t>(~kItalic); break;
+            case 24: pen_.attrs &= static_cast<uint16_t>(~kUnderline); break;
+            case 25: pen_.attrs &= static_cast<uint16_t>(~kBlink); break;
+            case 27: pen_.attrs &= static_cast<uint16_t>(~kInverse); break;
+            case 28: pen_.attrs &= static_cast<uint16_t>(~kInvisible); break;
+            case 29: pen_.attrs &= static_cast<uint16_t>(~kStrike); break;
+            case 39: pen_.fg = kDefaultColor; break;
+            case 49: pen_.bg = kDefaultColor; break;
+            case 38: case 48: {
+                Color col = kDefaultColor;
+                int mode = Param(i + 1, -1);
+                if (mode == 5) {
+                    col = PaletteColor(Param(i + 2, 0));
+                    i += 2;
+                } else if (mode == 2) {
+                    col = RgbColor(Param(i + 2, 0), Param(i + 3, 0), Param(i + 4, 0));
+                    i += 4;
+                } else {
+                    break;
+                }
+                (p == 38 ? pen_.fg : pen_.bg) = col;
+                break;
+            }
+            default:
+                if (p >= 30 && p <= 37) pen_.fg = PaletteColor(p - 30);
+                else if (p >= 40 && p <= 47) pen_.bg = PaletteColor(p - 40);
+                else if (p >= 90 && p <= 97) pen_.fg = PaletteColor(p - 90 + 8);
+                else if (p >= 100 && p <= 107) pen_.bg = PaletteColor(p - 100 + 8);
+                break;
+        }
+    }
+}
+
+void Terminal::OscDispatch() {
+    size_t semi = oscBuffer_.find(';');
+    std::string cmd = oscBuffer_.substr(0, semi);
+    std::string arg = semi == std::string::npos ? std::string() : oscBuffer_.substr(semi + 1);
+    if (cmd == "0" || cmd == "2") {
+        title_ = arg;
+        if (onTitle) onTitle(title_);
+    } else if (cmd == "7") {
+        // file://host/path
+        std::string path = arg;
+        if (path.rfind("file://", 0) == 0) {
+            size_t slash = path.find('/', 7);
+            path = slash == std::string::npos ? std::string() : path.substr(slash);
+        }
+        cwd_ = path;
+    } else if (cmd == "9" && arg.rfind("9;", 0) == 0) {
+        // Windows Terminal style CWD: OSC 9;9;"C:\path"
+        std::string path = arg.substr(2);
+        if (path.size() >= 2 && path.front() == '"' && path.back() == '"') path = path.substr(1, path.size() - 2);
+        cwd_ = path;
+    } else if (cmd == "133" && !arg.empty()) {
+        int64_t line = AbsCursorLine();
+        switch (arg[0]) {
+            case 'A': {
+                CommandMark m;
+                m.promptLine = line;
+                marks_.push_back(m);
+                if (marks_.size() > 5000) marks_.erase(marks_.begin());
+                break;
+            }
+            case 'B': if (!marks_.empty()) marks_.back().commandLine = line; break;
+            case 'C': if (!marks_.empty()) marks_.back().outputLine = line; break;
+            case 'D':
+                if (!marks_.empty()) {
+                    marks_.back().endLine = line;
+                    if (arg.size() > 2) marks_.back().exitCode = std::atoi(arg.c_str() + 2);
+                }
+                break;
+            default: break;
+        }
+    }
+    oscBuffer_.clear();
+}
+
+void Terminal::Resize(int cols, int rows) {
+    cols = std::max(1, cols);
+    rows = std::max(1, rows);
+    if (cols == cols_ && rows == rows_) return;
+
+    auto resizeLines = [&](std::vector<Line>& lines) {
+        for (auto& l : lines) l.cells.resize(static_cast<size_t>(cols), Cell());
+    };
+    resizeLines(screen_);
+    resizeLines(altScreen_);
+
+    // Height change: shrink pushes lines above the cursor into scrollback; grow pulls them back.
+    if (rows < rows_) {
+        int excess = rows_ - rows;
+        int pushable = std::max(0, std::min(excess, cy_ - (rows - 1)));
+        for (int i = 0; i < pushable; ++i) {
+            if (!usingAlt_) {
+                scrollback_.push_back(std::move(screen_.front()));
+                if (scrollback_.size() > maxScrollback_) { scrollback_.pop_front(); ++dropped_; }
+            }
+            screen_.erase(screen_.begin());
+        }
+        cy_ -= pushable;
+        screen_.resize(static_cast<size_t>(rows));
+        altScreen_.resize(static_cast<size_t>(rows));
+    } else if (rows > rows_) {
+        int extra = rows - rows_;
+        int pull = usingAlt_ ? 0 : std::min<int>(extra, static_cast<int>(scrollback_.size()));
+        for (int i = 0; i < pull; ++i) {
+            Line l = std::move(scrollback_.back());
+            scrollback_.pop_back();
+            l.cells.resize(static_cast<size_t>(cols), Cell());
+            screen_.insert(screen_.begin(), std::move(l));
+        }
+        cy_ += pull;
+        Line blank;
+        blank.cells.assign(static_cast<size_t>(cols), Cell());
+        while (static_cast<int>(screen_.size()) < rows) screen_.push_back(blank);
+        while (static_cast<int>(altScreen_.size()) < rows) altScreen_.push_back(blank);
+    }
+
+    cols_ = cols;
+    rows_ = rows;
+    scrollTop_ = 0;
+    scrollBottom_ = rows_ - 1;
+    tabStops_.assign(static_cast<size_t>(cols_), false);
+    for (int i = 0; i < cols_; i += 8) tabStops_[static_cast<size_t>(i)] = true;
+    pendingWrap_ = false;
+    ClampCursor();
+    Touch();
+}
+
+std::u32string Terminal::GetText(int64_t startLine, int startCol, int64_t endLine, int endCol, bool block) const {
+    if (startLine > endLine || (startLine == endLine && startCol > endCol)) {
+        std::swap(startLine, endLine);
+        std::swap(startCol, endCol);
+    }
+    if (block && startCol > endCol) std::swap(startCol, endCol);
+    std::u32string out;
+    for (int64_t ln = startLine; ln <= endLine; ++ln) {
+        const Line& l = GetLine(ln);
+        int from = 0, to = static_cast<int>(l.cells.size());
+        if (block) {
+            from = startCol;
+            to = std::min(endCol, to);
+        } else {
+            if (ln == startLine) from = startCol;
+            if (ln == endLine) to = std::min(endCol, to);
+        }
+        std::u32string seg;
+        for (int x = std::max(0, from); x < to; ++x) {
+            const Cell& c = l.cells[static_cast<size_t>(x)];
+            if (c.attrs & kWideSpacer) continue;
+            seg += c.ch ? c.ch : U' ';
+        }
+        bool softWrapped = !block && l.wrapped && ln != endLine;
+        if (!softWrapped) {
+            while (!seg.empty() && seg.back() == U' ') seg.pop_back();
+        }
+        out += seg;
+        if (ln != endLine && !softWrapped) out += U"\r\n";
+    }
+    return out;
+}
+
+std::u32string Terminal::GetAllText() const {
+    int64_t last = endLine() - 1;
+    // Trim trailing empty lines.
+    while (last > firstLine() && LineText(last).empty()) --last;
+    return GetText(firstLine(), 0, last, cols_, false);
+}
+
+std::vector<SearchMatch> Terminal::Search(const std::u32string& needle, bool caseSensitive) const {
+    std::vector<SearchMatch> out;
+    if (needle.empty()) return out;
+    auto fold = [&](char32_t c) -> char32_t {
+        if (caseSensitive) return c;
+        if (c < 0x10000) return static_cast<char32_t>(std::towlower(static_cast<wint_t>(c)));
+        return c;
+    };
+    std::u32string n;
+    for (char32_t c : needle) n += fold(c);
+    for (int64_t ln = firstLine(); ln < endLine(); ++ln) {
+        const Line& l = GetLine(ln);
+        // Map visible chars to columns (skip wide spacers).
+        std::u32string text;
+        std::vector<int> cols;
+        for (size_t x = 0; x < l.cells.size(); ++x) {
+            if (l.cells[x].attrs & kWideSpacer) continue;
+            text += fold(l.cells[x].ch ? l.cells[x].ch : U' ');
+            cols.push_back(static_cast<int>(x));
+        }
+        size_t pos = 0;
+        while ((pos = text.find(n, pos)) != std::u32string::npos) {
+            int startCol = cols[pos];
+            int endIdx = static_cast<int>(pos + n.size()) - 1;
+            int endCol = cols[static_cast<size_t>(endIdx)] + ((l.cells[static_cast<size_t>(cols[static_cast<size_t>(endIdx)])].attrs & kWide) ? 2 : 1);
+            out.push_back({ln, startCol, endCol - startCol});
+            pos += n.size();
+        }
+    }
+    return out;
+}
+
+}  // namespace tn

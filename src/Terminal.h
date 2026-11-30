@@ -1,0 +1,190 @@
+// Portable VT/xterm terminal emulator: screen buffer, scrollback and escape-sequence parser.
+// Has no Windows dependencies so it can be unit tested on any platform.
+#pragma once
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace tn {
+
+// Colour encoding: high byte = kind, low 24 bits = data.
+//   kind 0: default (fg or bg depending on context)
+//   kind 1: palette index (0..255) in low byte
+//   kind 2: true colour 0xRRGGBB
+using Color = uint32_t;
+constexpr Color kDefaultColor = 0;
+inline Color PaletteColor(int idx) { return (1u << 24) | static_cast<uint32_t>(idx & 0xFF); }
+inline Color RgbColor(int r, int g, int b) {
+    return (2u << 24) | (static_cast<uint32_t>(r & 0xFF) << 16) | (static_cast<uint32_t>(g & 0xFF) << 8) |
+           static_cast<uint32_t>(b & 0xFF);
+}
+inline int ColorKind(Color c) { return static_cast<int>(c >> 24); }
+
+enum Attr : uint16_t {
+    kBold = 1 << 0,
+    kFaint = 1 << 1,
+    kItalic = 1 << 2,
+    kUnderline = 1 << 3,
+    kBlink = 1 << 4,
+    kInverse = 1 << 5,
+    kInvisible = 1 << 6,
+    kStrike = 1 << 7,
+    kWide = 1 << 8,          // first half of a double-width glyph
+    kWideSpacer = 1 << 9,    // second half placeholder
+};
+
+struct Cell {
+    char32_t ch = U' ';
+    Color fg = kDefaultColor;
+    Color bg = kDefaultColor;
+    uint16_t attrs = 0;
+};
+
+struct Line {
+    std::vector<Cell> cells;
+    bool wrapped = false;  // soft-wrapped into the next line
+};
+
+// Shell-integration (OSC 133) command block.
+struct CommandMark {
+    int64_t promptLine = -1;   // absolute line of prompt start (A)
+    int64_t commandLine = -1;  // absolute line where command input began (B)
+    int64_t outputLine = -1;   // absolute line where output began (C)
+    int64_t endLine = -1;      // absolute line where command finished (D)
+    int exitCode = -1;
+};
+
+struct SearchMatch {
+    int64_t line;  // absolute line index
+    int col;
+    int length;
+};
+
+int CharWidth(char32_t cp);
+
+class Terminal {
+public:
+    Terminal(int cols, int rows, size_t maxScrollback = 10000);
+
+    // Feed raw bytes (UTF-8) from the child process.
+    void Feed(const char* data, size_t len);
+    void Feed(const std::string& s) { Feed(s.data(), s.size()); }
+
+    void Resize(int cols, int rows);
+    void Reset();
+
+    int cols() const { return cols_; }
+    int rows() const { return rows_; }
+
+    // Absolute line addressing covers scrollback + screen.
+    int64_t firstLine() const { return dropped_; }
+    int64_t lineCount() const { return static_cast<int64_t>(ActiveScrollback().size()) + rows_; }
+    int64_t endLine() const { return dropped_ + lineCount(); }
+    int64_t screenTop() const { return dropped_ + static_cast<int64_t>(ActiveScrollback().size()); }
+    const Line& GetLine(int64_t absLine) const;
+    std::u32string LineText(int64_t absLine, bool trimRight = true) const;
+
+    int cursorX() const { return cx_; }
+    int cursorY() const { return cy_; }
+    bool cursorVisible() const { return cursorVisible_; }
+    bool appCursorKeys() const { return appCursorKeys_; }
+    bool bracketedPaste() const { return bracketedPaste_; }
+    bool altScreen() const { return usingAlt_; }
+    bool mouseReporting() const { return mouseMode_ != 0; }
+
+    const std::string& title() const { return title_; }
+    const std::string& workingDirectory() const { return cwd_; }
+    const std::vector<CommandMark>& commandMarks() const { return marks_; }
+    uint64_t version() const { return version_; }
+
+    // Text extraction. Columns are inclusive start, exclusive end.
+    std::u32string GetText(int64_t startLine, int startCol, int64_t endLine, int endCol, bool block) const;
+    std::u32string GetAllText() const;
+
+    std::vector<SearchMatch> Search(const std::u32string& needle, bool caseSensitive) const;
+
+    // Callbacks.
+    std::function<void(const std::string&)> onResponse;  // bytes to send back to the child
+    std::function<void()> onBell;
+    std::function<void(const std::string&)> onTitle;
+
+private:
+    enum class State { Ground, Escape, EscapeIntermediate, Csi, Osc, OscEscape, Dcs, DcsEscape, Charset };
+
+    std::deque<Line>& ActiveScrollback() { return usingAlt_ ? altScrollback_ : scrollback_; }
+    const std::deque<Line>& ActiveScrollback() const { return usingAlt_ ? altScrollback_ : scrollback_; }
+
+    Line BlankLine() const;
+    Cell BlankCell() const;
+    void ProcessCodepoint(char32_t cp);
+    void Print(char32_t cp);
+    void Execute(char32_t c);
+    void EscDispatch(char32_t final);
+    void CsiDispatch(char32_t final);
+    void OscDispatch();
+    void Sgr();
+
+    void LineFeed();
+    void ReverseIndex();
+    void ScrollUp(int top, int bottom, int n);
+    void ScrollDown(int top, int bottom, int n);
+    void ClampCursor();
+    void EraseInDisplay(int mode);
+    void EraseInLine(int mode);
+    void InsertChars(int n);
+    void DeleteChars(int n);
+    void EraseChars(int n);
+    void SetMode(int mode, bool priv, bool on);
+    void SwitchAltScreen(bool on, bool saveCursor);
+    void SaveCursor();
+    void RestoreCursor();
+    int Param(size_t i, int def) const;
+    int64_t AbsCursorLine() const { return screenTop() + cy_; }
+    void Touch() { ++version_; }
+
+    int cols_, rows_;
+    size_t maxScrollback_;
+    std::vector<Line> screen_;
+    std::vector<Line> altScreen_;
+    std::deque<Line> scrollback_;
+    std::deque<Line> altScrollback_;  // always empty; keeps accessor simple
+    int64_t dropped_ = 0;
+
+    int cx_ = 0, cy_ = 0;
+    bool pendingWrap_ = false;
+    int scrollTop_ = 0, scrollBottom_ = 0;
+    Cell pen_;
+    bool cursorVisible_ = true;
+    bool appCursorKeys_ = false;
+    bool bracketedPaste_ = false;
+    bool autoWrap_ = true;
+    bool originMode_ = false;
+    bool insertMode_ = false;
+    bool usingAlt_ = false;
+    int mouseMode_ = 0;
+    bool decGraphics_ = false;
+    char32_t lastPrinted_ = U' ';
+
+    struct Saved { int x = 0, y = 0; Cell pen; bool originMode = false; bool decGraphics = false; } saved_, altSaved_;
+
+    // Parser state.
+    State state_ = State::Ground;
+    std::vector<int> params_;
+    bool paramHasValue_ = false;
+    std::string intermediates_;
+    char privateMarker_ = 0;
+    std::string oscBuffer_;
+    // UTF-8 decoder state.
+    char32_t utfCp_ = 0;
+    int utfNeed_ = 0;
+
+    std::string title_;
+    std::string cwd_;
+    std::vector<CommandMark> marks_;
+    uint64_t version_ = 0;
+    std::vector<bool> tabStops_;
+};
+
+}  // namespace tn

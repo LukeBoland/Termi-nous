@@ -1,0 +1,623 @@
+#include "Config.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+
+#ifdef _WIN32
+#include "Win32Common.h"
+#include <shlobj.h>
+#include <fstream>
+#include <sstream>
+#include "Utf.h"
+#endif
+
+namespace tn {
+
+namespace {
+
+struct KeyName { const char* name; unsigned vk; };
+const KeyName kKeyNames[] = {
+    {"backspace", 0x08}, {"tab", 0x09}, {"enter", 0x0D}, {"esc", 0x1B}, {"escape", 0x1B}, {"space", 0x20},
+    {"pgup", 0x21}, {"pageup", 0x21}, {"pgdn", 0x22}, {"pagedown", 0x22}, {"end", 0x23}, {"home", 0x24},
+    {"left", 0x25}, {"up", 0x26}, {"right", 0x27}, {"down", 0x28}, {"insert", 0x2D}, {"delete", 0x2E},
+    {"del", 0x2E}, {";", 0xBA}, {"=", 0xBB}, {"plus", 0xBB}, {",", 0xBC}, {"-", 0xBD}, {"minus", 0xBD},
+    {".", 0xBE}, {"/", 0xBF}, {"`", 0xC0}, {"backtick", 0xC0}, {"[", 0xDB}, {"\\", 0xDC}, {"]", 0xDD},
+    {"'", 0xDE},
+};
+
+std::string Lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+const char* kDefaultBindings[][2] = {
+    {"newTab", "ctrl+shift+t"},          // opens the session launcher
+    {"newDefaultTab", "ctrl+shift+n"},
+    {"closePane", "ctrl+shift+w"},
+    {"nextTab", "ctrl+tab"},
+    {"prevTab", "ctrl+shift+tab"},
+    {"splitRight", "alt+shift+="},
+    {"splitDown", "alt+shift+-"},
+    {"duplicatePane", "ctrl+shift+d"},
+    {"focusLeft", "alt+left"},
+    {"focusRight", "alt+right"},
+    {"focusUp", "alt+up"},
+    {"focusDown", "alt+down"},
+    {"focusNextPane", "ctrl+shift+o"},
+    {"resizeLeft", "alt+shift+left"},
+    {"resizeRight", "alt+shift+right"},
+    {"resizeUp", "alt+shift+up"},
+    {"resizeDown", "alt+shift+down"},
+    {"zoomPane", "ctrl+shift+z"},
+    {"toggleBroadcast", "ctrl+shift+b"},
+    {"commandPalette", "ctrl+shift+p"},
+    {"find", "ctrl+shift+f"},
+    {"copy", "ctrl+shift+c"},
+    {"paste", "ctrl+shift+v"},
+    {"clipboardHistory", "ctrl+shift+h"},
+    {"commandHistory", "ctrl+shift+y"},
+    {"renameTab", "ctrl+shift+r"},
+    {"exportSession", "ctrl+shift+e"},
+    {"toggleTabBar", "ctrl+shift+space"},
+    {"toggleFullscreen", "alt+enter"},
+    {"toggleFocusMode", "ctrl+shift+enter"},
+    {"togglePrivacyMode", "ctrl+shift+m"},
+    {"scrollUpPage", "shift+pgup"},
+    {"scrollDownPage", "shift+pgdn"},
+    {"scrollToTop", "ctrl+shift+home"},
+    {"scrollToBottom", "ctrl+shift+end"},
+    {"prevCommand", "ctrl+shift+up"},
+    {"nextCommand", "ctrl+shift+down"},
+    {"fontBigger", "ctrl+="},
+    {"fontSmaller", "ctrl+-"},
+    {"fontReset", "ctrl+0"},
+    {"openSettings", "ctrl+,"},
+};
+
+Profile ProfileFromJson(const Json& j) {
+    Profile p;
+    p.name = j["name"].asString("Unnamed");
+    p.guid = j["guid"].asString(p.name);
+    std::string type = Lower(j["type"].asString("local"));
+    p.type = type == "serial" ? ProfileType::Serial : type == "external" ? ProfileType::External : ProfileType::Local;
+    p.kind = j["kind"].asString(p.type == ProfileType::Serial ? "serial" : "local");
+    p.commandLine = j["commandline"].asString();
+    p.startingDirectory = j["startingDirectory"].asString();
+    p.icon = j["icon"].asString();
+    if (j["tabColor"].isString()) {
+        p.tabColor = ParseColor(j["tabColor"].asString(), 0);
+        p.hasTabColor = true;
+    }
+    p.colorScheme = j["colorScheme"].asString();
+    p.fontFace = j["fontFace"].asString();
+    p.fontSize = j["fontSize"].asNumber(0);
+    const Json& env = j["environment"];
+    for (size_t i = 0; i < env.objectSize(); ++i) p.environment.emplace_back(env.keyAt(i), env.valueAt(i).asString());
+    p.startupCommand = j["startupCommand"].asString();
+    p.commandHistory = j["commandHistory"].asBool(p.type == ProfileType::Serial);
+    p.logging = j["logging"].asBool(false);
+    p.hidden = j["hidden"].asBool(false);
+    const Json& s = j["serial"];
+    if (s.isObject()) {
+        p.serial.port = s["port"].asString(p.serial.port);
+        p.serial.baudRate = s["baudRate"].asInt(p.serial.baudRate);
+        p.serial.dataBits = s["dataBits"].asInt(p.serial.dataBits);
+        p.serial.parity = Lower(s["parity"].asString(p.serial.parity));
+        p.serial.stopBits = s["stopBits"].isNumber() ? (s["stopBits"].asNumber() == 1.5 ? "1.5" : std::to_string(s["stopBits"].asInt()))
+                                                     : s["stopBits"].asString(p.serial.stopBits);
+        p.serial.flowControl = Lower(s["flowControl"].asString(p.serial.flowControl));
+        p.serial.charDelayMs = s["charDelayMs"].asInt(0);
+        p.serial.lineDelayMs = s["lineDelayMs"].asInt(0);
+        p.serial.localEcho = s["localEcho"].asBool(false);
+        p.serial.newline = Lower(s["newline"].asString(p.serial.newline));
+    }
+    return p;
+}
+
+ColorScheme SchemeFromJson(const Json& j) {
+    ColorScheme cs = BuiltinSchemes()[0];
+    cs.name = j["name"].asString("Custom");
+    cs.foreground = ParseColor(j["foreground"].asString(), cs.foreground);
+    cs.background = ParseColor(j["background"].asString(), cs.background);
+    cs.cursor = ParseColor(j["cursorColor"].asString(), cs.cursor);
+    cs.selection = ParseColor(j["selectionBackground"].asString(), cs.selection);
+    static const char* names[16] = {"black", "red", "green", "yellow", "blue", "purple", "cyan", "white",
+                                    "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue",
+                                    "brightPurple", "brightCyan", "brightWhite"};
+    for (int i = 0; i < 16; ++i) cs.palette[i] = ParseColor(j[names[i]].asString(), cs.palette[i]);
+    return cs;
+}
+
+uint8_t ParseMods(const std::string& s) {
+    uint8_t m = 0;
+    std::string l = Lower(s);
+    if (l.find("ctrl") != std::string::npos) m |= kModCtrl;
+    if (l.find("alt") != std::string::npos) m |= kModAlt;
+    if (l.find("shift") != std::string::npos) m |= kModShift;
+    return m;
+}
+
+}  // namespace
+
+uint32_t ParseColor(const std::string& s, uint32_t def) {
+    if (s.size() == 7 && s[0] == '#') {
+        unsigned v = 0;
+        if (std::sscanf(s.c_str() + 1, "%6x", &v) == 1) return v;
+    }
+    if (s.size() == 4 && s[0] == '#') {
+        unsigned v = 0;
+        if (std::sscanf(s.c_str() + 1, "%3x", &v) == 1) {
+            unsigned r = (v >> 8) & 0xF, g = (v >> 4) & 0xF, b = v & 0xF;
+            return (r * 17) << 16 | (g * 17) << 8 | (b * 17);
+        }
+    }
+    return def;
+}
+
+bool ParseKeyChord(const std::string& text, KeyChord& out) {
+    out = KeyChord();
+    std::string t = Lower(text);
+    // Split on '+', but allow a trailing "+" key name like "ctrl+plus" or "ctrl++".
+    std::vector<std::string> parts;
+    std::string cur;
+    for (size_t i = 0; i < t.size(); ++i) {
+        if (t[i] == '+' && !cur.empty()) { parts.push_back(cur); cur.clear(); }
+        else if (t[i] == '+' && cur.empty() && i + 1 == t.size()) { cur = "="; }
+        else if (t[i] != ' ') cur += t[i];
+    }
+    if (!cur.empty()) parts.push_back(cur);
+    if (parts.empty()) return false;
+    for (size_t i = 0; i + 1 < parts.size(); ++i) {
+        const std::string& m = parts[i];
+        if (m == "ctrl" || m == "control") out.mods |= kModCtrl;
+        else if (m == "alt") out.mods |= kModAlt;
+        else if (m == "shift") out.mods |= kModShift;
+        else if (m == "win" || m == "super") out.mods |= kModWin;
+        else return false;
+    }
+    const std::string& key = parts.back();
+    if (key.size() == 1 && key[0] >= 'a' && key[0] <= 'z') { out.vk = static_cast<unsigned>('A' + (key[0] - 'a')); return true; }
+    if (key.size() == 1 && key[0] >= '0' && key[0] <= '9') { out.vk = static_cast<unsigned>(key[0]); return true; }
+    if (key.size() >= 2 && key[0] == 'f' && std::isdigit(static_cast<unsigned char>(key[1]))) {
+        int n = std::atoi(key.c_str() + 1);
+        if (n >= 1 && n <= 24) { out.vk = 0x70 + static_cast<unsigned>(n - 1); return true; }
+    }
+    for (const auto& kn : kKeyNames) {
+        if (key == kn.name) { out.vk = kn.vk; return true; }
+    }
+    return false;
+}
+
+std::string KeyChordToString(const KeyChord& k) {
+    std::string s;
+    if (k.mods & kModWin) s += "Win+";
+    if (k.mods & kModCtrl) s += "Ctrl+";
+    if (k.mods & kModAlt) s += "Alt+";
+    if (k.mods & kModShift) s += "Shift+";
+    if (k.vk >= 'A' && k.vk <= 'Z') s += static_cast<char>(k.vk);
+    else if (k.vk >= '0' && k.vk <= '9') s += static_cast<char>(k.vk);
+    else if (k.vk >= 0x70 && k.vk <= 0x87) s += "F" + std::to_string(k.vk - 0x70 + 1);
+    else {
+        for (const auto& kn : kKeyNames) {
+            if (kn.vk == k.vk) {
+                std::string n = kn.name;
+                if (!n.empty()) n[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(n[0])));
+                s += n;
+                return s;
+            }
+        }
+        s += "?";
+    }
+    return s;
+}
+
+std::vector<ColorScheme> BuiltinSchemes() {
+    std::vector<ColorScheme> v;
+    ColorScheme campbell;
+    campbell.name = "Campbell";
+    campbell.foreground = 0xCCCCCC; campbell.background = 0x0C0C0C; campbell.cursor = 0xFFFFFF; campbell.selection = 0x3A5A8C;
+    const uint32_t cp[16] = {0x0C0C0C, 0xC50F1F, 0x13A10E, 0xC19C00, 0x0037DA, 0x881798, 0x3A96DD, 0xCCCCCC,
+                             0x767676, 0xE74856, 0x16C60C, 0xF9F1A5, 0x3B78FF, 0xB4009E, 0x61D6D6, 0xF2F2F2};
+    std::copy(cp, cp + 16, campbell.palette);
+    v.push_back(campbell);
+
+    ColorScheme light;
+    light.name = "One Half Light";
+    light.foreground = 0x383A42; light.background = 0xFAFAFA; light.cursor = 0x4F525D; light.selection = 0xBFCEFF;
+    const uint32_t lp[16] = {0x383A42, 0xE45649, 0x50A14F, 0xC18301, 0x0184BC, 0xA626A4, 0x0997B3, 0xFAFAFA,
+                             0x4F525D, 0xDF6C75, 0x98C379, 0xE4C07A, 0x61AFEF, 0xC577DD, 0x56B5C1, 0xFFFFFF};
+    std::copy(lp, lp + 16, light.palette);
+    v.push_back(light);
+
+    ColorScheme hc;
+    hc.name = "High Contrast";
+    hc.foreground = 0xFFFFFF; hc.background = 0x000000; hc.cursor = 0xFFFF00; hc.selection = 0x1AEBFF;
+    const uint32_t hp[16] = {0x000000, 0xFF4040, 0x00FF00, 0xFFFF00, 0x6FA8FF, 0xFF66FF, 0x00FFFF, 0xFFFFFF,
+                             0xA0A0A0, 0xFF8080, 0x80FF80, 0xFFFF80, 0xA0C8FF, 0xFFA0FF, 0x80FFFF, 0xFFFFFF};
+    std::copy(hp, hp + 16, hc.palette);
+    v.push_back(hc);
+
+    ColorScheme dracula;
+    dracula.name = "Dracula";
+    dracula.foreground = 0xF8F8F2; dracula.background = 0x282A36; dracula.cursor = 0xF8F8F2; dracula.selection = 0x44475A;
+    const uint32_t dp[16] = {0x21222C, 0xFF5555, 0x50FA7B, 0xF1FA8C, 0xBD93F9, 0xFF79C6, 0x8BE9FD, 0xF8F8F2,
+                             0x6272A4, 0xFF6E6E, 0x69FF94, 0xFFFFA5, 0xD6ACFF, 0xFF92DF, 0xA4FFFF, 0xFFFFFF};
+    std::copy(dp, dp + 16, dracula.palette);
+    v.push_back(dracula);
+    return v;
+}
+
+Json MergeJson(const Json& base, const Json& overlay) {
+    if (!base.isObject() || !overlay.isObject()) return overlay.isNull() ? base : overlay;
+    Json out = base;
+    for (size_t i = 0; i < overlay.objectSize(); ++i) {
+        const std::string& k = overlay.keyAt(i);
+        out.set(k, MergeJson(base[k], overlay.valueAt(i)));
+    }
+    return out;
+}
+
+Json DefaultSettingsJson() {
+    Json root = Json::MakeObject();
+    root.set("$schemaNote", "Termi-nous settings (JSONC: comments and trailing commas allowed)");
+    root.set("defaultProfile", "Windows PowerShell");
+    root.set("fontFace", "Cascadia Mono");
+    root.set("fontSize", 12);
+    root.set("scrollback", 10000);
+    root.set("theme", "dark");
+    root.set("backdrop", "none");
+    root.set("opacity", 1.0);
+    root.set("copyOnSelect", false);
+    root.set("pasteWarnings", true);
+    root.set("restoreSession", true);
+    root.set("notifications", true);
+    root.set("tabBarAutoHide", true);
+    root.set("tabSwitchFKeys", true);
+    root.set("tabSwitchModifier", "none");
+    root.set("quakeMode", false);
+    root.set("globalHotkey", "win+`");
+    root.set("editorCommand", "code -g \"{path}:{line}\"");
+
+    Json defaults = Json::MakeObject();
+    defaults.set("colorScheme", "Campbell");
+    root.set("defaults", defaults);
+
+    Json profiles = Json::MakeArray();
+    Json serial = Json::MakeObject();
+    serial.set("name", "Serial COM1");
+    serial.set("type", "serial");
+    serial.set("icon", "\xE2\x8C\x81");
+    serial.set("tabColor", "#8E44AD");
+    Json ser = Json::MakeObject();
+    ser.set("port", "COM1");
+    ser.set("baudRate", 115200);
+    ser.set("dataBits", 8);
+    ser.set("parity", "none");
+    ser.set("stopBits", "1");
+    ser.set("flowControl", "none");
+    ser.set("charDelayMs", 0);
+    ser.set("lineDelayMs", 0);
+    ser.set("localEcho", false);
+    serial.set("serial", ser);
+    profiles.push(serial);
+    root.set("profiles", profiles);
+
+    root.set("schemes", Json::MakeArray());
+
+    Json triggers = Json::MakeArray();
+    const char* trig[][2] = {{"\\b(ERROR|FATAL|FAIL(ED)?)\\b", "#FF5555"}, {"\\bWARN(ING)?\\b", "#F1C40F"}};
+    for (auto& t : trig) {
+        Json o = Json::MakeObject();
+        o.set("pattern", t[0]);
+        o.set("color", t[1]);
+        o.set("notify", false);
+        triggers.push(o);
+    }
+    root.set("triggers", triggers);
+
+    Json commands = Json::MakeArray();
+    const char* cmds[][2] = {{"git pull", "git pull"}, {"git status", "git status"}, {"npm install", "npm install"},
+                             {"docker compose up", "docker compose up"}};
+    for (auto& c : cmds) {
+        Json o = Json::MakeObject();
+        o.set("name", c[0]);
+        o.set("command", c[1]);
+        commands.push(o);
+    }
+    root.set("commands", commands);
+
+    Json keys = Json::MakeObject();
+    for (auto& kb : kDefaultBindings) keys.set(kb[0], kb[1]);
+    root.set("keybindings", keys);
+    return root;
+}
+
+Settings ParseSettings(const Json& root) {
+    Settings s;
+    s.defaultProfile = root["defaultProfile"].asString();
+    s.fontFace = root["fontFace"].asString(s.fontFace);
+    s.fontSize = std::clamp(root["fontSize"].asNumber(s.fontSize), 6.0, 72.0);
+    s.scrollback = std::clamp(root["scrollback"].asInt(s.scrollback), 0, 1000000);
+    s.padding = root["padding"].asNumber(s.padding);
+    s.cursorBlink = root["cursorBlink"].asBool(s.cursorBlink);
+    s.copyOnSelect = root["copyOnSelect"].asBool(s.copyOnSelect);
+    s.pasteWarnings = root["pasteWarnings"].asBool(s.pasteWarnings);
+    s.restoreSession = root["restoreSession"].asBool(s.restoreSession);
+    s.notifications = root["notifications"].asBool(s.notifications);
+    s.clipboardHistory = root["clipboardHistory"].asBool(s.clipboardHistory);
+    s.theme = root["theme"].asString(s.theme);
+    s.backdrop = root["backdrop"].asString(s.backdrop);
+    s.opacity = std::clamp(root["opacity"].asNumber(s.opacity), 0.2, 1.0);
+    s.tabBarAutoHide = root["tabBarAutoHide"].asBool(s.tabBarAutoHide);
+    s.tabSwitchFKeys = root["tabSwitchFKeys"].asBool(s.tabSwitchFKeys);
+    s.tabSwitchMods = ParseMods(root["tabSwitchModifier"].asString("none"));
+    s.quakeMode = root["quakeMode"].asBool(s.quakeMode);
+    std::string hk = root["globalHotkey"].asString("win+`");
+    if (!hk.empty() && !ParseKeyChord(hk, s.globalHotkey)) s.warnings.push_back("Invalid globalHotkey: " + hk);
+    s.editorCommand = root["editorCommand"].asString(s.editorCommand);
+    s.logDirectory = root["logDirectory"].asString();
+
+    // Schemes: built-ins, overridden/extended by user schemes.
+    s.schemes = BuiltinSchemes();
+    const Json& schemes = root["schemes"];
+    for (size_t i = 0; i < schemes.size(); ++i) {
+        ColorScheme cs = SchemeFromJson(schemes.at(i));
+        auto it = std::find_if(s.schemes.begin(), s.schemes.end(), [&](const ColorScheme& c) { return c.name == cs.name; });
+        if (it != s.schemes.end()) *it = cs; else s.schemes.push_back(cs);
+    }
+
+    // Profiles with inheritance: defaults <- inherited profile chain <- own values.
+    const Json& defaults = root["defaults"];
+    const Json& profiles = root["profiles"];
+    auto findRaw = [&](const std::string& name) -> const Json* {
+        for (size_t i = 0; i < profiles.size(); ++i)
+            if (profiles.at(i)["name"].asString() == name) return &profiles.at(i);
+        return nullptr;
+    };
+    for (size_t i = 0; i < profiles.size(); ++i) {
+        const Json& raw = profiles.at(i);
+        std::vector<const Json*> chain{&raw};
+        const Json* cur = &raw;
+        for (int depth = 0; depth < 8 && (*cur)["inherits"].isString(); ++depth) {
+            const Json* parent = findRaw((*cur)["inherits"].asString());
+            if (!parent || parent == &raw) {
+                s.warnings.push_back("Profile '" + raw["name"].asString() + "' inherits unknown profile");
+                break;
+            }
+            chain.push_back(parent);
+            cur = parent;
+        }
+        Json effective = defaults.isObject() ? defaults : Json::MakeObject();
+        for (auto it = chain.rbegin(); it != chain.rend(); ++it) effective = MergeJson(effective, **it);
+        effective.set("name", raw["name"].asString("Unnamed"));
+        s.profiles.push_back(ProfileFromJson(effective));
+    }
+
+    const Json& triggers = root["triggers"];
+    for (size_t i = 0; i < triggers.size(); ++i) {
+        const Json& t = triggers.at(i);
+        Trigger tr;
+        tr.pattern = t["pattern"].asString();
+        if (tr.pattern.empty()) continue;
+        if (t["color"].isString()) { tr.color = ParseColor(t["color"].asString(), 0xFF5555); tr.hasColor = true; }
+        tr.notify = t["notify"].asBool(false);
+        tr.caseSensitive = t["caseSensitive"].asBool(false);
+        s.triggers.push_back(tr);
+    }
+
+    const Json& commands = root["commands"];
+    for (size_t i = 0; i < commands.size(); ++i) {
+        QuickCommand qc;
+        qc.name = commands.at(i)["name"].asString();
+        qc.command = commands.at(i)["command"].asString();
+        if (!qc.command.empty()) {
+            if (qc.name.empty()) qc.name = qc.command;
+            s.commands.push_back(qc);
+        }
+    }
+
+    // Key bindings: defaults then user overrides; then conflict detection.
+    for (auto& kb : kDefaultBindings) {
+        KeyChord k;
+        if (ParseKeyChord(kb[1], k)) s.keybindings[kb[0]] = k;
+    }
+    const Json& keys = root["keybindings"];
+    for (size_t i = 0; i < keys.objectSize(); ++i) {
+        std::string chord = keys.valueAt(i).asString();
+        KeyChord k;
+        if (chord.empty() || chord == "none") {
+            s.keybindings.erase(keys.keyAt(i));
+        } else if (ParseKeyChord(chord, k)) {
+            s.keybindings[keys.keyAt(i)] = k;
+        } else {
+            s.warnings.push_back("Invalid key binding for " + keys.keyAt(i) + ": " + chord);
+        }
+    }
+    std::map<KeyChord, std::string> seen;
+    for (const auto& [action, chord] : s.keybindings) {
+        auto it = seen.find(chord);
+        if (it != seen.end())
+            s.warnings.push_back("Shortcut conflict: " + KeyChordToString(chord) + " is bound to both '" + it->second +
+                                 "' and '" + action + "'");
+        else
+            seen[chord] = action;
+        if (s.tabSwitchFKeys && chord.vk >= 0x70 && chord.vk <= 0x7B && chord.mods == s.tabSwitchMods)
+            s.warnings.push_back("Shortcut conflict: " + KeyChordToString(chord) + " (" + action +
+                                 ") overlaps F-key tab switching");
+    }
+    return s;
+}
+
+const Profile* Settings::FindProfile(const std::string& nameOrGuid) const {
+    for (const auto& p : profiles)
+        if (p.guid == nameOrGuid || p.name == nameOrGuid) return &p;
+    return nullptr;
+}
+
+const Profile& Settings::DefaultProfile() const {
+    if (const Profile* p = FindProfile(defaultProfile)) return *p;
+    for (const auto& p : profiles)
+        if (!p.hidden && p.type == ProfileType::Local) return p;
+    static Profile fallback = [] {
+        Profile p;
+        p.name = "Command Prompt";
+        p.commandLine = "cmd.exe";
+        return p;
+    }();
+    return profiles.empty() ? fallback : profiles.front();
+}
+
+const ColorScheme& Settings::SchemeFor(const Profile& p) const {
+    for (const auto& s : schemes)
+        if (s.name == p.colorScheme) return s;
+    if (theme == "light") {
+        for (const auto& s : schemes)
+            if (s.name == "One Half Light") return s;
+    }
+    if (theme == "highContrast") {
+        for (const auto& s : schemes)
+            if (s.name == "High Contrast") return s;
+    }
+    return schemes.front();
+}
+
+#ifdef _WIN32
+
+std::wstring SettingsDirectory() {
+    PWSTR path = nullptr;
+    std::wstring dir;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &path))) {
+        dir = std::wstring(path) + L"\\Termi-nous";
+        CoTaskMemFree(path);
+    } else {
+        dir = L".\\Termi-nous";
+    }
+    CreateDirectoryW(dir.c_str(), nullptr);
+    return dir;
+}
+
+std::wstring SettingsPath() { return SettingsDirectory() + L"\\settings.json"; }
+
+namespace {
+
+bool FileExists(const std::wstring& p) {
+    DWORD a = GetFileAttributesW(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+std::wstring ExpandEnv(const std::wstring& s) {
+    wchar_t buf[MAX_PATH * 2];
+    DWORD n = ExpandEnvironmentStringsW(s.c_str(), buf, static_cast<DWORD>(std::size(buf)));
+    return (n > 0 && n <= std::size(buf)) ? std::wstring(buf) : s;
+}
+
+Profile MakeLocal(const std::string& name, const std::string& cmd, const std::string& icon, const std::string& kind,
+                  uint32_t color) {
+    Profile p;
+    p.name = name;
+    p.guid = "dyn:" + name;
+    p.commandLine = cmd;
+    p.icon = icon;
+    p.kind = kind;
+    p.tabColor = color;
+    p.hasTabColor = true;
+    p.dynamic = true;
+    p.colorScheme = "Campbell";
+    return p;
+}
+
+}  // namespace
+
+std::vector<Profile> DiscoverProfiles() {
+    std::vector<Profile> out;
+    out.push_back(MakeLocal("Windows PowerShell", "powershell.exe -NoLogo", "PS", "local", 0x2D7DD2));
+
+    std::wstring pwsh = ExpandEnv(L"%ProgramFiles%\\PowerShell\\7\\pwsh.exe");
+    if (FileExists(pwsh))
+        out.push_back(MakeLocal("PowerShell 7", WideToUtf8(L"\"" + pwsh + L"\" -NoLogo"), "PS7", "local", 0x5391FE));
+
+    out.push_back(MakeLocal("Command Prompt", "cmd.exe", "C:\\", "local", 0x6C7A89));
+
+    std::wstring gitBash = ExpandEnv(L"%ProgramFiles%\\Git\\bin\\bash.exe");
+    if (FileExists(gitBash))
+        out.push_back(MakeLocal("Git Bash", WideToUtf8(L"\"" + gitBash + L"\" --login -i"), "git", "local", 0xF05032));
+
+    // WSL distributions from the registry.
+    HKEY lxss;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Lxss", 0, KEY_READ, &lxss) ==
+        ERROR_SUCCESS) {
+        wchar_t sub[256];
+        for (DWORD i = 0;; ++i) {
+            DWORD len = static_cast<DWORD>(std::size(sub));
+            if (RegEnumKeyExW(lxss, i, sub, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+            wchar_t name[256];
+            DWORD cb = sizeof(name);
+            if (RegGetValueW(lxss, sub, L"DistributionName", RRF_RT_REG_SZ, nullptr, name, &cb) == ERROR_SUCCESS) {
+                std::string n = WideToUtf8(name);
+                if (n.rfind("docker-desktop", 0) == 0) continue;
+                Profile p = MakeLocal(n + " (WSL)", "wsl.exe -d " + n + " --cd ~", "\xF0\x9F\x90\xA7", "wsl", 0xE95420);
+                out.push_back(p);
+            }
+        }
+        RegCloseKey(lxss);
+    }
+
+    // SSH hosts from %USERPROFILE%\.ssh\config (uses the built-in OpenSSH client).
+    std::wstring sshConfig = ExpandEnv(L"%USERPROFILE%\\.ssh\\config");
+    std::ifstream in(sshConfig);
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream ls(line);
+        std::string key;
+        ls >> key;
+        if (Lower(key) != "host") continue;
+        std::string host;
+        while (ls >> host) {
+            if (host.find_first_of("*?!") != std::string::npos) continue;
+            Profile p = MakeLocal("SSH: " + host, "ssh.exe " + host, "\xF0\x9F\x94\x90", "ssh", 0xC0392B);
+            out.push_back(p);
+        }
+    }
+    return out;
+}
+
+Settings LoadSettings() {
+    std::wstring path = SettingsPath();
+    Json root;
+    std::string text;
+    {
+        std::ifstream in(path, std::ios::binary);
+        if (in) {
+            std::ostringstream ss;
+            ss << in.rdbuf();
+            text = ss.str();
+        }
+    }
+    std::string parseError;
+    bool parsed = false;
+    if (text.empty()) {
+        root = DefaultSettingsJson();
+        std::ofstream out(path, std::ios::binary);
+        out << root.Dump(2);
+        parsed = true;
+    } else {
+        parsed = Json::Parse(text, root, &parseError);
+        if (!parsed) root = DefaultSettingsJson();
+    }
+    Settings s = ParseSettings(root);
+    if (!parsed) s.warnings.insert(s.warnings.begin(), "settings.json could not be parsed (" + parseError + "); using defaults");
+
+    // Append discovered profiles that the user hasn't defined explicitly.
+    for (Profile& p : DiscoverProfiles()) {
+        if (s.FindProfile(p.name)) continue;
+        const Json& defaults = root["defaults"];
+        if (defaults["colorScheme"].isString()) p.colorScheme = defaults["colorScheme"].asString();
+        s.profiles.push_back(p);
+    }
+    return s;
+}
+
+#endif  // _WIN32
+
+}  // namespace tn

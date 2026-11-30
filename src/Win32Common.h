@@ -1,0 +1,53 @@
+// Common Windows includes and application-wide message identifiers.
+#pragma once
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef UNICODE
+#define UNICODE
+#endif
+#ifndef _UNICODE
+#define _UNICODE
+#endif
+
+#include <windows.h>
+#include <windowsx.h>
+#include <shellapi.h>
+#include <d2d1.h>
+#include <dwrite.h>
+#include <wrl/client.h>
+
+#include <string>
+
+namespace tn {
+
+using Microsoft::WRL::ComPtr;
+
+// Posted by session reader threads (coalesced) when new output is available.
+constexpr UINT WM_APP_SESSION_OUTPUT = WM_APP + 1;
+// Posted when a session's process or connection has ended.
+constexpr UINT WM_APP_SESSION_EXIT = WM_APP + 2;
+// Tray icon callback (used for toast/balloon notifications).
+constexpr UINT WM_APP_TRAY = WM_APP + 3;
+
+constexpr UINT_PTR kTimerTabBar = 1;
+constexpr UINT_PTR kTimerCursorBlink = 2;
+constexpr UINT_PTR kTimerStatus = 3;
+
+constexpr int kGlobalHotkeyQuake = 1;
+
+inline std::wstring LastErrorMessage(DWORD err = GetLastError()) {
+    wchar_t* buf = nullptr;
+    FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr,
+                   err, 0, reinterpret_cast<wchar_t*>(&buf), 0, nullptr);
+    std::wstring msg = buf ? buf : L"Unknown error";
+    if (buf) LocalFree(buf);
+    while (!msg.empty() && (msg.back() == L'\n' || msg.back() == L'\r')) msg.pop_back();
+    return msg + L" (" + std::to_wstring(err) + L")";
+}
+
+}  // namespace tn

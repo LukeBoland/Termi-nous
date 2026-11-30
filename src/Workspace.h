@@ -1,0 +1,86 @@
+// Workspace model: tabs, recursive split-pane binary trees, layout computation,
+// directional/next-pane focus navigation, pane zoom, broadcast input, and persistence.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "Config.h"
+#include "Json.h"
+#include "Session.h"
+
+namespace tn {
+
+struct RectF {
+    float left = 0, top = 0, right = 0, bottom = 0;
+    float width() const { return right - left; }
+    float height() const { return bottom - top; }
+    bool contains(float x, float y) const { return x >= left && x < right && y >= top && y < bottom; }
+};
+
+enum class SplitAxis { Horizontal, Vertical };  // Horizontal = side-by-side (left|right), Vertical = stacked (top/bottom)
+
+struct SplitNode {
+    // Leaf node when pane != nullptr; internal split node when first && second != nullptr.
+    std::shared_ptr<PaneSession> pane;
+    SplitAxis axis = SplitAxis::Horizontal;
+    float ratio = 0.5f;  // 0.1 .. 0.9
+    std::unique_ptr<SplitNode> first;
+    std::unique_ptr<SplitNode> second;
+    RectF bounds;        // last computed pixel bounds
+
+    bool isLeaf() const { return pane != nullptr; }
+};
+
+struct PaneLayout {
+    PaneSession* pane = nullptr;
+    RectF bounds;
+};
+
+struct DividerHit {
+    SplitNode* node = nullptr;
+    SplitAxis axis = SplitAxis::Horizontal;
+    RectF barRect;
+};
+
+struct Tab {
+    uint64_t id = 0;
+    std::string title;           // user-assigned context name (e.g. "Development", "Ops"); empty = follow active pane
+    std::string sessionCategory; // e.g. "local", "wsl", "ssh", "serial"
+    std::unique_ptr<SplitNode> root;
+    PaneSession* activePane = nullptr;
+    PaneSession* zoomedPane = nullptr;  // non-null when single-pane zoom is toggled
+    bool broadcastInput = false;
+
+    std::string EffectiveTitle() const;
+    bool HasUnreadActivity() const;
+    bool HasBell() const;
+};
+
+// Collect all leaf panes in pre-order.
+void CollectPanes(SplitNode* node, std::vector<PaneSession*>& out);
+void CollectPanesConst(const SplitNode* node, std::vector<const PaneSession*>& out);
+
+// Compute pixel layout for a tab's pane tree inside `area`, and collect split divider bars.
+void ComputePaneLayout(SplitNode* root, PaneSession* zoomedPane, const RectF& area, float gap,
+                       std::vector<PaneLayout>& panesOut, std::vector<DividerHit>& dividersOut);
+
+// Split the leaf containing `target` along `axis` and place `newPane` in the second child.
+bool SplitPaneNode(SplitNode* root, PaneSession* target, SplitAxis axis, std::shared_ptr<PaneSession> newPane);
+
+// Remove `target` leaf from the tree, promoting its sibling. Returns false if `root` itself is the leaf.
+bool ClosePaneNode( std::unique_ptr<SplitNode>& root, PaneSession* target);
+
+// Find the nearest pane in a cardinal direction (dx, dy in {-1, 0, 1}) based on last computed bounds.
+PaneSession* FindDirectionalNeighbor(SplitNode* root, PaneSession* current, int dx, int dy);
+
+// Adjust the split ratio of the ancestor split matching `axis` that contains `target`.
+bool AdjustSplitRatio(SplitNode* node, PaneSession* target, SplitAxis axis, float delta);
+
+// Serialize/deserialize workspace layout to JSON for session persistence.
+Json SerializeWorkspace(const std::vector<std::unique_ptr<Tab>>& tabs, size_t activeTab);
+
+}  // namespace tn

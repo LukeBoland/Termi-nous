@@ -1,0 +1,164 @@
+// Terminal session backends (ConPTY local shell and Win32 Serial COM port)
+// plus PaneSession wrapper that ties a Terminal buffer to an active backend.
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <regex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "Config.h"
+#include "Terminal.h"
+
+#ifdef _WIN32
+#include "Win32Common.h"
+#else
+using HWND = void*;
+#endif
+
+namespace tn {
+
+// Abstract session transport (ConPTY, Serial, and future SSH/SFTP/RDP/AI).
+class ISession {
+public:
+    virtual ~ISession() = default;
+    virtual bool Start(int cols, int rows, std::string* errorOut = nullptr) = 0;
+    virtual void Write(const std::string& data) = 0;
+    virtual void Resize(int cols, int rows) = 0;
+    virtual void Terminate() = 0;
+    virtual bool IsAlive() const = 0;
+    virtual int ExitCode() const { return 0; }
+};
+
+struct CompiledTrigger {
+    Trigger spec;
+    std::regex regex;
+    bool valid = false;
+};
+
+struct TriggerHighlight {
+    int col = 0;
+    int length = 0;
+    uint32_t color = 0xFF5555;
+};
+
+// A single terminal pane combining the VT emulator, session transport, scroll/selection state,
+// command history, regex triggers, and optional asciicast session recording.
+class PaneSession {
+public:
+    PaneSession(uint64_t id, const Profile& profile, int cols, int rows, int scrollback,
+                const std::vector<Trigger>& triggers, const std::string& logDir);
+    ~PaneSession();
+
+    bool Start(HWND notifyHwnd, std::string* errorOut = nullptr);
+    void Terminate();
+
+    // Drain queued output from the reader thread into the VT emulator (call on UI thread).
+    // Returns true if any output was processed.
+    bool DrainOutput(bool isActivePane, std::string* triggerAlertOut = nullptr);
+
+    // Send user input bytes to the underlying session (handles command history & serial options).
+    void SendInput(const std::string& data);
+    // Send a complete command line (appends newline).
+    void SendCommandLine(const std::string& cmd);
+
+    void Resize(int cols, int rows);
+
+    uint64_t id() const { return id_; }
+    const Profile& profile() const { return profile_; }
+    Terminal& terminal() { return term_; }
+    const Terminal& terminal() const { return term_; }
+
+    bool isAlive() const { return session_ && session_->IsAlive(); }
+    bool hasExited() const { return exited_; }
+    int exitCode() const { return exitCode_; }
+
+    // Scrollback viewport offset (0 = pinned to bottom, >0 = lines scrolled up).
+    int scrollOffset() const { return scrollOffset_; }
+    void ScrollBy(int deltaLines);
+    void ScrollToBottom() { scrollOffset_ = 0; }
+    void ScrollToTop();
+    void ScrollToAbsLine(int64_t absLine);
+
+    // Selection state (in absolute line coordinates).
+    bool hasSelection() const { return hasSelection_; }
+    bool blockSelection() const { return blockSelection_; }
+    void BeginSelection(int64_t absLine, int col, bool block);
+    void UpdateSelection(int64_t absLine, int col);
+    void ClearSelection() { hasSelection_ = false; }
+    std::u32string SelectedText() const;
+    bool IsCellSelected(int64_t absLine, int col) const;
+
+    // Search state.
+    void SetSearch(const std::u32string& query, bool caseSensitive);
+    void ClearSearch();
+    const std::u32string& searchQuery() const { return searchQuery_; }
+    const std::vector<SearchMatch>& searchMatches() const { return searchMatches_; }
+    int currentMatchIndex() const { return currentMatch_; }
+    void NextMatch(int dir = 1);
+
+    // Activity & bell indicators for background tabs/panes.
+    bool hasUnreadActivity() const { return unreadActivity_; }
+    bool hasBell() const { return bellPending_; }
+    void ClearAlerts() { unreadActivity_ = false; bellPending_ = false; }
+
+    // Per-session command history (for shells/serial without native history).
+    const std::vector<std::string>& commandHistory() const { return cmdHistory_; }
+
+    // Regex trigger highlights for a given absolute line.
+    std::vector<TriggerHighlight> EvaluateTriggers(int64_t absLine, bool* notifyOut = nullptr) const;
+
+    std::string DisplayTitle() const;
+
+private:
+    void OnRawDataFromThread(const char* data, size_t len);
+    void OnExitFromThread(int code);
+    void RecordInputCharForHistory(const std::string& data);
+    void OpenLogFile(const std::string& logDir);
+    void WriteLogEvent(const std::string& data);
+
+    uint64_t id_;
+    Profile profile_;
+    Terminal term_;
+    std::unique_ptr<ISession> session_;
+#ifdef _WIN32
+    HWND notifyHwnd_ = nullptr;
+#endif
+
+    std::mutex outMutex_;
+    std::string pendingOut_;
+    std::atomic<bool> postPending_{false};
+    std::atomic<bool> exited_{false};
+    std::atomic<int> exitCode_{0};
+
+    int scrollOffset_ = 0;
+
+    bool hasSelection_ = false;
+    bool blockSelection_ = false;
+    int64_t selStartLine_ = 0, selEndLine_ = 0;
+    int selStartCol_ = 0, selEndCol_ = 0;
+
+    std::u32string searchQuery_;
+    bool searchCase_ = false;
+    std::vector<SearchMatch> searchMatches_;
+    int currentMatch_ = -1;
+
+    bool unreadActivity_ = false;
+    bool bellPending_ = false;
+
+    std::string currentInputLine_;
+    std::vector<std::string> cmdHistory_;
+
+    std::vector<CompiledTrigger> triggers_;
+
+    std::ofstream logStream_;
+    int64_t logStartTick_ = 0;
+};
+
+}  // namespace tn

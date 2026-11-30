@@ -1,0 +1,227 @@
+// Portable unit tests for Terminal, Json, Config, PaneSession, and Workspace.
+// Build on any platform:  cmake -B build -DTERMINOUS_TESTS_ONLY=ON && cmake --build build && ctest --test-dir build
+#include <cstdio>
+#include <string>
+
+#include "../src/Config.h"
+#include "../src/Json.h"
+#include "../src/Session.h"
+#include "../src/Terminal.h"
+#include "../src/Utf.h"
+#include "../src/Workspace.h"
+
+using namespace tn;
+
+static int g_failures = 0;
+#define CHECK(cond)                                                              \
+    do {                                                                         \
+        if (!(cond)) {                                                           \
+            std::printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond);        \
+            ++g_failures;                                                        \
+        }                                                                        \
+    } while (0)
+
+static std::string Row(const Terminal& t, int y) {
+    std::string s;
+    for (char32_t c : t.LineText(t.screenTop() + y)) AppendUtf8(s, c);
+    return s;
+}
+
+static void TestBasicPrint() {
+    Terminal t(10, 3);
+    t.Feed("hello\r\nworld");
+    CHECK(Row(t, 0) == "hello");
+    CHECK(Row(t, 1) == "world");
+    CHECK(t.cursorX() == 5 && t.cursorY() == 1);
+}
+
+static void TestWrapAndScroll() {
+    Terminal t(5, 2, 100);
+    t.Feed("abcdefgh");
+    CHECK(Row(t, 0) == "abcde");
+    CHECK(Row(t, 1) == "fgh");
+    t.Feed("\r\nxyz");
+    CHECK(Row(t, 0) == "fgh");
+    CHECK(Row(t, 1) == "xyz");
+    CHECK(t.lineCount() == 3);
+    std::string all;
+    for (char32_t c : t.GetAllText()) AppendUtf8(all, c);
+    CHECK(all == "abcdefgh\r\nxyz");
+}
+
+static void TestCursorAndErase() {
+    Terminal t(10, 3);
+    t.Feed("1234567890\x1b[1;4H\x1b[K");
+    CHECK(Row(t, 0) == "123");
+    t.Feed("\x1b[2J\x1b[2;2HX");
+    CHECK(Row(t, 0).empty());
+    CHECK(Row(t, 1) == " X");
+}
+
+static void TestSgr() {
+    Terminal t(10, 2);
+    t.Feed("\x1b[1;31mR\x1b[38;2;1;2;3mT\x1b[0mN");
+    const Line& l = t.GetLine(t.screenTop());
+    CHECK((l.cells[0].attrs & kBold) != 0);
+    CHECK(l.cells[0].fg == PaletteColor(1));
+    CHECK(l.cells[1].fg == RgbColor(1, 2, 3));
+    CHECK(l.cells[2].fg == kDefaultColor && l.cells[2].attrs == 0);
+}
+
+static void TestAltScreen() {
+    Terminal t(10, 2);
+    t.Feed("main");
+    t.Feed("\x1b[?1049h");
+    CHECK(t.altScreen());
+    CHECK(Row(t, 0).empty());
+    t.Feed("alt");
+    t.Feed("\x1b[?1049l");
+    CHECK(Row(t, 0) == "main");
+}
+
+static void TestOscAndMarks() {
+    Terminal t(20, 3);
+    std::string title;
+    t.onTitle = [&](const std::string& s) { title = s; };
+    t.Feed("\x1b]0;My Title\x07");
+    CHECK(title == "My Title");
+    t.Feed("\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07out\r\n\x1b]133;D;2\x07");
+    CHECK(t.commandMarks().size() == 1);
+    CHECK(t.commandMarks()[0].exitCode == 2);
+    t.Feed("\x1b]9;9;\"C:\\Users\\me\"\x1b\\");
+    CHECK(t.workingDirectory() == "C:\\Users\\me");
+}
+
+static void TestDsr() {
+    Terminal t(10, 5);
+    std::string resp;
+    t.onResponse = [&](const std::string& s) { resp = s; };
+    t.Feed("\x1b[3;4H\x1b[6n");
+    CHECK(resp == "\x1b[3;4R");
+}
+
+static void TestWideAndSearch() {
+    Terminal t(10, 2);
+    t.Feed("a\xE4\xB8\xAD" "b");  // a 中 b
+    const Line& l = t.GetLine(t.screenTop());
+    CHECK((l.cells[1].attrs & kWide) != 0);
+    CHECK((l.cells[2].attrs & kWideSpacer) != 0);
+    CHECK(l.cells[3].ch == U'b');
+    auto m = t.Search(U"B", false);
+    CHECK(m.size() == 1 && m[0].col == 3);
+    CHECK(t.Search(U"B", true).empty());
+}
+
+static void TestScrollRegion() {
+    Terminal t(5, 4, 100);
+    t.Feed("1\r\n2\r\n3\r\n4");
+    t.Feed("\x1b[2;3r\x1b[3;1H\n");
+    CHECK(Row(t, 0) == "1");
+    CHECK(Row(t, 1) == "3");
+    CHECK(Row(t, 2).empty());
+    CHECK(Row(t, 3) == "4");
+}
+
+static void TestResize() {
+    Terminal t(10, 4, 100);
+    t.Feed("a\r\nb\r\nc\r\nd");
+    t.Resize(8, 2);
+    CHECK(Row(t, 0) == "c");
+    CHECK(Row(t, 1) == "d");
+    t.Resize(8, 4);
+    CHECK(Row(t, 0) == "a");
+    CHECK(t.cursorY() == 3);
+}
+
+static void TestJson() {
+    Json j;
+    std::string err;
+    bool ok = Json::Parse(R"({
+        // comment
+        "name": "x", "n": 3, "arr": [1, true, null, "s\u00e9",], /* block */
+        "obj": {"k": -1.5e2},
+    })", j, &err);
+    CHECK(ok);
+    CHECK(j["name"].asString() == "x");
+    CHECK(j["n"].asInt() == 3);
+    CHECK(j["arr"].size() == 4);
+    CHECK(j["arr"].at(3).asString() == "s\xC3\xA9");
+    CHECK(j["obj"]["k"].asNumber() == -150);
+    CHECK(j["missing"]["deep"].isNull());
+    Json round;
+    CHECK(Json::Parse(j.Dump(), round));
+    CHECK(round["obj"]["k"].asNumber() == -150);
+    Json bad;
+    CHECK(!Json::Parse("{\"a\": }", bad));
+}
+
+static void TestConfigInheritanceAndConflicts() {
+    Json root;
+    bool ok = Json::Parse(R"({
+        "defaults": { "fontFace": "Cascadia Code", "fontSize": 13 },
+        "profiles": [
+            { "name": "Base", "commandline": "cmd.exe", "environment": { "A": "1" } },
+            { "name": "Child", "inherits": "Base", "environment": { "B": "2" }, "tabColor": "#123456" }
+        ],
+        "keybindings": {
+            "newTab": "ctrl+shift+p" // collides with commandPalette
+        }
+    })", root);
+    CHECK(ok);
+    Settings s = ParseSettings(root);
+    const Profile* child = s.FindProfile("Child");
+    CHECK(child != nullptr);
+    CHECK(child->commandLine == "cmd.exe");
+    CHECK(child->fontFace == "Cascadia Code");
+    CHECK(child->fontSize == 13);
+    CHECK(child->hasTabColor && child->tabColor == 0x123456);
+    CHECK(child->environment.size() == 2);
+    CHECK(!s.warnings.empty());  // conflict between newTab and commandPalette detected
+}
+
+static void TestWorkspaceSplitsAndNavigation() {
+    Profile prof;
+    prof.name = "TestShell";
+    auto p1 = std::make_shared<PaneSession>(1, prof, 80, 24, 1000, std::vector<Trigger>{}, "");
+    auto p2 = std::make_shared<PaneSession>(2, prof, 80, 24, 1000, std::vector<Trigger>{}, "");
+    auto p3 = std::make_shared<PaneSession>(3, prof, 80, 24, 1000, std::vector<Trigger>{}, "");
+
+    auto root = std::make_unique<SplitNode>();
+    root->pane = p1;
+
+    CHECK(SplitPaneNode(root.get(), p1.get(), SplitAxis::Horizontal, p2));
+    CHECK(SplitPaneNode(root.get(), p2.get(), SplitAxis::Vertical, p3));
+
+    std::vector<PaneLayout> layouts;
+    std::vector<DividerHit> divs;
+    ComputePaneLayout(root.get(), nullptr, RectF{0, 0, 1000, 600}, 4.0f, layouts, divs);
+    CHECK(layouts.size() == 3);
+    CHECK(divs.size() == 2);
+
+    // Directional focus: p2 is top-right, left of p2 is p1, down from p2 is p3.
+    CHECK(FindDirectionalNeighbor(root.get(), p2.get(), -1, 0) == p1.get());
+    CHECK(FindDirectionalNeighbor(root.get(), p2.get(), 0, 1) == p3.get());
+
+    // Close p2, leaving p1 and p3.
+    CHECK(ClosePaneNode(root, p2.get()));
+    ComputePaneLayout(root.get(), nullptr, RectF{0, 0, 1000, 600}, 4.0f, layouts, divs);
+    CHECK(layouts.size() == 2);
+}
+
+int main() {
+    TestBasicPrint();
+    TestWrapAndScroll();
+    TestCursorAndErase();
+    TestSgr();
+    TestAltScreen();
+    TestOscAndMarks();
+    TestDsr();
+    TestWideAndSearch();
+    TestScrollRegion();
+    TestResize();
+    TestJson();
+    TestConfigInheritanceAndConflicts();
+    TestWorkspaceSplitsAndNavigation();
+    if (g_failures == 0) std::printf("All tests passed\n");
+    return g_failures == 0 ? 0 : 1;
+}
