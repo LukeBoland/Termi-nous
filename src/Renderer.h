@@ -103,7 +103,8 @@ public:
     // The screen-level tab bar, drawn in its own window by its own Renderer.
     void LayoutBar(RenderState& state, float minWidth, float maxWidth, float maxHeight);
     void RenderBar(const RenderState& state);
-    void RefreshDpi();
+    // The DPI is the monitor's, which is known sooner and more reliably than the window's.
+    bool SetDpi(float dpi);
 
     float cellWidth() const { return cellWidth_; }
     float cellHeight() const { return cellHeight_; }

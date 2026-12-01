@@ -142,16 +142,15 @@ void Renderer::DiscardDeviceResources() {
     rt_.Reset();
 }
 
-void Renderer::RefreshDpi() {
-    UINT dpi = GetDpiForWindow(hwnd_);
-    if (dpi == 0 || static_cast<float>(dpi) == dpiX_) return;
-    dpiX_ = dpiY_ = static_cast<float>(dpi);
+bool Renderer::SetDpi(float dpi) {
+    if (dpi <= 0.0f || dpi == dpiX_) return false;
+    dpiX_ = dpiY_ = dpi;
     UpdateTextFormat();  // The cell width is snapped to device pixels, so it depends on the DPI.
     if (rt_) rt_->SetDpi(dpiX_, dpiY_);
+    return true;
 }
 
 void Renderer::Resize(UINT width, UINT height) {
-    RefreshDpi();
     if (rt_) {
         rt_->Resize(D2D1::SizeU(std::max(1u, width), std::max(1u, height)));
     }

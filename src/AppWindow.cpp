@@ -185,10 +185,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         case WM_DPICHANGED: {
-            // PlacePanel sizes the window for its monitor.
-            renderer_.RefreshDpi();
-            ResizeAllPanesToLayout();
-            return 0;
+            return 0;  // PlacePanel follows the monitor's DPI.
         }
         case WM_PAINT: {
             PAINTSTRUCT ps{};

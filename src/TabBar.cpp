@@ -1,10 +1,14 @@
 // AppWindow's drop-down panel: a tab bar at the top of the active monitor with the terminal window attached below it,
 // which slide together. Also the section submenus, the system-wide hotkeys and the settings dialog.
+#include <shellscalingapi.h>
+
 #include <algorithm>
 #include <cmath>
 
 #include "AppWindow.h"
 #include "Utf.h"
+
+#pragma comment(lib, "shcore.lib")
 
 namespace tn {
 
@@ -181,11 +185,15 @@ void AppWindow::PlacePanel() {
     MONITORINFO mi{sizeof(mi)};
     if (!bar_ || !GetMonitorInfoW(barMonitor_, &mi)) return;
     const RECT& m = mi.rcMonitor;
-    if (MonitorFromWindow(bar_, MONITOR_DEFAULTTONEAREST) != barMonitor_) {
-        // Arrive on the monitor first, so that the sizes below use its DPI.
-        SetWindowPos(bar_, nullptr, m.left, m.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        barRenderer_.RefreshDpi();
-        barDirty_ = true;
+    UINT dpiX = 0, dpiY = 0;
+    if (SUCCEEDED(GetDpiForMonitor(barMonitor_, MDT_EFFECTIVE_DPI, &dpiX, &dpiY))) {
+        const bool barChanged = barRenderer_.SetDpi(static_cast<float>(dpiX));
+        const bool paneChanged = renderer_.SetDpi(static_cast<float>(dpiX));
+        if (barChanged || paneChanged) {
+            barDirty_ = true;
+            ResizeAllPanesToLayout();
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
     }
     const float scale = barRenderer_.dpiScale();
     const int monW = m.right - m.left;
@@ -409,6 +417,8 @@ LRESULT AppWindow::BarProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         case WM_ERASEBKGND:
             return 1;
+        case WM_DPICHANGED:
+            return 0;  // PlacePanel follows the monitor's DPI.
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
         case WM_LBUTTONDOWN:
