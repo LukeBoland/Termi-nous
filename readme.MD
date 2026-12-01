@@ -1,0 +1,235 @@
+# Termi-nous
+
+A drop-down terminal for Windows. A bar of tabs and a terminal slide down from the top of the screen when you need them and back up when you don't. Each tab holds one kind of session: PowerShell, Command Prompt, Git Bash, WSL, serial, telnet or SSH.
+
+Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It uses no third-party libraries.
+
+- [Features](#features)
+- [Requirements](#requirements)
+- [Building](#building)
+- [Using Termi-nous](#using-termi-nous)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [Settings](#settings)
+- [Administrator shells](#administrator-shells)
+- [Limitations](#limitations)
+- [Development](#development)
+
+## Features
+
+- **Drop-down panel** on the monitor with the focused window, the one with the mouse pointer, or a fixed one. It can slide away by itself or stay in view.
+- **One tab per kind of session**, each with a submenu of its open sessions and the new ones you can start. You can reorder tabs and hide the ones you don't use.
+- **Shells:** Windows PowerShell, PowerShell 7, Command Prompt, Git Bash and every installed WSL distribution are found automatically.
+- **SSH and telnet hosts** saved by name. Hosts in `~/.ssh/config` are listed too. The telnet client is built in.
+- **Serial ports** saved by name, with all the usual line settings. A saved configuration can use a fixed port or ask which one to open.
+- **Administrator shells** next to ordinary ones, clearly marked.
+- **Split panes** with zoom, resizing and typing into several panes at once.
+- **Terminal emulation:** 24-bit colour, alternate screen, wide characters and emoji, scrollback, and shell integration through OSC 7, 9;9 and 133.
+- **Text tools:** line and block selection, search, clipboard history, links to web addresses and files, and highlighting by regular expression.
+- **Safer pasting:** a warning before pasting several lines or risky commands.
+- **Workspace restore:** your tabs, splits and directories come back when you start again.
+- **Shortcuts you can change**, with a check for conflicts.
+
+## Requirements
+
+- 64-bit Windows 10 version 1809 or later, or Windows 11. Development and testing are done on Windows 11.
+- To build: Visual Studio 2026, or the Visual Studio Build Tools, with the **Desktop development with C++** workload.
+
+Optional: Git for Windows in Program Files for Git Bash, the OpenSSH client for SSH, and WSL for Linux.
+
+## Building
+
+### Visual Studio
+
+Open `Termi-nous.sln`, choose `Release | x64` and build. The program is written to `x64\Release\Termi-nous.exe`.
+
+### CMake
+
+From a *Developer Command Prompt for VS*, with CMake 3.21 or later and Ninja (both come with the C++ workload):
+
+```bat
+cmake --preset windows-x64-release
+cmake --build out/build/windows-x64-release
+ctest --test-dir out/build/windows-x64-release --output-on-failure
+```
+
+Use `windows-x64-debug` for a debug build.
+
+There is no installer. `Termi-nous.exe` runs from wherever you put it.
+
+## Using Termi-nous
+
+Start `Termi-nous.exe` and the panel slides down.
+
+| To | Do this |
+|---|---|
+| Show or hide the panel | `Ctrl+Alt+~` (the key left of `1`; no Shift) |
+| Open a tab's submenu | `Ctrl+Alt+F1` to `F12`, or click the tab |
+| Choose from a submenu | Arrow keys and `Enter`, a number key, or click |
+| Close a session | `Delete` in the submenu, its ×, or `Ctrl+Shift+W` |
+| Open settings | `Ctrl+Alt+Space` |
+| Find any command | `Ctrl+Shift+P` |
+| Exit | Right-click the notification area icon, or press `Alt+F4` in the panel |
+
+With auto-hide on, the panel also slides down when the pointer rests at the top edge of the screen above the tabs. It slides up when you switch to another program. With auto-hide off it stays on top, and `Ctrl+Alt+~` hides just the terminal.
+
+Drag the sides, the bottom edge or the bottom corners of the panel to resize it.
+
+Windows may put the notification area icon behind the `^` arrow. Drag it onto the taskbar to keep it in view.
+
+### Session names
+
+WSL sessions are named after their distribution, and SSH, telnet and serial sessions after the name you gave them. When several share a name they are numbered, such as *Web (1)* and *Web (2)*. Other sessions show the title their shell sets. `Ctrl+Shift+R` gives any session a name of your own.
+
+### Selecting and pasting
+
+- Drag to select. Hold `Alt` while dragging to select a block.
+- Right-click copies the selection, or pastes if there is none.
+- `Ctrl`+click opens a web address, or a file and line number in your editor.
+
+## Keyboard shortcuts
+
+All of these can be changed under **Settings > Shortcuts**. The first three work in every program, and the rest in the panel.
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+Alt+~` | Show or hide the terminal |
+| `Ctrl+Alt+Space` | Settings |
+| `Ctrl+Alt+F1` to `F12` | Open a tab's submenu |
+| `Ctrl+Shift+P` | Command palette |
+| `Ctrl+Shift+T` | Session launcher |
+| `Ctrl+Shift+N` | New session of the default shell |
+| `Ctrl+Shift+A` / `S` / `G` | New Command Prompt / Windows PowerShell / Git Bash as administrator |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous session |
+| `Ctrl+Shift+R` | Rename session |
+| `Ctrl+Shift+W` | Close pane or session |
+| `Alt+Shift+=` / `Alt+Shift+-` | Split right / down |
+| `Ctrl+Shift+D` | Duplicate pane |
+| `Alt+Arrow` | Go to the pane in that direction |
+| `Ctrl+Shift+O` | Go to the next pane |
+| `Alt+Shift+Arrow` | Move the pane divider |
+| `Ctrl+Shift+Z` | Zoom pane |
+| `Ctrl+Shift+B` | Type into all panes (broadcast) |
+| `Ctrl+Shift+C` / `V` | Copy / paste |
+| `Ctrl+Shift+H` / `Y` | Clipboard history / command history |
+| `Ctrl+Shift+F` | Find |
+| `Ctrl+Shift+E` | Export output to a file |
+| `Shift+PgUp` / `Shift+PgDn` | Scroll a page |
+| `Ctrl+Shift+Home` / `End` | Scroll to the top / bottom |
+| `Ctrl+Shift+Up` / `Down` | Previous / next command's output (needs shell integration) |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Larger / smaller / normal text |
+| `Ctrl+Shift+Space` | Turn auto-hide on or off |
+| `Alt+Enter` | Full screen |
+| `Ctrl+Shift+Enter` | Focus mode (hide the tabs) |
+| `Ctrl+Shift+M` | Privacy mode (mask IP addresses and secrets) |
+| `Ctrl+,` | Open `settings.json` |
+
+If another program already holds one of the first three, Termi-nous takes it over with a keyboard hook while it is running.
+
+## Settings
+
+Press `Ctrl+Alt+Space`.
+
+- **General:** which tabs to show and in what order, auto-hide, and which monitor to use. A hidden tab takes up no shortcut key. If a session of that kind is open, its tab is shown at the end until you close it.
+- **Hosts:** SSH and telnet hosts. SSH hosts can have a user name and key file. Passwords are never stored.
+- **Serial:** named serial configurations, with a fixed port or *Ask each time*.
+- **Shortcuts:** select an action, click the box and press the new keys.
+
+Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain comments and trailing commas. The dialog changes only the settings you change. Use *Reload settings.json* in the command palette after editing the file by hand. The open tabs are kept in `workspace.json` next to it.
+
+### settings.json
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `defaultProfile` | `"Windows PowerShell"` | Shell for new sessions |
+| `fontFace`, `fontSize` | `"Cascadia Mono"`, `12` | Terminal font |
+| `scrollback` | `10000` | Lines kept for each pane |
+| `padding` | `6` | Space around the text |
+| `cursorBlink` | `true` | Blinking cursor |
+| `theme` | `"dark"` | `dark`, `light` or `highContrast` |
+| `backdrop`, `opacity` | `"none"`, `1.0` | `none`, `mica` or `acrylic`; 0.2 to 1 |
+| `copyOnSelect` | `false` | Copy as soon as text is selected |
+| `pasteWarnings` | `true` | Warn before risky pastes |
+| `clipboardHistory` | `true` | Remember what is copied, until exit |
+| `restoreSession` | `true` | Bring back tabs on start |
+| `notifications` | `true` | Tell you when a session ends in the background |
+| `tabBarAutoHide` | `true` | Slide away when not in use |
+| `tabBarMonitor` | `"focused"` | `focused`, `pointer` or `terminal` (stay where it is) |
+| `panelWidthPercent`, `panelHeightPercent` | `70`, `50` | Panel size |
+| `sectionOrder`, `hiddenSections` | | Lists of tab names |
+| `tabSwitchFKeys`, `tabSwitchModifier` | `true`, `"ctrl+alt"` | Keys held with F1 to F12. `none` or just `shift` work only in the panel |
+| `globalHotkey`, `settingsHotkey` | `` "ctrl+alt+`" ``, `"ctrl+alt+space"` | Or `"none"` |
+| `keybindings` | | Action to shortcut, or `"none"` |
+| `editorCommand` | `code -g "{path}:{line}"` | Used to open files that are clicked |
+| `logDirectory` | `Documents\Termi-nous Logs` | Where recordings go |
+| `hosts`, `serialPorts` | | Written by the dialog |
+| `profiles`, `defaults` | | Your own profiles, and settings they all share |
+| `schemes` | | Your own colour schemes. *Campbell*, *One Half Light*, *High Contrast* and *Dracula* are built in |
+| `triggers` | | Regular expressions to highlight or be notified about |
+| `commands` | | Commands to list in the palette |
+
+A profile of your own gets its own tab if it doesn't belong to one of the built-in kinds:
+
+```jsonc
+"profiles": [
+  {
+    "name": "Python",
+    "commandline": "python.exe",
+    "startingDirectory": "%USERPROFILE%",
+    "tabColor": "#3776AB",
+    "colorScheme": "Dracula",
+    "environment": { "PYTHONUTF8": "1" }
+  },
+  // Takes everything else from the profile above, and records the session as an asciicast.
+  { "name": "Python (logged)", "inherits": "Python", "logging": true }
+]
+```
+
+## Administrator shells
+
+Command Prompt, PowerShell and Git Bash can be opened as administrator from their submenus. They are marked **ADMIN** in the submenu and the pane's header. Windows asks for approval, depending on its User Account Control settings.
+
+Termi-nous itself stays unelevated. It starts a hidden elevated copy of itself, which runs the shell and relays its input and output over private named pipes. Each end checks that the other is the process it expects. The elevated copy runs only those shells, from System32 or Program Files. Administrator sessions are never started by settings, and come back as ordinary ones after a restart.
+
+Before relying on this, know that:
+
+- Termi-nous's window isn't elevated, so another program running as you could send keystrokes to an administrator shell while it is open. A separate elevated window doesn't have this weakness.
+- Your PowerShell profile and `~/.bashrc` run with administrator rights, as in any elevated shell.
+- Broadcast input also types into administrator panes in the same tab.
+
+## Limitations
+
+- **Telnet isn't encrypted.** Anyone on the network path can read it, including passwords.
+- **Serial sessions** haven't been tested with real hardware.
+- **PowerShell 7** is supported but has had little testing.
+- **SSH password prompts** come from the OpenSSH client and should work, but only key logins have been tested.
+- Colours and underline styles given with colon-separated parameters, such as curly underlines, aren't fully supported.
+- Opening a submenu in focus mode briefly resizes the terminal.
+- Panel sizes are kept in whole percentages, so the panel can shift by a few pixels after you resize it.
+
+[progress.MD](progress.MD) lists what is done and planned, and [features.MD](features.MD) is the full specification, much of which is still to come.
+
+## Development
+
+| File | Contents |
+|---|---|
+| `src/Terminal` | Terminal emulator (portable) |
+| `src/Json`, `src/Utf.h` | JSON with comments, text encoding (portable) |
+| `src/Config` | Settings, profiles, shortcuts, finding shells |
+| `src/Workspace` | Tabs, sections, split panes, saving the workspace |
+| `src/Session` | Panes, and shells in a pseudoconsole; serial ports |
+| `src/Telnet` | Telnet protocol and sessions |
+| `src/Elevated` | Administrator shells and their helper |
+| `src/SerialPorts` | Finding serial ports |
+| `src/KeyHook` | Shortcuts that other programs hold |
+| `src/Renderer` | Drawing with Direct2D and DirectWrite |
+| `src/AppWindow`, `src/TabBar` | The terminal window; the tab bar, panel and hotkeys |
+| `src/SettingsDialog` | Settings |
+| `tests/core_tests.cpp` | Unit tests |
+
+The tests cover the emulator, settings, sections, shortcuts, the telnet protocol and the workspace. On Windows they also run real shells and telnet connections on the local machine. A test-only CMake build is meant to work on other systems:
+
+```sh
+cmake -B build -DTERMINOUS_TESTS_ONLY=ON
+cmake --build build
+ctest --test-dir build
+```
