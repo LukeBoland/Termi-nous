@@ -77,6 +77,7 @@
   <ItemGroup>
     <ClCompile Include="src\AppWindow.cpp" />
     <ClCompile Include="src\KeyHook.cpp" />
+    <ClCompile Include="src\SerialPorts.cpp" />
     <ClCompile Include="src\SettingsDialog.cpp" />
     <ClCompile Include="src\TabBar.cpp" />
     <ClCompile Include="src\Config.cpp" />
@@ -92,6 +93,7 @@
   <ItemGroup>
     <ClInclude Include="src\AppWindow.h" />
     <ClInclude Include="src\KeyHook.h" />
+    <ClInclude Include="src\SerialPorts.h" />
     <ClInclude Include="src\SettingsDialog.h" />
     <ClInclude Include="src\Config.h" />
     <ClInclude Include="src\Json.h" />

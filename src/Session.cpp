@@ -233,6 +233,10 @@ public:
     ~SerialSession() override { Terminate(); }
 
     bool Start(int, int, std::string* errorOut) override {
+        if (cfg_.port.empty()) {
+            if (errorOut) *errorOut = "No port was chosen";
+            return false;
+        }
         std::wstring dev = L"\\\\.\\" + Utf8ToWide(cfg_.port);
         hComm_ = CreateFileW(dev.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         if (hComm_ == INVALID_HANDLE_VALUE) {

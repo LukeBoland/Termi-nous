@@ -222,6 +222,69 @@ Profile ProfileForHost(const Host& h) {
     return p;
 }
 
+bool IsPortName(const std::string& port) {
+    return !port.empty() && port.size() <= 32 && std::all_of(port.begin(), port.end(), [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-';
+    });
+}
+
+std::string ValidateSerial(const SerialPreset& p) {
+    auto oneOf = [](const std::string& v, std::initializer_list<const char*> allowed) {
+        return std::any_of(allowed.begin(), allowed.end(), [&](const char* a) { return v == a; });
+    };
+    const SerialSettings& s = p.serial;
+    if (p.name.empty()) return "Enter a name.";
+    if (p.name.size() > 100 || std::any_of(p.name.begin(), p.name.end(),
+                                           [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7F; }))
+        return "The name is too long or has characters that can't be used.";
+    if (!s.port.empty() && !IsPortName(s.port)) return "The port must be a name such as COM3, or asked for each time.";
+    if (s.baudRate < 1 || s.baudRate > 20000000) return "Enter the speed in baud, such as 9600 or 115200.";
+    if (s.dataBits < 5 || s.dataBits > 8) return "There must be 5 to 8 data bits.";
+    if (!oneOf(s.parity, {"none", "odd", "even", "mark", "space"})) return "Unknown parity: " + s.parity;
+    if (!oneOf(s.stopBits, {"1", "1.5", "2"})) return "Unknown stop bits: " + s.stopBits;
+    if (!oneOf(s.flowControl, {"none", "xonxoff", "rtscts", "dtrdsr"})) return "Unknown flow control: " + s.flowControl;
+    if (!oneOf(s.newline, {"cr", "lf", "crlf"})) return "Unknown newline: " + s.newline;
+    if (s.charDelayMs < 0 || s.charDelayMs > 1000 || s.lineDelayMs < 0 || s.lineDelayMs > 10000)
+        return "The delays can be up to 1000 ms per character and 10000 ms per line.";
+    return {};
+}
+
+Json SerialToJson(const SerialPreset& p) {
+    const SerialSettings& s = p.serial;
+    Json j = Json::MakeObject();
+    j.set("name", p.name);
+    if (!s.port.empty()) j.set("port", s.port);
+    j.set("baudRate", s.baudRate);
+    j.set("dataBits", s.dataBits);
+    j.set("parity", s.parity);
+    j.set("stopBits", s.stopBits);
+    j.set("flowControl", s.flowControl);
+    j.set("charDelayMs", s.charDelayMs);
+    j.set("lineDelayMs", s.lineDelayMs);
+    j.set("localEcho", s.localEcho);
+    j.set("newline", s.newline);
+    return j;
+}
+
+Profile ProfileForSerial(const SerialPreset& preset) {
+    Profile p;
+    p.name = "Serial: " + preset.name;
+    p.guid = "serial:" + p.name;
+    p.type = ProfileType::Serial;
+    p.kind = "serial";
+    p.tabColor = 0x8E44AD;
+    p.hasTabColor = true;
+    p.colorScheme = "Campbell";
+    p.serial = preset.serial;
+    p.askPort = preset.serial.port.empty();
+    return p;
+}
+
+std::string DescribeSerial(const SerialSettings& s) {
+    const char parity = s.parity.empty() ? 'N' : static_cast<char>(std::toupper(static_cast<unsigned char>(s.parity[0])));
+    return std::to_string(s.baudRate) + " " + std::to_string(s.dataBits) + parity + s.stopBits;
+}
+
 std::string SetTopLevelJson(const std::string& text, const std::string& key, const Json& value) {
     const size_t n = text.size();
     size_t i = 0;
@@ -613,6 +676,34 @@ Settings ParseSettings(const Json& root) {
         }
         if (root["defaults"]["colorScheme"].isString()) p.colorScheme = root["defaults"]["colorScheme"].asString();
         s.hosts.push_back(h);
+        s.profiles.push_back(p);
+    }
+    const Json& serialPorts = root["serialPorts"];
+    for (size_t i = 0; serialPorts.isArray() && i < serialPorts.size(); ++i) {
+        const Json& j = serialPorts.at(i);
+        SerialPreset preset;
+        SerialSettings& ss = preset.serial;
+        preset.name = j["name"].asString();
+        ss.port = j["port"].asString();
+        ss.baudRate = j["baudRate"].asInt(ss.baudRate);
+        ss.dataBits = j["dataBits"].asInt(ss.dataBits);
+        ss.parity = Lower(j["parity"].asString(ss.parity));
+        ss.stopBits = j["stopBits"].isNumber() ? (j["stopBits"].asNumber() == 1.5 ? "1.5" : std::to_string(j["stopBits"].asInt()))
+                                               : j["stopBits"].asString(ss.stopBits);
+        ss.flowControl = Lower(j["flowControl"].asString(ss.flowControl));
+        ss.charDelayMs = j["charDelayMs"].asInt(ss.charDelayMs);
+        ss.lineDelayMs = j["lineDelayMs"].asInt(ss.lineDelayMs);
+        ss.localEcho = j["localEcho"].asBool(ss.localEcho);
+        ss.newline = Lower(j["newline"].asString(ss.newline));
+        std::string error = ValidateSerial(preset);
+        Profile p = ProfileForSerial(preset);
+        if (error.empty() && s.FindProfile(p.name)) error = "The name is used more than once.";
+        if (!error.empty()) {
+            s.warnings.push_back("Serial port " + preset.name + " was skipped: " + error);
+            continue;
+        }
+        if (root["defaults"]["colorScheme"].isString()) p.colorScheme = root["defaults"]["colorScheme"].asString();
+        s.serialPorts.push_back(preset);
         s.profiles.push_back(p);
     }
     std::map<KeyChord, std::string> seen;

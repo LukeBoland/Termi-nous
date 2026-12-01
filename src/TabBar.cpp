@@ -488,6 +488,7 @@ void AppWindow::OnBarMouseDown(float x, float y, bool rightButton) {
 // Opens a section's submenu on its most recently used session. If it is already open, moves to the next row, so
 // pressing the section's key again steps through it. Returns false if there is no such section.
 bool AppWindow::OpenSectionMenu(size_t sectionIndex) {
+    choosingPort_ = false;
     RefreshSections();
     if (sectionIndex >= renderState_.sections.size()) return false;
     InvalidateBar();
@@ -517,6 +518,22 @@ bool AppWindow::OpenSectionMenu(size_t sectionIndex) {
     PlacePanel();
     SetForegroundWindow(bar_);  // The menu takes keyboard input.
     return true;
+}
+
+// Lists the serial ports in the Serial section's menu, to choose the one to open a session on.
+void AppWindow::OpenPortMenu(const Profile& profile) {
+    CloseOverlay();
+    RefreshSections();
+    for (size_t i = 0; i < renderState_.sections.size(); ++i) {
+        if (renderState_.sections[i].name != "Serial" || !OpenSectionMenu(i)) continue;
+        portProfile_ = profile;
+        choosingPort_ = true;
+        renderState_.menuHits.clear();
+        RebuildOverlayItems();
+        renderState_.overlaySelected = 0;
+        InvalidateBar();
+        return;
+    }
 }
 
 // Closes the submenu without choosing anything and returns to the window that was in use.
@@ -583,6 +600,7 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
     current.autoHide = settings_.tabBarAutoHide;
     current.monitor = settings_.tabBarMonitor;
     current.hosts = settings_.hosts;
+    current.serialPorts = settings_.serialPorts;
 
     auto describe = [this](size_t index, const std::string& name) {
         std::string text = name;
@@ -591,14 +609,20 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
         }
         return Utf8ToWide(text);
     };
-    auto save = [this, before = settings_.hosts](HWND dialog, const DialogSettings& s) {
+    auto save = [this, before = current](HWND dialog, const DialogSettings& s) {
         Json order = Json::MakeArray();
         for (const auto& name : s.order) order.push(name);
         std::string error;
         std::vector<std::pair<std::string, Json>> changes = {{"sectionOrder", order},
                                                              {"tabBarAutoHide", s.autoHide},
                                                              {"tabBarMonitor", BarMonitorName(s.monitor)}};
-        if (!(s.hosts == before)) {  // Otherwise leave the file's list alone, including any entries that were skipped.
+        // Leave an unchanged list as it is in the file, including any entries that were skipped.
+        if (!(s.serialPorts == before.serialPorts)) {
+            Json ports = Json::MakeArray();
+            for (const auto& p : s.serialPorts) ports.push(SerialToJson(p));
+            changes.push_back({"serialPorts", ports});
+        }
+        if (!(s.hosts == before.hosts)) {
             Json hosts = Json::MakeArray();
             for (const auto& h : s.hosts) hosts.push(HostToJson(h));
             changes.push_back({"hosts", hosts});

@@ -32,6 +32,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         src/main.cpp
         src/AppWindow.cpp
         src/KeyHook.cpp
+        src/SerialPorts.cpp
         src/SettingsDialog.cpp
         src/TabBar.cpp
         src/Renderer.cpp

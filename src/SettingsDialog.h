@@ -1,4 +1,5 @@
-// Modeless settings dialog: the tab bar (section order, auto-hide, monitor) and the SSH and telnet hosts.
+// Modeless settings dialog: the tab bar (section order, auto-hide, monitor), the SSH and telnet hosts, and the saved
+// serial port configurations.
 #pragma once
 
 #include <functional>
@@ -15,11 +16,12 @@ struct DialogSettings {
     bool autoHide = true;
     BarMonitor monitor = BarMonitor::Focused;
     std::vector<Host> hosts;
+    std::vector<SerialPreset> serialPorts;
 };
 
 class SettingsDialog {
 public:
-    enum Page { kGeneral, kHosts, kPageCount };
+    enum Page { kGeneral, kHosts, kSerial, kPageCount };
 
     ~SettingsDialog() { Close(); }
 
@@ -41,7 +43,10 @@ private:
     void FillOrder(int selected);
     void MoveSection(int delta);
     void FillHosts(int selected);
-    int SelectedHost() const;
+    void FillSerial(int selected);
+    int SelectedRow(int listId) const;  // or -1
+    void EditSerial(int index);         // -1 adds one
+    void RemoveSerial();
     void EditHost(int index);  // -1 adds one
     void RemoveHost();
     void UpdateButtons();

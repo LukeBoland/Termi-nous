@@ -52,7 +52,7 @@ std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
         {"Command Prompt", 0x6C7A89, "Command Prompt was not found", {}},
         {"Git Bash", 0xF05032, "Git for Windows is not installed", {}},
         {"WSL", 0xE95420, "No WSL distributions are installed", {}},
-        {"Serial", 0x8E44AD, "No serial profiles in settings.json", {}},
+        {"Serial", 0x8E44AD, "No serial ports", {}},
         {"Telnet", 0x0E7490, "No telnet hosts", {}},
         {"SSH", 0xC0392B, "No SSH hosts", {}},
     };
@@ -108,9 +108,11 @@ std::string WslDistroName(const Profile& profile) {
 std::string ConnectionName(const Profile& profile) {
     const std::string section = SectionNameFor(profile);
     if (section == "WSL") return WslDistroName(profile);
-    if (section != "SSH" && section != "Telnet") return {};
+    if (section != "SSH" && section != "Telnet" && section != "Serial") return {};
     const std::string prefix = section + ": ";
-    return profile.name.rfind(prefix, 0) == 0 ? profile.name.substr(prefix.size()) : profile.name;
+    std::string name = profile.name.rfind(prefix, 0) == 0 ? profile.name.substr(prefix.size()) : profile.name;
+    if (profile.askPort && !profile.serial.port.empty()) name += " - " + profile.serial.port;
+    return name;
 }
 
 void NumberTabs(const std::vector<std::unique_ptr<Tab>>& tabs) {
@@ -237,6 +239,7 @@ Json SerializeNode(const SplitNode* node) {
         j.set("type", "pane");
         j.set("profile", node->pane->profile().name);
         j.set("cwd", node->pane->terminal().workingDirectory());
+        if (node->pane->profile().askPort) j.set("port", node->pane->profile().serial.port);
         return j;
     }
     j.set("type", "split");

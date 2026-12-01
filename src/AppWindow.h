@@ -103,6 +103,7 @@ private:
     void TogglePanelFromTray();
     void OnBarMouseDown(float x, float y, bool rightButton);
     bool OpenSectionMenu(size_t sectionIndex);
+    void OpenPortMenu(const Profile& profile);
     void CancelSectionMenu();
     void CloseMenuItem(int itemIndex);
     void ApplyHotkeys();
@@ -128,6 +129,8 @@ private:
     uint64_t nextPaneId_ = 1;
     uint64_t nextTabId_ = 1;
     uint64_t useCounter_ = 0;
+    Profile portProfile_;        // serial profile that the section menu is choosing a port for
+    bool choosingPort_ = false;
 
     HWND bar_ = nullptr;
     Renderer barRenderer_;

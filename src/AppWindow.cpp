@@ -11,6 +11,7 @@
 #include <sstream>
 
 #include "Elevated.h"
+#include "SerialPorts.h"
 #include "Utf.h"
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
@@ -367,6 +368,10 @@ std::shared_ptr<PaneSession> AppWindow::CreatePaneSession(const Profile& profile
 }
 
 void AppWindow::CreateNewTab(const Profile& profile, const std::string& contextTitle) {
+    if (profile.askPort && profile.serial.port.empty()) {
+        OpenPortMenu(profile);
+        return;
+    }
     auto tab = std::make_unique<Tab>();
     tab->id = nextTabId_++;
     tab->title = contextTitle;
@@ -635,6 +640,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     }
     if (action == "settings") { OpenSettingsDialog(); return true; }
     if (action == "hosts") { OpenSettingsDialog(SettingsDialog::kHosts); return true; }
+    if (action == "serialPorts") { OpenSettingsDialog(SettingsDialog::kSerial); return true; }
     if (action == "togglePanel") { TogglePanel(); return true; }
     if (action == "exit") { PostMessageW(hwnd_, WM_CLOSE, 0, 0); return true; }
     if (action == "newElevatedTab") { CreateElevatedTab(ElevatedShell::Cmd); return true; }
@@ -692,6 +698,7 @@ void AppWindow::RebuildOverlayItems() {
             {"New Git Bash as Administrator", "newElevatedGitBashTab"},
             {"Settings...", "settings"},
             {"SSH and Telnet Hosts...", "hosts"},
+            {"Serial Ports...", "serialPorts"},
             {"Open settings.json in Editor", "openSettings"},
             {"Reload settings.json", "reloadSettings"},
             {"Close Active Pane", "closePane"},
@@ -762,6 +769,22 @@ void AppWindow::RebuildOverlayItems() {
         RefreshSections();
         if (renderState_.menuSection >= renderState_.sections.size()) return;
         const SessionSection& section = renderState_.sections[renderState_.menuSection];
+        if (choosingPort_) {
+            for (const auto& port : EnumerateSerialPorts()) {
+                OverlayItem item;
+                item.label = "Open " + port.name + (port.description.empty() ? "" : " - " + port.description);
+                item.detail = port.name;
+                item.actionId = "openPort";
+                renderState_.overlayItems.push_back(std::move(item));
+            }
+            if (renderState_.overlayItems.empty()) {
+                OverlayItem item;
+                item.label = "No serial ports found on this computer";
+                item.actionId = "hint";
+                renderState_.overlayItems.push_back(std::move(item));
+            }
+            return;
+        }
         for (size_t ti = 0; ti < tabs_.size(); ++ti) {
             const Tab& t = *tabs_[ti];
             if (t.section != section.name) continue;
@@ -780,9 +803,15 @@ void AppWindow::RebuildOverlayItems() {
         }
         for (size_t pi : section.profiles) {
             OverlayItem item;
-            item.label = "+ New " + settings_.profiles[pi].name;
+            item.label = "+ New " + settings_.profiles[pi].name + (settings_.profiles[pi].askPort ? "..." : "");
             item.actionId = "newProfileTab";
             item.indexPayload = static_cast<int>(pi);
+            renderState_.overlayItems.push_back(std::move(item));
+        }
+        if (section.name == "Serial") {
+            OverlayItem item;
+            item.label = "Add a serial port...";
+            item.actionId = "act:serialPorts";
             renderState_.overlayItems.push_back(std::move(item));
         }
         if (section.name == "SSH" || section.name == "Telnet") {
@@ -862,7 +891,11 @@ void AppWindow::ActivateOverlaySelection() {
         return;
     }
     CloseOverlay();
-    if (mode == OverlayMode::SectionMenu && chosen.actionId != "act:hosts") SummonPanel();
+    const bool opensDialog = chosen.actionId == "act:hosts" || chosen.actionId == "act:serialPorts";
+    const bool asksPort = chosen.actionId == "newProfileTab" && chosen.indexPayload >= 0 &&
+                          chosen.indexPayload < static_cast<int>(settings_.profiles.size()) &&
+                          settings_.profiles[static_cast<size_t>(chosen.indexPayload)].askPort;
+    if (mode == OverlayMode::SectionMenu && !opensDialog && !asksPort) SummonPanel();
 
     if (chosen.actionId.rfind("act:", 0) == 0) {
         ExecuteAction(chosen.actionId.substr(4));
@@ -876,6 +909,10 @@ void AppWindow::ActivateOverlaySelection() {
         if (chosen.indexPayload >= 0 && chosen.indexPayload < static_cast<int>(tabs_.size())) {
             SwitchToTab(static_cast<size_t>(chosen.indexPayload));
         }
+    } else if (chosen.actionId == "openPort") {
+        Profile profile = portProfile_;
+        profile.serial.port = chosen.detail;
+        CreateNewTab(profile);
     } else if (chosen.actionId == "newElevatedTab") {
         CreateElevatedTab(static_cast<ElevatedShell>(chosen.indexPayload));
     } else if (chosen.actionId == "newProfileTab") {
@@ -1371,7 +1408,9 @@ std::unique_ptr<SplitNode> AppWindow::DeserializeNode(const Json& j, PaneSession
     }
     const Profile* prof = settings_.FindProfile(j["profile"].asString());
     if (!prof) prof = &settings_.DefaultProfile();
-    auto pane = CreatePaneSession(*prof, j["cwd"].asString());
+    Profile restored = *prof;
+    if (restored.askPort && IsPortName(j["port"].asString())) restored.serial.port = j["port"].asString();
+    auto pane = CreatePaneSession(restored, j["cwd"].asString());
     auto leaf = std::make_unique<SplitNode>();
     leaf->pane = pane;
     if (firstPaneOut && !*firstPaneOut) *firstPaneOut = pane.get();

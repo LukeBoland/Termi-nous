@@ -479,6 +479,68 @@ static void TestHosts() {
     CHECK(ParseSettings(again).hosts == s.hosts);
 }
 
+static void TestSerialPresets() {
+    SerialPreset p;
+    p.name = "Switch console";
+    p.serial.baudRate = 9600;
+    CHECK(ValidateSerial(p).empty() && p.serial.port.empty());
+    Profile ask = ProfileForSerial(p);
+    CHECK(ask.askPort && ask.type == ProfileType::Serial && SectionNameFor(ask) == "Serial");
+    CHECK(ConnectionName(ask) == "Switch console");
+    ask.serial.port = "COM3";  // as chosen
+    CHECK(ConnectionName(ask) == "Switch console - COM3");
+    p.serial.port = "COM12";
+    Profile fixed = ProfileForSerial(p);
+    CHECK(!fixed.askPort && ConnectionName(fixed) == "Switch console" && fixed.serial.port == "COM12");
+    CHECK(DescribeSerial(p.serial) == "9600 8N1");
+    p.serial.dataBits = 7;
+    p.serial.parity = "even";
+    p.serial.stopBits = "1.5";
+    CHECK(DescribeSerial(p.serial) == "9600 7E1.5");
+
+    auto bad = [&](auto change) {
+        SerialPreset b = p;
+        change(b);
+        return !ValidateSerial(b).empty();
+    };
+    CHECK(!bad([](SerialPreset&) {}));
+    CHECK(bad([](SerialPreset& b) { b.name = ""; }) && bad([](SerialPreset& b) { b.name = "a\nb"; }));
+    for (const char* v : {"COM 3", "..\\x", "C:\\file", "COM3:", "a/b"}) CHECK(bad([&](SerialPreset& b) { b.serial.port = v; }));
+    for (int v : {0, -1, 30000000}) CHECK(bad([&](SerialPreset& b) { b.serial.baudRate = v; }));
+    for (int v : {4, 9}) CHECK(bad([&](SerialPreset& b) { b.serial.dataBits = v; }));
+    CHECK(bad([](SerialPreset& b) { b.serial.parity = "x"; }) && bad([](SerialPreset& b) { b.serial.stopBits = "3"; }));
+    CHECK(bad([](SerialPreset& b) { b.serial.flowControl = ""; }) && bad([](SerialPreset& b) { b.serial.newline = "x"; }));
+    CHECK(bad([](SerialPreset& b) { b.serial.charDelayMs = -1; }) && bad([](SerialPreset& b) { b.serial.lineDelayMs = 99999; }));
+
+    Json root;
+    CHECK(Json::Parse(R"({"serialPorts": [
+        {"name": "Console", "baudRate": 9600, "stopBits": 2, "parity": "Odd", "localEcho": true, "newline": "crlf"},
+        {"name": "Fixed", "port": "COM7"},
+        {"name": "Fixed"},
+        {"name": "Bad", "port": "..\\..\\file"}]})", root));
+    Settings s = ParseSettings(root);
+    CHECK(s.serialPorts.size() == 2 && s.warnings.size() == 2);
+    const Profile* console = s.FindProfile("Serial: Console");
+    CHECK(console && console->askPort && console->serial.parity == "odd" && console->serial.stopBits == "2" &&
+          console->serial.newline == "crlf" && console->serial.localEcho);
+    CHECK(s.FindProfile("Serial: Fixed") && s.FindProfile("Serial: Fixed")->serial.port == "COM7");
+    Json arr = Json::MakeArray(), again = Json::MakeObject();
+    for (const auto& preset : s.serialPorts) arr.push(SerialToJson(preset));
+    again.set("serialPorts", arr);
+    CHECK(ParseSettings(again).serialPorts == s.serialPorts);
+
+    // A chosen port is saved with the workspace, and only then.
+    auto leafJson = [](const Profile& profile) {
+        auto tab = std::make_unique<Tab>();
+        tab->root = std::make_unique<SplitNode>();
+        tab->root->pane = std::make_shared<PaneSession>(1, profile, 80, 24, 100, std::vector<Trigger>{}, "");
+        std::vector<std::unique_ptr<Tab>> tabs;
+        tabs.push_back(std::move(tab));
+        return SerializeWorkspace(tabs, 0)["tabs"].at(0)["tree"]["port"].asString();
+    };
+    CHECK(leafJson(ask) == "COM3" && leafJson(fixed).empty());
+}
+
 static void TestTelnetCodec() {
     auto bytes = [](std::initializer_list<int> v) {
         std::string s;
@@ -701,6 +763,7 @@ int main() {
     TestWslTitles();
     TestTabNumbers();
     TestHosts();
+    TestSerialPresets();
     TestTelnetCodec();
     TestWorkspaceSplitsAndNavigation();
 #ifdef _WIN32

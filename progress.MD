@@ -23,6 +23,8 @@
   - `PaneSession`: Regex trigger highlighting & alerts, per-session command history (`history` command emulation), and asciicast v2 (`.cast`) session recording.
 - [x] **SSH and Telnet Hosts (src/Telnet.h, src/Telnet.cpp, src/SettingsDialog.cpp)**:
   - A Hosts page in the settings dialog adds, edits and removes SSH and telnet hosts, saved as `hosts` in `settings.json` and listed in the SSH and Telnet sections. SSH runs the OpenSSH client; telnet is built in (echo, window size, terminal type).
+- [x] **Saved Serial Ports (src/SerialPorts.h, src/SerialPorts.cpp, src/SettingsDialog.cpp)**:
+  - A Serial page in the settings dialog saves named serial configurations as `serialPorts` in `settings.json`, with a fixed port or one chosen from the available ports each time.
 - [x] **Elevated Shells (src/Elevated.h, src/Elevated.cpp)**:
   - `Ctrl+Shift+A` (Command Prompt), `Ctrl+Shift+S` (Windows PowerShell), `Ctrl+Shift+G` (Git Bash) or their submenus, which also offer PowerShell 7 if installed, open a shell as administrator inside a non-elevated workspace, through an elevated helper process limited to those shells. Marked `ADMIN` in the submenu and pane header; never restored elevated.
 - [x] **Workspace & Split-Pane Tree ([src/Workspace.h](file:///home/bolandl/Documents/dev/Windows/Termi-nous/src/Workspace.h), [src/Workspace.cpp](file:///home/bolandl/Documents/dev/Windows/Termi-nous/src/Workspace.cpp))**:
