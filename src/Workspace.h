@@ -73,6 +73,7 @@ struct SessionSection {
     uint32_t color = 0;
     std::string emptyHint;         // shown when no profile can start a session here
     std::vector<size_t> profiles;  // indices into Settings::profiles
+    bool hidden = false;           // hidden in settings, and only here because it has open sessions
 };
 
 // The section a profile's sessions belong to, e.g. "PowerShell" for both Windows PowerShell and PowerShell 7.
@@ -92,9 +93,11 @@ void NumberTabs(const std::vector<std::unique_ptr<Tab>>& tabs);
 
 // All sections in display order. The built-in ones are always present, so a section's F key doesn't depend on what
 // is installed or open; sections for custom profiles follow. Sections named in `order` come first, in that order.
+// Those named in `hidden` are left out, unless they have open sessions to reach: then they come last, without a key.
 std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
                                           const std::vector<std::unique_ptr<Tab>>& tabs,
-                                          const std::vector<std::string>& order = {});
+                                          const std::vector<std::string>& order = {},
+                                          const std::vector<std::string>& hidden = {});
 
 // Collect all leaf panes in pre-order.
 void CollectPanes(SplitNode* node, std::vector<PaneSession*>& out);

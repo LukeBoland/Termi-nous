@@ -185,6 +185,7 @@ struct Connection {
 
     std::mutex callbackMutex;  // held during callbacks, so that none is running once the session has been closed
     bool closed = false;
+    bool lineStart = true;  // what was shown last ended its line
     std::function<void(const char*, size_t)> onData;
     std::function<void(int)> onExit;
 
@@ -198,9 +199,18 @@ struct Connection {
 
     void Data(const std::string& s) {
         std::lock_guard<std::mutex> lock(callbackMutex);
-        if (!closed && onData && !s.empty()) onData(s.data(), s.size());
+        Show(s);
     }
-    void Notice(const std::string& text) { Data("\x1b[90m[" + text + "]\x1b[0m\r\n"); }
+    // On a line of its own.
+    void Notice(const std::string& text) {
+        std::lock_guard<std::mutex> lock(callbackMutex);
+        Show((lineStart ? "" : "\r\n") + ("\x1b[90m[" + text + "]\x1b[0m\r\n"));
+    }
+    void Show(const std::string& s) {  // with callbackMutex held
+        if (closed || !onData || s.empty()) return;
+        lineStart = s.back() == '\n';
+        onData(s.data(), s.size());
+    }
 };
 
 std::string SocketError(int error) { return WideToUtf8(LastErrorMessage(static_cast<DWORD>(error))); }

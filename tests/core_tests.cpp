@@ -2,6 +2,7 @@
 // Build on any platform:  cmake -B build -DTERMINOUS_TESTS_ONLY=ON && cmake --build build && ctest --test-dir build
 #include <chrono>
 #include <cstdio>
+#include <map>
 #include <string>
 #include <thread>
 
@@ -271,6 +272,72 @@ static void TestSections() {
     CHECK((s[0].profiles == std::vector<size_t>{1, 3}));
     CHECK((s[1].profiles == std::vector<size_t>{2}));
     CHECK(s[7].name == "Python" && s[8].name == "Removed");
+}
+
+static void TestHiddenSections() {
+    std::vector<std::unique_ptr<Tab>> tabs;
+    auto names = [&](const std::vector<std::string>& order, const std::vector<std::string>& hidden) {
+        std::string s;
+        for (const auto& section : BuildSections({}, tabs, order, hidden)) s += (section.hidden ? "-" : "") + section.name + ";";
+        return s;
+    };
+    CHECK(names({}, {"Git Bash", "Serial", "Telnet", "Nonsense"}) == "PowerShell;Command Prompt;WSL;SSH;");
+    CHECK(names({"SSH", "WSL"}, {"PowerShell", "Serial"}) == "SSH;WSL;Command Prompt;Git Bash;Telnet;");
+    // One with open sessions can still be reached, after the others, so that their keys don't change.
+    tabs.push_back(std::make_unique<Tab>());
+    tabs.back()->section = "Git Bash";
+    CHECK(names({}, {"Git Bash", "Serial", "Telnet"}) == "PowerShell;Command Prompt;WSL;SSH;-Git Bash;");
+    tabs.clear();
+    const std::vector<std::string> all = {"PowerShell", "Command Prompt", "Git Bash", "WSL", "Serial", "Telnet", "SSH"};
+    CHECK(BuildSections({}, tabs, {}, all).size() == 7);  // hiding everything hides nothing
+    Json root;
+    CHECK(Json::Parse(R"({"hiddenSections": ["SSH", "Serial"]})", root));
+    CHECK((ParseSettings(root).hiddenSections == std::vector<std::string>{"SSH", "Serial"}));
+}
+
+static void TestShortcutSettings() {
+    // Every default is valid, unique, described, and survives being saved.
+    std::map<KeyChord, std::string> seen;
+    Json keys = Json::MakeObject(), root = Json::MakeObject();
+    for (const auto& info : ShortcutList()) {
+        KeyChord chord, again;
+        CHECK(ParseKeyChord(info.chord, chord) && ValidateShortcut(chord, false).empty());
+        CHECK(seen.emplace(chord, info.action).second && info.label[0] != 0);
+        CHECK(ParseKeyChord(KeyChordToConfig(chord), again) && again == chord);
+        keys.set(info.action, KeyChordToConfig(chord));
+    }
+    root.set("keybindings", keys);
+    CHECK(ParseSettings(root).keybindings == ParseSettings(Json::MakeObject()).keybindings);
+    CHECK(ParseSettings(root).keybindings.size() == ShortcutList().size());
+
+    // Cleared and changed ones.
+    keys.set("find", "none");
+    keys.set("copy", KeyChordToConfig(KeyChord{kModCtrl | kModAlt | kModShift, 0x7B}));
+    root.set("keybindings", keys);
+    root.set("globalHotkey", "none");
+    root.set("settingsHotkey", "");
+    root.set("tabSwitchModifier", ModsToConfig(kModCtrl | kModShift));
+    Settings s = ParseSettings(root);
+    CHECK(s.keybindings.count("find") == 0 && s.keybindings["copy"] == (KeyChord{kModCtrl | kModAlt | kModShift, 0x7B}));
+    CHECK(!s.globalHotkey.valid() && !s.settingsHotkey.valid() && s.warnings.empty());
+    CHECK(s.tabSwitchMods == (kModCtrl | kModShift));
+    for (int m = 0; m < 16; ++m) {
+        root.set("tabSwitchModifier", ModsToConfig(static_cast<uint8_t>(m)));
+        CHECK(ParseSettings(root).tabSwitchMods == m);
+    }
+    CHECK(KeyChordToConfig(KeyChord()) == "none");
+
+    auto ok = [](uint8_t mods, unsigned vk, bool everywhere) { return ValidateShortcut(KeyChord{mods, vk}, everywhere).empty(); };
+    CHECK(ok(kModCtrl, 'K', true) && ok(kModWin, 0xC0, true) && ok(kModAlt | kModShift, 0x25, false));
+    CHECK(!ok(0, 'K', false) && !ok(kModShift, 'K', false) && !ok(0, 0x25, false));  // needed for typing
+    CHECK(ok(0, 0x70, false) && ok(kModShift, 0x21, false) && !ok(0, 0x70, true) && !ok(kModShift, 0x21, true));
+    CHECK(!ok(kModCtrl, 0, false) && !ok(kModCtrl, 0x60, false) && !ok(kModCtrl, 0xFF, false));  // no name to save
+
+    Json list = Json::MakeArray(), item = Json::MakeObject();
+    item.set("a", 1);
+    list.push(item);
+    const std::string text = SetTopLevelJson("{\"k\": 0, // note\n \"z\": 1}", "k", list);
+    CHECK(text == "{\"k\": [\n    {\n      \"a\": 1\n    }\n  ], // note\n \"z\": 1}");
 }
 
 static void TestWslTitles() {
@@ -649,6 +716,7 @@ static void TestTelnetSession() {
         closesocket(peer);
         CHECK(waitFor([&] { return pane.hasExited(); }));
         CHECK(shows(U"bye") && shows(U"Connection closed"));
+        CHECK(shows(U"bye\r\n[Connection closed"));  // on its own line
         pane.SendInput("ignored");
         pane.Resize(80, 24);
     }
@@ -760,6 +828,8 @@ int main() {
     TestHotkeySettings();
     TestSections();
     TestSectionOrderAndSettingsEdits();
+    TestHiddenSections();
+    TestShortcutSettings();
     TestWslTitles();
     TestTabNumbers();
     TestHosts();

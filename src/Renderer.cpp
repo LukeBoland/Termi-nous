@@ -285,7 +285,7 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
         if (open > 0) it.label += L" (" + std::to_wstring(open) + L")";
         labelW[i] = MeasureText(it.label, uiFormat_.Get());
         float longText = 0.0f, shortText = 0.0f;
-        if (i < 12 && state.settings->tabSwitchFKeys) {
+        if (i < 12 && state.settings->tabSwitchFKeys && !state.sections[i].hidden) {
             const unsigned vk = VK_F1 + static_cast<unsigned>(i);
             it.badge = Utf8ToWide(KeyChordToString(KeyChord{state.settings->tabSwitchMods, vk}));
             shortBadges[i] = Utf8ToWide(KeyChordToString(KeyChord{0, vk}));

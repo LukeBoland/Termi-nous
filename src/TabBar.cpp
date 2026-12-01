@@ -556,10 +556,7 @@ void AppWindow::CloseMenuItem(int itemIndex) {
 
 // Claims the system-wide hotkeys, using the keyboard hook for any that another program already holds.
 void AppWindow::ApplyHotkeys() {
-    UnregisterHotKey(hwnd_, kHotkeyToggle);
-    UnregisterHotKey(hwnd_, kHotkeySettings);
-    for (int i = 0; i < kMaxSectionKeys; ++i) UnregisterHotKey(hwnd_, kHotkeySection + i);
-
+    ReleaseHotkeys();
     std::vector<HookedHotkey> taken;
     auto claim = [&](const KeyChord& chord, int id) {
         if (!chord.valid()) return;
@@ -576,7 +573,9 @@ void AppWindow::ApplyHotkeys() {
     // Plain or Shift+F keys are too common to take from every program, so those only work in the terminal window.
     if (settings_.tabSwitchFKeys && (settings_.tabSwitchMods & (kModCtrl | kModAlt | kModWin))) {
         RefreshSections();
-        int count = std::min(kMaxSectionKeys, static_cast<int>(renderState_.sections.size()));
+        int count = static_cast<int>(std::count_if(renderState_.sections.begin(), renderState_.sections.end(),
+                                                   [](const SessionSection& s) { return !s.hidden; }));
+        count = std::min(kMaxSectionKeys, count);
         for (int i = 0; i < count; ++i) {
             claim(KeyChord{settings_.tabSwitchMods, VK_F1 + static_cast<unsigned>(i)}, kHotkeySection + i);
         }
@@ -584,6 +583,13 @@ void AppWindow::ApplyHotkeys() {
     if (!keyHook_.Start(hwnd_, taken)) {
         ShowStatusBanner("Some shortcuts are unavailable: the keyboard hook could not be installed", 6000);
     }
+}
+
+void AppWindow::ReleaseHotkeys() {
+    UnregisterHotKey(hwnd_, kHotkeyToggle);
+    UnregisterHotKey(hwnd_, kHotkeySettings);
+    for (int i = 0; i < kMaxSectionKeys; ++i) UnregisterHotKey(hwnd_, kHotkeySection + i);
+    keyHook_.Stop();
 }
 
 void AppWindow::OnHotkey(int id) {
@@ -595,20 +601,21 @@ void AppWindow::OnHotkey(int id) {
 void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
     if (renderState_.overlay == OverlayMode::SectionMenu) CloseOverlay();
     DialogSettings current;
-    RefreshSections();
-    for (const auto& section : renderState_.sections) current.order.push_back(section.name);
+    for (const auto& section : BuildSections(settings_.profiles, tabs_, settings_.sectionOrder))
+        current.order.push_back(section.name);
+    current.hidden = settings_.hiddenSections;
+    current.keybindings = settings_.keybindings;
+    current.globalHotkey = settings_.globalHotkey;
+    current.settingsHotkey = settings_.settingsHotkey;
+    current.tabKeys = settings_.tabSwitchFKeys;
+    current.tabMods = settings_.tabSwitchMods;
     current.autoHide = settings_.tabBarAutoHide;
     current.monitor = settings_.tabBarMonitor;
     current.hosts = settings_.hosts;
     current.serialPorts = settings_.serialPorts;
 
-    auto describe = [this](size_t index, const std::string& name) {
-        std::string text = name;
-        if (settings_.tabSwitchFKeys && index < kMaxSectionKeys) {
-            text += "  (" + KeyChordToString(KeyChord{settings_.tabSwitchMods, VK_F1 + static_cast<unsigned>(index)}) + ")";
-        }
-        return Utf8ToWide(text);
-    };
+    // While a new shortcut is being pressed, the ones in use must not act on it.
+    auto capturing = [this](bool on) { on ? ReleaseHotkeys() : ApplyHotkeys(); };
     auto save = [this, before = current](HWND dialog, const DialogSettings& s) {
         Json order = Json::MakeArray();
         for (const auto& name : s.order) order.push(name);
@@ -616,6 +623,22 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
         std::vector<std::pair<std::string, Json>> changes = {{"sectionOrder", order},
                                                              {"tabBarAutoHide", s.autoHide},
                                                              {"tabBarMonitor", BarMonitorName(s.monitor)}};
+        if (s.hidden != before.hidden) {
+            Json hidden = Json::MakeArray();
+            for (const auto& name : s.hidden) hidden.push(name);
+            changes.push_back({"hiddenSections", hidden});
+        }
+        if (!(s.globalHotkey == before.globalHotkey)) changes.push_back({"globalHotkey", KeyChordToConfig(s.globalHotkey)});
+        if (!(s.settingsHotkey == before.settingsHotkey))
+            changes.push_back({"settingsHotkey", KeyChordToConfig(s.settingsHotkey)});
+        if (s.tabKeys != before.tabKeys) changes.push_back({"tabSwitchFKeys", s.tabKeys});
+        if (s.tabMods != before.tabMods) changes.push_back({"tabSwitchModifier", ModsToConfig(s.tabMods)});
+        if (s.keybindings != before.keybindings) {
+            Json keys = Json::MakeObject();
+            for (const auto& info : ShortcutList()) keys.set(info.action, "none");  // unless it has one
+            for (const auto& [action, chord] : s.keybindings) keys.set(action, KeyChordToConfig(chord));
+            changes.push_back({"keybindings", keys});
+        }
         // Leave an unchanged list as it is in the file, including any entries that were skipped.
         if (!(s.serialPorts == before.serialPorts)) {
             Json ports = Json::MakeArray();
@@ -635,7 +658,7 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
                     MB_ICONERROR);
         return false;
     };
-    settingsDialog_.Show(IsPanelFocused() && barMonitor_ ? barMonitor_ : ActiveMonitor(), page, current, describe, save);
+    settingsDialog_.Show(IsPanelFocused() && barMonitor_ ? barMonitor_ : ActiveMonitor(), page, current, capturing, save);
 }
 
 }  // namespace tn

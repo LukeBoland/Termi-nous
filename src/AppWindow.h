@@ -107,11 +107,13 @@ private:
     void CancelSectionMenu();
     void CloseMenuItem(int itemIndex);
     void ApplyHotkeys();
+    void ReleaseHotkeys();
     void OnHotkey(int id);
     void OpenSettingsDialog(SettingsDialog::Page page = SettingsDialog::kGeneral);
     void RefreshSections() {
         NumberTabs(tabs_);
-        renderState_.sections = BuildSections(settings_.profiles, tabs_, settings_.sectionOrder);
+        renderState_.sections =
+            BuildSections(settings_.profiles, tabs_, settings_.sectionOrder, settings_.hiddenSections);
     }
     void ShowStatusBanner(const std::string& msg, UINT durationMs = 3500);
     void ShowToastNotification(const std::string& title, const std::string& body);

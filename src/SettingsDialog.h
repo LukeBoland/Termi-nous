@@ -1,8 +1,9 @@
-// Modeless settings dialog: the tab bar (section order, auto-hide, monitor), the SSH and telnet hosts, and the saved
-// serial port configurations.
+// Modeless settings dialog: the tab bar (section order, auto-hide, monitor), the SSH and telnet hosts, the saved serial
+// port configurations, and the keyboard shortcuts.
 #pragma once
 
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -17,18 +18,22 @@ struct DialogSettings {
     BarMonitor monitor = BarMonitor::Focused;
     std::vector<Host> hosts;
     std::vector<SerialPreset> serialPorts;
+    std::vector<std::string> hidden;  // section names
+    std::map<std::string, KeyChord> keybindings;
+    KeyChord globalHotkey, settingsHotkey;
+    bool tabKeys = true;  // F1 to F12 with tabMods open the sections
+    uint8_t tabMods = 0;
 };
 
 class SettingsDialog {
 public:
-    enum Page { kGeneral, kHosts, kSerial, kPageCount };
+    enum Page { kGeneral, kHosts, kSerial, kShortcuts, kPageCount };
 
     ~SettingsDialog() { Close(); }
 
-    // Opens centered on `monitor`, or brings the open dialog forward, at the given page. `describe` gives a row's text
-    // for its position and section name. `onSave` returns false to keep the dialog open.
-    void Show(HMONITOR monitor, Page page, const DialogSettings& initial,
-              std::function<std::wstring(size_t, const std::string&)> describe,
+    // Opens centered on `monitor`, or brings the open dialog forward, at the given page. `onCapture` is told when the
+    // box for pressing a new shortcut gets and loses the focus. `onSave` returns false to keep the dialog open.
+    void Show(HMONITOR monitor, Page page, const DialogSettings& initial, std::function<void(bool)> onCapture,
               std::function<bool(HWND, const DialogSettings&)> onSave);
     void Close();
     HWND hwnd() const { return hwnd_; }
@@ -42,6 +47,18 @@ private:
     HWND Item(int id) const;  // a control on any page
     void FillOrder(int selected);
     void MoveSection(int delta);
+    void LabelSections();
+    bool IsHidden(const std::string& section) const;
+    void SetHidden(int row, bool hidden);
+    static LRESULT CALLBACK CaptureProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR self);
+    void SetCapturing(bool on);
+    void FillShortcuts();
+    void LabelShortcuts();
+    KeyChord ShortcutOf(const std::string& action) const;
+    KeyChord DefaultOf(const std::string& action) const;
+    void PutShortcut(const std::string& action, const KeyChord& chord);
+    void AssignShortcut(int row, KeyChord chord);
+    void ResetShortcuts();
     void FillHosts(int selected);
     void FillSerial(int selected);
     int SelectedRow(int listId) const;  // or -1
@@ -56,7 +73,11 @@ private:
     HMONITOR monitor_ = nullptr;
     int firstPage_ = kGeneral;
     DialogSettings values_;
-    std::function<std::wstring(size_t, const std::string&)> describe_;
+    std::vector<std::pair<std::string, std::string>> shortcuts_;  // rows of the Shortcuts page: action and label
+    KeyChord pressed_;
+    bool capturing_ = false;
+    bool filling_ = false;  // ignore notifications from a list that is being filled
+    std::function<void(bool)> onCapture_;
     std::function<bool(HWND, const DialogSettings&)> onSave_;
 };
 

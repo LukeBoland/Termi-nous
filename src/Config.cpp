@@ -31,51 +31,51 @@ std::string Lower(std::string s) {
     return s;
 }
 
-const char* kDefaultBindings[][2] = {
-    {"newTab", "ctrl+shift+t"},          // opens the session launcher
-    {"newDefaultTab", "ctrl+shift+n"},
-    {"newElevatedTab", "ctrl+shift+a"},            // Command Prompt as administrator
-    {"newElevatedPowerShellTab", "ctrl+shift+s"},  // Windows PowerShell as administrator
-    {"newElevatedGitBashTab", "ctrl+shift+g"},     // Git Bash as administrator
-    {"closePane", "ctrl+shift+w"},
-    {"nextTab", "ctrl+tab"},
-    {"prevTab", "ctrl+shift+tab"},
-    {"splitRight", "alt+shift+="},
-    {"splitDown", "alt+shift+-"},
-    {"duplicatePane", "ctrl+shift+d"},
-    {"focusLeft", "alt+left"},
-    {"focusRight", "alt+right"},
-    {"focusUp", "alt+up"},
-    {"focusDown", "alt+down"},
-    {"focusNextPane", "ctrl+shift+o"},
-    {"resizeLeft", "alt+shift+left"},
-    {"resizeRight", "alt+shift+right"},
-    {"resizeUp", "alt+shift+up"},
-    {"resizeDown", "alt+shift+down"},
-    {"zoomPane", "ctrl+shift+z"},
-    {"toggleBroadcast", "ctrl+shift+b"},
-    {"commandPalette", "ctrl+shift+p"},
-    {"find", "ctrl+shift+f"},
-    {"copy", "ctrl+shift+c"},
-    {"paste", "ctrl+shift+v"},
-    {"clipboardHistory", "ctrl+shift+h"},
-    {"commandHistory", "ctrl+shift+y"},
-    {"renameTab", "ctrl+shift+r"},
-    {"exportSession", "ctrl+shift+e"},
-    {"toggleTabBar", "ctrl+shift+space"},
-    {"toggleFullscreen", "alt+enter"},
-    {"toggleFocusMode", "ctrl+shift+enter"},
-    {"togglePrivacyMode", "ctrl+shift+m"},
-    {"scrollUpPage", "shift+pgup"},
-    {"scrollDownPage", "shift+pgdn"},
-    {"scrollToTop", "ctrl+shift+home"},
-    {"scrollToBottom", "ctrl+shift+end"},
-    {"prevCommand", "ctrl+shift+up"},
-    {"nextCommand", "ctrl+shift+down"},
-    {"fontBigger", "ctrl+="},
-    {"fontSmaller", "ctrl+-"},
-    {"fontReset", "ctrl+0"},
-    {"openSettings", "ctrl+,"},
+const ShortcutInfo kShortcuts[] = {
+    {"commandPalette", "ctrl+shift+p", "Command palette"},
+    {"newTab", "ctrl+shift+t", "Session launcher"},
+    {"newDefaultTab", "ctrl+shift+n", "New session of the default shell"},
+    {"newElevatedTab", "ctrl+shift+a", "New Command Prompt as administrator"},
+    {"newElevatedPowerShellTab", "ctrl+shift+s", "New Windows PowerShell as administrator"},
+    {"newElevatedGitBashTab", "ctrl+shift+g", "New Git Bash as administrator"},
+    {"nextTab", "ctrl+tab", "Next session"},
+    {"prevTab", "ctrl+shift+tab", "Previous session"},
+    {"renameTab", "ctrl+shift+r", "Rename session"},
+    {"closePane", "ctrl+shift+w", "Close pane or session"},
+    {"splitRight", "alt+shift+=", "Split right"},
+    {"splitDown", "alt+shift+-", "Split down"},
+    {"duplicatePane", "ctrl+shift+d", "Duplicate pane"},
+    {"focusLeft", "alt+left", "Go to the pane on the left"},
+    {"focusRight", "alt+right", "Go to the pane on the right"},
+    {"focusUp", "alt+up", "Go to the pane above"},
+    {"focusDown", "alt+down", "Go to the pane below"},
+    {"focusNextPane", "ctrl+shift+o", "Go to the next pane"},
+    {"resizeLeft", "alt+shift+left", "Move pane divider left"},
+    {"resizeRight", "alt+shift+right", "Move pane divider right"},
+    {"resizeUp", "alt+shift+up", "Move pane divider up"},
+    {"resizeDown", "alt+shift+down", "Move pane divider down"},
+    {"zoomPane", "ctrl+shift+z", "Zoom pane"},
+    {"toggleBroadcast", "ctrl+shift+b", "Type into all panes (broadcast)"},
+    {"copy", "ctrl+shift+c", "Copy"},
+    {"paste", "ctrl+shift+v", "Paste"},
+    {"clipboardHistory", "ctrl+shift+h", "Clipboard history"},
+    {"commandHistory", "ctrl+shift+y", "Command history"},
+    {"find", "ctrl+shift+f", "Find"},
+    {"exportSession", "ctrl+shift+e", "Export output to a file"},
+    {"scrollUpPage", "shift+pgup", "Scroll up a page"},
+    {"scrollDownPage", "shift+pgdn", "Scroll down a page"},
+    {"scrollToTop", "ctrl+shift+home", "Scroll to the top"},
+    {"scrollToBottom", "ctrl+shift+end", "Scroll to the bottom"},
+    {"prevCommand", "ctrl+shift+up", "Previous command's output"},
+    {"nextCommand", "ctrl+shift+down", "Next command's output"},
+    {"fontBigger", "ctrl+=", "Larger text"},
+    {"fontSmaller", "ctrl+-", "Smaller text"},
+    {"fontReset", "ctrl+0", "Normal text size"},
+    {"toggleTabBar", "ctrl+shift+space", "Turn auto-hide on or off"},
+    {"toggleFullscreen", "alt+enter", "Full screen"},
+    {"toggleFocusMode", "ctrl+shift+enter", "Focus mode (hide the tabs)"},
+    {"togglePrivacyMode", "ctrl+shift+m", "Privacy mode"},
+    {"openSettings", "ctrl+,", "Open settings.json"},
 };
 
 Profile ProfileFromJson(const Json& j) {
@@ -335,6 +335,12 @@ std::string SetTopLevelJson(const std::string& text, const std::string& key, con
         }
     };
 
+    // Lists of objects, and objects, are easier to read over several lines.
+    bool multiline = value.isObject();
+    for (size_t k = 0; value.isArray() && k < value.size(); ++k) multiline = multiline || value.at(k).isObject();
+    std::string written = value.Dump(multiline ? 2 : 0);
+    for (size_t at = 0; multiline && (at = written.find('\n', at)) != std::string::npos; at += 3) written.insert(at + 1, "  ");
+
     if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) i = 3;
     skipBlank();
     if (i >= n || text[i] != '{') return text;
@@ -358,10 +364,10 @@ std::string SetTopLevelJson(const std::string& text, const std::string& key, con
         skipBlank();
         size_t start = i;
         skipValue();
-        if (match) return text.substr(0, start) + value.Dump(0) + text.substr(i);
+        if (match) return text.substr(0, start) + written + text.substr(i);
         if (i == start) return text;  // malformed
     }
-    return text.substr(0, insertAt) + "\n  " + quoted + ": " + value.Dump(0) + (empty ? "\n" : ",") +
+    return text.substr(0, insertAt) + "\n  " + quoted + ": " + written + (empty ? "\n" : ",") +
            text.substr(insertAt);
 }
 
@@ -420,6 +426,37 @@ std::string KeyChordToString(const KeyChord& k) {
         s += "?";
     }
     return s;
+}
+
+std::string KeyChordToConfig(const KeyChord& k) { return k.valid() ? Lower(KeyChordToString(k)) : "none"; }
+
+std::string ModsToConfig(uint8_t mods) {
+    std::string s;
+    auto add = [&](uint8_t mod, const char* name) {
+        if (mods & mod) s += (s.empty() ? "" : "+") + std::string(name);
+    };
+    add(kModWin, "win");
+    add(kModCtrl, "ctrl");
+    add(kModAlt, "alt");
+    add(kModShift, "shift");
+    return s.empty() ? "none" : s;
+}
+
+const std::vector<ShortcutInfo>& ShortcutList() {
+    static const std::vector<ShortcutInfo> list(std::begin(kShortcuts), std::end(kShortcuts));
+    return list;
+}
+
+std::string ValidateShortcut(const KeyChord& chord, bool everywhere) {
+    KeyChord again;
+    if (!chord.valid() || !ParseKeyChord(KeyChordToString(chord), again) || !(again == chord))
+        return "That key can't be used in a shortcut.";
+    if (chord.mods & (kModCtrl | kModAlt | kModWin)) return {};
+    if (everywhere) return "A shortcut that works in every program needs Ctrl, Alt or the Windows key.";
+    const bool function = chord.vk >= 0x70 && chord.vk <= 0x87;
+    const bool navigation = (chord.vk >= 0x21 && chord.vk <= 0x28) || chord.vk == 0x2D || chord.vk == 0x2E;
+    if (function || (navigation && (chord.mods & kModShift))) return {};
+    return "That key is needed for typing. Add Ctrl, Alt or the Windows key.";
 }
 
 std::vector<ColorScheme> BuiltinSchemes() {
@@ -541,7 +578,7 @@ Json DefaultSettingsJson() {
     root.set("commands", commands);
 
     Json keys = Json::MakeObject();
-    for (auto& kb : kDefaultBindings) keys.set(kb[0], kb[1]);
+    for (auto& kb : kShortcuts) keys.set(kb.action, kb.chord);
     root.set("keybindings", keys);
     return root;
 }
@@ -569,14 +606,18 @@ Settings ParseSettings(const Json& root) {
     else if (monitor != "focused") s.warnings.push_back("Invalid tabBarMonitor: " + monitor);
     const Json& order = root["sectionOrder"];
     for (size_t i = 0; order.isArray() && i < order.size(); ++i) s.sectionOrder.push_back(order.at(i).asString());
+    const Json& hidden = root["hiddenSections"];
+    for (size_t i = 0; hidden.isArray() && i < hidden.size(); ++i) s.hiddenSections.push_back(hidden.at(i).asString());
     s.tabSwitchFKeys = root["tabSwitchFKeys"].asBool(s.tabSwitchFKeys);
     s.tabSwitchMods = ParseMods(root["tabSwitchModifier"].asString("ctrl+alt"));
     s.panelWidthPercent = std::clamp(root["panelWidthPercent"].asInt(s.panelWidthPercent), 20, 100);
     s.panelHeightPercent = std::clamp(root["panelHeightPercent"].asInt(s.panelHeightPercent), 15, 100);
     std::string hk = root["globalHotkey"].asString("ctrl+alt+`");
-    if (!hk.empty() && !ParseKeyChord(hk, s.globalHotkey)) s.warnings.push_back("Invalid globalHotkey: " + hk);
+    if (!hk.empty() && hk != "none" && !ParseKeyChord(hk, s.globalHotkey))
+        s.warnings.push_back("Invalid globalHotkey: " + hk);
     hk = root["settingsHotkey"].asString("ctrl+alt+space");
-    if (!hk.empty() && !ParseKeyChord(hk, s.settingsHotkey)) s.warnings.push_back("Invalid settingsHotkey: " + hk);
+    if (!hk.empty() && hk != "none" && !ParseKeyChord(hk, s.settingsHotkey))
+        s.warnings.push_back("Invalid settingsHotkey: " + hk);
     s.editorCommand = root["editorCommand"].asString(s.editorCommand);
     s.logDirectory = root["logDirectory"].asString();
 
@@ -640,9 +681,9 @@ Settings ParseSettings(const Json& root) {
     }
 
     // Key bindings: defaults then user overrides; then conflict detection.
-    for (auto& kb : kDefaultBindings) {
+    for (auto& kb : kShortcuts) {
         KeyChord k;
-        if (ParseKeyChord(kb[1], k)) s.keybindings[kb[0]] = k;
+        if (ParseKeyChord(kb.chord, k)) s.keybindings[kb.action] = k;
     }
     const Json& keys = root["keybindings"];
     for (size_t i = 0; i < keys.objectSize(); ++i) {

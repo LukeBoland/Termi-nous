@@ -127,6 +127,20 @@ struct KeyChord {
 
 bool ParseKeyChord(const std::string& text, KeyChord& out);
 std::string KeyChordToString(const KeyChord& k);
+// As written in settings.json: "ctrl+shift+t", or "none" without a key.
+std::string KeyChordToConfig(const KeyChord& k);
+std::string ModsToConfig(uint8_t mods);
+
+// An action that can have a keyboard shortcut.
+struct ShortcutInfo {
+    const char* action;
+    const char* chord;  // the default
+    const char* label;
+};
+const std::vector<ShortcutInfo>& ShortcutList();
+
+// Why a shortcut can't be used, or nothing if it can. One that works in every program needs Ctrl, Alt or Windows.
+std::string ValidateShortcut(const KeyChord& chord, bool everywhere);
 
 struct Settings {
     std::string defaultProfile;
@@ -151,6 +165,7 @@ struct Settings {
     bool tabBarAutoHide = true;
     BarMonitor tabBarMonitor = BarMonitor::Focused;
     std::vector<std::string> sectionOrder;  // section names, first to last; unlisted ones follow
+    std::vector<std::string> hiddenSections;
     uint8_t tabSwitchMods = kModCtrl | kModAlt;  // modifier needed with F1..F12 for tab switching
     bool tabSwitchFKeys = true;
 

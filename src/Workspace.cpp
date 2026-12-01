@@ -46,20 +46,21 @@ std::string SectionNameFor(const Profile& profile) {
 
 std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
                                           const std::vector<std::unique_ptr<Tab>>& tabs,
-                                          const std::vector<std::string>& order) {
-    std::vector<SessionSection> out = {
-        {"PowerShell", 0x2D7DD2, "PowerShell was not found", {}},
-        {"Command Prompt", 0x6C7A89, "Command Prompt was not found", {}},
-        {"Git Bash", 0xF05032, "Git for Windows is not installed", {}},
-        {"WSL", 0xE95420, "No WSL distributions are installed", {}},
-        {"Serial", 0x8E44AD, "No serial ports", {}},
-        {"Telnet", 0x0E7490, "No telnet hosts", {}},
-        {"SSH", 0xC0392B, "No SSH hosts", {}},
-    };
+                                          const std::vector<std::string>& order,
+                                          const std::vector<std::string>& hidden) {
+    std::vector<SessionSection> out;
+    auto add = [&](const char* name, uint32_t color, const char* hint) { out.push_back({name, color, hint, {}, false}); };
+    add("PowerShell", 0x2D7DD2, "PowerShell was not found");
+    add("Command Prompt", 0x6C7A89, "Command Prompt was not found");
+    add("Git Bash", 0xF05032, "Git for Windows is not installed");
+    add("WSL", 0xE95420, "No WSL distributions are installed");
+    add("Serial", 0x8E44AD, "No serial ports");
+    add("Telnet", 0x0E7490, "No telnet hosts");
+    add("SSH", 0xC0392B, "No SSH hosts");
     auto sectionFor = [&](const std::string& name, uint32_t color) -> SessionSection& {
         for (auto& s : out)
             if (s.name == name) return s;
-        out.push_back({name, color, "No profile for this section", {}});
+        out.push_back({name, color, "No profile for this section", {}, false});
         return out.back();
     };
     for (size_t i = 0; i < profiles.size(); ++i) {
@@ -72,6 +73,17 @@ std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
     auto rank = [&](const SessionSection& s) { return std::find(order.begin(), order.end(), s.name) - order.begin(); };
     std::stable_sort(out.begin(), out.end(),
                      [&](const SessionSection& a, const SessionSection& b) { return rank(a) < rank(b); });
+
+    auto isHidden = [&](const SessionSection& s) { return std::find(hidden.begin(), hidden.end(), s.name) != hidden.end(); };
+    if (std::all_of(out.begin(), out.end(), isHidden)) return out;  // Something has to be there.
+    for (auto& s : out) s.hidden = isHidden(s);
+    out.erase(std::remove_if(out.begin(), out.end(),
+                             [&](const SessionSection& s) {
+                                 return s.hidden && std::none_of(tabs.begin(), tabs.end(),
+                                                                 [&](const auto& t) { return t->section == s.name; });
+                             }),
+              out.end());
+    std::stable_partition(out.begin(), out.end(), [](const SessionSection& s) { return !s.hidden; });
     return out;
 }
 

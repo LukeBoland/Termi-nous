@@ -25,6 +25,7 @@ enum : WORD {
     kIdTabs = 90,
     kIdList = 100, kIdUp, kIdDown, kIdAutoHide, kIdFocused, kIdPointer, kIdTerminal,
     kIdHosts = 120, kIdAdd, kIdEdit, kIdRemove,
+    kIdShortcuts = 200, kIdCapture, kIdClear, kIdDefault, kIdResetAll,
     kIdSerials = 130, kIdSerialAdd, kIdSerialEdit, kIdSerialRemove,
     kIdPortName = 180, kIdBaud, kIdDataBits, kIdParity, kIdStopBits, kIdFlow, kIdNewline, kIdCharDelay, kIdLineDelay,
     kIdEcho,
@@ -34,7 +35,13 @@ enum : WORD {
 constexpr const wchar_t* kButton = L"Button";
 constexpr const wchar_t* kEditBox = L"Edit";
 constexpr const wchar_t* kStatic = L"Static";
-constexpr const wchar_t* kListBox = L"ListBox";
+constexpr UINT kMsgPressed = WM_APP + 1;  // a shortcut was pressed in the capture box
+
+// Rows of the Shortcuts page that aren't actions in the terminal window.
+constexpr const char* kRowPanel = "@panel";
+constexpr const char* kRowSettings = "@settings";
+constexpr const char* kRowTabs = "@tabs";
+bool IsTabKey(const KeyChord& c) { return c.vk >= VK_F1 && c.vk <= VK_F12; }
 constexpr const wchar_t* kComboBox = L"ComboBox";
 constexpr WORD kNoId = 0xFFFF;
 
@@ -414,13 +421,13 @@ void SetColumns(HWND list, std::initializer_list<std::pair<const wchar_t*, int>>
 }  // namespace
 
 void SettingsDialog::Show(HMONITOR monitor, Page page, const DialogSettings& initial,
-                          std::function<std::wstring(size_t, const std::string&)> describe,
+                          std::function<void(bool)> onCapture,
                           std::function<bool(HWND, const DialogSettings&)> onSave) {
     if (!hwnd_) {
         values_ = initial;
         monitor_ = monitor;
         firstPage_ = page;
-        describe_ = std::move(describe);
+        onCapture_ = std::move(onCapture);
         onSave_ = std::move(onSave);
 
         INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES | ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES};
@@ -465,10 +472,24 @@ INT_PTR SettingsDialog::OnMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
         case WM_COMMAND:
             OnCommand(LOWORD(wParam), HIWORD(wParam));
             return TRUE;
+        case kMsgPressed:
+            AssignShortcut(SelectedRow(kIdShortcuts), pressed_);
+            return TRUE;
+        case WM_DESTROY:
+            if (main) SetCapturing(false);
+            return FALSE;
         case WM_NOTIFY: {
             const auto* n = reinterpret_cast<const NMHDR*>(lParam);
             if (n->idFrom == kIdTabs && n->code == TCN_SELCHANGE) {
                 ShowPage(static_cast<int>(SendMessageW(n->hwndFrom, TCM_GETCURSEL, 0, 0)));
+            } else if (n->idFrom == kIdList && n->code == LVN_ITEMCHANGED && !filling_) {
+                const auto* v = reinterpret_cast<const NMLISTVIEW*>(lParam);
+                const UINT before = v->uOldState & LVIS_STATEIMAGEMASK, now = v->uNewState & LVIS_STATEIMAGEMASK;
+                if (now && before && now != before) SetHidden(v->iItem, now == INDEXTOSTATEIMAGEMASK(1));
+                UpdateButtons();
+            } else if (n->idFrom == kIdShortcuts) {
+                if (n->code == LVN_ITEMCHANGED && !filling_) UpdateButtons();
+                else if (n->code == NM_DBLCLK && SelectedRow(kIdShortcuts) >= 0) SetFocus(Item(kIdCapture));
             } else if (n->idFrom == kIdHosts) {
                 if (n->code == LVN_ITEMCHANGED) UpdateButtons();
                 else if (n->code == NM_DBLCLK && SelectedRow(kIdHosts) >= 0) EditHost(SelectedRow(kIdHosts));
@@ -497,7 +518,7 @@ INT_PTR SettingsDialog::OnMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 
 void SettingsDialog::OnInit() {
     HWND tabs = GetDlgItem(hwnd_, kIdTabs);
-    const wchar_t* titles[] = {L"General", L"Hosts", L"Serial"};
+    const wchar_t* titles[] = {L"General", L"Hosts", L"Serial", L"Shortcuts"};
     for (int i = 0; i < kPageCount; ++i) {
         TCITEMW item{};
         item.mask = TCIF_TEXT;
@@ -507,9 +528,9 @@ void SettingsDialog::OnInit() {
 
     const DWORD pageStyle = WS_CHILD | DS_CONTROL;
     TemplateBuilder general(L"", pageStyle, 10, 24, 270, 194, WS_EX_CONTROLPARENT);
-    general.Add(kStatic, L"Tab &order:", kNoId, SS_LEFT, 8, 6, 180, 9);
-    general.Add(kListBox, L"", kIdList, WS_TABSTOP | WS_BORDER | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 8, 17,
-                190, 92);
+    general.Add(kStatic, L"Ta&bs to show, in order:", kNoId, SS_LEFT, 8, 6, 180, 9);
+    general.Add(WC_LISTVIEWW, L"", kIdList,
+                WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER, 8, 17, 190, 92);
     general.Add(kButton, L"Move &Up", kIdUp, WS_TABSTOP | BS_PUSHBUTTON, 206, 17, 56, 15);
     general.Add(kButton, L"Move &Down", kIdDown, WS_TABSTOP | BS_PUSHBUTTON, 206, 36, 56, 15);
     general.Add(kButton, L"&Auto-hide (slide the tabs and terminal up when not in use)", kIdAutoHide,
@@ -538,7 +559,17 @@ void SettingsDialog::OnInit() {
     serial.Add(kButton, L"&Remove", kIdSerialRemove, WS_TABSTOP | BS_PUSHBUTTON, 206, 55, 56, 15);
     serial.Add(kStatic, L"Without a fixed port, you choose one each time you open a session.", kNoId, SS_LEFT, 8, 174, 250, 9);
 
-    const DLGTEMPLATE* templates[] = {general.get(), hosts.get(), serial.get()};
+    TemplateBuilder keys(L"", pageStyle, 10, 24, 270, 194, WS_EX_CONTROLPARENT);
+    keys.Add(kStatic, L"&Shortcuts:", kNoId, SS_LEFT, 8, 6, 180, 9);
+    keys.Add(WC_LISTVIEWW, L"", kIdShortcuts,
+             WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 17, 254, 126);
+    keys.Add(kStatic, L"&Press new keys here:", kNoId, SS_LEFT, 8, 152, 74, 9);
+    keys.Add(kEditBox, L"", kIdCapture, WS_TABSTOP | ES_READONLY | ES_AUTOHSCROLL, 84, 150, 82, 13, WS_EX_CLIENTEDGE);
+    keys.Add(kButton, L"&Clear", kIdClear, WS_TABSTOP | BS_PUSHBUTTON, 172, 149, 42, 15);
+    keys.Add(kButton, L"&Default", kIdDefault, WS_TABSTOP | BS_PUSHBUTTON, 220, 149, 42, 15);
+    keys.Add(kButton, L"&Reset all to defaults", kIdResetAll, WS_TABSTOP | BS_PUSHBUTTON, 172, 170, 90, 15);
+
+    const DLGTEMPLATE* templates[] = {general.get(), hosts.get(), serial.get(), keys.get()};
     for (int i = 0; i < kPageCount; ++i) {
         pages_[i] = CreateDialogIndirectParamW(GetModuleHandleW(nullptr), templates[i], hwnd_, DialogProc,
                                                reinterpret_cast<LPARAM>(this));
@@ -550,12 +581,21 @@ void SettingsDialog::OnInit() {
                  : values_.monitor == BarMonitor::Terminal ? kIdTerminal
                                                            : kIdFocused;
     CheckRadioButton(pages_[kGeneral], kIdFocused, kIdTerminal, radio);
+    SetColumns(Item(kIdList), {{L"", 100}});
+    SendMessageW(Item(kIdList), LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_CHECKBOXES, LVS_EX_CHECKBOXES);
     FillOrder(0);
 
     SetColumns(Item(kIdHosts), {{L"Name", 36}, {L"Type", 18}, {L"Address", 46}});
     FillHosts(0);
     SetColumns(Item(kIdSerials), {{L"Name", 42}, {L"Port", 28}, {L"Settings", 30}});
     FillSerial(0);
+    SetColumns(Item(kIdShortcuts), {{L"Action", 60}, {L"Shortcut", 40}});
+    shortcuts_ = {{kRowPanel, "Show or hide the terminal (in any program)"},
+                  {kRowSettings, "Settings (in any program)"},
+                  {kRowTabs, "Tabs (in any program)"}};
+    for (const auto& info : ShortcutList()) shortcuts_.push_back({info.action, info.label});
+    SetWindowSubclass(Item(kIdCapture), CaptureProc, 1, reinterpret_cast<DWORD_PTR>(this));
+    FillShortcuts();
     ShowPage(firstPage_);
 
     MONITORINFO mi{sizeof(mi)};
@@ -569,9 +609,19 @@ void SettingsDialog::OnInit() {
 
 void SettingsDialog::OnCommand(WORD id, WORD code) {
     switch (id) {
-        case kIdList:
-            if (code == LBN_SELCHANGE) UpdateButtons();
+        case kIdCapture:
+            if (code == EN_SETFOCUS) SetCapturing(true);
+            else if (code == EN_KILLFOCUS) SetCapturing(false);
             break;
+        case kIdClear:
+            if (SelectedRow(kIdShortcuts) >= 0) AssignShortcut(SelectedRow(kIdShortcuts), KeyChord());
+            break;
+        case kIdDefault:
+            if (SelectedRow(kIdShortcuts) >= 0)
+                AssignShortcut(SelectedRow(kIdShortcuts),
+                               DefaultOf(shortcuts_[static_cast<size_t>(SelectedRow(kIdShortcuts))].first));
+            break;
+        case kIdResetAll: ResetShortcuts(); break;
         case kIdUp: MoveSection(-1); break;
         case kIdDown: MoveSection(1); break;
         case kIdAdd: EditHost(-1); break;
@@ -608,20 +658,209 @@ void SettingsDialog::ShowPage(int page) {
 
 void SettingsDialog::FillOrder(int selected) {
     HWND list = Item(kIdList);
+    filling_ = true;
     SendMessageW(list, WM_SETREDRAW, FALSE, 0);
-    SendMessageW(list, LB_RESETCONTENT, 0, 0);
-    for (size_t i = 0; i < values_.order.size(); ++i) {
-        std::wstring text = describe_(i, values_.order[i]);
-        SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
-    }
-    SendMessageW(list, LB_SETCURSEL, static_cast<WPARAM>(selected), 0);
+    SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+    for (size_t i = 0; i < values_.order.size(); ++i) SetRow(list, static_cast<int>(i), {L""});
+    LabelSections();
+    SelectRow(list, selected, static_cast<int>(values_.order.size()));
     SendMessageW(list, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(list, nullptr, TRUE);
+    filling_ = false;
     UpdateButtons();
 }
 
+bool SettingsDialog::IsHidden(const std::string& section) const {
+    return std::find(values_.hidden.begin(), values_.hidden.end(), section) != values_.hidden.end();
+}
+
+// Shows each section's key, which depends on the ones before it, and whether it is checked.
+void SettingsDialog::LabelSections() {
+    HWND list = Item(kIdList);
+    const bool was = std::exchange(filling_, true);
+    unsigned key = 0;
+    for (size_t i = 0; i < values_.order.size(); ++i) {
+        const bool hidden = IsHidden(values_.order[i]);
+        std::string text = values_.order[i];
+        if (!hidden && values_.tabKeys && key < 12)
+            text += "  (" + KeyChordToString(KeyChord{values_.tabMods, VK_F1 + key}) + ")";
+        if (!hidden) ++key;
+        const std::wstring wide = Utf8ToWide(text);
+        LVITEMW item{};
+        item.mask = LVIF_TEXT;
+        item.iItem = static_cast<int>(i);
+        item.pszText = const_cast<wchar_t*>(wide.c_str());
+        SendMessageW(list, LVM_SETITEMW, 0, reinterpret_cast<LPARAM>(&item));
+        item.stateMask = LVIS_STATEIMAGEMASK;
+        item.state = INDEXTOSTATEIMAGEMASK(hidden ? 1 : 2);
+        SendMessageW(list, LVM_SETITEMSTATE, i, reinterpret_cast<LPARAM>(&item));
+    }
+    filling_ = was;
+}
+
+void SettingsDialog::SetHidden(int row, bool hidden) {
+    if (row < 0 || row >= static_cast<int>(values_.order.size())) return;
+    const std::string& section = values_.order[static_cast<size_t>(row)];
+    values_.hidden.erase(std::remove(values_.hidden.begin(), values_.hidden.end(), section), values_.hidden.end());
+    if (hidden) values_.hidden.push_back(section);
+    if (std::all_of(values_.order.begin(), values_.order.end(), [&](const std::string& s) { return IsHidden(s); })) {
+        values_.hidden.pop_back();  // One has to stay.
+        MessageBeep(MB_ICONWARNING);
+    }
+    LabelSections();
+}
+
+void SettingsDialog::SetCapturing(bool on) {
+    if (on == capturing_) return;
+    capturing_ = on;
+    SetWindowTextW(Item(kIdCapture), on ? L"Press the keys..." : L"");
+    if (onCapture_) onCapture_(on);
+}
+
+// The box that shortcuts are pressed in. Tab, Enter and Esc keep their meaning in the dialog, unless combined.
+LRESULT CALLBACK SettingsDialog::CaptureProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id,
+                                             DWORD_PTR self) {
+    auto held = [](int vk) { return (GetKeyState(vk) & 0x8000) != 0; };
+    const bool combined = held(VK_CONTROL) || held(VK_MENU) || held(VK_LWIN) || held(VK_RWIN);
+    switch (msg) {
+        case WM_GETDLGCODE: {
+            const auto* m = reinterpret_cast<const MSG*>(lParam);
+            if (m && !combined && (m->wParam == VK_TAB || m->wParam == VK_RETURN || m->wParam == VK_ESCAPE)) break;
+            return DLGC_WANTALLKEYS;
+        }
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN: {
+            if (wParam == VK_CONTROL || wParam == VK_MENU || wParam == VK_SHIFT || wParam == VK_LWIN || wParam == VK_RWIN)
+                return 0;
+            auto* dialog = reinterpret_cast<SettingsDialog*>(self);
+            dialog->pressed_ = KeyChord{};
+            dialog->pressed_.vk = static_cast<unsigned>(wParam);
+            if (held(VK_CONTROL)) dialog->pressed_.mods |= kModCtrl;
+            if (held(VK_MENU)) dialog->pressed_.mods |= kModAlt;
+            if (held(VK_SHIFT)) dialog->pressed_.mods |= kModShift;
+            if (held(VK_LWIN) || held(VK_RWIN)) dialog->pressed_.mods |= kModWin;
+            PostMessageW(GetParent(hwnd), kMsgPressed, 0, 0);  // It may ask something, so not from in here.
+            return 0;
+        }
+        case WM_KEYUP:
+        case WM_SYSKEYUP:
+        case WM_CHAR:
+        case WM_SYSCHAR:
+            return 0;
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(hwnd, CaptureProc, id);
+            break;
+    }
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
+void SettingsDialog::FillShortcuts() {
+    HWND list = Item(kIdShortcuts);
+    filling_ = true;
+    SendMessageW(list, WM_SETREDRAW, FALSE, 0);
+    for (size_t i = 0; i < shortcuts_.size(); ++i)
+        SetRow(list, static_cast<int>(i), {Utf8ToWide(shortcuts_[i].second), L""});
+    LabelShortcuts();
+    SelectRow(list, 0, static_cast<int>(shortcuts_.size()));
+    SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+    filling_ = false;
+    UpdateButtons();
+}
+
+void SettingsDialog::LabelShortcuts() {
+    HWND list = Item(kIdShortcuts);
+    for (size_t i = 0; i < shortcuts_.size(); ++i) {
+        const KeyChord chord = ShortcutOf(shortcuts_[i].first);
+        std::string text = chord.valid() ? KeyChordToString(chord) : "None";
+        if (chord.valid() && shortcuts_[i].first == kRowTabs) text += " to F12";
+        const std::wstring wide = Utf8ToWide(text);
+        LVITEMW item{};
+        item.iSubItem = 1;
+        item.pszText = const_cast<wchar_t*>(wide.c_str());
+        SendMessageW(list, LVM_SETITEMTEXTW, i, reinterpret_cast<LPARAM>(&item));
+    }
+}
+
+KeyChord SettingsDialog::ShortcutOf(const std::string& action) const {
+    if (action == kRowPanel) return values_.globalHotkey;
+    if (action == kRowSettings) return values_.settingsHotkey;
+    if (action == kRowTabs) return values_.tabKeys ? KeyChord{values_.tabMods, VK_F1} : KeyChord();
+    auto it = values_.keybindings.find(action);
+    return it == values_.keybindings.end() ? KeyChord() : it->second;
+}
+
+KeyChord SettingsDialog::DefaultOf(const std::string& action) const {
+    const DialogSettings unset;
+    const Settings defaults;
+    KeyChord chord;
+    if (action == kRowPanel) ParseKeyChord("ctrl+alt+`", chord);
+    else if (action == kRowSettings) ParseKeyChord("ctrl+alt+space", chord);
+    else if (action == kRowTabs) chord = KeyChord{defaults.tabSwitchMods, VK_F1};
+    for (const auto& info : ShortcutList())
+        if (action == info.action) ParseKeyChord(info.chord, chord);
+    return chord;
+}
+
+void SettingsDialog::PutShortcut(const std::string& action, const KeyChord& chord) {
+    if (action == kRowPanel) values_.globalHotkey = chord;
+    else if (action == kRowSettings) values_.settingsHotkey = chord;
+    else if (action == kRowTabs) {
+        values_.tabKeys = chord.valid();
+        if (chord.valid()) values_.tabMods = chord.mods;
+    } else if (chord.valid()) values_.keybindings[action] = chord;
+    else values_.keybindings.erase(action);
+}
+
+// Gives a row a shortcut, or none, taking it from any other row that has it if the user agrees.
+void SettingsDialog::AssignShortcut(int row, KeyChord chord) {
+    if (row < 0 || row >= static_cast<int>(shortcuts_.size())) return;
+    const std::string action = shortcuts_[static_cast<size_t>(row)].first;
+    const bool tabs = action == kRowTabs;
+    if (chord.valid()) {
+        std::string error;
+        if (tabs && !IsTabKey(chord)) error = "Press one of F1 to F12 together with the keys to hold, such as Ctrl+Alt+F1.";
+        if (tabs) chord.vk = VK_F1;
+        if (error.empty()) error = ValidateShortcut(chord, action == kRowPanel || action == kRowSettings);
+        if (!error.empty()) {
+            MessageBoxW(hwnd_, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
+            return;
+        }
+        std::string users;
+        std::vector<std::string> others;
+        for (const auto& [other, label] : shortcuts_) {
+            const KeyChord theirs = ShortcutOf(other);
+            if (other == action || !theirs.valid()) continue;
+            const bool clash = tabs                ? theirs.mods == chord.mods && IsTabKey(theirs)
+                               : other == kRowTabs ? theirs.mods == chord.mods && IsTabKey(chord)
+                                                   : theirs == chord;
+            if (!clash) continue;
+            others.push_back(other);
+            users += "\n    " + label;
+        }
+        if (!others.empty()) {
+            const std::string question = KeyChordToString(chord) + (tabs ? " to F12" : "") + " is already used for:\n" +
+                                         users + "\n\nUse it for this instead?";
+            if (MessageBoxW(hwnd_, Utf8ToWide(question).c_str(), L"Termi-nous", MB_ICONQUESTION | MB_YESNO) != IDYES) return;
+            for (const auto& other : others) PutShortcut(other, KeyChord());
+        }
+    }
+    PutShortcut(action, chord);
+    if (capturing_) SetWindowTextW(Item(kIdCapture), chord.valid() ? Utf8ToWide(KeyChordToString(chord)).c_str() : L"");
+    LabelShortcuts();
+    LabelSections();
+    UpdateButtons();
+}
+
+void SettingsDialog::ResetShortcuts() {
+    if (MessageBoxW(hwnd_, L"Reset all shortcuts to their defaults?", L"Termi-nous", MB_ICONQUESTION | MB_YESNO) != IDYES)
+        return;
+    for (const auto& row : shortcuts_) PutShortcut(row.first, DefaultOf(row.first));
+    LabelShortcuts();
+    LabelSections();
+}
+
 void SettingsDialog::MoveSection(int delta) {
-    int from = static_cast<int>(SendMessageW(Item(kIdList), LB_GETCURSEL, 0, 0));
+    int from = SelectedRow(kIdList);
     int to = from + delta;
     if (from < 0 || to < 0 || to >= static_cast<int>(values_.order.size())) return;
     std::swap(values_.order[static_cast<size_t>(from)], values_.order[static_cast<size_t>(to)]);
@@ -712,7 +951,7 @@ void SettingsDialog::RemoveHost() {
 }
 
 void SettingsDialog::UpdateButtons() {
-    const int section = static_cast<int>(SendMessageW(Item(kIdList), LB_GETCURSEL, 0, 0));
+    const int section = SelectedRow(kIdList);
     const bool host = SelectedRow(kIdHosts) >= 0, serial = SelectedRow(kIdSerials) >= 0;
     // A disabled button must not keep the keyboard focus.
     auto enable = [&](int id, int fallback, bool on) {
@@ -726,6 +965,9 @@ void SettingsDialog::UpdateButtons() {
     enable(kIdRemove, kIdHosts, host);
     enable(kIdSerialEdit, kIdSerials, serial);
     enable(kIdSerialRemove, kIdSerials, serial);
+    const bool shortcut = SelectedRow(kIdShortcuts) >= 0;
+    enable(kIdClear, kIdShortcuts, shortcut);
+    enable(kIdDefault, kIdShortcuts, shortcut);
 }
 
 }  // namespace tn

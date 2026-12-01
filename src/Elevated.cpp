@@ -141,6 +141,7 @@ struct Link {
 
     std::mutex callbackMutex;  // held during callbacks, so that none is running once the session has been closed
     bool closed = false;
+    bool lineStart = true;  // what was shown last ended its line
     std::function<void(const char*, size_t)> onData;
     std::function<void(int)> onExit;
 
@@ -155,11 +156,18 @@ struct Link {
 
     void Data(const char* p, size_t n) {
         std::lock_guard<std::mutex> lock(callbackMutex);
-        if (!closed && onData) onData(p, n);
+        Show(p, n);
     }
+    // On a line of its own.
     void Notice(const std::string& text) {
-        std::string s = "\x1b[90m[" + text + "]\x1b[0m\r\n";
-        Data(s.data(), s.size());
+        std::lock_guard<std::mutex> lock(callbackMutex);
+        std::string s = (lineStart ? "" : "\r\n") + ("\x1b[90m[" + text + "]\x1b[0m\r\n");
+        Show(s.data(), s.size());
+    }
+    void Show(const char* p, size_t n) {  // with callbackMutex held
+        if (closed || !onData || n == 0) return;
+        lineStart = p[n - 1] == '\n';
+        onData(p, n);
     }
     void Finish(int code) {
         exitCode = code;
