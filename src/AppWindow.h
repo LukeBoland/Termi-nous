@@ -63,6 +63,9 @@ private:
     bool TryOpenSmartLink(PaneSession* pane, int64_t absLine, int col);
     bool ScreenToCell(PaneSession* pane, const RectF& paneBounds, float x, float y, int64_t& absLineOut,
                       int& colOut) const;
+    // For selecting: the nearest boundary between characters, keeping points outside the pane at its edges.
+    void ScreenToBoundary(PaneSession* pane, const RectF& paneBounds, float x, float y, int64_t& absLineOut,
+                          int& colOut) const;
 
     // Export, persistence & OS integration.
     void ExportSessionText(bool allSessions);

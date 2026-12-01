@@ -89,6 +89,7 @@ public:
     // Selection state (in absolute line coordinates).
     bool hasSelection() const { return hasSelection_; }
     bool blockSelection() const { return blockSelection_; }
+    bool isSelectionEmpty() const { return selStartLine_ == selEndLine_ && selStartCol_ == selEndCol_; }
     void BeginSelection(int64_t absLine, int col, bool block);
     void UpdateSelection(int64_t absLine, int col);
     void ClearSelection() { hasSelection_ = false; }

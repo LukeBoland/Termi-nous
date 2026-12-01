@@ -252,7 +252,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                         p->DrainOutput(p == ActivePane());
                         std::string exitText = "\r\n\x1b[90m[Process exited with code " + std::to_string(code) + "]\x1b[0m\r\n";
                         p->terminal().Feed(exitText);
-                        if (settings_.notifications && GetForegroundWindow() != hwnd_) {
+                        if (settings_.notifications && !IsPanelFocused()) {
                             ShowToastNotification("Session Finished", p->DisplayTitle() + " exited (" + std::to_string(code) + ")");
                         }
                         InvalidateRect(hwnd_, nullptr, FALSE);
@@ -1111,6 +1111,13 @@ void AppWindow::PasteFromClipboard() {
     SendToActiveOrBroadcast(utf8);
 }
 
+void AppWindow::ScreenToBoundary(PaneSession* pane, const RectF& paneBounds, float x, float y, int64_t& absLineOut,
+                                 int& colOut) const {
+    RectF content = renderer_.PaneContentRect(paneBounds, static_cast<float>(settings_.padding));
+    ScreenToCell(pane, paneBounds, std::max(x + renderer_.cellWidth() * 0.5f, content.left), std::max(y, content.top),
+                 absLineOut, colOut);
+}
+
 bool AppWindow::ScreenToCell(PaneSession* pane, const RectF& paneBounds, float x, float y, int64_t& absLineOut,
                              int& colOut) const {
     RectF content = renderer_.PaneContentRect(paneBounds, static_cast<float>(settings_.padding));
@@ -1165,6 +1172,7 @@ void AppWindow::OnMouseDown(float x, float y, bool rightButton) {
                 return;
             }
             bool block = (CurrentModifiers() & kModAlt) != 0;
+            ScreenToBoundary(pl.pane, pl.bounds, x, y, absLine, col);
             pl.pane->BeginSelection(absLine, col, block);
             selecting_ = true;
             selectingPane_ = pl.pane;
@@ -1192,10 +1200,9 @@ void AppWindow::OnMouseMove(float x, float y) {
     if (selecting_ && selectingPane_) {
         int64_t absLine = 0;
         int col = 0;
-        if (ScreenToCell(selectingPane_, selectingBounds_, x, y, absLine, col)) {
-            selectingPane_->UpdateSelection(absLine, col);
-            InvalidateRect(hwnd_, nullptr, FALSE);
-        }
+        ScreenToBoundary(selectingPane_, selectingBounds_, x, y, absLine, col);
+        selectingPane_->UpdateSelection(absLine, col);
+        InvalidateRect(hwnd_, nullptr, FALSE);
     }
 }
 
@@ -1207,6 +1214,8 @@ void AppWindow::OnMouseUp(float, float) {
     if (selecting_) {
         selecting_ = false;
         ReleaseCapture();
+        // A plain click selects nothing; keeping it would make the next right click copy instead of paste.
+        if (selectingPane_ && selectingPane_->isSelectionEmpty()) selectingPane_->ClearSelection();
         if (selectingPane_ && settings_.copyOnSelect && !selectingPane_->SelectedText().empty()) {
             CopySelectionToClipboard();
         }
