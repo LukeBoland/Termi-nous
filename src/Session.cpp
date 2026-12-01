@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <ctime>
+#include <utility>
 
 #include "Utf.h"
 
@@ -53,6 +54,8 @@ public:
         attrBuf_.resize(attrSize);
         STARTUPINFOEXW si{};
         si.StartupInfo.cb = sizeof(si);
+        // Null std handles stop the child from picking up our own redirected stdio instead of the pseudoconsole.
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuf_.data());
         if (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &attrSize) ||
             !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, hpc_, sizeof(hpc_),
@@ -104,6 +107,7 @@ public:
 
         alive_ = true;
         reader_ = std::thread([this]() { ReaderLoop(); });
+        watcher_ = std::thread([this]() { WatchProcess(); });
 
         if (!profile_.startupCommand.empty()) {
             Write(profile_.startupCommand + "\r\n");
@@ -118,6 +122,7 @@ public:
     }
 
     void Resize(int cols, int rows) override {
+        std::lock_guard<std::mutex> lock(hpcMutex_);
         if (!hpc_) return;
         COORD size{static_cast<SHORT>(std::max(1, cols)), static_cast<SHORT>(std::max(1, rows))};
         ResizePseudoConsole(hpc_, size);
@@ -125,28 +130,53 @@ public:
 
     void Terminate() override {
         alive_ = false;
-        if (hpc_) {
-            ClosePseudoConsole(hpc_);
-            hpc_ = nullptr;
+        ClosePty();
+        if (pi_.hProcess && WaitForSingleObject(pi_.hProcess, 50) == WAIT_TIMEOUT) TerminateProcess(pi_.hProcess, 0);
+        if (watcher_.joinable()) watcher_.join();
+        if (reader_.joinable()) {
+            // The reader normally ends on its own once the pseudoconsole is gone. If not, abort its blocking read,
+            // repeating because a cancel that lands between two reads has no effect.
+            HANDLE reader = reader_.native_handle();
+            DWORD wait = WaitForSingleObject(reader, 200);
+            stopReading_ = true;
+            while (wait == WAIT_TIMEOUT) {
+                CancelSynchronousIo(reader);
+                wait = WaitForSingleObject(reader, 10);
+            }
+            reader_.join();
         }
+        // Both threads have finished, so nothing else can be using these handles.
         if (inWrite_ != INVALID_HANDLE_VALUE) { CloseHandle(inWrite_); inWrite_ = INVALID_HANDLE_VALUE; }
         if (outRead_ != INVALID_HANDLE_VALUE) { CloseHandle(outRead_); outRead_ = INVALID_HANDLE_VALUE; }
-        if (pi_.hProcess) {
-            if (WaitForSingleObject(pi_.hProcess, 50) == WAIT_TIMEOUT) TerminateProcess(pi_.hProcess, 0);
-            CloseHandle(pi_.hProcess);
-            pi_.hProcess = nullptr;
-        }
+        if (pi_.hProcess) { CloseHandle(pi_.hProcess); pi_.hProcess = nullptr; }
         if (pi_.hThread) { CloseHandle(pi_.hThread); pi_.hThread = nullptr; }
-        if (reader_.joinable()) reader_.join();
     }
 
     bool IsAlive() const override { return alive_; }
     int ExitCode() const override { return exitCode_; }
 
 private:
+    // Closes the pseudoconsole once, whichever thread gets here first. The close itself runs outside the lock
+    // because it can block until the reader has drained the remaining output.
+    void ClosePty() {
+        HPCON hpc = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(hpcMutex_);
+            std::swap(hpc, hpc_);
+        }
+        if (hpc) ClosePseudoConsole(hpc);
+    }
+
+    // ConPTY keeps the output pipe open after the shell exits, so the reader would wait forever. Closing the
+    // pseudoconsole when the process ends lets the reader drain what is left, reach end-of-file and report the exit.
+    void WatchProcess() {
+        WaitForSingleObject(pi_.hProcess, INFINITE);
+        ClosePty();
+    }
+
     void ReaderLoop() {
         char buf[8192];
-        for (;;) {
+        while (!stopReading_) {
             DWORD n = 0;
             BOOL ok = ReadFile(outRead_, buf, sizeof(buf), &n, nullptr);
             if (!ok || n == 0) break;
@@ -165,12 +195,15 @@ private:
     Profile profile_;
     std::function<void(const char*, size_t)> onData_;
     std::function<void(int)> onExit_;
-    HPCON hpc_ = nullptr;
+    std::mutex hpcMutex_;
+    HPCON hpc_ = nullptr;  // Guarded by hpcMutex_ once the threads are running.
     HANDLE inWrite_ = INVALID_HANDLE_VALUE;
     HANDLE outRead_ = INVALID_HANDLE_VALUE;
     PROCESS_INFORMATION pi_{};
     std::vector<uint8_t> attrBuf_;
     std::thread reader_;
+    std::thread watcher_;
+    std::atomic<bool> stopReading_{false};
     std::atomic<bool> alive_{false};
     std::atomic<int> exitCode_{0};
 };

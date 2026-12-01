@@ -1,7 +1,9 @@
 // Portable unit tests for Terminal, Json, Config, PaneSession, and Workspace.
 // Build on any platform:  cmake -B build -DTERMINOUS_TESTS_ONLY=ON && cmake --build build && ctest --test-dir build
+#include <chrono>
 #include <cstdio>
 #include <string>
+#include <thread>
 
 #include "../src/Config.h"
 #include "../src/Json.h"
@@ -220,6 +222,68 @@ static void TestWorkspaceSplitsAndNavigation() {
     CHECK(layouts.size() == 2);
 }
 
+#ifdef _WIN32
+static bool WaitForExit(PaneSession& p, int timeoutMs) {
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    while (!p.hasExited() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return p.hasExited();
+}
+
+static Profile CmdProfile(const std::string& commandLine) {
+    Profile prof;
+    prof.name = "TestCmd";
+    prof.commandLine = commandLine;
+    return prof;
+}
+
+// The shell exiting on its own must be noticed, with its exit code and all of its output.
+static void TestConPtyNaturalExit() {
+    for (int i = 0; i < 10; ++i) {
+        PaneSession p(1, CmdProfile("cmd.exe /d /c \"echo first& echo last-line& exit 7\""), 80, 24, 1000, {}, "");
+        CHECK(p.Start(nullptr));
+        CHECK(WaitForExit(p, 5000));
+        CHECK(p.exitCode() == 7);
+        CHECK(!p.isAlive());
+        p.DrainOutput(true);
+        std::u32string text = p.terminal().GetAllText();
+        CHECK(text.find(U"first") != std::u32string::npos);
+        CHECK(text.find(U"last-line") != std::u32string::npos);
+        p.Resize(100, 30);  // Must be harmless once the pseudoconsole has gone.
+        p.SendInput("x");
+    }
+}
+
+// Typing "exit" into an interactive shell is the case users hit.
+static void TestConPtyInteractiveExit() {
+    PaneSession p(1, CmdProfile("cmd.exe /d"), 80, 24, 1000, {}, "");
+    CHECK(p.Start(nullptr));
+    p.SendCommandLine("exit 9");
+    CHECK(WaitForExit(p, 5000));
+    CHECK(p.exitCode() == 9);
+}
+
+// Closing a pane must not hang, whether its shell is idle, busy, just started or already exiting.
+static void TestConPtyTerminate() {
+    auto timed = [](const char* cmd, int delayMs) {
+        PaneSession p(1, CmdProfile(cmd), 80, 24, 1000, {}, "");
+        CHECK(p.Start(nullptr));
+        std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
+        auto t0 = std::chrono::steady_clock::now();
+        p.Terminate();
+        CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(3));
+        p.Terminate();  // Idempotent.
+    };
+    timed("cmd.exe /d", 500);
+    timed("cmd.exe /d /c \"for /l %i in (1,1,1000000) do @echo flood %i\"", 500);
+    for (int delay = 0; delay <= 100; delay += 10) {
+        timed("cmd.exe /d", delay);
+        timed("cmd.exe /d /c exit 3", delay);
+    }
+}
+#endif
+
 int main() {
     TestBasicPrint();
     TestWrapAndScroll();
@@ -235,6 +299,11 @@ int main() {
     TestParseColor();
     TestConfigInheritanceAndConflicts();
     TestWorkspaceSplitsAndNavigation();
+#ifdef _WIN32
+    TestConPtyNaturalExit();
+    TestConPtyInteractiveExit();
+    TestConPtyTerminate();
+#endif
     if (g_failures == 0) std::printf("All tests passed\n");
     return g_failures == 0 ? 0 : 1;
 }
