@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstdio>
+#include <charconv>
 
 #ifdef _WIN32
 #include "Win32Common.h"
@@ -141,18 +141,15 @@ uint8_t ParseMods(const std::string& s) {
 }  // namespace
 
 uint32_t ParseColor(const std::string& s, uint32_t def) {
-    if (s.size() == 7 && s[0] == '#') {
-        unsigned v = 0;
-        if (std::sscanf(s.c_str() + 1, "%6x", &v) == 1) return v;
-    }
-    if (s.size() == 4 && s[0] == '#') {
-        unsigned v = 0;
-        if (std::sscanf(s.c_str() + 1, "%3x", &v) == 1) {
-            unsigned r = (v >> 8) & 0xF, g = (v >> 4) & 0xF, b = v & 0xF;
-            return (r * 17) << 16 | (g * 17) << 8 | (b * 17);
-        }
-    }
-    return def;
+    // Accepts exactly "#rrggbb" or "#rgb"; anything else yields def.
+    if ((s.size() != 7 && s.size() != 4) || s[0] != '#') return def;
+    uint32_t v = 0;
+    const char* end = s.data() + s.size();
+    auto [ptr, ec] = std::from_chars(s.data() + 1, end, v, 16);
+    if (ec != std::errc() || ptr != end) return def;
+    if (s.size() == 7) return v;
+    uint32_t r = (v >> 8) & 0xF, g = (v >> 4) & 0xF, b = v & 0xF;
+    return (r * 17) << 16 | (g * 17) << 8 | (b * 17);
 }
 
 bool ParseKeyChord(const std::string& text, KeyChord& out) {

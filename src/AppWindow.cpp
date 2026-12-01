@@ -236,8 +236,8 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                 for (PaneSession* p : panes) {
                     if (p->id() == id) {
                         p->DrainOutput(p == ActivePane());
-                        std::string msg = "\r\n\x1b[90m[Process exited with code " + std::to_string(code) + "]\x1b[0m\r\n";
-                        p->terminal().Feed(msg);
+                        std::string exitText = "\r\n\x1b[90m[Process exited with code " + std::to_string(code) + "]\x1b[0m\r\n";
+                        p->terminal().Feed(exitText);
                         if (settings_.notifications && GetForegroundWindow() != hwnd_) {
                             ShowToastNotification("Session Finished", p->DisplayTitle() + " exited (" + std::to_string(code) + ")");
                         }

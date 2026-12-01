@@ -155,6 +155,18 @@ static void TestJson() {
     CHECK(!Json::Parse("{\"a\": }", bad));
 }
 
+static void TestParseColor() {
+    const uint32_t def = 0xABCDEF;
+    CHECK(ParseColor("#123456", def) == 0x123456);
+    CHECK(ParseColor("#FfA0b9", def) == 0xFFA0B9);
+    CHECK(ParseColor("#f0a", def) == 0xFF00AA);
+    CHECK(ParseColor("#000", def) == 0);
+    for (const char* bad : {"", "#", "123456", "#12", "#12345", "#1234567", "#12zz99", "#1g2", "#-12345", "#+12345",
+                            "# 12345", "#0x1234", "#zzzzzz"}) {
+        CHECK(ParseColor(bad, def) == def);
+    }
+}
+
 static void TestConfigInheritanceAndConflicts() {
     Json root;
     bool ok = Json::Parse(R"({
@@ -220,6 +232,7 @@ int main() {
     TestScrollRegion();
     TestResize();
     TestJson();
+    TestParseColor();
     TestConfigInheritanceAndConflicts();
     TestWorkspaceSplitsAndNavigation();
     if (g_failures == 0) std::printf("All tests passed\n");
