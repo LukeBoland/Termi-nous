@@ -110,6 +110,9 @@ private:
     float fontSizeDip_ = 12.0f;
     float cellWidth_ = 8.0f;
     float cellHeight_ = 16.0f;
+    // Extra advance per character that makes each font's natural width match cellWidth_.
+    float termSpacing_ = 0.0f;
+    float termBoldSpacing_ = 0.0f;
     float dpiX_ = 96.0f, dpiY_ = 96.0f;
 };
 

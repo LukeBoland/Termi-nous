@@ -18,7 +18,7 @@
 #include <windowsx.h>
 #include <shellapi.h>
 #include <d2d1.h>
-#include <dwrite.h>
+#include <dwrite_1.h>
 #include <wrl/client.h>
 
 #include <string>

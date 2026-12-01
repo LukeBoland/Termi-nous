@@ -98,17 +98,23 @@ void Renderer::UpdateTextFormat() {
     if (uiFormat_) uiFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     if (uiSmallFormat_) uiSmallFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
 
-    // Measure monospace cell dimensions using an 'M' glyph layout.
-    if (termFormat_) {
+    // Measure the monospace cell using an 'M' glyph layout.
+    auto measure = [&](IDWriteTextFormat* fmt, DWRITE_TEXT_METRICS& m) {
         ComPtr<IDWriteTextLayout> layout;
-        if (SUCCEEDED(dwFactory_->CreateTextLayout(L"M", 1, termFormat_.Get(), 1000.0f, 1000.0f,
-                                                   layout.GetAddressOf()))) {
-            DWRITE_TEXT_METRICS m{};
-            if (SUCCEEDED(layout->GetMetrics(&m))) {
-                cellWidth_ = std::max(4.0f, std::ceil(m.widthIncludingTrailingWhitespace));
-                cellHeight_ = std::max(8.0f, std::ceil(m.height * 1.1f));
-            }
-        }
+        return fmt && SUCCEEDED(dwFactory_->CreateTextLayout(L"M", 1, fmt, 1000.0f, 1000.0f, layout.GetAddressOf())) &&
+               SUCCEEDED(layout->GetMetrics(&m));
+    };
+    termSpacing_ = termBoldSpacing_ = 0.0f;
+    DWRITE_TEXT_METRICS m{};
+    if (measure(termFormat_.Get(), m)) {
+        // Snap the cell to whole device pixels so adjacent cell backgrounds meet without seams. Text is then spaced
+        // to match when drawn; otherwise it drifts away from the cursor and highlights along the line.
+        float scale = dpiScale();
+        cellWidth_ = std::max(4.0f, std::round(m.widthIncludingTrailingWhitespace * scale) / scale);
+        cellHeight_ = std::max(8.0f, std::ceil(m.height * 1.1f));
+        termSpacing_ = termBoldSpacing_ = cellWidth_ - m.widthIncludingTrailingWhitespace;
+        DWRITE_TEXT_METRICS bold{};
+        if (measure(termBoldFormat_.Get(), bold)) termBoldSpacing_ = cellWidth_ - bold.widthIncludingTrailingWhitespace;
     }
 }
 
@@ -136,7 +142,10 @@ void Renderer::DiscardDeviceResources() {
 
 void Renderer::Resize(UINT width, UINT height) {
     UINT dpi = GetDpiForWindow(hwnd_);
-    if (dpi > 0) dpiX_ = dpiY_ = static_cast<float>(dpi);
+    if (dpi > 0 && static_cast<float>(dpi) != dpiX_) {
+        dpiX_ = dpiY_ = static_cast<float>(dpi);
+        UpdateTextFormat();  // The cell width is snapped to device pixels, so it depends on the DPI.
+    }
     if (rt_) {
         rt_->SetDpi(dpiX_, dpiY_);
         rt_->Resize(D2D1::SizeU(std::max(1u, width), std::max(1u, height)));
@@ -449,9 +458,12 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
                 char32_t ch = (state.privacyMode && static_cast<size_t>(col) < privacyRow.size())
                                   ? privacyRow[static_cast<size_t>(col)]
                                   : (c.ch ? c.ch : U' ');
+                // Glyphs outside ASCII may come from a fallback font with other advances, so they get their own run.
+                bool ascii = ch < 0x80;
+                if (!ascii && !runText.empty()) break;
                 AppendWide(runText, ch);
                 ++col;
-                if (c.attrs & kWide) break;  // draw wide glyphs individually to preserve grid alignment
+                if (!ascii || (c.attrs & kWide)) break;  // draw wide glyphs individually to preserve grid alignment
             }
             float rx = content.left + runStart * cellWidth_;
             float rw = (col - runStart) * cellWidth_;
@@ -460,8 +472,17 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
             brush_->SetColor(ResolveColor(fgCode, scheme, !inv, first.attrs));
             IDWriteTextFormat* fmt = (first.attrs & kBold) ? termBoldFormat_.Get() : termFormat_.Get();
             if (fmt && !runText.empty()) {
-                rt_->DrawText(runText.c_str(), static_cast<UINT32>(runText.size()), fmt,
-                              D2D1::RectF(rx, y, rx + rw + cellWidth_, y + cellHeight_), brush_.Get());
+                UINT32 len = static_cast<UINT32>(runText.size());
+                ComPtr<IDWriteTextLayout> layout;
+                if (SUCCEEDED(dwFactory_->CreateTextLayout(runText.c_str(), len, fmt, rw + cellWidth_, cellHeight_,
+                                                           layout.GetAddressOf()))) {
+                    ComPtr<IDWriteTextLayout1> layout1;
+                    if (SUCCEEDED(layout.As(&layout1))) {
+                        float spacing = (first.attrs & kBold) ? termBoldSpacing_ : termSpacing_;
+                        layout1->SetCharacterSpacing(0.0f, spacing, 0.0f, DWRITE_TEXT_RANGE{0, len});
+                    }
+                    rt_->DrawTextLayout(D2D1::Point2F(rx, y), layout.Get(), brush_.Get());
+                }
             }
             if (first.attrs & kUnderline) {
                 rt_->DrawLine(D2D1::Point2F(rx, y + cellHeight_ - 2.0f), D2D1::Point2F(rx + rw, y + cellHeight_ - 2.0f),
