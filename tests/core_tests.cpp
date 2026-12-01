@@ -283,6 +283,44 @@ static void TestWslTitles() {
     CHECK(local.EffectiveTitle() == "a title");  // other sections are unchanged
 }
 
+static void TestTabNumbers() {
+    std::vector<std::shared_ptr<PaneSession>> panes;
+    std::vector<std::unique_ptr<Tab>> tabs;
+    auto open = [&](const std::string& distro) {
+        Profile p;
+        p.name = distro + " (WSL)";
+        p.kind = "wsl";
+        p.commandLine = "wsl.exe -d " + distro;
+        panes.push_back(std::make_shared<PaneSession>(panes.size() + 1, p, 80, 24, 100, std::vector<Trigger>{}, ""));
+        tabs.push_back(std::make_unique<Tab>());
+        tabs.back()->activePane = panes.back().get();
+    };
+    auto titles = [&] {
+        NumberTabs(tabs);
+        std::string s;
+        for (const auto& t : tabs) s += t->EffectiveTitle() + ";";
+        return s;
+    };
+    open("Ubuntu");
+    open("Fedora");
+    CHECK(titles() == "Ubuntu;Fedora;");
+    open("Ubuntu");
+    open("Ubuntu");
+    CHECK(titles() == "Ubuntu (1);Fedora;Ubuntu (2);Ubuntu (3);");
+    tabs.erase(tabs.begin() + 2);  // the others keep their numbers
+    CHECK(titles() == "Ubuntu (1);Fedora;Ubuntu (3);");
+    open("Ubuntu");  // takes the free one
+    CHECK(titles() == "Ubuntu (1);Fedora;Ubuntu (3);Ubuntu (2);");
+    tabs[2]->title = "Work";  // named by the user, so no longer sharing
+    CHECK(titles() == "Ubuntu (1);Fedora;Work;Ubuntu (2);");
+    tabs[0]->title = "Home";
+    CHECK(titles() == "Home;Fedora;Work;Ubuntu;");
+    tabs[0]->title.clear();
+    CHECK(titles() == "Ubuntu (1);Fedora;Work;Ubuntu (2);");
+    tabs.clear();
+    NumberTabs(tabs);
+}
+
 static void TestSectionOrderAndSettingsEdits() {
     std::vector<std::unique_ptr<Tab>> tabs;
     auto s = BuildSections({}, tabs, {"Serial", "Unknown", "Command Prompt"});
@@ -419,6 +457,7 @@ int main() {
     TestSections();
     TestSectionOrderAndSettingsEdits();
     TestWslTitles();
+    TestTabNumbers();
     TestWorkspaceSplitsAndNavigation();
 #ifdef _WIN32
     TestConPtyNaturalExit();

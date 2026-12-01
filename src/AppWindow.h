@@ -109,6 +109,7 @@ private:
     void OnHotkey(int id);
     void OpenSettingsDialog();
     void RefreshSections() {
+        NumberTabs(tabs_);
         renderState_.sections = BuildSections(settings_.profiles, tabs_, settings_.sectionOrder);
     }
     void ShowStatusBanner(const std::string& msg, UINT durationMs = 3500);

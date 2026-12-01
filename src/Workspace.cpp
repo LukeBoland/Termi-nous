@@ -103,10 +103,41 @@ std::string WslDistroName(const Profile& profile) {
     return name;
 }
 
+void NumberTabs(const std::vector<std::unique_ptr<Tab>>& tabs) {
+    for (const auto& t : tabs) {
+        std::string name;
+        if (t->title.empty() && t->activePane && SectionNameFor(t->activePane->profile()) == "WSL")
+            name = WslDistroName(t->activePane->profile());
+        if (name != t->numberedName) {
+            t->numberedName = name;
+            t->number = 0;
+        }
+    }
+    for (const auto& t : tabs) {
+        t->showNumber = false;
+        if (t->numberedName.empty()) continue;
+        std::vector<int> used;
+        int sharing = 0;
+        for (const auto& other : tabs) {
+            if (other->numberedName != t->numberedName) continue;
+            ++sharing;
+            if (other != t) used.push_back(other->number);
+        }
+        if (t->number == 0) {
+            t->number = 1;
+            while (std::find(used.begin(), used.end(), t->number) != used.end()) ++t->number;
+        }
+        t->showNumber = sharing > 1;
+    }
+}
+
 std::string Tab::EffectiveTitle() const {
     if (!title.empty()) return title;
     // Distros set titles like "user@host: ~", which don't say which distro it is.
-    if (activePane && SectionNameFor(activePane->profile()) == "WSL") return WslDistroName(activePane->profile());
+    if (activePane && SectionNameFor(activePane->profile()) == "WSL") {
+        std::string name = WslDistroName(activePane->profile());
+        return showNumber && name == numberedName ? name + " (" + std::to_string(number) + ")" : name;
+    }
     if (activePane) return activePane->DisplayTitle();
     return "Terminal";
 }

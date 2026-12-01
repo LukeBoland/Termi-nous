@@ -57,6 +57,11 @@ struct Tab {
     PaneSession* zoomedPane = nullptr;  // non-null when single-pane zoom is toggled
     bool broadcastInput = false;
 
+    // Set by NumberTabs, to tell apart tabs named after the same distro.
+    std::string numberedName;
+    int number = 0;
+    bool showNumber = false;
+
     std::string EffectiveTitle() const;
     bool HasUnreadActivity() const;
     bool HasBell() const;
@@ -75,6 +80,10 @@ std::string SectionNameFor(const Profile& profile);
 
 // The distro a WSL profile starts: the one its command names, or else the profile's name without its "(WSL)" suffix.
 std::string WslDistroName(const Profile& profile);
+
+// Numbers the tabs that are named after the same distro. A tab keeps its number while it is open; new ones get the
+// lowest that is free. Tabs the user has named, and distros with a single tab, show none.
+void NumberTabs(const std::vector<std::unique_ptr<Tab>>& tabs);
 
 // All sections in display order. The built-in ones are always present, so a section's F key doesn't depend on what
 // is installed or open; sections for custom profiles follow. Sections named in `order` come first, in that order.

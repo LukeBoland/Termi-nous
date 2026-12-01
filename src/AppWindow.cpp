@@ -726,6 +726,7 @@ void AppWindow::RebuildOverlayItems() {
             renderState_.overlayItems.push_back(std::move(item));
         }
     } else if (renderState_.overlay == OverlayMode::NewSessionLauncher) {
+        NumberTabs(tabs_);
         const std::string& cat = renderState_.launcherFilterCategory;
         // 1. Currently open sessions matching category filter.
         for (size_t ti = 0; ti < tabs_.size(); ++ti) {
