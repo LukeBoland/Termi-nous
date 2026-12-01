@@ -196,8 +196,8 @@ static void TestConfigInheritanceAndConflicts() {
 static void TestHotkeySettings() {
     Json root;
     CHECK(Json::Parse("{}", root));
-    CHECK(ParseSettings(root).tabSwitchMods == kModWin);
-    CHECK(ParseSettings(root).globalHotkey == (KeyChord{kModWin, 0xC0}));
+    CHECK(ParseSettings(root).tabSwitchMods == (kModCtrl | kModAlt));
+    CHECK(ParseSettings(root).globalHotkey == (KeyChord{kModCtrl | kModAlt, 0xC0}));
 
     CHECK(Json::Parse(R"({"tabSwitchModifier": "none", "globalHotkey": "win+~"})", root));
     CHECK(ParseSettings(root).tabSwitchMods == 0);

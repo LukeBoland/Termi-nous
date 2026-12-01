@@ -104,7 +104,7 @@ struct Settings {
     double opacity = 1.0;
 
     bool tabBarAutoHide = true;
-    uint8_t tabSwitchMods = kModWin;   // modifier needed with F1..F12 for tab switching
+    uint8_t tabSwitchMods = kModCtrl | kModAlt;  // modifier needed with F1..F12 for tab switching
     bool tabSwitchFKeys = true;
 
     bool quakeMode = false;            // window docks to top of screen and toggles with hotkey

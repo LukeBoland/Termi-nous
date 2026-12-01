@@ -272,9 +272,9 @@ Json DefaultSettingsJson() {
     root.set("notifications", true);
     root.set("tabBarAutoHide", true);
     root.set("tabSwitchFKeys", true);
-    root.set("tabSwitchModifier", "win");
+    root.set("tabSwitchModifier", "ctrl+alt");
     root.set("quakeMode", false);
-    root.set("globalHotkey", "win+`");
+    root.set("globalHotkey", "ctrl+alt+`");
     root.set("editorCommand", "code -g \"{path}:{line}\"");
 
     Json defaults = Json::MakeObject();
@@ -349,9 +349,9 @@ Settings ParseSettings(const Json& root) {
     s.opacity = std::clamp(root["opacity"].asNumber(s.opacity), 0.2, 1.0);
     s.tabBarAutoHide = root["tabBarAutoHide"].asBool(s.tabBarAutoHide);
     s.tabSwitchFKeys = root["tabSwitchFKeys"].asBool(s.tabSwitchFKeys);
-    s.tabSwitchMods = ParseMods(root["tabSwitchModifier"].asString("win"));
+    s.tabSwitchMods = ParseMods(root["tabSwitchModifier"].asString("ctrl+alt"));
     s.quakeMode = root["quakeMode"].asBool(s.quakeMode);
-    std::string hk = root["globalHotkey"].asString("win+`");
+    std::string hk = root["globalHotkey"].asString("ctrl+alt+`");
     if (!hk.empty() && !ParseKeyChord(hk, s.globalHotkey)) s.warnings.push_back("Invalid globalHotkey: " + hk);
     s.editorCommand = root["editorCommand"].asString(s.editorCommand);
     s.logDirectory = root["logDirectory"].asString();
