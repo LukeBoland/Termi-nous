@@ -362,7 +362,8 @@ Json DefaultSettingsJson() {
     root.set("tabBarMonitor", "focused");
     root.set("tabSwitchFKeys", true);
     root.set("tabSwitchModifier", "ctrl+alt");
-    root.set("quakeMode", false);
+    root.set("panelWidthPercent", 70);
+    root.set("panelHeightPercent", 50);
     root.set("globalHotkey", "ctrl+alt+`");
     root.set("settingsHotkey", "ctrl+alt+space");
     root.set("editorCommand", "code -g \"{path}:{line}\"");
@@ -446,7 +447,8 @@ Settings ParseSettings(const Json& root) {
     for (size_t i = 0; order.isArray() && i < order.size(); ++i) s.sectionOrder.push_back(order.at(i).asString());
     s.tabSwitchFKeys = root["tabSwitchFKeys"].asBool(s.tabSwitchFKeys);
     s.tabSwitchMods = ParseMods(root["tabSwitchModifier"].asString("ctrl+alt"));
-    s.quakeMode = root["quakeMode"].asBool(s.quakeMode);
+    s.panelWidthPercent = std::clamp(root["panelWidthPercent"].asInt(s.panelWidthPercent), 20, 100);
+    s.panelHeightPercent = std::clamp(root["panelHeightPercent"].asInt(s.panelHeightPercent), 15, 100);
     std::string hk = root["globalHotkey"].asString("ctrl+alt+`");
     if (!hk.empty() && !ParseKeyChord(hk, s.globalHotkey)) s.warnings.push_back("Invalid globalHotkey: " + hk);
     hk = root["settingsHotkey"].asString("ctrl+alt+space");

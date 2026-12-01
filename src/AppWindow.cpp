@@ -73,7 +73,7 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow) {
     settings_ = LoadSettings();
     renderState_.settings = &settings_;
     renderState_.tabs = &tabs_;
-    renderState_.tabBarReveal = 0.0f;
+    taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -85,9 +85,10 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow) {
     wc.lpszClassName = L"TermiNousWindowClass";
     RegisterClassExW(&wc);
 
-    DWORD exStyle = WS_EX_ACCEPTFILES;
-    HWND hwnd = CreateWindowExW(exStyle, wc.lpszClassName, L"Termi-nous", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
-                                CW_USEDEFAULT, 1280, 800, nullptr, nullptr, hInstance, this);
+    // Borderless and topmost, attached below the tab bar. WS_THICKFRAME makes its edges resizable.
+    DWORD exStyle = WS_EX_ACCEPTFILES | WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
+    HWND hwnd = CreateWindowExW(exStyle, wc.lpszClassName, L"Termi-nous", WS_POPUP | WS_THICKFRAME, 0, 0, 1280, 800,
+                                nullptr, nullptr, hInstance, this);
     if (!hwnd) return false;
 
     ApplyWindowBackdrop();
@@ -95,6 +96,8 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow) {
     if (!renderer_.Initialize(hwnd_)) return false;
     renderer_.SetFont(settings_.fontFace, static_cast<float>(settings_.fontSize));
     if (!CreateBar(hInstance)) return false;
+    EnsureTrayIcon();
+    FollowMonitor();
 
     SetTimer(hwnd_, kTimerTabBar, 16, nullptr);
     SetTimer(hwnd_, kTimerCursorBlink, 530, nullptr);
@@ -108,8 +111,8 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow) {
     }
     ApplyHotkeys();
 
-    ShowWindow(hwnd_, nCmdShow);
-    UpdateWindow(hwnd_);
+    (void)nCmdShow;
+    SummonPanel();
     ResizeAllPanesToLayout();
     return true;
 }
@@ -139,7 +142,42 @@ LRESULT CALLBACK AppWindow::StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
 }
 
 LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == taskbarCreated_ && taskbarCreated_ != 0) {
+        trayAdded_ = false;  // Explorer restarted and lost the icon.
+        EnsureTrayIcon();
+        return 0;
+    }
     switch (msg) {
+        // The client area covers the whole window, so there is no frame to draw.
+        case WM_NCCALCSIZE:
+            if (wParam) return 0;
+            break;
+        case WM_NCPAINT:
+            return 0;
+        case WM_NCACTIVATE:
+            return DefWindowProcW(hwnd_, msg, wParam, -1);
+        case WM_NCHITTEST:
+            return HitTestPanel(lParam);
+        case WM_GETMINMAXINFO: {
+            auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
+            info->ptMinTrackSize = POINT{400, 150};
+            return 0;
+        }
+        case WM_ENTERSIZEMOVE:
+            sizing_ = true;
+            return 0;
+        case WM_SIZING:
+            OnPanelSizing(wParam, reinterpret_cast<RECT*>(lParam));
+            return TRUE;
+        case WM_EXITSIZEMOVE:
+            OnPanelSized();
+            return 0;
+        case WM_APP_TRAY:
+            // Clicking the icon takes the focus away, so go by whether the terminal is in view.
+            if (LOWORD(lParam) == WM_LBUTTONUP) IsWindowVisible(hwnd_) && !dismissed_ ? DismissPanel() : SummonPanel();
+            else if (LOWORD(lParam) == WM_RBUTTONUP) ShowTrayMenu();
+            return 0;
+
         case WM_SIZE: {
             UINT w = LOWORD(lParam), h = HIWORD(lParam);
             renderer_.Resize(w, h);
@@ -148,11 +186,9 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         case WM_DPICHANGED: {
-            const RECT* suggested = reinterpret_cast<const RECT*>(lParam);
-            if (suggested) {
-                SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
-                             suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
-            }
+            // PlacePanel sizes the window for its monitor.
+            renderer_.RefreshDpi();
+            ResizeAllPanesToLayout();
             return 0;
         }
         case WM_PAINT: {
@@ -168,7 +204,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_TIMER: {
             if (wParam == kTimerTabBar) {
-                TickBar();
+                TickPanel();
             } else if (wParam == kTimerCursorBlink) {
                 InvalidateBar();  // Also keeps the bar's session counts and activity dots current.
                 if (settings_.cursorBlink) {
@@ -567,6 +603,8 @@ bool AppWindow::ExecuteAction(const std::string& action) {
         return true;
     }
     if (action == "settings") { OpenSettingsDialog(); return true; }
+    if (action == "togglePanel") { TogglePanel(); return true; }
+    if (action == "exit") { PostMessageW(hwnd_, WM_CLOSE, 0, 0); return true; }
     if (action == "elevatePane") {
         if (PaneSession* p = ActivePane()) {
             std::wstring cmd = Utf8ToWide(p->profile().commandLine.empty() ? "powershell.exe" : p->profile().commandLine);
@@ -626,6 +664,8 @@ void AppWindow::RebuildOverlayItems() {
             {"Open settings.json in Editor", "openSettings"},
             {"Reload settings.json", "reloadSettings"},
             {"Close Active Pane", "closePane"},
+            {"Show or Hide the Terminal", "togglePanel"},
+            {"Exit Termi-nous", "exit"},
         };
         for (const auto& a : kActions) {
             if (!ContainsCaseInsensitive(a.label, q)) continue;
@@ -773,7 +813,7 @@ void AppWindow::ActivateOverlaySelection() {
         return;
     }
     CloseOverlay();
-    if (mode == OverlayMode::SectionMenu) BringToFront();
+    if (mode == OverlayMode::SectionMenu) SummonPanel();
 
     if (chosen.actionId.rfind("act:", 0) == 0) {
         ExecuteAction(chosen.actionId.substr(4));
@@ -1250,6 +1290,9 @@ void AppWindow::ExportSessionText(bool allSessions) {
 
 void AppWindow::SaveWorkspaceState() const {
     Json root = SerializeWorkspace(tabs_, activeTab_);
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof(mi);
+    if (barMonitor_ && GetMonitorInfoW(barMonitor_, &mi)) root.set("monitor", WideToUtf8(mi.szDevice));
     std::ofstream out(WorkspaceStatePath(), std::ios::binary);
     if (out) out << root.Dump(2);
 }
@@ -1281,6 +1324,7 @@ bool AppWindow::RestoreWorkspaceState() {
     ss << in.rdbuf();
     Json root;
     if (!Json::Parse(ss.str(), root)) return false;
+    RestorePanelMonitor(root["monitor"].asString());
     const Json& arr = root["tabs"];
     if (!arr.isArray() || arr.size() == 0) return false;
 
@@ -1316,39 +1360,8 @@ void AppWindow::ApplyWindowBackdrop() {
 }
 
 void AppWindow::ToggleFullscreen() {
-    DWORD style = static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_STYLE));
-    if (!fullscreen_) {
-        GetWindowPlacement(hwnd_, &prevPlacement_);
-        MONITORINFO mi{sizeof(mi)};
-        if (GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTOPRIMARY), &mi)) {
-            SetWindowLongPtrW(hwnd_, GWL_STYLE, style & ~WS_OVERLAPPEDWINDOW);
-            SetWindowPos(hwnd_, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
-                         mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
-            fullscreen_ = true;
-        }
-    } else {
-        SetWindowLongPtrW(hwnd_, GWL_STYLE, style | WS_OVERLAPPEDWINDOW);
-        SetWindowPlacement(hwnd_, &prevPlacement_);
-        SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
-                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
-        fullscreen_ = false;
-    }
-}
-
-void AppWindow::ToggleQuakeWindow() {
-    if (IsWindowVisible(hwnd_) && GetForegroundWindow() == hwnd_) {
-        ShowWindow(hwnd_, SW_HIDE);
-        return;
-    }
-    if (settings_.quakeMode) {
-        MONITORINFO mi{sizeof(mi)};
-        if (GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTOPRIMARY), &mi)) {
-            int monW = mi.rcWork.right - mi.rcWork.left;
-            int monH = (mi.rcWork.bottom - mi.rcWork.top) / 2;
-            SetWindowPos(hwnd_, HWND_TOPMOST, mi.rcWork.left, mi.rcWork.top, monW, monH, SWP_SHOWWINDOW);
-        }
-    }
-    BringToFront();
+    fullscreen_ = !fullscreen_;
+    PlacePanel();
 }
 
 void AppWindow::SwitchToTab(size_t index) {
@@ -1380,18 +1393,43 @@ void AppWindow::ShowStatusBanner(const std::string& msg, UINT durationMs) {
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+// The panel has no taskbar button or title bar, so the notification area icon is how to find and exit it by mouse.
+void AppWindow::EnsureTrayIcon() {
+    if (trayAdded_) return;
+    nid_.cbSize = sizeof(nid_);
+    nid_.hWnd = hwnd_;
+    nid_.uID = 1;
+    nid_.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
+    nid_.uCallbackMessage = WM_APP_TRAY;
+    nid_.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    wcscpy_s(nid_.szTip, L"Termi-nous");
+    trayAdded_ = Shell_NotifyIconW(NIM_ADD, &nid_) != FALSE;
+}
+
+void AppWindow::ShowTrayMenu() {
+    enum : UINT_PTR { kShow = 1, kSettings, kExit };
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, kShow, L"Show or hide");
+    AppendMenuW(menu, MF_STRING, kSettings, L"Settings...");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kExit, L"Exit Termi-nous");
+    POINT pt{};
+    GetCursorPos(&pt);
+    const bool inView = IsWindowVisible(hwnd_) && !dismissed_;
+    trayMenu_ = true;
+    SetForegroundWindow(bar_);  // Otherwise the menu wouldn't close when clicking elsewhere.
+    UINT_PTR chosen = static_cast<UINT_PTR>(
+        TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, pt.x, pt.y, 0, bar_, nullptr));
+    DestroyMenu(menu);
+    trayMenu_ = false;
+    if (GetForegroundWindow() == bar_ && IsWindow(returnFocus_)) SetForegroundWindow(returnFocus_);
+    if (chosen == kShow) inView ? DismissPanel() : SummonPanel();
+    else if (chosen == kSettings) OpenSettingsDialog();
+    else if (chosen == kExit) ExecuteAction("exit");
+}
+
 void AppWindow::ShowToastNotification(const std::string& title, const std::string& body) {
-    if (!trayAdded_) {
-        nid_.cbSize = sizeof(nid_);
-        nid_.hWnd = hwnd_;
-        nid_.uID = 1;
-        nid_.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
-        nid_.uCallbackMessage = WM_APP_TRAY;
-        nid_.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-        wcscpy_s(nid_.szTip, L"Termi-nous");
-        Shell_NotifyIconW(NIM_ADD, &nid_);
-        trayAdded_ = true;
-    }
+    EnsureTrayIcon();
     nid_.uFlags = NIF_INFO;
     nid_.dwInfoFlags = NIIF_INFO;
     wcsncpy_s(nid_.szInfoTitle, Utf8ToWide(title).c_str(), _TRUNCATE);

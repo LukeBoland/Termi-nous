@@ -1,5 +1,5 @@
-// AppWindow's screen-level tab bar: a topmost strip at the top of the active monitor, its section submenus, the
-// system-wide hotkeys and the settings dialog.
+// AppWindow's drop-down panel: a tab bar at the top of the active monitor with the terminal window attached below it,
+// which slide together. Also the section submenus, the system-wide hotkeys and the settings dialog.
 #include <algorithm>
 #include <cmath>
 
@@ -50,7 +50,7 @@ bool AppWindow::CreateBar(HINSTANCE hInstance) {
     wc.lpszClassName = kBarClass;
     RegisterClassExW(&wc);
     bar_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kBarClass, L"Termi-nous Tab Bar",
-                           WS_POPUP, 0, 0, 100, 36, nullptr, nullptr, hInstance, this);
+                           WS_POPUP, 0, 0, 100, 36, hwnd_, nullptr, hInstance, this);  // Owned, so it stays above.
     return bar_ && barRenderer_.Initialize(bar_);
 }
 
@@ -65,119 +65,311 @@ HMONITOR AppWindow::ActiveMonitor() const {
         GetCursorPos(&pt);
         return MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
     }
-    if (settings_.tabBarMonitor == BarMonitor::Focused) {
+    if (settings_.tabBarMonitor == BarMonitor::Focused || !barMonitor_) {
         HWND fg = GetForegroundWindow();
-        if (fg && fg != bar_) return MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
-        if (barMonitor_) return barMonitor_;
+        if (fg && GetAncestor(fg, GA_ROOTOWNER) != hwnd_) return MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
     }
-    return MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+    return barMonitor_ ? barMonitor_ : MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
 }
 
-// Runs on a timer: follows the active monitor and slides the bar in or out.
-void AppWindow::TickBar() {
+// Returns to the monitor the panel was on when the workspace was saved, if it is still connected.
+void AppWindow::RestorePanelMonitor(const std::string& device) {
+    if (device.empty() || settings_.tabBarMonitor != BarMonitor::Terminal) return;
+    struct Search {
+        std::wstring device;
+        HMONITOR found = nullptr;
+    } search{Utf8ToWide(device)};
+    EnumDisplayMonitors(
+        nullptr, nullptr,
+        [](HMONITOR monitor, HDC, LPRECT, LPARAM param) -> BOOL {
+            auto* s = reinterpret_cast<Search*>(param);
+            MONITORINFOEXW mi{};
+            mi.cbSize = sizeof(mi);
+            if (GetMonitorInfoW(monitor, &mi) && s->device == mi.szDevice) s->found = monitor;
+            return s->found == nullptr;
+        },
+        reinterpret_cast<LPARAM>(&search));
+    if (search.found) barMonitor_ = search.found;
+}
+
+// Moves the panel to the active monitor. Returns whether it changed.
+bool AppWindow::FollowMonitor() {
+    HMONITOR monitor = ActiveMonitor();
+    if (!monitor || monitor == barMonitor_) return false;
+    barMonitor_ = monitor;
+    slide_ = 0.0f;  // Slide down afresh there.
+    pointerReveal_ = false;
+    edgeSince_ = 0;
+    InvalidateBar();
+    return true;
+}
+
+// Whether the terminal, the bar or a dialog belonging to them has the focus.
+bool AppWindow::IsPanelFocused() const {
+    if (trayMenu_) return false;  // The bar only holds the focus on the menu's behalf.
+    HWND fg = GetForegroundWindow();
+    if (!fg) return lastFocused_;  // Focus is in transit between windows.
+    return GetAncestor(fg, GA_ROOTOWNER) == hwnd_;
+}
+
+// Runs on a timer: follows the active monitor and slides the panel in or out.
+void AppWindow::TickPanel() {
     if (!bar_) return;
     const bool menu = renderState_.overlay == OverlayMode::SectionMenu;
-    if (!menu) {
-        HMONITOR monitor = ActiveMonitor();
-        if (monitor != barMonitor_) {
-            barMonitor_ = monitor;
-            renderState_.tabBarReveal = 0.0f;
-            pointerReveal_ = false;
-            edgeSince_ = 0;
-            InvalidateBar();
-        }
-    }
+    const bool autoHide = settings_.tabBarAutoHide;
+    // The terminal never jumps between monitors while it is in view; a pinned bar on its own does follow.
+    const bool terminalInView = slide_ > 0.0f && tuck_ < 1.0f;
+    if (!menu && !terminalInView && !sizing_) FollowMonitor();
+
     MONITORINFO mi{sizeof(mi)};
     if (!GetMonitorInfoW(barMonitor_, &mi)) {
         barMonitor_ = nullptr;  // It was unplugged; pick another on the next tick.
+        slide_ = 0.0f;
         return;
     }
 
+    const bool focused = IsPanelFocused();
+    lastFocused_ = focused;
+    if (autoHide && !focused) dismissed_ = false;  // Dismissing only has to outlast the focus moving away.
+
+    // Pointer: resting on the top edge above the tabs brings the panel down, and it stays while the pointer is on it.
     POINT pt{};
     GetCursorPos(&pt);
     const float scale = barRenderer_.dpiScale();
-    const int barW = static_cast<int>(std::ceil(renderState_.barWidth * scale));
-    const int barLeft = mi.rcMonitor.left + (mi.rcMonitor.right - mi.rcMonitor.left - barW) / 2;
-    const int barH = static_cast<int>(std::ceil(Renderer::kTabBarHeight * scale));
-    const bool inSpan = pt.x >= barLeft && pt.x < barLeft + barW && pt.y >= mi.rcMonitor.top;
+    const int contentW = static_cast<int>(renderState_.barContentWidth * scale);
+    const int center = (mi.rcMonitor.left + mi.rcMonitor.right) / 2;
+    const bool atEdge = pt.y >= mi.rcMonitor.top && pt.y < mi.rcMonitor.top + kRevealEdgePx &&
+                        std::abs(pt.x - center) <= contentW / 2;
     const bool dragging = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
-    if (pointerReveal_ && inSpan && pt.y < mi.rcMonitor.top + barH + 8) {
-        // Still over the bar.
-    } else if (inSpan && pt.y < mi.rcMonitor.top + kRevealEdgePx && !dragging) {
+    bool overPanel = false;
+    for (HWND window : {bar_, hwnd_}) {
+        RECT rc{};
+        if (!IsWindowVisible(window) || !GetWindowRect(window, &rc)) continue;
+        InflateRect(&rc, 8, 8);
+        overPanel = overPanel || PtInRect(&rc, pt);
+    }
+    if (pointerReveal_ && (overPanel || atEdge)) {
+        // Still on it.
+    } else if (atEdge && !dragging) {
         ULONGLONG now = GetTickCount64();
         if (edgeSince_ == 0) edgeSince_ = now;
         pointerReveal_ = now - edgeSince_ >= kRevealDwellMs;
+        if (pointerReveal_ && autoHide) dismissed_ = false;
     } else {
         edgeSince_ = 0;
         pointerReveal_ = false;
     }
 
-    const bool blocked =
-        !menu && (renderState_.focusMode || IsFullscreenApp(GetForegroundWindow(), mi.rcMonitor));
-    const float target = !blocked && (menu || !settings_.tabBarAutoHide || pointerReveal_) ? 1.0f : 0.0f;
-    float& reveal = renderState_.tabBarReveal;
-    const float diff = target - reveal;
-    if (diff != 0.0f) {
-        reveal = std::fabs(diff) > 0.01f ? reveal + diff * 0.28f : target;
-        InvalidateRect(bar_, nullptr, FALSE);
-    }
-    PlaceBar(mi.rcMonitor);
+    const bool held = GetTickCount64() < holdUntil_ && !dismissed_;
+    const bool inUse = menu || held || sizing_ || (focused && !dismissed_);
+    const bool blocked = !inUse && IsFullscreenApp(GetForegroundWindow(), mi.rcMonitor);
+    const float slideTo = !blocked && (inUse || pointerReveal_ || !autoHide) ? 1.0f : 0.0f;
+    const float tuckTo = !autoHide && dismissed_ ? 1.0f : 0.0f;
+    auto step = [](float& value, float target) {
+        const float diff = target - value;
+        value = std::fabs(diff) > 0.004f ? value + diff * 0.25f : target;
+    };
+    step(slide_, slideTo);
+    step(tuck_, tuckTo);
+    PlacePanel();
 }
 
-// Sizes the bar window to what is showing. It slides by growing in height rather than moving, since a position above
-// the monitor's top edge may belong to another monitor.
-void AppWindow::PlaceBar(const RECT& monitor) {
-    if (monitor.left != barMonitorRect_.left || monitor.top != barMonitorRect_.top) {
-        // Arrive on the monitor first, so that the layout below uses its DPI.
-        barMonitorRect_ = monitor;
-        barPlaced_ = RECT{};
-        SetWindowPos(bar_, nullptr, monitor.left, monitor.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+// Positions the terminal and the bar for the current slide. To slide, a window stays where it is while its contents
+// are drawn higher and its lower part is cut off: moving it past the monitor's top edge could put it on another
+// monitor, and resizing it would resize the terminals.
+void AppWindow::PlacePanel() {
+    MONITORINFO mi{sizeof(mi)};
+    if (!bar_ || !GetMonitorInfoW(barMonitor_, &mi)) return;
+    const RECT& m = mi.rcMonitor;
+    if (MonitorFromWindow(bar_, MONITOR_DEFAULTTONEAREST) != barMonitor_) {
+        // Arrive on the monitor first, so that the sizes below use its DPI.
+        SetWindowPos(bar_, nullptr, m.left, m.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         barRenderer_.RefreshDpi();
         barDirty_ = true;
     }
     const float scale = barRenderer_.dpiScale();
-    if (barDirty_) {
+    const int monW = m.right - m.left;
+    const bool menu = renderState_.overlay == OverlayMode::SectionMenu;
+    const int stripH = renderState_.focusMode && !menu
+                           ? 0
+                           : static_cast<int>(std::lround(Renderer::kTabBarHeight * scale));
+    const int below = std::max<int>(100, (fullscreen_ ? m.bottom : mi.rcWork.bottom) - m.top - stripH);
+    int w = fullscreen_ ? monW : std::max(monW * settings_.panelWidthPercent / 100, std::min(monW, 400));
+    int h = fullscreen_ ? below : std::max(below * settings_.panelHeightPercent / 100, std::min(below, 150));
+    if (sizing_) {
+        RECT rc{};
+        GetWindowRect(hwnd_, &rc);
+        w = rc.right - rc.left;
+        h = rc.bottom - rc.top;
+    }
+    w = std::min(w, monW);
+
+    // How far the panel is above its resting place, and how much of the terminal is out of view.
+    const int hidden = static_cast<int>(std::lround((1.0f - slide_) * static_cast<float>(stripH + (tuck_ < 1.0f ? h : 0))));
+    const int stripHidden = std::min(hidden, stripH);
+    const int paneHidden = std::min(h, std::max(hidden - stripHidden, static_cast<int>(std::lround(tuck_ * h))));
+    const int paneVisible = slide_ > 0.0f ? h - paneHidden : 0;
+
+    const int left = m.left + (monW - w) / 2;
+    const int top = m.top + stripH - stripHidden;
+    RECT now{};
+    GetWindowRect(hwnd_, &now);
+    if (!sizing_ && (now.left != left || now.top != top || now.right - now.left != w || now.bottom - now.top != h)) {
+        SetWindowPos(hwnd_, nullptr, left, top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    const float paneShift = static_cast<float>(paneHidden) / scale;
+    if (paneVisible <= 0) {
+        if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
+    } else {
+        const int region = paneHidden > 0 ? paneVisible : 0;
+        if (region != paneRegion_) {
+            paneRegion_ = region;
+            // The window owns the region from here.
+            SetWindowRgn(hwnd_, region > 0 ? CreateRectRgn(0, 0, w, region) : nullptr, FALSE);
+        }
+        const bool appeared = !IsWindowVisible(hwnd_);
+        if (appeared) SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        if (appeared || paneShift != renderState_.paneShift) {
+            renderState_.paneShift = paneShift;
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            UpdateWindow(hwnd_);
+        }
+    }
+    PlaceBar(paneVisible > 0 ? w : 0, stripH, hidden);
+}
+
+// panelWidth is the terminal's width while it is in view, which the bar then matches, or 0.
+void AppWindow::PlaceBar(int panelWidth, int stripHeight, int hidden) {
+    MONITORINFO mi{sizeof(mi)};
+    if (!GetMonitorInfoW(barMonitor_, &mi)) return;
+    const RECT& m = mi.rcMonitor;
+    const float scale = barRenderer_.dpiScale();
+    const float minWidth = static_cast<float>(panelWidth) / scale;
+    if (barDirty_ || minWidth != barLaidOutWidth_) {
         barDirty_ = false;
+        barLaidOutWidth_ = minWidth;
         renderState_.activeTab = activeTab_;
         RefreshSections();
-        barRenderer_.LayoutBar(renderState_, (monitor.right - monitor.left) / scale,
-                               (monitor.bottom - monitor.top) / scale);
+        barRenderer_.LayoutBar(renderState_, minWidth, static_cast<float>(m.right - m.left) / scale,
+                               static_cast<float>(m.bottom - m.top) / scale);
         InvalidateRect(bar_, nullptr, FALSE);
     }
-
     const bool menu = renderState_.overlay == OverlayMode::SectionMenu;
-    const int w = static_cast<int>(std::ceil(renderState_.barWidth * scale));
-    const int stripH = static_cast<int>(std::lround(Renderer::kTabBarHeight * renderState_.tabBarReveal * scale));
-    if (stripH <= 0 && !menu) {
-        if (IsWindowVisible(bar_)) ShowWindow(bar_, SW_HIDE);
-        barPlaced_ = RECT{};
-        return;
-    }
-    const int menuBottom = menu ? static_cast<int>(std::ceil(renderState_.menuRect.bottom * scale)) : 0;
-    const int left = monitor.left + (monitor.right - monitor.left - w) / 2;
-    RECT want{left, monitor.top, left + w, monitor.top + std::max(stripH, menuBottom)};
+    const int w = static_cast<int>(std::lround(renderState_.barWidth * scale));
+    const int stripVisible = std::max(0, stripHeight - hidden);
     RECT menuPx{};
     if (menu) {
-        const RectF& m = renderState_.menuRect;
-        menuPx = RECT{static_cast<LONG>(std::floor(m.left * scale)), static_cast<LONG>(std::floor(m.top * scale)),
-                      static_cast<LONG>(std::ceil(m.right * scale)), menuBottom};
+        const RectF& r = renderState_.menuRect;
+        menuPx = RECT{static_cast<LONG>(std::floor(r.left * scale)), static_cast<LONG>(std::floor(r.top * scale)) - hidden,
+                      static_cast<LONG>(std::ceil(r.right * scale)), static_cast<LONG>(std::ceil(r.bottom * scale)) - hidden};
+        menuPx.top = std::max<LONG>(0, menuPx.top);
+        menuPx.bottom = std::max<LONG>(0, menuPx.bottom);
     }
-    if (EqualRect(&want, &barPlaced_) && EqualRect(&menuPx, &barMenuPlaced_)) return;
-    barPlaced_ = want;
-    barMenuPlaced_ = menuPx;
+    if (slide_ <= 0.0f || (stripVisible <= 0 && menuPx.bottom <= 0 && !menu)) {
+        if (IsWindowVisible(bar_)) ShowWindow(bar_, SW_HIDE);
+        return;
+    }
 
-    // Cut the window down to the strip and the menu, leaving the area beside the menu clickable.
-    HRGN region = nullptr;
-    if (menu) {
-        region = CreateRectRgn(0, 0, w, stripH);
-        HRGN menuRegion = CreateRectRgn(menuPx.left, menuPx.top, menuPx.right, menuPx.bottom);
+    const int menuBottom = menu ? static_cast<int>(std::ceil(renderState_.menuRect.bottom * scale)) : 0;
+    const int h = std::max({stripHeight, menuBottom, 1});
+    const int left = m.left + (m.right - m.left - w) / 2;
+    RECT now{};
+    GetWindowRect(bar_, &now);
+    if (now.left != left || now.top != m.top || now.right - now.left != w || now.bottom - now.top != h) {
+        SetWindowPos(bar_, nullptr, left, m.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    const RECT strip{0, 0, w, stripVisible};
+    if (!EqualRect(&strip, &barRegion_) || !EqualRect(&menuPx, &barMenuRegion_)) {
+        barRegion_ = strip;
+        barMenuRegion_ = menuPx;
+        // Cut the window down to the strip and the menu, leaving the area beside the menu clickable.
+        HRGN region = CreateRectRgnIndirect(&strip);
+        HRGN menuRegion = CreateRectRgnIndirect(&menuPx);
         CombineRgn(region, region, menuRegion, RGN_OR);
         DeleteObject(menuRegion);
+        SetWindowRgn(bar_, region, FALSE);  // The window owns the region from here.
+        InvalidateRect(bar_, nullptr, FALSE);
     }
-    SetWindowRgn(bar_, region, FALSE);  // The window owns the region from here.
-    SetWindowPos(bar_, HWND_TOPMOST, want.left, want.top, want.right - want.left, want.bottom - want.top,
-                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    InvalidateRect(bar_, nullptr, FALSE);
+    renderState_.barShift = static_cast<float>(hidden) / scale;
+    if (!IsWindowVisible(bar_)) {
+        SetWindowPos(bar_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+}
+
+// Brings the panel down on the active monitor and gives the terminal the focus.
+void AppWindow::SummonPanel() {
+    HWND fg = GetForegroundWindow();
+    if (fg && GetAncestor(fg, GA_ROOTOWNER) != hwnd_) returnFocus_ = fg;
+    dismissed_ = false;
+    holdUntil_ = GetTickCount64() + 1000;
+    FollowMonitor();
+    // Windows only gives the focus to a visible window, so start with a sliver of it showing.
+    slide_ = std::max(slide_, 0.02f);
+    tuck_ = std::min(tuck_, 0.98f);
+    PlacePanel();
+    SetForegroundWindow(hwnd_);
+}
+
+// Slides the panel up (under a pinned bar, just the terminal) and returns to the window that was in use.
+void AppWindow::DismissPanel() {
+    if (renderState_.overlay == OverlayMode::SectionMenu) CloseOverlay();
+    dismissed_ = true;
+    pointerReveal_ = false;
+    edgeSince_ = 0;
+    if (IsPanelFocused() && IsWindow(returnFocus_) && IsWindowVisible(returnFocus_)) SetForegroundWindow(returnFocus_);
+}
+
+void AppWindow::TogglePanel() {
+    // While showing but not in use, the first press brings the focus to it.
+    if (IsPanelFocused() && !dismissed_ && slide_ > 0.0f) DismissPanel();
+    else SummonPanel();
+}
+
+// The panel stays centered at the top, so it resizes by its bottom corners and edges.
+LRESULT AppWindow::HitTestPanel(LPARAM lParam) const {
+    RECT rc{};
+    GetWindowRect(hwnd_, &rc);
+    const int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam), edge = 6;
+    if (fullscreen_ || paneRegion_ > 0) return HTCLIENT;
+    const bool left = x < rc.left + edge, right = x >= rc.right - edge, bottom = y >= rc.bottom - edge;
+    if (bottom) return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
+    return left ? HTLEFT : right ? HTRIGHT : HTCLIENT;
+}
+
+void AppWindow::OnPanelSizing(WPARAM edge, RECT* rect) const {
+    MONITORINFO mi{sizeof(mi)};
+    if (!GetMonitorInfoW(barMonitor_, &mi)) return;
+    const int center = (mi.rcMonitor.left + mi.rcMonitor.right) / 2;
+    const int limit = (mi.rcMonitor.right - mi.rcMonitor.left) / 2;
+    const bool fromLeft = edge == WMSZ_LEFT || edge == WMSZ_BOTTOMLEFT;
+    const bool fromRight = edge == WMSZ_RIGHT || edge == WMSZ_BOTTOMRIGHT;
+    if (fromLeft || fromRight) {
+        int half = static_cast<int>(fromLeft ? center - rect->left : rect->right - center);
+        half = std::clamp(half, std::min(200, limit), limit);
+        rect->left = center - half;
+        rect->right = center + half;
+    }
+    rect->bottom = std::min(rect->bottom, mi.rcWork.bottom);
+}
+
+// Remembers the size the user chose.
+void AppWindow::OnPanelSized() {
+    if (!sizing_) return;
+    sizing_ = false;
+    MONITORINFO mi{sizeof(mi)};
+    RECT rc{};
+    if (!GetMonitorInfoW(barMonitor_, &mi) || !GetWindowRect(hwnd_, &rc)) return;
+    const int below = std::max<int>(1, mi.rcWork.bottom - rc.top);
+    const int monW = mi.rcMonitor.right - mi.rcMonitor.left;
+    settings_.panelWidthPercent = std::clamp(static_cast<int>(std::lround(100.0 * (rc.right - rc.left) / monW)), 20, 100);
+    settings_.panelHeightPercent = std::clamp(static_cast<int>(std::lround(100.0 * (rc.bottom - rc.top) / below)), 15, 100);
+    std::string error;
+    if (!UpdateSettingsFile({{"panelWidthPercent", settings_.panelWidthPercent},
+                             {"panelHeightPercent", settings_.panelHeightPercent}},
+                            &error)) {
+        ShowStatusBanner(error, 5000);
+    }
+    PlacePanel();
 }
 
 LRESULT CALLBACK AppWindow::StaticBarProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -193,7 +385,7 @@ LRESULT CALLBACK AppWindow::StaticBarProc(HWND hwnd, UINT msg, WPARAM wParam, LP
 LRESULT AppWindow::BarProc(UINT msg, WPARAM wParam, LPARAM lParam) {
     HWND bar = bar_;  // Closing the last session destroys the bar while it handles a message.
     const float x = static_cast<float>(GET_X_LPARAM(lParam)) / barRenderer_.dpiScale();
-    const float y = static_cast<float>(GET_Y_LPARAM(lParam)) / barRenderer_.dpiScale();
+    const float y = static_cast<float>(GET_Y_LPARAM(lParam)) / barRenderer_.dpiScale() + renderState_.barShift;
     switch (msg) {
         case WM_SIZE:
             barRenderer_.Resize(LOWORD(lParam), HIWORD(lParam));
@@ -274,7 +466,7 @@ void AppWindow::OnBarMouseDown(float x, float y, bool rightButton) {
         CloseOverlay();
         if (rightButton) OpenOverlay(OverlayMode::NewSessionLauncher);
         else CreateNewTab(settings_.DefaultProfile());
-        BringToFront();
+        SummonPanel();
         return;
     }
     if (menuOpen) CancelSectionMenu();
@@ -292,8 +484,8 @@ bool AppWindow::OpenSectionMenu(size_t sectionIndex) {
         return true;
     }
     HWND fg = GetForegroundWindow();
-    if (fg != bar_) menuReturnFocus_ = fg;
-    if (renderState_.overlay == OverlayMode::None) TickBar();  // Settle which monitor is active first.
+    if (fg && fg != bar_) returnFocus_ = fg;
+    if (!IsPanelFocused() && !pointerReveal_) FollowMonitor();
 
     renderState_.menuSection = sectionIndex;
     renderState_.menuHits.clear();
@@ -308,8 +500,8 @@ bool AppWindow::OpenSectionMenu(size_t sectionIndex) {
             renderState_.overlaySelected = static_cast<int>(i);
         }
     }
-    renderState_.tabBarReveal = 1.0f;
-    TickBar();
+    slide_ = std::max(slide_, 0.02f);  // The bar has to be visible to take the focus.
+    PlacePanel();
     SetForegroundWindow(bar_);  // The menu takes keyboard input.
     return true;
 }
@@ -317,7 +509,7 @@ bool AppWindow::OpenSectionMenu(size_t sectionIndex) {
 // Closes the submenu without choosing anything and returns to the window that was in use.
 void AppWindow::CancelSectionMenu() {
     CloseOverlay();
-    if (GetForegroundWindow() == bar_ && IsWindow(menuReturnFocus_)) SetForegroundWindow(menuReturnFocus_);
+    if (GetForegroundWindow() == bar_ && IsWindow(returnFocus_)) SetForegroundWindow(returnFocus_);
 }
 
 // Closes the open session on a submenu row, leaving the submenu open.
@@ -330,11 +522,6 @@ void AppWindow::CloseMenuItem(int itemIndex) {
     renderState_.menuHits.clear();
     RebuildOverlayItems();
     InvalidateBar();
-}
-
-void AppWindow::BringToFront() {
-    ShowWindow(hwnd_, IsIconic(hwnd_) ? SW_RESTORE : SW_SHOW);
-    SetForegroundWindow(hwnd_);
 }
 
 // Claims the system-wide hotkeys, using the keyboard hook for any that another program already holds.
@@ -370,7 +557,7 @@ void AppWindow::ApplyHotkeys() {
 }
 
 void AppWindow::OnHotkey(int id) {
-    if (id == kHotkeyToggle) ToggleQuakeWindow();
+    if (id == kHotkeyToggle) TogglePanel();
     else if (id == kHotkeySettings) OpenSettingsDialog();
     else if (id >= kHotkeySection) OpenSectionMenu(static_cast<size_t>(id - kHotkeySection));
 }
@@ -405,7 +592,7 @@ void AppWindow::OpenSettingsDialog() {
                     MB_ICONERROR);
         return false;
     };
-    settingsDialog_.Show(ActiveMonitor(), current, describe, save);
+    settingsDialog_.Show(IsPanelFocused() && barMonitor_ ? barMonitor_ : ActiveMonitor(), current, describe, save);
 }
 
 }  // namespace tn

@@ -60,7 +60,8 @@ struct RenderState {
     size_t activeTab = 0;
     std::vector<SessionSection> sections;
     size_t menuSection = 0;     // section whose submenu is open in OverlayMode::SectionMenu
-    float tabBarReveal = 1.0f;  // 0.0 = hidden, 1.0 = fully visible
+    float barShift = 0.0f;      // how far the bar and the terminal are drawn up out of their windows (sliding)
+    float paneShift = 0.0f;
     bool focusMode = false;
     bool privacyMode = false;
     bool cursorBlinkOn = true;
@@ -76,7 +77,8 @@ struct RenderState {
 
     // Populated by LayoutBar(), in tab bar coordinates.
     std::vector<BarItem> barItems;
-    float barWidth = 0.0f;
+    float barWidth = 0.0f;         // the whole bar
+    float barContentWidth = 0.0f;  // just its tabs, which are centered
     std::vector<SectionHitRect> sectionHits;
     std::vector<MenuItemHitRect> menuHits;
     RectF menuRect{};
@@ -99,7 +101,7 @@ public:
     void Render(RenderState& state);
 
     // The screen-level tab bar, drawn in its own window by its own Renderer.
-    void LayoutBar(RenderState& state, float maxWidth, float maxHeight);
+    void LayoutBar(RenderState& state, float minWidth, float maxWidth, float maxHeight);
     void RenderBar(const RenderState& state);
     void RefreshDpi();
 
@@ -122,7 +124,7 @@ private:
     D2D1_COLOR_F ResolveColor(Color c, const ColorScheme& scheme, bool isForeground, uint16_t attrs) const;
     static D2D1_COLOR_F RgbToD2D(uint32_t rgb, float alpha = 1.0f);
 
-    void DrawTabBar(const RenderState& state, float yOffset);
+    void DrawTabBar(const RenderState& state);
     void DrawPane(RenderState& state, PaneSession* pane, const RectF& bounds, bool isActive, bool isZoomed,
                   bool isBroadcast);
     float MeasureText(const std::wstring& text, IDWriteTextFormat* format) const;

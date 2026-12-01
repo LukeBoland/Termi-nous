@@ -71,24 +71,35 @@ private:
     std::unique_ptr<SplitNode> DeserializeNode(const Json& j, PaneSession** firstPaneOut);
     void ApplyWindowBackdrop();
     void ToggleFullscreen();
-    void ToggleQuakeWindow();
+    void EnsureTrayIcon();
+    void ShowTrayMenu();
+    void RestorePanelMonitor(const std::string& device);
     void SwitchToTab(size_t index);
     void CycleTab(int direction);
     bool OnKeyMessage(HWND hwnd, WPARAM wParam, LPARAM lParam);
 
-    // Screen-level tab bar, section submenus, hotkeys and settings (TabBar.cpp).
+    // Drop-down panel: the screen-level tab bar with the terminal attached, section submenus, hotkeys and settings
+    // (TabBar.cpp).
     static LRESULT CALLBACK StaticBarProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT BarProc(UINT msg, WPARAM wParam, LPARAM lParam);
     bool CreateBar(HINSTANCE hInstance);
     void InvalidateBar();
     HMONITOR ActiveMonitor() const;
-    void TickBar();
-    void PlaceBar(const RECT& monitor);
+    bool IsPanelFocused() const;
+    bool FollowMonitor();
+    void TickPanel();
+    void PlacePanel();
+    void PlaceBar(int panelWidth, int stripHeight, int hidden);
+    void OnPanelSizing(WPARAM edge, RECT* rect) const;
+    void OnPanelSized();
+    LRESULT HitTestPanel(LPARAM lParam) const;
+    void SummonPanel();
+    void DismissPanel();
+    void TogglePanel();
     void OnBarMouseDown(float x, float y, bool rightButton);
     bool OpenSectionMenu(size_t sectionIndex);
     void CancelSectionMenu();
     void CloseMenuItem(int itemIndex);
-    void BringToFront();
     void ApplyHotkeys();
     void OnHotkey(int id);
     void OpenSettingsDialog();
@@ -116,14 +127,23 @@ private:
     Renderer barRenderer_;
     HMONITOR barMonitor_ = nullptr;
     RECT barMonitorRect_{};
-    RECT barPlaced_{};              // last window and menu rectangles applied
-    RECT barMenuPlaced_{};
     bool barDirty_ = true;          // the bar needs laying out again
-    bool pointerReveal_ = false;    // the pointer brought the bar down
+    float barLaidOutWidth_ = 0.0f;
+    RECT barRegion_{};              // last visible areas applied to the windows
+    RECT barMenuRegion_{};
+    int paneRegion_ = -1;
+    float slide_ = 0.0f;            // the whole panel: 0 = up out of view, 1 = down
+    float tuck_ = 0.0f;             // the terminal under a pinned bar: 0 = down, 1 = tucked away
+    bool dismissed_ = false;        // hidden by the user until summoned again
+    bool sizing_ = false;           // the user is resizing the panel
+    bool pointerReveal_ = false;    // the pointer brought the panel down
     ULONGLONG edgeSince_ = 0;       // when the pointer reached the top edge
-    HWND menuReturnFocus_ = nullptr;
+    ULONGLONG holdUntil_ = 0;       // stay down until then, while focus arrives
+    bool lastFocused_ = false;
+    bool trayMenu_ = false;         // the notification area menu is open
+    HWND returnFocus_ = nullptr;    // window in use before the panel took the focus
+    UINT taskbarCreated_ = 0;
     bool fullscreen_ = false;
-    WINDOWPLACEMENT prevPlacement_{sizeof(WINDOWPLACEMENT)};
 
     // Mouse interaction state.
     bool selecting_ = false;

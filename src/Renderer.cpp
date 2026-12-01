@@ -127,8 +127,10 @@ bool Renderer::EnsureDeviceResources() {
     D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties();
     props.dpiX = dpiX_;
     props.dpiY = dpiY_;
-    if (FAILED(d2dFactory_->CreateHwndRenderTarget(props, D2D1::HwndRenderTargetProperties(hwnd_, size),
-                                                   rt_.GetAddressOf())))
+    // Don't wait for vertical sync: the panel's two windows repaint together while sliding, and each would wait.
+    if (FAILED(d2dFactory_->CreateHwndRenderTarget(
+            props, D2D1::HwndRenderTargetProperties(hwnd_, size, D2D1_PRESENT_OPTIONS_IMMEDIATELY),
+            rt_.GetAddressOf())))
         return false;
     rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
     rt_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), brush_.GetAddressOf());
@@ -196,6 +198,8 @@ void Renderer::Render(RenderState& state) {
     rt_->BeginDraw();
     rt_->Clear(RgbToD2D(chromeBg));
 
+    rt_->SetTransform(D2D1::Matrix3x2F::Translation(0.0f, -state.paneShift));
+
     RectF workArea{0.0f, 0.0f, width, height};
     state.paneLayouts.clear();
     state.dividerHits.clear();
@@ -243,7 +247,7 @@ float Renderer::MeasureText(const std::wstring& text, IDWriteTextFormat* format)
 }
 
 // Measures the tab bar and any open section menu, filling in the state's bar and hit-test rectangles.
-void Renderer::LayoutBar(RenderState& state, float maxWidth, float maxHeight) {
+void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, float maxHeight) {
     state.barItems.clear();
     state.sectionHits.clear();
     state.menuHits.clear();
@@ -296,9 +300,10 @@ void Renderer::LayoutBar(RenderState& state, float maxWidth, float maxHeight) {
     const bool useLong = longTotal <= maxWidth;
     const float total = useLong ? longTotal : shortTotal;
     const float squeeze = total > maxWidth ? std::max(0.2f, maxWidth / total) : 1.0f;
-    state.barWidth = std::min(total, maxWidth);
+    state.barContentWidth = std::min(total, maxWidth);
+    state.barWidth = std::clamp(minWidth, state.barContentWidth, maxWidth);
 
-    float x = kMargin;
+    float x = kMargin + (state.barWidth - state.barContentWidth) * 0.5f;
     for (size_t i = 0; i < count; ++i) {
         BarItem& it = state.barItems[i];
         if (!useLong) it.badge = shortBadges[i];
@@ -335,17 +340,18 @@ void Renderer::RenderBar(const RenderState& state) {
     rt_->BeginDraw();
     rt_->Clear(RgbToD2D(state.settings->theme == "light" ? 0xDFE3E8 : 0x181C24));
     if (uiFormat_ && uiSmallFormat_) {
-        DrawTabBar(state, -kTabBarHeight * (1.0f - state.tabBarReveal));
+        rt_->SetTransform(D2D1::Matrix3x2F::Translation(0.0f, -state.barShift));
+        DrawTabBar(state);
         if (state.overlay == OverlayMode::SectionMenu) DrawSectionMenu(state);
     }
     if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) DiscardDeviceResources();
 }
 
-void Renderer::DrawTabBar(const RenderState& state, float yOffset) {
+void Renderer::DrawTabBar(const RenderState& state) {
     bool lightUi = (state.settings->theme == "light");
     for (size_t i = 0; i < state.barItems.size(); ++i) {
         const BarItem& it = state.barItems[i];
-        RectF tr{it.rect.left, it.rect.top + yOffset, it.rect.right, it.rect.bottom + yOffset};
+        const RectF& tr = it.rect;
         bool menuOpen = state.overlay == OverlayMode::SectionMenu && state.menuSection == i;
         bool lit = it.active || menuOpen;
         brush_->SetColor(RgbToD2D(lit ? (lightUi ? 0xFFFFFF : 0x232936) : (lightUi ? 0xD2D7DF : 0x1E232E)));
@@ -385,9 +391,7 @@ void Renderer::DrawTabBar(const RenderState& state, float yOffset) {
     }
 
     // '+' button: a new default session, or the launcher on right click.
-    RectF plus = state.newTabButtonRect;
-    plus.top += yOffset;
-    plus.bottom += yOffset;
+    const RectF& plus = state.newTabButtonRect;
     brush_->SetColor(RgbToD2D(lightUi ? 0xC8D0DA : 0x283040));
     rt_->FillRoundedRectangle(
         D2D1::RoundedRect(D2D1::RectF(plus.left, plus.top, plus.right, plus.bottom), 4.0f, 4.0f), brush_.Get());

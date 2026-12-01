@@ -85,12 +85,12 @@ void SettingsDialog::Show(HMONITOR monitor, const BarSettings& initial,
               178, 92);
         t.Add(kButton, L"Move &Up", kIdUp, WS_TABSTOP | BS_PUSHBUTTON, 196, 19, 54, 15);
         t.Add(kButton, L"Move &Down", kIdDown, WS_TABSTOP | BS_PUSHBUTTON, 196, 38, 54, 15);
-        t.Add(kButton, L"&Auto-hide the tab bar (slide it up when not in use)", kIdAutoHide,
+        t.Add(kButton, L"&Auto-hide (slide the tabs and terminal up when not in use)", kIdAutoHide,
               WS_TABSTOP | BS_AUTOCHECKBOX, 10, 118, 240, 11);
-        t.Add(kButton, L"Show the tab bar on the monitor with", 0xFFFF, BS_GROUPBOX, 10, 135, 240, 56);
-        t.Add(kButton, L"The &focused window", kIdFocused, WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON, 18, 147, 220, 11);
-        t.Add(kButton, L"The mouse &pointer", kIdPointer, BS_AUTORADIOBUTTON, 18, 161, 220, 11);
-        t.Add(kButton, L"The &Termi-nous window", kIdTerminal, BS_AUTORADIOBUTTON, 18, 175, 220, 11);
+        t.Add(kButton, L"Show on", 0xFFFF, BS_GROUPBOX, 10, 135, 240, 56);
+        t.Add(kButton, L"The monitor with the &focused window", kIdFocused, WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON, 18, 147, 220, 11);
+        t.Add(kButton, L"The monitor with the mouse &pointer", kIdPointer, BS_AUTORADIOBUTTON, 18, 161, 220, 11);
+        t.Add(kButton, L"&The monitor Termi-nous is on now", kIdTerminal, BS_AUTORADIOBUTTON, 18, 175, 220, 11);
         t.Add(kButton, L"Save", IDOK, WS_TABSTOP | WS_GROUP | BS_DEFPUSHBUTTON, 138, 202, 54, 15);
         t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 196, 202, 54, 15);
         CreateDialogIndirectParamW(GetModuleHandleW(nullptr), t.get(), nullptr, DialogProc,
@@ -126,9 +126,10 @@ INT_PTR SettingsDialog::OnMessage(UINT msg, WPARAM wParam) {
             MONITORINFO mi{sizeof(mi)};
             RECT rc{};
             if (GetMonitorInfoW(monitor_, &mi) && GetWindowRect(hwnd_, &rc)) {
-                SetWindowPos(hwnd_, nullptr, (mi.rcWork.left + mi.rcWork.right - (rc.right - rc.left)) / 2,
+                // The terminal panel is topmost, so the dialog has to be as well.
+                SetWindowPos(hwnd_, HWND_TOPMOST, (mi.rcWork.left + mi.rcWork.right - (rc.right - rc.left)) / 2,
                              (mi.rcWork.top + mi.rcWork.bottom - (rc.bottom - rc.top)) / 2, 0, 0,
-                             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                             SWP_NOSIZE | SWP_NOACTIVATE);
             }
             return TRUE;
         }
