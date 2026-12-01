@@ -24,8 +24,6 @@ uint32_t Xterm256ToRgb(int idx, const ColorScheme& scheme) {
     return (gray << 16) | (gray << 8) | gray;
 }
 
-constexpr float kMinTabTitleWidth = 60.0f;
-
 uint32_t KindBadgeColor(const std::string& kind) {
     if (kind == "wsl") return 0xE95420;
     if (kind == "ssh") return 0xC0392B;
@@ -227,7 +225,9 @@ void Renderer::Render(RenderState& state) {
         DrawTabBar(state, width, yOffset);
     }
 
-    if (state.overlay != OverlayMode::None) {
+    if (state.overlay == OverlayMode::SectionMenu) {
+        DrawSectionMenu(state, width, height);
+    } else if (state.overlay != OverlayMode::None) {
         DrawOverlay(state, width, height);
     }
 
@@ -251,83 +251,102 @@ float Renderer::MeasureText(const std::wstring& text, IDWriteTextFormat* format)
 }
 
 void Renderer::DrawTabBar(RenderState& state, float width, float yOffset) {
-    state.tabHits.clear();
+    state.sectionHits.clear();
     bool lightUi = (state.settings->theme == "light");
     brush_->SetColor(RgbToD2D(lightUi ? 0xDFE3E8 : 0x181C24, 0.96f));
     rt_->FillRectangle(D2D1::RectF(0, yOffset, width, yOffset + kTabBarHeight), brush_.Get());
+    if (!uiFormat_ || !uiSmallFormat_) return;
+
+    struct Item {
+        std::wstring label, shortBadge, longBadge;
+        float labelW = 0.0f, shortW = 0.0f, longW = 0.0f;
+        size_t open = 0;
+        bool active = false, bell = false, activity = false;
+    };
+    const auto& tabs = *state.tabs;
+    std::vector<Item> items(state.sections.size());
+    auto badgeWidth = [](float textW) { return textW > 0.0f ? std::max(18.0f, textW) + 11.0f : 2.0f; };
+    const float kGap = 4.0f, kPadding = 26.0f, kPlusW = 44.0f;  // kPadding leaves room for the activity dot.
+    float longTotal = 8.0f + kPlusW, shortTotal = 8.0f + kPlusW;
+
+    for (size_t i = 0; i < items.size(); ++i) {
+        Item& it = items[i];
+        for (size_t ti = 0; ti < tabs.size(); ++ti) {
+            const Tab& t = *tabs[ti];
+            if (t.section != state.sections[i].name) continue;
+            ++it.open;
+            if (ti == state.activeTab) {
+                it.active = true;
+                continue;
+            }
+            it.bell = it.bell || t.HasBell();
+            it.activity = it.activity || t.HasUnreadActivity();
+        }
+        it.label = Utf8ToWide(state.sections[i].name);
+        if (it.open > 0) it.label += L" (" + std::to_wstring(it.open) + L")";
+        it.labelW = MeasureText(it.label, uiFormat_.Get());
+        if (i < 12 && state.settings->tabSwitchFKeys) {
+            const unsigned vk = VK_F1 + static_cast<unsigned>(i);
+            it.longBadge = Utf8ToWide(KeyChordToString(KeyChord{state.settings->tabSwitchMods, vk}));
+            it.shortBadge = Utf8ToWide(KeyChordToString(KeyChord{0, vk}));
+            it.longW = MeasureText(it.longBadge, uiSmallFormat_.Get());
+            it.shortW = MeasureText(it.shortBadge, uiSmallFormat_.Get());
+        }
+        longTotal += badgeWidth(it.longW) + it.labelW + kPadding + kGap;
+        shortTotal += badgeWidth(it.shortW) + it.labelW + kPadding + kGap;
+    }
+
+    // Use full shortcuts ("Ctrl+Alt+F1") if they all fit, otherwise just "F1", and finally squeeze the tabs.
+    bool useLong = longTotal <= width;
+    float squeeze = (!useLong && shortTotal > width) ? std::max(0.2f, width / shortTotal) : 1.0f;
 
     float x = 8.0f;
-    const auto& tabs = *state.tabs;
-    float maxTabW = std::clamp((width - 120.0f) / std::max<size_t>(1, tabs.size()), 110.0f, 220.0f);
+    for (size_t i = 0; i < items.size(); ++i) {
+        const Item& it = items[i];
+        const std::wstring& badge = useLong ? it.longBadge : it.shortBadge;
+        float badgeW = badgeWidth(useLong ? it.longW : it.shortW);
+        float tabW = (badgeW + it.labelW + kPadding) * squeeze;
+        RectF tr{x, yOffset + 4.0f, x + tabW, yOffset + kTabBarHeight};
+        state.sectionHits.push_back({i, tr});
 
-    for (size_t i = 0; i < tabs.size(); ++i) {
-        const Tab& t = *tabs[i];
-        bool active = (i == state.activeTab);
-        RectF tr{x, yOffset + 4.0f, x + maxTabW, yOffset + kTabBarHeight};
-        RectF closeR{tr.right - 22.0f, tr.top + 6.0f, tr.right - 6.0f, tr.bottom - 6.0f};
-        state.tabHits.push_back({i, tr, closeR});
-
-        uint32_t tabBg = active ? (lightUi ? 0xFFFFFF : 0x232936) : (lightUi ? 0xD2D7DF : 0x1E232E);
-        brush_->SetColor(RgbToD2D(tabBg));
+        bool menuOpen = state.overlay == OverlayMode::SectionMenu && state.menuSection == i;
+        bool lit = it.active || menuOpen;
+        uint32_t accent = state.sections[i].color;
+        brush_->SetColor(RgbToD2D(lit ? (lightUi ? 0xFFFFFF : 0x232936) : (lightUi ? 0xD2D7DF : 0x1E232E)));
         rt_->FillRoundedRectangle(
             D2D1::RoundedRect(D2D1::RectF(tr.left, tr.top, tr.right, tr.bottom), 5.0f, 5.0f), brush_.Get());
 
-        // Top color accent strip per profile or session kind.
-        uint32_t accent = KindBadgeColor(t.activePane ? t.activePane->profile().kind : t.sessionCategory);
-        if (t.activePane && t.activePane->profile().hasTabColor) accent = t.activePane->profile().tabColor;
-        brush_->SetColor(RgbToD2D(accent));
+        // Accent strip, dimmed while the section has no open sessions.
+        brush_->SetColor(RgbToD2D(accent, it.open > 0 ? 1.0f : 0.35f));
         rt_->FillRectangle(D2D1::RectF(tr.left + 4.0f, tr.top, tr.right - 4.0f, tr.top + 3.0f), brush_.Get());
 
-        // Shortcut badge, e.g. "Ctrl+Alt+F1", shortened to "F1" when the tab is too narrow to also show its title.
+        rt_->PushAxisAlignedClip(D2D1::RectF(tr.left, tr.top, tr.right, tr.bottom), D2D1_ANTIALIAS_MODE_ALIASED);
         float labelLeft = tr.left + 8.0f;
-        if (i < 12 && uiSmallFormat_ && state.settings->tabSwitchFKeys) {
-            const unsigned vk = VK_F1 + static_cast<unsigned>(i);
-            std::wstring fk = Utf8ToWide(KeyChordToString(KeyChord{state.settings->tabSwitchMods, vk}));
-            float textW = MeasureText(fk, uiSmallFormat_.Get());
-            if (closeR.left - (tr.left + textW + 21.0f) < kMinTabTitleWidth) {
-                fk = Utf8ToWide(KeyChordToString(KeyChord{0, vk}));
-                textW = MeasureText(fk, uiSmallFormat_.Get());
-            }
-            float badgeRight = tr.left + 12.0f + std::max(18.0f, textW);
-            labelLeft = badgeRight + 5.0f;
-            brush_->SetColor(RgbToD2D(active ? accent : 0x566175));
+        if (!badge.empty()) {
+            float badgeRight = tr.left + badgeW;
+            labelLeft = badgeRight + 6.0f;
+            brush_->SetColor(RgbToD2D(lit ? accent : 0x566175));
             rt_->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(tr.left + 6.0f, tr.top + 7.0f, badgeRight, tr.bottom - 5.0f), 3.0f,
-                                  3.0f),
+                D2D1::RoundedRect(D2D1::RectF(tr.left + 6.0f, tr.top + 7.0f, badgeRight, tr.bottom - 5.0f), 3.0f, 3.0f),
                 brush_.Get());
             brush_->SetColor(RgbToD2D(0xFFFFFF));
-            rt_->DrawText(fk.c_str(), static_cast<UINT32>(fk.size()), uiSmallFormat_.Get(),
-                          D2D1::RectF(tr.left + 9.0f, tr.top + 8.0f, badgeRight, tr.bottom - 5.0f), brush_.Get());
+            rt_->DrawText(badge.c_str(), static_cast<UINT32>(badge.size()), uiSmallFormat_.Get(),
+                          D2D1::RectF(tr.left + 8.5f, tr.top + 8.0f, badgeRight + 4.0f, tr.bottom - 5.0f), brush_.Get());
         }
+        uint32_t textColor = lit ? (lightUi ? 0x111111 : 0xF0F4F8) : (lightUi ? 0x444444 : 0x9AA5B4);
+        brush_->SetColor(RgbToD2D(textColor, it.open > 0 || lit ? 1.0f : 0.7f));
+        rt_->DrawText(it.label.c_str(), static_cast<UINT32>(it.label.size()), uiFormat_.Get(),
+                      D2D1::RectF(labelLeft, tr.top + 7.0f, tr.right, tr.bottom - 3.0f), brush_.Get(),
+                      D2D1_DRAW_TEXT_OPTIONS_CLIP);
 
-        // Tab title + optional icon.
-        std::string label;
-        if (t.activePane && !t.activePane->profile().icon.empty()) label += t.activePane->profile().icon + " ";
-        label += t.EffectiveTitle();
-        if (t.broadcastInput) label = "[BC] " + label;
-        std::wstring wlabel = Utf8ToWide(label);
-        brush_->SetColor(RgbToD2D(active ? (lightUi ? 0x111111 : 0xF0F4F8) : (lightUi ? 0x444444 : 0x9AA5B4)));
-        if (uiFormat_) {
-            rt_->DrawText(wlabel.c_str(), static_cast<UINT32>(wlabel.size()), uiFormat_.Get(),
-                          D2D1::RectF(labelLeft, tr.top + 7.0f, closeR.left - 4.0f, tr.bottom - 3.0f),
-                          brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
-        }
-
-        // Activity / Bell dot on background tabs.
-        if (!active && (t.HasBell() || t.HasUnreadActivity())) {
-            brush_->SetColor(RgbToD2D(t.HasBell() ? 0xF1C40F : 0x3498DB));
-            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(closeR.left - 6.0f, (tr.top + tr.bottom) * 0.5f), 4.0f, 4.0f),
+        // Dot for a bell or new output in one of the section's background sessions.
+        if (it.bell || it.activity) {
+            brush_->SetColor(RgbToD2D(it.bell ? 0xF1C40F : 0x3498DB));
+            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(tr.right - 9.0f, (tr.top + tr.bottom) * 0.5f), 4.0f, 4.0f),
                              brush_.Get());
         }
-
-        // Close 'x'.
-        if (uiSmallFormat_) {
-            brush_->SetColor(RgbToD2D(0x8892A0));
-            rt_->DrawText(L"\x00D7", 1, uiFormat_.Get(),
-                          D2D1::RectF(closeR.left + 4.0f, closeR.top, closeR.right, closeR.bottom), brush_.Get());
-        }
-
-        x += maxTabW + 4.0f;
+        rt_->PopAxisAlignedClip();
+        x += tabW + kGap;
     }
 
     // '+' New Tab / Session Launcher button.
@@ -344,6 +363,84 @@ void Renderer::DrawTabBar(RenderState& state, float width, float yOffset) {
                       D2D1::RectF(state.newTabButtonRect.left + 9.0f, state.newTabButtonRect.top + 3.0f,
                                   state.newTabButtonRect.right, state.newTabButtonRect.bottom),
                       brush_.Get());
+    }
+}
+
+// Drop-down under the section's tab: its open sessions, then the profiles that start new ones.
+void Renderer::DrawSectionMenu(RenderState& state, float width, float height) {
+    state.menuHits.clear();
+    state.menuRect = RectF{};
+    if (!uiFormat_ || !uiSmallFormat_) return;
+
+    const float rowH = 28.0f, pad = 6.0f;
+    float anchorX = 8.0f;
+    for (const auto& hit : state.sectionHits)
+        if (hit.sectionIndex == state.menuSection) anchorX = hit.rect.left;
+    float top = state.focusMode ? 8.0f : kTabBarHeight * state.tabBarReveal + 2.0f;
+    float boxW = std::min(380.0f, width - 16.0f);
+    float left = std::max(8.0f, std::min(anchorX, width - boxW - 8.0f));
+
+    int count = static_cast<int>(state.overlayItems.size());
+    int maxRows = std::max(1, static_cast<int>((height - top - 2.0f * pad - 8.0f) / rowH));
+    int shown = std::min(count, maxRows);
+    int first = std::max(0, state.overlaySelected - shown + 1);
+    state.menuRect = RectF{left, top, left + boxW, top + 2.0f * pad + shown * rowH};
+
+    bool lightUi = (state.settings->theme == "light");
+    D2D1_ROUNDED_RECT box = D2D1::RoundedRect(
+        D2D1::RectF(state.menuRect.left, state.menuRect.top, state.menuRect.right, state.menuRect.bottom), 6.0f, 6.0f);
+    brush_->SetColor(RgbToD2D(lightUi ? 0xFFFFFF : 0x161B24, 0.98f));
+    rt_->FillRoundedRectangle(box, brush_.Get());
+    uint32_t accent = state.menuSection < state.sections.size() ? state.sections[state.menuSection].color : 0x3B82F6;
+    brush_->SetColor(RgbToD2D(accent));
+    rt_->DrawRoundedRectangle(box, brush_.Get(), 1.5f);
+
+    for (int row = 0; row < shown; ++row) {
+        int index = first + row;
+        const OverlayItem& item = state.overlayItems[static_cast<size_t>(index)];
+        bool session = item.actionId == "switchTab";
+        float y = top + pad + row * rowH;
+        RectF r{left + pad, y, left + boxW - pad, y + rowH - 2.0f};
+        RectF closeR{};
+        if (session) closeR = RectF{r.right - 26.0f, r.top, r.right, r.bottom};
+        state.menuHits.push_back({index, r, closeR});
+
+        // Separate open sessions from the entries that start new ones.
+        if (index > 0 && !session && state.overlayItems[static_cast<size_t>(index) - 1].actionId == "switchTab") {
+            brush_->SetColor(RgbToD2D(lightUi ? 0xD2D7DF : 0x2E3646));
+            rt_->DrawLine(D2D1::Point2F(r.left, y - 1.0f), D2D1::Point2F(r.right, y - 1.0f), brush_.Get(), 1.0f);
+        }
+        if (index == state.overlaySelected) {
+            brush_->SetColor(RgbToD2D(0x2563EB, lightUi ? 0.2f : 0.45f));
+            rt_->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(r.left, r.top, r.right, r.bottom), 4.0f, 4.0f), brush_.Get());
+        }
+        bool hint = item.actionId == "hint";
+        if (index < 9 && !hint) {
+            std::wstring number = std::to_wstring(index + 1);
+            brush_->SetColor(RgbToD2D(0x8892A0));
+            rt_->DrawText(number.c_str(), static_cast<UINT32>(number.size()), uiSmallFormat_.Get(),
+                          D2D1::RectF(r.left + 8.0f, r.top + 5.0f, r.left + 22.0f, r.bottom), brush_.Get());
+        }
+        float badgeW = 0.0f;
+        std::wstring badge = Utf8ToWide(item.badge);
+        float contentRight = session ? closeR.left : r.right - 6.0f;
+        if (!badge.empty()) {
+            badgeW = MeasureText(badge, uiSmallFormat_.Get()) + 10.0f;
+            brush_->SetColor(RgbToD2D(0x8892A0));
+            rt_->DrawText(badge.c_str(), static_cast<UINT32>(badge.size()), uiSmallFormat_.Get(),
+                          D2D1::RectF(contentRight - badgeW, r.top + 5.0f, contentRight, r.bottom), brush_.Get());
+        }
+        std::wstring label = Utf8ToWide(item.label);
+        brush_->SetColor(RgbToD2D(hint ? 0x8892A0 : (lightUi ? 0x111111 : 0xE2E8F0)));
+        rt_->DrawText(label.c_str(), static_cast<UINT32>(label.size()), uiFormat_.Get(),
+                      D2D1::RectF(r.left + (hint ? 8.0f : 26.0f), r.top + 4.0f, contentRight - badgeW - 6.0f, r.bottom),
+                      brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        if (session) {
+            brush_->SetColor(RgbToD2D(0x8892A0));
+            rt_->DrawText(L"\x00D7", 1, uiFormat_.Get(),
+                          D2D1::RectF(closeR.left + 9.0f, closeR.top + 4.0f, closeR.right, closeR.bottom), brush_.Get());
+        }
     }
 }
 

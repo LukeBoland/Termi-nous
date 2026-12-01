@@ -19,6 +19,7 @@ enum class OverlayMode {
     ClipboardHistory,
     CommandHistory,
     RenameTab,
+    SectionMenu,  // submenu of a top-level section tab
 };
 
 struct OverlayItem {
@@ -29,16 +30,23 @@ struct OverlayItem {
     int indexPayload = -1;
 };
 
-struct TabHitRect {
-    size_t tabIndex = 0;
+struct SectionHitRect {
+    size_t sectionIndex = 0;
     RectF rect;
-    RectF closeRect;
+};
+
+struct MenuItemHitRect {
+    int itemIndex = 0;
+    RectF rect;
+    RectF closeRect;  // empty unless the item is an open session
 };
 
 struct RenderState {
     const Settings* settings = nullptr;
     const std::vector<std::unique_ptr<Tab>>* tabs = nullptr;
     size_t activeTab = 0;
+    std::vector<SessionSection> sections;
+    size_t menuSection = 0;     // section whose submenu is open in OverlayMode::SectionMenu
     float tabBarReveal = 1.0f;  // 0.0 = hidden, 1.0 = fully visible
     bool focusMode = false;
     bool privacyMode = false;
@@ -54,7 +62,9 @@ struct RenderState {
     std::string statusBanner;
 
     // Populated during Render() for mouse hit-testing.
-    std::vector<TabHitRect> tabHits;
+    std::vector<SectionHitRect> sectionHits;
+    std::vector<MenuItemHitRect> menuHits;
+    RectF menuRect{};
     RectF newTabButtonRect{};
     std::vector<PaneLayout> paneLayouts;
     std::vector<DividerHit> dividerHits;
@@ -94,6 +104,7 @@ private:
     void DrawPane(RenderState& state, PaneSession* pane, const RectF& bounds, bool isActive, bool isZoomed,
                   bool isBroadcast);
     float MeasureText(const std::wstring& text, IDWriteTextFormat* format) const;
+    void DrawSectionMenu(RenderState& state, float width, float height);
     void DrawOverlay(const RenderState& state, float width, float height);
     void DrawStatusBanner(const std::string& msg, float width, float height);
 

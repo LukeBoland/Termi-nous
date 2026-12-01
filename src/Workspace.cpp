@@ -1,9 +1,73 @@
 #include "Workspace.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 namespace tn {
+
+namespace {
+
+// Lower-case program name of a command line, without its path or ".exe".
+std::string ProgramName(const std::string& commandLine) {
+    size_t start = commandLine.find_first_not_of(' ');
+    if (start == std::string::npos) return {};
+    std::string s;
+    for (char c : commandLine.substr(start)) s += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (s[0] == '"') {
+        s = s.substr(1);
+        s = s.substr(0, s.find('"'));
+    } else if (size_t exe = s.find(".exe"); exe != std::string::npos) {
+        s = s.substr(0, exe);  // An unquoted path may contain spaces.
+    } else {
+        s = s.substr(0, s.find(' '));
+    }
+    size_t slash = s.find_last_of("\\/");
+    if (slash != std::string::npos) s = s.substr(slash + 1);
+    if (s.size() > 4 && s.compare(s.size() - 4, 4, ".exe") == 0) s.resize(s.size() - 4);
+    return s;
+}
+
+}  // namespace
+
+std::string SectionNameFor(const Profile& profile) {
+    if (profile.type == ProfileType::Serial || profile.kind == "serial") return "Serial";
+    if (profile.kind == "wsl") return "WSL";
+    if (profile.kind == "ssh") return "SSH";
+    std::string program = ProgramName(profile.commandLine);
+    if (program.empty() || program == "powershell" || program == "pwsh") return "PowerShell";
+    if (program == "cmd") return "Command Prompt";
+    if (program == "bash") return "Git Bash";
+    if (program == "wsl") return "WSL";
+    if (program == "ssh") return "SSH";
+    return profile.name;
+}
+
+std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
+                                          const std::vector<std::unique_ptr<Tab>>& tabs) {
+    std::vector<SessionSection> out = {
+        {"PowerShell", 0x2D7DD2, "PowerShell was not found", {}},
+        {"Command Prompt", 0x6C7A89, "Command Prompt was not found", {}},
+        {"Git Bash", 0xF05032, "Git for Windows is not installed", {}},
+        {"WSL", 0xE95420, "No WSL distributions are installed", {}},
+        {"SSH", 0xC0392B, "No hosts in ~/.ssh/config", {}},
+        {"Serial", 0x8E44AD, "No serial profiles in settings.json", {}},
+    };
+    auto sectionFor = [&](const std::string& name, uint32_t color) -> SessionSection& {
+        for (auto& s : out)
+            if (s.name == name) return s;
+        out.push_back({name, color, "No profile for this section", {}});
+        return out.back();
+    };
+    for (size_t i = 0; i < profiles.size(); ++i) {
+        const Profile& p = profiles[i];
+        if (p.hidden) continue;
+        sectionFor(SectionNameFor(p), p.hasTabColor ? p.tabColor : 0x16A085).profiles.push_back(i);
+    }
+    // Sessions whose profile has since been hidden or removed must stay reachable.
+    for (const auto& t : tabs) sectionFor(t->section, 0x16A085);
+    return out;
+}
 
 std::string Tab::EffectiveTitle() const {
     if (!title.empty()) return title;

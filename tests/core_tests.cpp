@@ -209,6 +209,44 @@ static void TestHotkeySettings() {
     CHECK(!s.warnings.empty());  // "find" overlaps tab switching
 }
 
+static void TestSections() {
+    auto make = [](const char* name, const char* cmd, const char* kind = "local") {
+        Profile p;
+        p.name = name;
+        p.commandLine = cmd;
+        p.kind = kind;
+        return p;
+    };
+    CHECK(SectionNameFor(make("a", "powershell.exe -NoLogo")) == "PowerShell");
+    CHECK(SectionNameFor(make("b", "\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\" -NoLogo")) == "PowerShell");
+    CHECK(SectionNameFor(make("c", "C:\\Program Files\\PowerShell\\7\\PWSH.EXE -NoLogo")) == "PowerShell");
+    CHECK(SectionNameFor(make("d", "")) == "PowerShell");  // the default shell
+    CHECK(SectionNameFor(make("e", "cmd /k dev.bat")) == "Command Prompt");
+    CHECK(SectionNameFor(make("f", "\"C:\\Program Files\\Git\\bin\\bash.exe\" --login -i")) == "Git Bash");
+    CHECK(SectionNameFor(make("g", "wsl.exe -d Ubuntu", "wsl")) == "WSL");
+    CHECK(SectionNameFor(make("h", "ssh.exe host", "ssh")) == "SSH");
+    CHECK(SectionNameFor(make("i", "", "serial")) == "Serial");
+    CHECK(SectionNameFor(make("Python", "python.exe")) == "Python");
+
+    // The built-in sections are present, in order, with nothing installed or open.
+    std::vector<std::unique_ptr<Tab>> tabs;
+    auto none = BuildSections({}, tabs);
+    CHECK(none.size() == 6);
+    CHECK(none[0].name == "PowerShell" && none[1].name == "Command Prompt" && none[5].name == "Serial");
+
+    std::vector<Profile> profiles = {make("Python", "python.exe"), make("Windows PowerShell", "powershell.exe"),
+                                     make("Command Prompt", "cmd.exe"), make("PowerShell 7", "pwsh.exe"),
+                                     make("Hidden", "hidden.exe")};
+    profiles[4].hidden = true;
+    tabs.push_back(std::make_unique<Tab>());
+    tabs.back()->section = "Removed";
+    auto s = BuildSections(profiles, tabs);
+    CHECK(s.size() == 8);
+    CHECK((s[0].profiles == std::vector<size_t>{1, 3}));
+    CHECK((s[1].profiles == std::vector<size_t>{2}));
+    CHECK(s[6].name == "Python" && s[7].name == "Removed");
+}
+
 static void TestWorkspaceSplitsAndNavigation() {
     Profile prof;
     prof.name = "TestShell";
@@ -315,6 +353,7 @@ int main() {
     TestParseColor();
     TestConfigInheritanceAndConflicts();
     TestHotkeySettings();
+    TestSections();
     TestWorkspaceSplitsAndNavigation();
 #ifdef _WIN32
     TestConPtyNaturalExit();

@@ -159,6 +159,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             PAINTSTRUCT ps{};
             BeginPaint(hwnd_, &ps);
             renderState_.activeTab = activeTab_;
+            RefreshSections();
             renderer_.Render(renderState_);
             EndPaint(hwnd_, &ps);
             return 0;
@@ -168,7 +169,8 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_TIMER: {
             if (wParam == kTimerTabBar) {
-                float target = (tabBarPinned_ || pointerNearTop_ || !settings_.tabBarAutoHide) ? 1.0f : 0.0f;
+                bool menuOpen = renderState_.overlay == OverlayMode::SectionMenu;
+                float target = (tabBarPinned_ || pointerNearTop_ || menuOpen || !settings_.tabBarAutoHide) ? 1.0f : 0.0f;
                 float diff = target - renderState_.tabBarReveal;
                 if (std::fabs(diff) > 0.01f) {
                     renderState_.tabBarReveal += diff * 0.28f;
@@ -241,7 +243,14 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
-            if (HandleKeyDown(static_cast<UINT>(wParam), lParam)) return 0;
+            if (HandleKeyDown(static_cast<UINT>(wParam), lParam)) {
+                // TranslateMessage has already queued this key's character. Drop it, so that for example Enter in a
+                // menu isn't also typed into the shell.
+                MSG queued;
+                PeekMessageW(&queued, hwnd_, WM_CHAR, WM_CHAR, PM_REMOVE);
+                PeekMessageW(&queued, hwnd_, WM_SYSCHAR, WM_SYSCHAR, PM_REMOVE);
+                return 0;
+            }
             break;
 
         case WM_CHAR:
@@ -292,7 +301,8 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_APP_HOTKEY:
             if (wParam == 0) ToggleQuakeWindow();
-            else if (renderState_.overlay == OverlayMode::None) SwitchToTab(static_cast<size_t>(wParam) - 1);
+            else if (renderState_.overlay == OverlayMode::None || renderState_.overlay == OverlayMode::SectionMenu)
+                OpenSectionMenu(static_cast<size_t>(wParam) - 1);
             return 0;
 
         case WM_CLOSE:
@@ -336,25 +346,35 @@ void AppWindow::CreateNewTab(const Profile& profile, const std::string& contextT
     tab->id = nextTabId_++;
     tab->title = contextTitle;
     tab->sessionCategory = profile.kind;
+    tab->section = SectionNameFor(profile);
     auto pane = CreatePaneSession(profile);
     tab->root = std::make_unique<SplitNode>();
     tab->root->pane = pane;
     tab->activePane = pane.get();
     tabs_.push_back(std::move(tab));
-    activeTab_ = tabs_.size() - 1;
-    ResizeAllPanesToLayout();
-    InvalidateRect(hwnd_, nullptr, FALSE);
+    SwitchToTab(tabs_.size() - 1);
 }
 
 void AppWindow::CloseTab(size_t index) {
     if (index >= tabs_.size()) return;
+    const std::string section = tabs_[index]->section;
     tabs_.erase(tabs_.begin() + static_cast<ptrdiff_t>(index));
     if (tabs_.empty()) {
         if (settings_.restoreSession) SaveWorkspaceState();
         DestroyWindow(hwnd_);
         return;
     }
-    if (activeTab_ >= tabs_.size()) activeTab_ = tabs_.size() - 1;
+    if (index < activeTab_) {
+        --activeTab_;
+    } else if (index == activeTab_) {
+        // Move to the most recently used session, preferring the same section.
+        size_t best = 0;
+        for (size_t i = 1; i < tabs_.size(); ++i) {
+            bool same = tabs_[i]->section == section, bestSame = tabs_[best]->section == section;
+            if (same != bestSame ? same : tabs_[i]->lastUsed > tabs_[best]->lastUsed) best = i;
+        }
+        SwitchToTab(best);
+    }
     ResizeAllPanesToLayout();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -447,24 +467,8 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "newTab") { OpenOverlay(OverlayMode::NewSessionLauncher); return true; }
     if (action == "newDefaultTab") { CreateNewTab(settings_.DefaultProfile()); return true; }
     if (action == "closePane") { CloseActivePane(); return true; }
-    if (action == "nextTab") {
-        if (!tabs_.empty()) {
-            activeTab_ = (activeTab_ + 1) % tabs_.size();
-            if (ActivePane()) ActivePane()->ClearAlerts();
-            ResizeAllPanesToLayout();
-            InvalidateRect(hwnd_, nullptr, FALSE);
-        }
-        return true;
-    }
-    if (action == "prevTab") {
-        if (!tabs_.empty()) {
-            activeTab_ = (activeTab_ + tabs_.size() - 1) % tabs_.size();
-            if (ActivePane()) ActivePane()->ClearAlerts();
-            ResizeAllPanesToLayout();
-            InvalidateRect(hwnd_, nullptr, FALSE);
-        }
-        return true;
-    }
+    if (action == "nextTab") { CycleTab(1); return true; }
+    if (action == "prevTab") { CycleTab(-1); return true; }
     if (action == "splitRight") { SplitActivePane(SplitAxis::Horizontal); return true; }
     if (action == "splitDown") { SplitActivePane(SplitAxis::Vertical); return true; }
     if (action == "duplicatePane") { DuplicateActivePane(); return true; }
@@ -682,7 +686,7 @@ void AppWindow::RebuildOverlayItems() {
             if (!ContainsCaseInsensitive(label, q)) continue;
             OverlayItem item;
             item.label = label;
-            item.badge = "Open [F" + std::to_string(ti + 1) + "]";
+            item.badge = t.section;
             item.actionId = "switchTab";
             item.indexPayload = static_cast<int>(ti);
             renderState_.overlayItems.push_back(std::move(item));
@@ -699,6 +703,36 @@ void AppWindow::RebuildOverlayItems() {
             item.badge = p.kind;
             item.actionId = "newProfileTab";
             item.indexPayload = static_cast<int>(pi);
+            renderState_.overlayItems.push_back(std::move(item));
+        }
+    } else if (renderState_.overlay == OverlayMode::SectionMenu) {
+        RefreshSections();
+        if (renderState_.menuSection >= renderState_.sections.size()) return;
+        const SessionSection& section = renderState_.sections[renderState_.menuSection];
+        for (size_t ti = 0; ti < tabs_.size(); ++ti) {
+            const Tab& t = *tabs_[ti];
+            if (t.section != section.name) continue;
+            OverlayItem item;
+            item.label = t.EffectiveTitle();
+            if (ti == activeTab_) item.badge = "Current";
+            else if (t.activePane && t.activePane->hasExited()) item.badge = "Exited";
+            else if (t.HasBell()) item.badge = "Bell";
+            else if (t.HasUnreadActivity()) item.badge = "New output";
+            item.actionId = "switchTab";
+            item.indexPayload = static_cast<int>(ti);
+            renderState_.overlayItems.push_back(std::move(item));
+        }
+        for (size_t pi : section.profiles) {
+            OverlayItem item;
+            item.label = "+ New " + settings_.profiles[pi].name;
+            item.actionId = "newProfileTab";
+            item.indexPayload = static_cast<int>(pi);
+            renderState_.overlayItems.push_back(std::move(item));
+        }
+        if (renderState_.overlayItems.empty()) {
+            OverlayItem item;
+            item.label = section.emptyHint;
+            item.actionId = "hint";
             renderState_.overlayItems.push_back(std::move(item));
         }
     } else if (renderState_.overlay == OverlayMode::ClipboardHistory) {
@@ -765,10 +799,7 @@ void AppWindow::ActivateOverlaySelection() {
         if (PaneSession* p = ActivePane()) SetClipboardText(std::to_wstring(p->id()));
     } else if (chosen.actionId == "switchTab") {
         if (chosen.indexPayload >= 0 && chosen.indexPayload < static_cast<int>(tabs_.size())) {
-            activeTab_ = static_cast<size_t>(chosen.indexPayload);
-            if (ActivePane()) ActivePane()->ClearAlerts();
-            ResizeAllPanesToLayout();
-            InvalidateRect(hwnd_, nullptr, FALSE);
+            SwitchToTab(static_cast<size_t>(chosen.indexPayload));
         }
     } else if (chosen.actionId == "newProfileTab") {
         if (chosen.indexPayload >= 0 && chosen.indexPayload < static_cast<int>(settings_.profiles.size())) {
@@ -791,6 +822,24 @@ void AppWindow::ActivateOverlaySelection() {
 bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {
     (void)lParam;
     uint8_t mods = CurrentModifiers();
+
+    // F1..F12 open a section's submenu, also while another section's submenu is open.
+    if (settings_.tabSwitchFKeys && vk >= VK_F1 && vk <= VK_F12 && mods == settings_.tabSwitchMods &&
+        (renderState_.overlay == OverlayMode::None || renderState_.overlay == OverlayMode::SectionMenu)) {
+        if (OpenSectionMenu(static_cast<size_t>(vk - VK_F1))) return true;
+    }
+
+    if (renderState_.overlay == OverlayMode::SectionMenu) {
+        size_t count = renderState_.sections.size();
+        if ((vk == VK_LEFT || vk == VK_RIGHT) && count > 0) {
+            OpenSectionMenu((renderState_.menuSection + (vk == VK_RIGHT ? 1 : count - 1)) % count);
+            return true;
+        }
+        if (vk == VK_DELETE) {
+            CloseMenuItem(renderState_.overlaySelected);
+            return true;
+        }
+    }
 
     // When an overlay is open, route navigation keys to the overlay first.
     if (renderState_.overlay != OverlayMode::None) {
@@ -839,15 +888,6 @@ bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {
         return false;
     }
 
-    // F1..F12 direct tab switching.
-    if (settings_.tabSwitchFKeys && vk >= VK_F1 && vk <= VK_F12 && mods == settings_.tabSwitchMods) {
-        size_t idx = static_cast<size_t>(vk - VK_F1);
-        if (idx < tabs_.size()) {
-            SwitchToTab(idx);
-            return true;
-        }
-    }
-
     // Check configured keybindings.
     KeyChord pressed{mods, vk};
     for (const auto& [action, chord] : settings_.keybindings) {
@@ -868,6 +908,15 @@ bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {
 }
 
 bool AppWindow::HandleChar(wchar_t ch) {
+    if (renderState_.overlay == OverlayMode::SectionMenu) {
+        // Digits pick a numbered row.
+        int row = ch - L'1';
+        if (ch >= L'1' && ch <= L'9' && row < static_cast<int>(renderState_.overlayItems.size())) {
+            renderState_.overlaySelected = row;
+            ActivateOverlaySelection();
+        }
+        return true;
+    }
     if (renderState_.overlay != OverlayMode::None) {
         if (ch >= 0x20 && ch != 0x7F) {
             std::wstring w(1, ch);
@@ -1037,8 +1086,31 @@ bool AppWindow::ScreenToCell(PaneSession* pane, const RectF& paneBounds, float x
 }
 
 void AppWindow::OnMouseDown(float x, float y, bool rightButton) {
+    const bool menuOpen = renderState_.overlay == OverlayMode::SectionMenu;
+    if (menuOpen) {
+        for (const auto& hit : renderState_.menuHits) {
+            if (!hit.rect.contains(x, y)) continue;
+            if (hit.closeRect.contains(x, y)) {
+                CloseMenuItem(hit.itemIndex);
+            } else if (!rightButton) {
+                renderState_.overlaySelected = hit.itemIndex;
+                ActivateOverlaySelection();
+            }
+            return;
+        }
+        if (renderState_.menuRect.contains(x, y)) return;
+    }
     if (renderState_.overlay != OverlayMode::None) {
+        size_t openSection = renderState_.menuSection;
         CloseOverlay();
+        if (!menuOpen) return;
+        // Clicking another section's tab moves the menu there; anywhere else, including its own tab, just closes it.
+        for (const auto& hit : renderState_.sectionHits) {
+            if (hit.rect.contains(x, y) && hit.sectionIndex != openSection) {
+                OpenSectionMenu(hit.sectionIndex);
+                break;
+            }
+        }
         return;
     }
 
@@ -1049,16 +1121,9 @@ void AppWindow::OnMouseDown(float x, float y, bool rightButton) {
             else CreateNewTab(settings_.DefaultProfile());
             return;
         }
-        for (const auto& th : renderState_.tabHits) {
-            if (th.closeRect.contains(x, y)) {
-                CloseTab(th.tabIndex);
-                return;
-            }
-            if (th.rect.contains(x, y)) {
-                activeTab_ = th.tabIndex;
-                if (ActivePane()) ActivePane()->ClearAlerts();
-                ResizeAllPanesToLayout();
-                InvalidateRect(hwnd_, nullptr, FALSE);
+        for (const auto& hit : renderState_.sectionHits) {
+            if (hit.rect.contains(x, y)) {
+                OpenSectionMenu(hit.sectionIndex);
                 return;
             }
         }
@@ -1115,6 +1180,16 @@ void AppWindow::OnMouseDown(float x, float y, bool rightButton) {
 void AppWindow::OnMouseMove(float x, float y) {
     bool nearTop = (y <= 8.0f) || (pointerNearTop_ && y <= Renderer::kTabBarHeight + 4.0f);
     if (nearTop != pointerNearTop_) pointerNearTop_ = nearTop;
+
+    if (renderState_.overlay == OverlayMode::SectionMenu) {
+        for (const auto& hit : renderState_.menuHits) {
+            if (hit.rect.contains(x, y) && hit.itemIndex != renderState_.overlaySelected) {
+                renderState_.overlaySelected = hit.itemIndex;
+                InvalidateRect(hwnd_, nullptr, FALSE);
+            }
+        }
+        return;
+    }
 
     if (draggingDivider_) {
         const RectF& b = draggingDivider_->bounds;
@@ -1268,13 +1343,14 @@ bool AppWindow::RestoreWorkspaceState() {
         tab->id = nextTabId_++;
         tab->title = tj["title"].asString();
         tab->sessionCategory = tj["category"].asString(firstPane->profile().kind);
+        tab->section = SectionNameFor(firstPane->profile());
         tab->broadcastInput = tj["broadcast"].asBool(false);
         tab->root = std::move(tree);
         tab->activePane = firstPane;
         tabs_.push_back(std::move(tab));
     }
     if (tabs_.empty()) return false;
-    activeTab_ = std::clamp<size_t>(static_cast<size_t>(root["activeTab"].asInt(0)), 0, tabs_.size() - 1);
+    SwitchToTab(std::clamp<size_t>(static_cast<size_t>(root["activeTab"].asInt(0)), 0, tabs_.size() - 1));
     return true;
 }
 
@@ -1329,9 +1405,62 @@ void AppWindow::ToggleQuakeWindow() {
 void AppWindow::SwitchToTab(size_t index) {
     if (index >= tabs_.size()) return;
     activeTab_ = index;
+    tabs_[index]->lastUsed = ++useCounter_;
     if (ActivePane()) ActivePane()->ClearAlerts();
     ResizeAllPanesToLayout();
     InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+// Opens a section's submenu on its most recently used session. If it is already open, moves to the next row, so
+// pressing the section's key again steps through it. Returns false if there is no such section.
+bool AppWindow::OpenSectionMenu(size_t sectionIndex) {
+    RefreshSections();
+    if (sectionIndex >= renderState_.sections.size()) return false;
+    if (renderState_.overlay == OverlayMode::SectionMenu && renderState_.menuSection == sectionIndex) {
+        int count = std::max(1, static_cast<int>(renderState_.overlayItems.size()));
+        renderState_.overlaySelected = (renderState_.overlaySelected + 1) % count;
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return true;
+    }
+    renderState_.menuSection = sectionIndex;
+    renderState_.menuHits.clear();
+    OpenOverlay(OverlayMode::SectionMenu);
+    uint64_t newest = 0;
+    for (size_t i = 0; i < renderState_.overlayItems.size(); ++i) {
+        const OverlayItem& item = renderState_.overlayItems[i];
+        if (item.actionId != "switchTab") continue;
+        uint64_t used = tabs_[static_cast<size_t>(item.indexPayload)]->lastUsed;
+        if (used > newest) {
+            newest = used;
+            renderState_.overlaySelected = static_cast<int>(i);
+        }
+    }
+    return true;
+}
+
+// Moves to the next or previous open session, in the order the sections list them.
+void AppWindow::CycleTab(int direction) {
+    if (tabs_.empty()) return;
+    RefreshSections();
+    std::vector<size_t> order;
+    for (const auto& section : renderState_.sections)
+        for (size_t i = 0; i < tabs_.size(); ++i)
+            if (tabs_[i]->section == section.name) order.push_back(i);
+    auto it = std::find(order.begin(), order.end(), activeTab_);
+    if (it == order.end()) return;
+    size_t pos = static_cast<size_t>(it - order.begin());
+    SwitchToTab(order[(pos + (direction > 0 ? 1 : order.size() - 1)) % order.size()]);
+}
+
+// Closes the open session on a submenu row, leaving the submenu open.
+void AppWindow::CloseMenuItem(int itemIndex) {
+    if (itemIndex < 0 || itemIndex >= static_cast<int>(renderState_.overlayItems.size())) return;
+    const OverlayItem& item = renderState_.overlayItems[static_cast<size_t>(itemIndex)];
+    if (item.actionId != "switchTab") return;
+    CloseTab(static_cast<size_t>(item.indexPayload));
+    if (tabs_.empty()) return;  // That was the last session, so the window is gone.
+    renderState_.menuHits.clear();
+    RebuildOverlayItems();
 }
 
 // Claims the show/hide hotkey and Windows-key tab switching, using the keyboard hook for what RegisterHotKey can't.

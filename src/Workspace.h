@@ -50,6 +50,8 @@ struct Tab {
     uint64_t id = 0;
     std::string title;           // user-assigned context name (e.g. "Development", "Ops"); empty = follow active pane
     std::string sessionCategory; // e.g. "local", "wsl", "ssh", "serial"
+    std::string section;         // top-level section it is listed under (see SectionNameFor)
+    uint64_t lastUsed = 0;       // higher = activated more recently
     std::unique_ptr<SplitNode> root;
     PaneSession* activePane = nullptr;
     PaneSession* zoomedPane = nullptr;  // non-null when single-pane zoom is toggled
@@ -59,6 +61,22 @@ struct Tab {
     bool HasUnreadActivity() const;
     bool HasBell() const;
 };
+
+// A top-level tab: one kind of session, whose submenu lists its open sessions and the profiles that start new ones.
+struct SessionSection {
+    std::string name;
+    uint32_t color = 0;
+    std::string emptyHint;         // shown when no profile can start a session here
+    std::vector<size_t> profiles;  // indices into Settings::profiles
+};
+
+// The section a profile's sessions belong to, e.g. "PowerShell" for both Windows PowerShell and PowerShell 7.
+std::string SectionNameFor(const Profile& profile);
+
+// All sections in display order. The built-in ones are always present, so a section's F key doesn't depend on what
+// is installed or open; sections for custom profiles follow.
+std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
+                                          const std::vector<std::unique_ptr<Tab>>& tabs);
 
 // Collect all leaf panes in pre-order.
 void CollectPanes(SplitNode* node, std::vector<PaneSession*>& out);

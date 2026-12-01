@@ -73,6 +73,10 @@ private:
     void ToggleQuakeWindow();
     void ApplyHotkeys();
     void SwitchToTab(size_t index);
+    bool OpenSectionMenu(size_t sectionIndex);
+    void CycleTab(int direction);
+    void CloseMenuItem(int itemIndex);
+    void RefreshSections() { renderState_.sections = BuildSections(settings_.profiles, tabs_); }
     void ShowStatusBanner(const std::string& msg, UINT durationMs = 3500);
     void ShowToastNotification(const std::string& title, const std::string& body);
     void HandleFileDrop(HDROP hDrop);
@@ -87,6 +91,7 @@ private:
     size_t activeTab_ = 0;
     uint64_t nextPaneId_ = 1;
     uint64_t nextTabId_ = 1;
+    uint64_t useCounter_ = 0;
 
     bool tabBarPinned_ = false;
     bool pointerNearTop_ = false;
