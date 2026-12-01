@@ -62,6 +62,7 @@ constexpr ElevatedChoice kElevatedChoices[] = {
     {ElevatedShell::Cmd, "Command Prompt", "Command Prompt", "cmd.exe"},
     {ElevatedShell::PowerShell, "PowerShell", "Windows PowerShell", "powershell.exe"},
     {ElevatedShell::Pwsh, "PowerShell", "PowerShell 7", "pwsh.exe"},
+    {ElevatedShell::GitBash, "Git Bash", "Git Bash", "bash.exe"},
 };
 
 uint8_t CurrentModifiers() {
@@ -637,6 +638,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "exit") { PostMessageW(hwnd_, WM_CLOSE, 0, 0); return true; }
     if (action == "newElevatedTab") { CreateElevatedTab(ElevatedShell::Cmd); return true; }
     if (action == "newElevatedPowerShellTab") { CreateElevatedTab(ElevatedShell::PowerShell); return true; }
+    if (action == "newElevatedGitBashTab") { CreateElevatedTab(ElevatedShell::GitBash); return true; }
     return false;
 }
 
@@ -686,6 +688,7 @@ void AppWindow::RebuildOverlayItems() {
             {"Toggle Fullscreen", "toggleFullscreen"},
             {"New Command Prompt as Administrator", "newElevatedTab"},
             {"New Windows PowerShell as Administrator", "newElevatedPowerShellTab"},
+            {"New Git Bash as Administrator", "newElevatedGitBashTab"},
             {"Settings...", "settings"},
             {"Open settings.json in Editor", "openSettings"},
             {"Reload settings.json", "reloadSettings"},

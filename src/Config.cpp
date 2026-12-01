@@ -36,6 +36,7 @@ const char* kDefaultBindings[][2] = {
     {"newDefaultTab", "ctrl+shift+n"},
     {"newElevatedTab", "ctrl+shift+a"},            // Command Prompt as administrator
     {"newElevatedPowerShellTab", "ctrl+shift+s"},  // Windows PowerShell as administrator
+    {"newElevatedGitBashTab", "ctrl+shift+g"},     // Git Bash as administrator
     {"closePane", "ctrl+shift+w"},
     {"nextTab", "ctrl+tab"},
     {"prevTab", "ctrl+shift+tab"},

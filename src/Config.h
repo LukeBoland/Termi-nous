@@ -36,7 +36,7 @@ struct SerialSettings {
 };
 
 // Shells that can run as administrator. What each one runs is fixed (see Elevated.cpp).
-enum class ElevatedShell { None, Cmd, PowerShell, Pwsh };
+enum class ElevatedShell { None, Cmd, PowerShell, Pwsh, GitBash };
 
 struct Profile {
     std::string name;

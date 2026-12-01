@@ -22,7 +22,7 @@
   - `SerialSession`: Win32 COM port (`DCB`, baud rate, data bits, parity, stop bits, RTS/CTS, DTR/DSR, XON/XOFF, character & line transmit delays, local echo, newline mode).
   - `PaneSession`: Regex trigger highlighting & alerts, per-session command history (`history` command emulation), and asciicast v2 (`.cast`) session recording.
 - [x] **Elevated Shells (src/Elevated.h, src/Elevated.cpp)**:
-  - `Ctrl+Shift+A` (Command Prompt), `Ctrl+Shift+S` (Windows PowerShell) or their submenus, which also offer PowerShell 7 if installed, open a shell as administrator inside a non-elevated workspace, through an elevated helper process limited to those shells. Marked `ADMIN` in the submenu and pane header; never restored elevated.
+  - `Ctrl+Shift+A` (Command Prompt), `Ctrl+Shift+S` (Windows PowerShell), `Ctrl+Shift+G` (Git Bash) or their submenus, which also offer PowerShell 7 if installed, open a shell as administrator inside a non-elevated workspace, through an elevated helper process limited to those shells. Marked `ADMIN` in the submenu and pane header; never restored elevated.
 - [x] **Workspace & Split-Pane Tree ([src/Workspace.h](file:///home/bolandl/Documents/dev/Windows/Termi-nous/src/Workspace.h), [src/Workspace.cpp](file:///home/bolandl/Documents/dev/Windows/Termi-nous/src/Workspace.cpp))**:
   - Recursive horizontal/vertical split-pane binary tree, pixel layout calculator, drag-resizable divider hit-testing.
   - Directional neighbor focus (`Alt+Arrows`), next-pane cycling (`Ctrl+Shift+O`), single-pane zoom toggle (`Ctrl+Shift+Z`), synchronized broadcast input (`Ctrl+Shift+B`), and JSON workspace serialization (`%APPDATA%\Termi-nous\workspace.json`).

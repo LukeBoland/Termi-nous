@@ -68,32 +68,34 @@ struct Handle {
     explicit operator bool() const { return h != nullptr; }
 };
 
-struct ShellName {
-    ElevatedShell shell;
-    const wchar_t* name;  // on the helper's command line
-};
-constexpr ShellName kShellNames[] = {
-    {ElevatedShell::Cmd, L"cmd"}, {ElevatedShell::PowerShell, L"powershell"}, {ElevatedShell::Pwsh, L"pwsh"}};
-
-std::wstring NameOf(ElevatedShell shell) {
-    for (const auto& s : kShellNames)
-        if (s.shell == shell) return s.name;
-    return {};
-}
-
 // Full paths are used, in folders only administrators can change, so that no other program of the same name can be
 // picked up instead. They come from the system rather than from environment variables, which the user can change.
-std::wstring ShellPath(ElevatedShell shell) {
+struct ShellInfo {
+    ElevatedShell shell;
+    const wchar_t* name;  // on the helper's command line
+    bool programFiles;    // in Program Files rather than System32
+    const wchar_t* path;
+    const wchar_t* args;
+};
+constexpr ShellInfo kShells[] = {
+    {ElevatedShell::Cmd, L"cmd", false, L"\\cmd.exe", L""},
+    {ElevatedShell::PowerShell, L"powershell", false, L"\\WindowsPowerShell\\v1.0\\powershell.exe", L" -NoLogo"},
+    {ElevatedShell::Pwsh, L"pwsh", true, L"\\PowerShell\\7\\pwsh.exe", L" -NoLogo"},
+    {ElevatedShell::GitBash, L"gitbash", true, L"\\Git\\bin\\bash.exe", L" --login -i"},
+};
+
+const ShellInfo* FindShell(ElevatedShell shell) {
+    for (const auto& s : kShells)
+        if (s.shell == shell) return &s;
+    return nullptr;
+}
+
+std::wstring ShellPath(const ShellInfo& info) {
     PWSTR folder = nullptr;
-    const bool pwsh = shell == ElevatedShell::Pwsh;
     std::wstring path;
-    if (SUCCEEDED(SHGetKnownFolderPath(pwsh ? FOLDERID_ProgramFiles : FOLDERID_System, 0, nullptr, &folder))) {
-        path = folder;
-        if (shell == ElevatedShell::Cmd) path += L"\\cmd.exe";
-        else if (shell == ElevatedShell::PowerShell) path += L"\\WindowsPowerShell\\v1.0\\powershell.exe";
-        else if (pwsh) path += L"\\PowerShell\\7\\pwsh.exe";
-        else path.clear();
-    }
+    if (SUCCEEDED(
+            SHGetKnownFolderPath(info.programFiles ? FOLDERID_ProgramFiles : FOLDERID_System, 0, nullptr, &folder)))
+        path = std::wstring(folder) + info.path;
     CoTaskMemFree(folder);
     return path;
 }
@@ -248,8 +250,10 @@ int RunLink(const std::shared_ptr<Link>& link) {
     }
 
     const std::wstring exe = OwnPath();
+    const ShellInfo* shell = FindShell(link->shell);
+    if (!shell) return 1;
     const std::wstring args =
-        L"--elevated-host " + NameOf(link->shell) + L" " + name + L" " + std::to_wstring(GetCurrentProcessId());
+        L"--elevated-host " + std::wstring(shell->name) + L" " + name + L" " + std::to_wstring(GetCurrentProcessId());
     SHELLEXECUTEINFOW sei{};
     sei.cbSize = sizeof(sei);
     sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
@@ -393,13 +397,12 @@ private:
     std::shared_ptr<Link> link_;
 };
 
-Profile ShellProfile(ElevatedShell shell) {
+Profile ShellProfile(const ShellInfo& info) {
     wchar_t dir[MAX_PATH] = L"";
     GetSystemDirectoryW(dir, MAX_PATH);
     Profile p;
-    p.name = WideToUtf8(NameOf(shell));
-    p.commandLine = "\"" + WideToUtf8(ShellPath(shell)) + "\"";
-    if (shell != ElevatedShell::Cmd) p.commandLine += " -NoLogo";
+    p.name = WideToUtf8(info.name);
+    p.commandLine = WideToUtf8(L"\"" + ShellPath(info) + L"\"" + info.args);
     p.startingDirectory = WideToUtf8(dir);
     return p;
 }
@@ -443,7 +446,8 @@ bool IsProcessElevated() {
 }
 
 bool IsElevatedShellAvailable(ElevatedShell shell) {
-    const std::wstring path = ShellPath(shell);
+    const ShellInfo* info = FindShell(shell);
+    const std::wstring path = info ? ShellPath(*info) : std::wstring();
     const DWORD attributes = path.empty() ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(path.c_str());
     return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
@@ -451,15 +455,16 @@ bool IsElevatedShellAvailable(ElevatedShell shell) {
 std::unique_ptr<ISession> CreateElevatedSession(ElevatedShell shell, HWND owner,
                                                 std::function<void(const char*, size_t)> onData,
                                                 std::function<void(int)> onExit) {
-    if (IsProcessElevated()) return CreateLocalSession(ShellProfile(shell), std::move(onData), std::move(onExit));
+    const ShellInfo* info = FindShell(shell);
+    if (info && IsProcessElevated()) return CreateLocalSession(ShellProfile(*info), std::move(onData), std::move(onExit));
     return std::make_unique<ElevatedSession>(shell, owner, std::move(onData), std::move(onExit));
 }
 
 int RunElevatedHost(const std::wstring& shellName, const std::wstring& pipeName, unsigned long parentId) {
-    ElevatedShell shell = ElevatedShell::None;
-    for (const auto& s : kShellNames)
-        if (shellName == s.name) shell = s.shell;
-    if (shell == ElevatedShell::None) return 2;
+    const ShellInfo* shell = nullptr;
+    for (const auto& s : kShells)
+        if (shellName == s.name) shell = &s;
+    if (!shell) return 2;
 
     // The name has a fixed form, so nothing else can be reached through it.
     const std::wstring prefix = L"Termi-nous-";
@@ -512,7 +517,7 @@ int RunElevatedHost(const std::wstring& shellName, const std::wstring& pipeName,
                 continue;
             }
             session = CreateLocalSession(
-                ShellProfile(shell), [&](const char* p, size_t n) { send(Msg::Output, p, n); },
+                ShellProfile(*shell), [&](const char* p, size_t n) { send(Msg::Output, p, n); },
                 [&](int code) {
                     int32_t c = code;
                     send(Msg::Exit, &c, sizeof(c));
