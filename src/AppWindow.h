@@ -31,7 +31,7 @@ private:
     PaneSession* ActivePane();
     std::shared_ptr<PaneSession> CreatePaneSession(const Profile& profile, const std::string& overrideCwd = {});
     void CreateNewTab(const Profile& profile, const std::string& contextTitle = {});
-    void CreateElevatedTab();
+    void CreateElevatedTab(ElevatedShell shell);
     void CloseTab(size_t index);
     void CloseActivePane();
     void SplitActivePane(SplitAxis axis, const Profile* profileOverride = nullptr);

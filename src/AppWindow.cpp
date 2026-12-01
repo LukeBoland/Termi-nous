@@ -10,6 +10,7 @@
 #include <shlobj.h>
 #include <sstream>
 
+#include "Elevated.h"
 #include "Utf.h"
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
@@ -50,6 +51,18 @@ std::string WindowsPathToWsl(const std::string& winPath) {
     }
     return "\"" + winPath + "\"";
 }
+
+struct ElevatedChoice {
+    ElevatedShell shell;
+    const char* section;
+    const char* profile;
+    const char* program;
+};
+constexpr ElevatedChoice kElevatedChoices[] = {
+    {ElevatedShell::Cmd, "Command Prompt", "Command Prompt", "cmd.exe"},
+    {ElevatedShell::PowerShell, "PowerShell", "Windows PowerShell", "powershell.exe"},
+    {ElevatedShell::Pwsh, "PowerShell", "PowerShell 7", "pwsh.exe"},
+};
 
 uint8_t CurrentModifiers() {
     uint8_t m = 0;
@@ -366,18 +379,24 @@ void AppWindow::CreateNewTab(const Profile& profile, const std::string& contextT
     SwitchToTab(tabs_.size() - 1);
 }
 
-// Opens a Command Prompt as administrator. Windows asks for approval, depending on its settings.
-void AppWindow::CreateElevatedTab() {
-    Profile profile;
-    for (const auto& p : settings_.profiles) {
-        if (SectionNameFor(p) != "Command Prompt") continue;
-        profile = p;  // for its appearance; what runs elevated is fixed
-        break;
+// Opens a shell as administrator. Windows asks for approval, depending on its settings.
+void AppWindow::CreateElevatedTab(ElevatedShell shell) {
+    const ElevatedChoice* choice = nullptr;
+    for (const auto& c : kElevatedChoices)
+        if (c.shell == shell) choice = &c;
+    if (!choice) return;
+    if (!IsElevatedShellAvailable(shell)) {
+        ShowStatusBanner(std::string(choice->profile) + " is not installed", 5000);
+        return;
     }
-    if (profile.name.empty()) profile.name = "Command Prompt";
-    profile.commandLine = "cmd.exe";
+    Profile profile;
+    if (const Profile* p = settings_.FindProfile(choice->profile)) profile = *p;  // just for its appearance
+    profile.name = choice->profile;
+    profile.type = ProfileType::Local;
+    profile.kind = "local";
+    profile.commandLine = choice->program;  // what runs elevated is fixed; this only decides the section
     profile.startupCommand.clear();
-    profile.elevated = true;
+    profile.elevated = shell;
     CreateNewTab(profile);
 }
 
@@ -616,7 +635,8 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "settings") { OpenSettingsDialog(); return true; }
     if (action == "togglePanel") { TogglePanel(); return true; }
     if (action == "exit") { PostMessageW(hwnd_, WM_CLOSE, 0, 0); return true; }
-    if (action == "newElevatedTab") { CreateElevatedTab(); return true; }
+    if (action == "newElevatedTab") { CreateElevatedTab(ElevatedShell::Cmd); return true; }
+    if (action == "newElevatedPowerShellTab") { CreateElevatedTab(ElevatedShell::PowerShell); return true; }
     return false;
 }
 
@@ -665,6 +685,7 @@ void AppWindow::RebuildOverlayItems() {
             {"Toggle Privacy / Screen-Share Mode", "togglePrivacyMode"},
             {"Toggle Fullscreen", "toggleFullscreen"},
             {"New Command Prompt as Administrator", "newElevatedTab"},
+            {"New Windows PowerShell as Administrator", "newElevatedPowerShellTab"},
             {"Settings...", "settings"},
             {"Open settings.json in Editor", "openSettings"},
             {"Reload settings.json", "reloadSettings"},
@@ -758,10 +779,12 @@ void AppWindow::RebuildOverlayItems() {
             item.indexPayload = static_cast<int>(pi);
             renderState_.overlayItems.push_back(std::move(item));
         }
-        if (section.name == "Command Prompt") {
+        for (const auto& choice : kElevatedChoices) {
+            if (section.name != choice.section || !IsElevatedShellAvailable(choice.shell)) continue;
             OverlayItem item;
-            item.label = "+ New Command Prompt (Administrator)";
-            item.actionId = "act:newElevatedTab";
+            item.label = std::string("+ New ") + choice.profile + " (Administrator)";
+            item.actionId = "newElevatedTab";
+            item.indexPayload = static_cast<int>(choice.shell);
             renderState_.overlayItems.push_back(std::move(item));
         }
         if (renderState_.overlayItems.empty()) {
@@ -841,6 +864,8 @@ void AppWindow::ActivateOverlaySelection() {
         if (chosen.indexPayload >= 0 && chosen.indexPayload < static_cast<int>(tabs_.size())) {
             SwitchToTab(static_cast<size_t>(chosen.indexPayload));
         }
+    } else if (chosen.actionId == "newElevatedTab") {
+        CreateElevatedTab(static_cast<ElevatedShell>(chosen.indexPayload));
     } else if (chosen.actionId == "newProfileTab") {
         if (chosen.indexPayload >= 0 && chosen.indexPayload < static_cast<int>(settings_.profiles.size())) {
             CreateNewTab(settings_.profiles[static_cast<size_t>(chosen.indexPayload)]);

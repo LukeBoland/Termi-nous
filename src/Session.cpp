@@ -384,8 +384,8 @@ bool PaneSession::Start(HWND notifyHwnd, std::string* errorOut) {
     auto onData = [this](const char* data, size_t len) { OnRawDataFromThread(data, len); };
     auto onExit = [this](int code) { OnExitFromThread(code); };
 
-    if (profile_.elevated) {
-        session_ = CreateElevatedSession(notifyHwnd, onData, onExit);
+    if (profile_.elevated != ElevatedShell::None) {
+        session_ = CreateElevatedSession(profile_.elevated, notifyHwnd, onData, onExit);
     } else if (profile_.type == ProfileType::Serial) {
         session_ = std::make_unique<SerialSession>(profile_.serial, onData, onExit);
     } else {

@@ -34,7 +34,8 @@ std::string Lower(std::string s) {
 const char* kDefaultBindings[][2] = {
     {"newTab", "ctrl+shift+t"},          // opens the session launcher
     {"newDefaultTab", "ctrl+shift+n"},
-    {"newElevatedTab", "ctrl+shift+a"},  // Command Prompt as administrator
+    {"newElevatedTab", "ctrl+shift+a"},            // Command Prompt as administrator
+    {"newElevatedPowerShellTab", "ctrl+shift+s"},  // Windows PowerShell as administrator
     {"closePane", "ctrl+shift+w"},
     {"nextTab", "ctrl+tab"},
     {"prevTab", "ctrl+shift+tab"},

@@ -5,6 +5,7 @@
 #include <bcrypt.h>
 #include <objbase.h>
 #include <sddl.h>
+#include <shlobj.h>
 
 #include <algorithm>
 #include <atomic>
@@ -67,6 +68,36 @@ struct Handle {
     explicit operator bool() const { return h != nullptr; }
 };
 
+struct ShellName {
+    ElevatedShell shell;
+    const wchar_t* name;  // on the helper's command line
+};
+constexpr ShellName kShellNames[] = {
+    {ElevatedShell::Cmd, L"cmd"}, {ElevatedShell::PowerShell, L"powershell"}, {ElevatedShell::Pwsh, L"pwsh"}};
+
+std::wstring NameOf(ElevatedShell shell) {
+    for (const auto& s : kShellNames)
+        if (s.shell == shell) return s.name;
+    return {};
+}
+
+// Full paths are used, in folders only administrators can change, so that no other program of the same name can be
+// picked up instead. They come from the system rather than from environment variables, which the user can change.
+std::wstring ShellPath(ElevatedShell shell) {
+    PWSTR folder = nullptr;
+    const bool pwsh = shell == ElevatedShell::Pwsh;
+    std::wstring path;
+    if (SUCCEEDED(SHGetKnownFolderPath(pwsh ? FOLDERID_ProgramFiles : FOLDERID_System, 0, nullptr, &folder))) {
+        path = folder;
+        if (shell == ElevatedShell::Cmd) path += L"\\cmd.exe";
+        else if (shell == ElevatedShell::PowerShell) path += L"\\WindowsPowerShell\\v1.0\\powershell.exe";
+        else if (pwsh) path += L"\\PowerShell\\7\\pwsh.exe";
+        else path.clear();
+    }
+    CoTaskMemFree(folder);
+    return path;
+}
+
 std::wstring OwnPath() {
     std::wstring path(32768, L'\0');
     path.resize(GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())));
@@ -102,6 +133,7 @@ bool MakePipeSecurity(SECURITY_ATTRIBUTES& sa, PSECURITY_DESCRIPTOR& descriptor)
 
 // The state a session shares with its threads, which can outlive it while a consent prompt is up.
 struct Link {
+    ElevatedShell shell = ElevatedShell::Cmd;
     HWND owner = nullptr;
     Handle closeEvent{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
 
@@ -216,7 +248,8 @@ int RunLink(const std::shared_ptr<Link>& link) {
     }
 
     const std::wstring exe = OwnPath();
-    const std::wstring args = L"--elevated-host " + name + L" " + std::to_wstring(GetCurrentProcessId());
+    const std::wstring args =
+        L"--elevated-host " + NameOf(link->shell) + L" " + name + L" " + std::to_wstring(GetCurrentProcessId());
     SHELLEXECUTEINFOW sei{};
     sei.cbSize = sizeof(sei);
     sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
@@ -285,8 +318,10 @@ int RunLink(const std::shared_ptr<Link>& link) {
 
 class ElevatedSession : public ISession {
 public:
-    ElevatedSession(HWND owner, std::function<void(const char*, size_t)> onData, std::function<void(int)> onExit)
+    ElevatedSession(ElevatedShell shell, HWND owner, std::function<void(const char*, size_t)> onData,
+                    std::function<void(int)> onExit)
         : link_(std::make_shared<Link>()) {
+        link_->shell = shell;
         link_->owner = owner;
         link_->onData = std::move(onData);
         link_->onExit = std::move(onExit);
@@ -358,13 +393,13 @@ private:
     std::shared_ptr<Link> link_;
 };
 
-// The only shell that runs elevated. Its full path is used so that no other "cmd.exe" can be picked up instead.
-Profile ElevatedShell() {
+Profile ShellProfile(ElevatedShell shell) {
     wchar_t dir[MAX_PATH] = L"";
     GetSystemDirectoryW(dir, MAX_PATH);
     Profile p;
-    p.name = "Command Prompt";
-    p.commandLine = "\"" + WideToUtf8(dir) + "\\cmd.exe\"";
+    p.name = WideToUtf8(NameOf(shell));
+    p.commandLine = "\"" + WideToUtf8(ShellPath(shell)) + "\"";
+    if (shell != ElevatedShell::Cmd) p.commandLine += " -NoLogo";
     p.startingDirectory = WideToUtf8(dir);
     return p;
 }
@@ -407,13 +442,25 @@ bool IsProcessElevated() {
     return elevated;
 }
 
-std::unique_ptr<ISession> CreateElevatedSession(HWND owner, std::function<void(const char*, size_t)> onData,
-                                                std::function<void(int)> onExit) {
-    if (IsProcessElevated()) return CreateLocalSession(ElevatedShell(), std::move(onData), std::move(onExit));
-    return std::make_unique<ElevatedSession>(owner, std::move(onData), std::move(onExit));
+bool IsElevatedShellAvailable(ElevatedShell shell) {
+    const std::wstring path = ShellPath(shell);
+    const DWORD attributes = path.empty() ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(path.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
 
-int RunElevatedHost(const std::wstring& pipeName, unsigned long parentId) {
+std::unique_ptr<ISession> CreateElevatedSession(ElevatedShell shell, HWND owner,
+                                                std::function<void(const char*, size_t)> onData,
+                                                std::function<void(int)> onExit) {
+    if (IsProcessElevated()) return CreateLocalSession(ShellProfile(shell), std::move(onData), std::move(onExit));
+    return std::make_unique<ElevatedSession>(shell, owner, std::move(onData), std::move(onExit));
+}
+
+int RunElevatedHost(const std::wstring& shellName, const std::wstring& pipeName, unsigned long parentId) {
+    ElevatedShell shell = ElevatedShell::None;
+    for (const auto& s : kShellNames)
+        if (shellName == s.name) shell = s.shell;
+    if (shell == ElevatedShell::None) return 2;
+
     // The name has a fixed form, so nothing else can be reached through it.
     const std::wstring prefix = L"Termi-nous-";
     if (pipeName.size() != prefix.size() + 32 || pipeName.compare(0, prefix.size(), prefix) != 0 ||
@@ -465,7 +512,7 @@ int RunElevatedHost(const std::wstring& pipeName, unsigned long parentId) {
                 continue;
             }
             session = CreateLocalSession(
-                ElevatedShell(), [&](const char* p, size_t n) { send(Msg::Output, p, n); },
+                ShellProfile(shell), [&](const char* p, size_t n) { send(Msg::Output, p, n); },
                 [&](int code) {
                     int32_t c = code;
                     send(Msg::Exit, &c, sizeof(c));
