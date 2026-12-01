@@ -1,0 +1,9 @@
+# CMake (presets build into out/)
+/out/
+/build/
+
+# Visual Studio
+/.vs/
+/x64/
+/Termi-nous/x64/
+*.vcxproj.user
