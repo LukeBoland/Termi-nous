@@ -93,6 +93,7 @@ private:
     void DrawTabBar(RenderState& state, float width, float yOffset);
     void DrawPane(RenderState& state, PaneSession* pane, const RectF& bounds, bool isActive, bool isZoomed,
                   bool isBroadcast);
+    float MeasureText(const std::wstring& text, IDWriteTextFormat* format) const;
     void DrawOverlay(const RenderState& state, float width, float height);
     void DrawStatusBanner(const std::string& msg, float width, float height);
 

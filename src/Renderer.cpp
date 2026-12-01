@@ -24,6 +24,8 @@ uint32_t Xterm256ToRgb(int idx, const ColorScheme& scheme) {
     return (gray << 16) | (gray << 8) | gray;
 }
 
+constexpr float kMinTabTitleWidth = 60.0f;
+
 uint32_t KindBadgeColor(const std::string& kind) {
     if (kind == "wsl") return 0xE95420;
     if (kind == "ssh") return 0xC0392B;
@@ -238,6 +240,16 @@ void Renderer::Render(RenderState& state) {
     }
 }
 
+float Renderer::MeasureText(const std::wstring& text, IDWriteTextFormat* format) const {
+    ComPtr<IDWriteTextLayout> layout;
+    DWRITE_TEXT_METRICS m{};
+    if (FAILED(dwFactory_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format, 1000.0f, 1000.0f,
+                                            layout.GetAddressOf())) ||
+        FAILED(layout->GetMetrics(&m)))
+        return 0.0f;
+    return std::ceil(m.widthIncludingTrailingWhitespace);
+}
+
 void Renderer::DrawTabBar(RenderState& state, float width, float yOffset) {
     state.tabHits.clear();
     bool lightUi = (state.settings->theme == "light");
@@ -266,17 +278,26 @@ void Renderer::DrawTabBar(RenderState& state, float width, float yOffset) {
         brush_->SetColor(RgbToD2D(accent));
         rt_->FillRectangle(D2D1::RectF(tr.left + 4.0f, tr.top, tr.right - 4.0f, tr.top + 3.0f), brush_.Get());
 
-        // F-key badge (F1..F12).
-        if (i < 12 && uiSmallFormat_) {
-            std::wstring fk = L"F" + std::to_wstring(i + 1);
+        // Shortcut badge, e.g. "Ctrl+Alt+F1", shortened to "F1" when the tab is too narrow to also show its title.
+        float labelLeft = tr.left + 8.0f;
+        if (i < 12 && uiSmallFormat_ && state.settings->tabSwitchFKeys) {
+            const unsigned vk = VK_F1 + static_cast<unsigned>(i);
+            std::wstring fk = Utf8ToWide(KeyChordToString(KeyChord{state.settings->tabSwitchMods, vk}));
+            float textW = MeasureText(fk, uiSmallFormat_.Get());
+            if (closeR.left - (tr.left + textW + 21.0f) < kMinTabTitleWidth) {
+                fk = Utf8ToWide(KeyChordToString(KeyChord{0, vk}));
+                textW = MeasureText(fk, uiSmallFormat_.Get());
+            }
+            float badgeRight = tr.left + 12.0f + std::max(18.0f, textW);
+            labelLeft = badgeRight + 5.0f;
             brush_->SetColor(RgbToD2D(active ? accent : 0x566175));
             rt_->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(tr.left + 6.0f, tr.top + 7.0f, tr.left + 30.0f, tr.bottom - 5.0f), 3.0f,
+                D2D1::RoundedRect(D2D1::RectF(tr.left + 6.0f, tr.top + 7.0f, badgeRight, tr.bottom - 5.0f), 3.0f,
                                   3.0f),
                 brush_.Get());
             brush_->SetColor(RgbToD2D(0xFFFFFF));
             rt_->DrawText(fk.c_str(), static_cast<UINT32>(fk.size()), uiSmallFormat_.Get(),
-                          D2D1::RectF(tr.left + 9.0f, tr.top + 8.0f, tr.left + 30.0f, tr.bottom - 5.0f), brush_.Get());
+                          D2D1::RectF(tr.left + 9.0f, tr.top + 8.0f, badgeRight, tr.bottom - 5.0f), brush_.Get());
         }
 
         // Tab title + optional icon.
@@ -288,7 +309,7 @@ void Renderer::DrawTabBar(RenderState& state, float width, float yOffset) {
         brush_->SetColor(RgbToD2D(active ? (lightUi ? 0x111111 : 0xF0F4F8) : (lightUi ? 0x444444 : 0x9AA5B4)));
         if (uiFormat_) {
             rt_->DrawText(wlabel.c_str(), static_cast<UINT32>(wlabel.size()), uiFormat_.Get(),
-                          D2D1::RectF(tr.left + 35.0f, tr.top + 7.0f, closeR.left - 4.0f, tr.bottom - 3.0f),
+                          D2D1::RectF(labelLeft, tr.top + 7.0f, closeR.left - 4.0f, tr.bottom - 3.0f),
                           brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
 
