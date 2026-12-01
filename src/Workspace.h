@@ -74,9 +74,10 @@ struct SessionSection {
 std::string SectionNameFor(const Profile& profile);
 
 // All sections in display order. The built-in ones are always present, so a section's F key doesn't depend on what
-// is installed or open; sections for custom profiles follow.
+// is installed or open; sections for custom profiles follow. Sections named in `order` come first, in that order.
 std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
-                                          const std::vector<std::unique_ptr<Tab>>& tabs);
+                                          const std::vector<std::unique_ptr<Tab>>& tabs,
+                                          const std::vector<std::string>& order = {});
 
 // Collect all leaf panes in pre-order.
 void CollectPanes(SplitNode* node, std::vector<PaneSession*>& out);

@@ -33,14 +33,12 @@ constexpr UINT WM_APP_SESSION_OUTPUT = WM_APP + 1;
 constexpr UINT WM_APP_SESSION_EXIT = WM_APP + 2;
 // Tray icon callback (used for toast/balloon notifications).
 constexpr UINT WM_APP_TRAY = WM_APP + 3;
-// Posted by KeyHook: wParam 0 shows or hides the window, 1..12 selects a tab.
+// Posted by KeyHook with the hotkey id in wParam, like WM_HOTKEY.
 constexpr UINT WM_APP_HOTKEY = WM_APP + 4;
 
 constexpr UINT_PTR kTimerTabBar = 1;
 constexpr UINT_PTR kTimerCursorBlink = 2;
 constexpr UINT_PTR kTimerStatus = 3;
-
-constexpr int kGlobalHotkeyQuake = 1;
 
 inline std::wstring LastErrorMessage(DWORD err = GetLastError()) {
     wchar_t* buf = nullptr;

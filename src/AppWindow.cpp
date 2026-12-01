@@ -67,15 +67,13 @@ AppWindow::~AppWindow() {
         Shell_NotifyIconW(NIM_DELETE, &nid_);
         trayAdded_ = false;
     }
-    if (hwnd_) UnregisterHotKey(hwnd_, kGlobalHotkeyQuake);
 }
 
 bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow) {
     settings_ = LoadSettings();
     renderState_.settings = &settings_;
     renderState_.tabs = &tabs_;
-    renderState_.tabBarReveal = settings_.tabBarAutoHide ? 0.0f : 1.0f;
-    tabBarPinned_ = !settings_.tabBarAutoHide;
+    renderState_.tabBarReveal = 0.0f;
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -96,6 +94,7 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow) {
 
     if (!renderer_.Initialize(hwnd_)) return false;
     renderer_.SetFont(settings_.fontFace, static_cast<float>(settings_.fontSize));
+    if (!CreateBar(hInstance)) return false;
 
     SetTimer(hwnd_, kTimerTabBar, 16, nullptr);
     SetTimer(hwnd_, kTimerCursorBlink, 530, nullptr);
@@ -118,6 +117,7 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow) {
 int AppWindow::MessageLoop() {
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0)) {
+        if (settingsDialog_.hwnd() && IsDialogMessageW(settingsDialog_.hwnd(), &msg)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
@@ -159,7 +159,6 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             PAINTSTRUCT ps{};
             BeginPaint(hwnd_, &ps);
             renderState_.activeTab = activeTab_;
-            RefreshSections();
             renderer_.Render(renderState_);
             EndPaint(hwnd_, &ps);
             return 0;
@@ -169,19 +168,9 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_TIMER: {
             if (wParam == kTimerTabBar) {
-                bool menuOpen = renderState_.overlay == OverlayMode::SectionMenu;
-                float target = (tabBarPinned_ || pointerNearTop_ || menuOpen || !settings_.tabBarAutoHide) ? 1.0f : 0.0f;
-                float diff = target - renderState_.tabBarReveal;
-                if (std::fabs(diff) > 0.01f) {
-                    renderState_.tabBarReveal += diff * 0.28f;
-                    ResizeAllPanesToLayout();
-                    InvalidateRect(hwnd_, nullptr, FALSE);
-                } else if (renderState_.tabBarReveal != target) {
-                    renderState_.tabBarReveal = target;
-                    ResizeAllPanesToLayout();
-                    InvalidateRect(hwnd_, nullptr, FALSE);
-                }
+                TickBar();
             } else if (wParam == kTimerCursorBlink) {
+                InvalidateBar();  // Also keeps the bar's session counts and activity dots current.
                 if (settings_.cursorBlink) {
                     renderState_.cursorBlinkOn = !renderState_.cursorBlinkOn;
                     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -243,14 +232,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
-            if (HandleKeyDown(static_cast<UINT>(wParam), lParam)) {
-                // TranslateMessage has already queued this key's character. Drop it, so that for example Enter in a
-                // menu isn't also typed into the shell.
-                MSG queued;
-                PeekMessageW(&queued, hwnd_, WM_CHAR, WM_CHAR, PM_REMOVE);
-                PeekMessageW(&queued, hwnd_, WM_SYSCHAR, WM_SYSCHAR, PM_REMOVE);
-                return 0;
-            }
+            if (OnKeyMessage(hwnd_, wParam, lParam)) return 0;
             break;
 
         case WM_CHAR:
@@ -296,13 +278,8 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_HOTKEY:
-            if (wParam == kGlobalHotkeyQuake) ToggleQuakeWindow();
-            return 0;
-
         case WM_APP_HOTKEY:
-            if (wParam == 0) ToggleQuakeWindow();
-            else if (renderState_.overlay == OverlayMode::None || renderState_.overlay == OverlayMode::SectionMenu)
-                OpenSectionMenu(static_cast<size_t>(wParam) - 1);
+            OnHotkey(static_cast<int>(wParam));
             return 0;
 
         case WM_CLOSE:
@@ -312,6 +289,8 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_DESTROY:
             keyHook_.Stop();
+            settingsDialog_.Close();
+            if (bar_) DestroyWindow(bar_);
             tabs_.clear();
             PostQuitMessage(0);
             return 0;
@@ -445,10 +424,7 @@ void AppWindow::ResizeAllPanesToLayout() {
     float scale = renderer_.dpiScale();
     float w = static_cast<float>(rc.right - rc.left) / scale;
     float h = static_cast<float>(rc.bottom - rc.top) / scale;
-    float topInset = (!renderState_.focusMode && renderState_.tabBarReveal > 0.01f)
-                         ? Renderer::kTabBarHeight * renderState_.tabBarReveal
-                         : 0.0f;
-    RectF area{0.0f, topInset, std::max(100.0f, w), std::max(60.0f, h)};
+    RectF area{0.0f, 0.0f, std::max(100.0f, w), std::max(60.0f, h)};
 
     if (Tab* tab = ActiveTab()) {
         std::vector<PaneLayout> layouts;
@@ -519,8 +495,9 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "exportSession") { ExportSessionText(false); return true; }
     if (action == "exportAllSessions") { ExportSessionText(true); return true; }
     if (action == "toggleTabBar") {
-        tabBarPinned_ = !tabBarPinned_;
-        InvalidateRect(hwnd_, nullptr, FALSE);
+        settings_.tabBarAutoHide = !settings_.tabBarAutoHide;
+        std::string error;
+        if (!UpdateSettingsFile({{"tabBarAutoHide", settings_.tabBarAutoHide}}, &error)) ShowStatusBanner(error, 5000);
         return true;
     }
     if (action == "toggleFullscreen") { ToggleFullscreen(); return true; }
@@ -585,9 +562,11 @@ bool AppWindow::ExecuteAction(const std::string& action) {
         ResizeAllPanesToLayout();
         ShowStatusBanner("Reloaded settings.json");
         ApplyHotkeys();
+        InvalidateBar();
         InvalidateRect(hwnd_, nullptr, FALSE);
         return true;
     }
+    if (action == "settings") { OpenSettingsDialog(); return true; }
     if (action == "elevatePane") {
         if (PaneSession* p = ActivePane()) {
             std::wstring cmd = Utf8ToWide(p->profile().commandLine.empty() ? "powershell.exe" : p->profile().commandLine);
@@ -613,6 +592,7 @@ void AppWindow::CloseOverlay() {
     renderState_.overlay = OverlayMode::None;
     renderState_.overlayQuery.clear();
     renderState_.overlayItems.clear();
+    InvalidateBar();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -642,6 +622,7 @@ void AppWindow::RebuildOverlayItems() {
             {"Toggle Privacy / Screen-Share Mode", "togglePrivacyMode"},
             {"Toggle Fullscreen", "toggleFullscreen"},
             {"Launch Elevated (Run as Administrator) Shell", "elevatePane"},
+            {"Settings...", "settings"},
             {"Open settings.json in Editor", "openSettings"},
             {"Reload settings.json", "reloadSettings"},
             {"Close Active Pane", "closePane"},
@@ -787,7 +768,12 @@ void AppWindow::ActivateOverlaySelection() {
         return;
     }
     OverlayItem chosen = renderState_.overlayItems[static_cast<size_t>(renderState_.overlaySelected)];
+    if (chosen.actionId == "hint") {
+        CancelSectionMenu();
+        return;
+    }
     CloseOverlay();
+    if (mode == OverlayMode::SectionMenu) BringToFront();
 
     if (chosen.actionId.rfind("act:", 0) == 0) {
         ExecuteAction(chosen.actionId.substr(4));
@@ -819,6 +805,17 @@ void AppWindow::ActivateOverlaySelection() {
     }
 }
 
+// Handles a key press in the terminal window or the tab bar. Returns false to leave it to the system.
+bool AppWindow::OnKeyMessage(HWND hwnd, WPARAM wParam, LPARAM lParam) {
+    if (!HandleKeyDown(static_cast<UINT>(wParam), lParam)) return false;
+    // TranslateMessage has already queued this key's character. Drop it, so that for example Enter in a menu isn't
+    // also typed into the shell.
+    MSG queued;
+    PeekMessageW(&queued, hwnd, WM_CHAR, WM_CHAR, PM_REMOVE);
+    PeekMessageW(&queued, hwnd, WM_SYSCHAR, WM_SYSCHAR, PM_REMOVE);
+    return true;
+}
+
 bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {
     (void)lParam;
     uint8_t mods = CurrentModifiers();
@@ -830,6 +827,10 @@ bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {
     }
 
     if (renderState_.overlay == OverlayMode::SectionMenu) {
+        if (vk == VK_ESCAPE) {
+            CancelSectionMenu();
+            return true;
+        }
         size_t count = renderState_.sections.size();
         if ((vk == VK_LEFT || vk == VK_RIGHT) && count > 0) {
             OpenSectionMenu((renderState_.menuSection + (vk == VK_RIGHT ? 1 : count - 1)) % count);
@@ -1086,47 +1087,9 @@ bool AppWindow::ScreenToCell(PaneSession* pane, const RectF& paneBounds, float x
 }
 
 void AppWindow::OnMouseDown(float x, float y, bool rightButton) {
-    const bool menuOpen = renderState_.overlay == OverlayMode::SectionMenu;
-    if (menuOpen) {
-        for (const auto& hit : renderState_.menuHits) {
-            if (!hit.rect.contains(x, y)) continue;
-            if (hit.closeRect.contains(x, y)) {
-                CloseMenuItem(hit.itemIndex);
-            } else if (!rightButton) {
-                renderState_.overlaySelected = hit.itemIndex;
-                ActivateOverlaySelection();
-            }
-            return;
-        }
-        if (renderState_.menuRect.contains(x, y)) return;
-    }
     if (renderState_.overlay != OverlayMode::None) {
-        size_t openSection = renderState_.menuSection;
         CloseOverlay();
-        if (!menuOpen) return;
-        // Clicking another section's tab moves the menu there; anywhere else, including its own tab, just closes it.
-        for (const auto& hit : renderState_.sectionHits) {
-            if (hit.rect.contains(x, y) && hit.sectionIndex != openSection) {
-                OpenSectionMenu(hit.sectionIndex);
-                break;
-            }
-        }
         return;
-    }
-
-    // Tab bar hit-testing.
-    if (!renderState_.focusMode && renderState_.tabBarReveal > 0.5f && y <= Renderer::kTabBarHeight) {
-        if (renderState_.newTabButtonRect.contains(x, y)) {
-            if (rightButton) OpenOverlay(OverlayMode::NewSessionLauncher);
-            else CreateNewTab(settings_.DefaultProfile());
-            return;
-        }
-        for (const auto& hit : renderState_.sectionHits) {
-            if (hit.rect.contains(x, y)) {
-                OpenSectionMenu(hit.sectionIndex);
-                return;
-            }
-        }
     }
 
     // Split divider drag hit-testing.
@@ -1178,19 +1141,6 @@ void AppWindow::OnMouseDown(float x, float y, bool rightButton) {
 }
 
 void AppWindow::OnMouseMove(float x, float y) {
-    bool nearTop = (y <= 8.0f) || (pointerNearTop_ && y <= Renderer::kTabBarHeight + 4.0f);
-    if (nearTop != pointerNearTop_) pointerNearTop_ = nearTop;
-
-    if (renderState_.overlay == OverlayMode::SectionMenu) {
-        for (const auto& hit : renderState_.menuHits) {
-            if (hit.rect.contains(x, y) && hit.itemIndex != renderState_.overlaySelected) {
-                renderState_.overlaySelected = hit.itemIndex;
-                InvalidateRect(hwnd_, nullptr, FALSE);
-            }
-        }
-        return;
-    }
-
     if (draggingDivider_) {
         const RectF& b = draggingDivider_->bounds;
         if (draggingDivider_->axis == SplitAxis::Horizontal && b.width() > 20.0f) {
@@ -1398,8 +1348,7 @@ void AppWindow::ToggleQuakeWindow() {
             SetWindowPos(hwnd_, HWND_TOPMOST, mi.rcWork.left, mi.rcWork.top, monW, monH, SWP_SHOWWINDOW);
         }
     }
-    ShowWindow(hwnd_, IsIconic(hwnd_) ? SW_RESTORE : SW_SHOW);
-    SetForegroundWindow(hwnd_);
+    BringToFront();
 }
 
 void AppWindow::SwitchToTab(size_t index) {
@@ -1409,33 +1358,6 @@ void AppWindow::SwitchToTab(size_t index) {
     if (ActivePane()) ActivePane()->ClearAlerts();
     ResizeAllPanesToLayout();
     InvalidateRect(hwnd_, nullptr, FALSE);
-}
-
-// Opens a section's submenu on its most recently used session. If it is already open, moves to the next row, so
-// pressing the section's key again steps through it. Returns false if there is no such section.
-bool AppWindow::OpenSectionMenu(size_t sectionIndex) {
-    RefreshSections();
-    if (sectionIndex >= renderState_.sections.size()) return false;
-    if (renderState_.overlay == OverlayMode::SectionMenu && renderState_.menuSection == sectionIndex) {
-        int count = std::max(1, static_cast<int>(renderState_.overlayItems.size()));
-        renderState_.overlaySelected = (renderState_.overlaySelected + 1) % count;
-        InvalidateRect(hwnd_, nullptr, FALSE);
-        return true;
-    }
-    renderState_.menuSection = sectionIndex;
-    renderState_.menuHits.clear();
-    OpenOverlay(OverlayMode::SectionMenu);
-    uint64_t newest = 0;
-    for (size_t i = 0; i < renderState_.overlayItems.size(); ++i) {
-        const OverlayItem& item = renderState_.overlayItems[i];
-        if (item.actionId != "switchTab") continue;
-        uint64_t used = tabs_[static_cast<size_t>(item.indexPayload)]->lastUsed;
-        if (used > newest) {
-            newest = used;
-            renderState_.overlaySelected = static_cast<int>(i);
-        }
-    }
-    return true;
 }
 
 // Moves to the next or previous open session, in the order the sections list them.
@@ -1450,36 +1372,6 @@ void AppWindow::CycleTab(int direction) {
     if (it == order.end()) return;
     size_t pos = static_cast<size_t>(it - order.begin());
     SwitchToTab(order[(pos + (direction > 0 ? 1 : order.size() - 1)) % order.size()]);
-}
-
-// Closes the open session on a submenu row, leaving the submenu open.
-void AppWindow::CloseMenuItem(int itemIndex) {
-    if (itemIndex < 0 || itemIndex >= static_cast<int>(renderState_.overlayItems.size())) return;
-    const OverlayItem& item = renderState_.overlayItems[static_cast<size_t>(itemIndex)];
-    if (item.actionId != "switchTab") return;
-    CloseTab(static_cast<size_t>(item.indexPayload));
-    if (tabs_.empty()) return;  // That was the last session, so the window is gone.
-    renderState_.menuHits.clear();
-    RebuildOverlayItems();
-}
-
-// Claims the show/hide hotkey and Windows-key tab switching, using the keyboard hook for what RegisterHotKey can't.
-void AppWindow::ApplyHotkeys() {
-    UnregisterHotKey(hwnd_, kGlobalHotkeyQuake);
-    KeyChord hooked = settings_.globalHotkey;
-    if (hooked.valid()) {
-        UINT fsMod = MOD_NOREPEAT;
-        if (hooked.mods & kModCtrl) fsMod |= MOD_CONTROL;
-        if (hooked.mods & kModAlt) fsMod |= MOD_ALT;
-        if (hooked.mods & kModShift) fsMod |= MOD_SHIFT;
-        if (hooked.mods & kModWin) fsMod |= MOD_WIN;
-        if (RegisterHotKey(hwnd_, kGlobalHotkeyQuake, fsMod, hooked.vk)) hooked = KeyChord();
-    }
-    // Other modifiers reach the window as ordinary key presses, so only Windows-key combinations need the hook.
-    uint8_t tabMods = (settings_.tabSwitchFKeys && (settings_.tabSwitchMods & kModWin)) ? settings_.tabSwitchMods : 0;
-    if (!keyHook_.Start(hwnd_, hooked, tabMods)) {
-        ShowStatusBanner("Some Windows-key shortcuts are unavailable: the keyboard hook could not be installed", 6000);
-    }
 }
 
 void AppWindow::ShowStatusBanner(const std::string& msg, UINT durationMs) {

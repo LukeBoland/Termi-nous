@@ -72,6 +72,10 @@ struct QuickCommand {
 
 enum KeyMod : uint8_t { kModCtrl = 1, kModAlt = 2, kModShift = 4, kModWin = 8 };
 
+// Which monitor the tab bar sits on.
+enum class BarMonitor { Focused, Pointer, Terminal };
+const char* BarMonitorName(BarMonitor m);
+
 struct KeyChord {
     uint8_t mods = 0;
     unsigned vk = 0;
@@ -104,11 +108,14 @@ struct Settings {
     double opacity = 1.0;
 
     bool tabBarAutoHide = true;
+    BarMonitor tabBarMonitor = BarMonitor::Focused;
+    std::vector<std::string> sectionOrder;  // section names, first to last; unlisted ones follow
     uint8_t tabSwitchMods = kModCtrl | kModAlt;  // modifier needed with F1..F12 for tab switching
     bool tabSwitchFKeys = true;
 
     bool quakeMode = false;            // window docks to top of screen and toggles with hotkey
     KeyChord globalHotkey;             // system-wide summon/dismiss
+    KeyChord settingsHotkey;           // system-wide, opens the settings dialog
 
     std::string editorCommand = "code -g \"{path}:{line}\"";
     std::string logDirectory;          // empty = %USERPROFILE%\Documents\Termi-nous Logs
@@ -137,6 +144,12 @@ uint32_t ParseColor(const std::string& s, uint32_t def);
 
 #ifdef _WIN32
 std::wstring SettingsDirectory();
+// Returns JSONC `text` with one top-level key set, leaving comments and everything else as they were.
+std::string SetTopLevelJson(const std::string& text, const std::string& key, const Json& value);
+
+// Writes top-level keys into settings.json. Fails without changing the file if it can't be parsed.
+bool UpdateSettingsFile(const std::vector<std::pair<std::string, Json>>& values, std::string* error);
+
 std::wstring SettingsPath();
 // Load settings from disk (creating defaults if needed) and append discovered profiles.
 Settings LoadSettings();

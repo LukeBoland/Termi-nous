@@ -44,7 +44,8 @@ std::string SectionNameFor(const Profile& profile) {
 }
 
 std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
-                                          const std::vector<std::unique_ptr<Tab>>& tabs) {
+                                          const std::vector<std::unique_ptr<Tab>>& tabs,
+                                          const std::vector<std::string>& order) {
     std::vector<SessionSection> out = {
         {"PowerShell", 0x2D7DD2, "PowerShell was not found", {}},
         {"Command Prompt", 0x6C7A89, "Command Prompt was not found", {}},
@@ -66,6 +67,9 @@ std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
     }
     // Sessions whose profile has since been hidden or removed must stay reachable.
     for (const auto& t : tabs) sectionFor(t->section, 0x16A085);
+    auto rank = [&](const SessionSection& s) { return std::find(order.begin(), order.end(), s.name) - order.begin(); };
+    std::stable_sort(out.begin(), out.end(),
+                     [&](const SessionSection& a, const SessionSection& b) { return rank(a) < rank(b); });
     return out;
 }
 

@@ -31,12 +31,11 @@ void SuppressStartMenu() {
 
 }  // namespace
 
-bool KeyHook::Start(HWND hwnd, const KeyChord& toggle, uint8_t tabMods) {
+bool KeyHook::Start(HWND hwnd, const std::vector<HookedHotkey>& hotkeys) {
     Stop();
-    if (!toggle.valid() && tabMods == 0) return true;
+    if (hotkeys.empty()) return true;
     hwnd_ = hwnd;
-    toggle_ = toggle;
-    tabMods_ = tabMods;
+    hotkeys_ = hotkeys;
     for (bool& s : swallowed_) s = false;
     instance_ = this;
 
@@ -85,23 +84,14 @@ bool KeyHook::OnKey(const KBDLLHOOKSTRUCT& key, bool down) {
     }
     if (swallowed) return true;  // Auto-repeat.
 
-    bool isToggle = toggle_.valid() && key.vkCode == toggle_.vk;
-    bool isTabKey = tabMods_ != 0 && key.vkCode >= VK_F1 && key.vkCode <= VK_F12;
-    if (!isToggle && !isTabKey) return false;
-
-    uint8_t mods = HeldModifiers();
-    WPARAM command = 0;
-    if (isToggle && mods == toggle_.mods) {
-        command = 0;
-    } else if (isTabKey && mods == tabMods_ && GetForegroundWindow() == hwnd_) {
-        command = key.vkCode - VK_F1 + 1;
-    } else {
-        return false;
+    for (const auto& hotkey : hotkeys_) {
+        if (hotkey.chord.vk != key.vkCode || hotkey.chord.mods != HeldModifiers()) continue;
+        swallowed = true;
+        if (hotkey.chord.mods & kModWin) SuppressStartMenu();
+        PostMessageW(hwnd_, WM_APP_HOTKEY, static_cast<WPARAM>(hotkey.id), 0);
+        return true;
     }
-    swallowed = true;
-    if (mods & kModWin) SuppressStartMenu();
-    PostMessageW(hwnd_, WM_APP_HOTKEY, command, 0);
-    return true;
+    return false;
 }
 
 }  // namespace tn

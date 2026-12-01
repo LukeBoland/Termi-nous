@@ -8,6 +8,7 @@
 #include "Config.h"
 #include "KeyHook.h"
 #include "Renderer.h"
+#include "SettingsDialog.h"
 #include "Win32Common.h"
 #include "Workspace.h"
 
@@ -71,12 +72,29 @@ private:
     void ApplyWindowBackdrop();
     void ToggleFullscreen();
     void ToggleQuakeWindow();
-    void ApplyHotkeys();
     void SwitchToTab(size_t index);
-    bool OpenSectionMenu(size_t sectionIndex);
     void CycleTab(int direction);
+    bool OnKeyMessage(HWND hwnd, WPARAM wParam, LPARAM lParam);
+
+    // Screen-level tab bar, section submenus, hotkeys and settings (TabBar.cpp).
+    static LRESULT CALLBACK StaticBarProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    LRESULT BarProc(UINT msg, WPARAM wParam, LPARAM lParam);
+    bool CreateBar(HINSTANCE hInstance);
+    void InvalidateBar();
+    HMONITOR ActiveMonitor() const;
+    void TickBar();
+    void PlaceBar(const RECT& monitor);
+    void OnBarMouseDown(float x, float y, bool rightButton);
+    bool OpenSectionMenu(size_t sectionIndex);
+    void CancelSectionMenu();
     void CloseMenuItem(int itemIndex);
-    void RefreshSections() { renderState_.sections = BuildSections(settings_.profiles, tabs_); }
+    void BringToFront();
+    void ApplyHotkeys();
+    void OnHotkey(int id);
+    void OpenSettingsDialog();
+    void RefreshSections() {
+        renderState_.sections = BuildSections(settings_.profiles, tabs_, settings_.sectionOrder);
+    }
     void ShowStatusBanner(const std::string& msg, UINT durationMs = 3500);
     void ShowToastNotification(const std::string& title, const std::string& body);
     void HandleFileDrop(HDROP hDrop);
@@ -85,6 +103,7 @@ private:
     Settings settings_;
     Renderer renderer_;
     KeyHook keyHook_;
+    SettingsDialog settingsDialog_;
     RenderState renderState_;
 
     std::vector<std::unique_ptr<Tab>> tabs_;
@@ -93,8 +112,16 @@ private:
     uint64_t nextTabId_ = 1;
     uint64_t useCounter_ = 0;
 
-    bool tabBarPinned_ = false;
-    bool pointerNearTop_ = false;
+    HWND bar_ = nullptr;
+    Renderer barRenderer_;
+    HMONITOR barMonitor_ = nullptr;
+    RECT barMonitorRect_{};
+    RECT barPlaced_{};              // last window and menu rectangles applied
+    RECT barMenuPlaced_{};
+    bool barDirty_ = true;          // the bar needs laying out again
+    bool pointerReveal_ = false;    // the pointer brought the bar down
+    ULONGLONG edgeSince_ = 0;       // when the pointer reached the top edge
+    HWND menuReturnFocus_ = nullptr;
     bool fullscreen_ = false;
     WINDOWPLACEMENT prevPlacement_{sizeof(WINDOWPLACEMENT)};
 

@@ -30,6 +30,8 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         src/main.cpp
         src/AppWindow.cpp
         src/KeyHook.cpp
+        src/SettingsDialog.cpp
+        src/TabBar.cpp
         src/Renderer.cpp
     )
     target_link_libraries(Termi-nous PRIVATE
@@ -40,6 +42,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         uxtheme
         shlwapi
         shell32
+        comctl32
         comdlg32
         ole32
         advapi32

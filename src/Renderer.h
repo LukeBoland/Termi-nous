@@ -30,6 +30,19 @@ struct OverlayItem {
     int indexPayload = -1;
 };
 
+// One section's tab, as laid out by Renderer::LayoutBar.
+struct BarItem {
+    std::wstring label;
+    std::wstring badge;
+    float badgeWidth = 0.0f;
+    uint32_t color = 0;
+    bool open = false;      // has open sessions
+    bool active = false;    // holds the current session
+    bool bell = false;
+    bool activity = false;
+    RectF rect;
+};
+
 struct SectionHitRect {
     size_t sectionIndex = 0;
     RectF rect;
@@ -61,11 +74,15 @@ struct RenderState {
 
     std::string statusBanner;
 
-    // Populated during Render() for mouse hit-testing.
+    // Populated by LayoutBar(), in tab bar coordinates.
+    std::vector<BarItem> barItems;
+    float barWidth = 0.0f;
     std::vector<SectionHitRect> sectionHits;
     std::vector<MenuItemHitRect> menuHits;
     RectF menuRect{};
     RectF newTabButtonRect{};
+
+    // Populated during Render() for mouse hit-testing.
     std::vector<PaneLayout> paneLayouts;
     std::vector<DividerHit> dividerHits;
 };
@@ -80,6 +97,11 @@ public:
     void SetFont(const std::string& fontFace, float fontSizeDip);
 
     void Render(RenderState& state);
+
+    // The screen-level tab bar, drawn in its own window by its own Renderer.
+    void LayoutBar(RenderState& state, float maxWidth, float maxHeight);
+    void RenderBar(const RenderState& state);
+    void RefreshDpi();
 
     float cellWidth() const { return cellWidth_; }
     float cellHeight() const { return cellHeight_; }
@@ -100,11 +122,11 @@ private:
     D2D1_COLOR_F ResolveColor(Color c, const ColorScheme& scheme, bool isForeground, uint16_t attrs) const;
     static D2D1_COLOR_F RgbToD2D(uint32_t rgb, float alpha = 1.0f);
 
-    void DrawTabBar(RenderState& state, float width, float yOffset);
+    void DrawTabBar(const RenderState& state, float yOffset);
     void DrawPane(RenderState& state, PaneSession* pane, const RectF& bounds, bool isActive, bool isZoomed,
                   bool isBroadcast);
     float MeasureText(const std::wstring& text, IDWriteTextFormat* format) const;
-    void DrawSectionMenu(RenderState& state, float width, float height);
+    void DrawSectionMenu(const RenderState& state);
     void DrawOverlay(const RenderState& state, float width, float height);
     void DrawStatusBanner(const std::string& msg, float width, float height);
 

@@ -153,6 +153,94 @@ uint32_t ParseColor(const std::string& s, uint32_t def) {
     return (r * 17) << 16 | (g * 17) << 8 | (b * 17);
 }
 
+const char* BarMonitorName(BarMonitor m) {
+    switch (m) {
+        case BarMonitor::Pointer: return "pointer";
+        case BarMonitor::Terminal: return "terminal";
+        default: return "focused";
+    }
+}
+
+std::string SetTopLevelJson(const std::string& text, const std::string& key, const Json& value) {
+    const size_t n = text.size();
+    size_t i = 0;
+    auto skipBlank = [&] {
+        while (i < n) {
+            if (text.compare(i, 2, "//") == 0) {
+                i = std::min(n, text.find('\n', i));
+            } else if (text.compare(i, 2, "/*") == 0) {
+                size_t end = text.find("*/", i + 2);
+                i = end == std::string::npos ? n : end + 2;
+            } else if (std::isspace(static_cast<unsigned char>(text[i]))) {
+                ++i;
+            } else {
+                break;
+            }
+        }
+    };
+    auto skipString = [&] {
+        for (++i; i < n && text[i] != '"'; ++i)
+            if (text[i] == '\\') ++i;
+        i = std::min(n, i + 1);
+    };
+    auto skipValue = [&] {
+        int depth = 0;
+        while (i < n) {
+            char c = text[i];
+            if (c == '"') {
+                skipString();
+                if (depth == 0) return;
+                continue;
+            }
+            if (text.compare(i, 2, "//") == 0 || text.compare(i, 2, "/*") == 0) {
+                if (depth == 0) return;
+                skipBlank();
+                continue;
+            }
+            if (c == '{' || c == '[') {
+                ++depth;
+            } else if (c == '}' || c == ']') {
+                if (depth == 0) return;
+                ++i;
+                if (--depth == 0) return;
+                continue;
+            } else if (depth == 0 && (c == ',' || std::isspace(static_cast<unsigned char>(c)))) {
+                return;
+            }
+            ++i;
+        }
+    };
+
+    if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) i = 3;
+    skipBlank();
+    if (i >= n || text[i] != '{') return text;
+    const size_t insertAt = ++i;
+    const std::string quoted = Json(key).Dump(0);
+    bool empty = true;
+    for (;;) {
+        skipBlank();
+        if (i < n && text[i] == ',') {
+            ++i;
+            continue;
+        }
+        if (i >= n || text[i] != '"') break;
+        empty = false;
+        size_t keyStart = i;
+        skipString();
+        bool match = text.compare(keyStart, i - keyStart, quoted) == 0;
+        skipBlank();
+        if (i >= n || text[i] != ':') return text;
+        ++i;
+        skipBlank();
+        size_t start = i;
+        skipValue();
+        if (match) return text.substr(0, start) + value.Dump(0) + text.substr(i);
+        if (i == start) return text;  // malformed
+    }
+    return text.substr(0, insertAt) + "\n  " + quoted + ": " + value.Dump(0) + (empty ? "\n" : ",") +
+           text.substr(insertAt);
+}
+
 bool ParseKeyChord(const std::string& text, KeyChord& out) {
     out = KeyChord();
     std::string t = Lower(text);
@@ -271,10 +359,12 @@ Json DefaultSettingsJson() {
     root.set("restoreSession", true);
     root.set("notifications", true);
     root.set("tabBarAutoHide", true);
+    root.set("tabBarMonitor", "focused");
     root.set("tabSwitchFKeys", true);
     root.set("tabSwitchModifier", "ctrl+alt");
     root.set("quakeMode", false);
     root.set("globalHotkey", "ctrl+alt+`");
+    root.set("settingsHotkey", "ctrl+alt+space");
     root.set("editorCommand", "code -g \"{path}:{line}\"");
 
     Json defaults = Json::MakeObject();
@@ -348,11 +438,19 @@ Settings ParseSettings(const Json& root) {
     s.backdrop = root["backdrop"].asString(s.backdrop);
     s.opacity = std::clamp(root["opacity"].asNumber(s.opacity), 0.2, 1.0);
     s.tabBarAutoHide = root["tabBarAutoHide"].asBool(s.tabBarAutoHide);
+    std::string monitor = root["tabBarMonitor"].asString("focused");
+    if (monitor == "pointer") s.tabBarMonitor = BarMonitor::Pointer;
+    else if (monitor == "terminal") s.tabBarMonitor = BarMonitor::Terminal;
+    else if (monitor != "focused") s.warnings.push_back("Invalid tabBarMonitor: " + monitor);
+    const Json& order = root["sectionOrder"];
+    for (size_t i = 0; order.isArray() && i < order.size(); ++i) s.sectionOrder.push_back(order.at(i).asString());
     s.tabSwitchFKeys = root["tabSwitchFKeys"].asBool(s.tabSwitchFKeys);
     s.tabSwitchMods = ParseMods(root["tabSwitchModifier"].asString("ctrl+alt"));
     s.quakeMode = root["quakeMode"].asBool(s.quakeMode);
     std::string hk = root["globalHotkey"].asString("ctrl+alt+`");
     if (!hk.empty() && !ParseKeyChord(hk, s.globalHotkey)) s.warnings.push_back("Invalid globalHotkey: " + hk);
+    hk = root["settingsHotkey"].asString("ctrl+alt+space");
+    if (!hk.empty() && !ParseKeyChord(hk, s.settingsHotkey)) s.warnings.push_back("Invalid settingsHotkey: " + hk);
     s.editorCommand = root["editorCommand"].asString(s.editorCommand);
     s.logDirectory = root["logDirectory"].asString();
 
@@ -578,6 +676,46 @@ std::vector<Profile> DiscoverProfiles() {
         }
     }
     return out;
+}
+
+bool UpdateSettingsFile(const std::vector<std::pair<std::string, Json>>& values, std::string* error) {
+    const std::wstring path = SettingsPath();
+    std::string text;
+    {
+        std::ifstream in(path, std::ios::binary);
+        std::ostringstream ss;
+        if (in) ss << in.rdbuf();
+        text = ss.str();
+    }
+    if (text.empty()) text = DefaultSettingsJson().Dump(2);
+    Json parsed;
+    std::string parseError;
+    if (!Json::Parse(text, parsed, &parseError)) {
+        if (error) *error = "settings.json has an error (" + parseError + ")";
+        return false;
+    }
+    for (const auto& [key, value] : values) text = SetTopLevelJson(text, key, value);
+    if (!Json::Parse(text, parsed, &parseError)) {
+        if (error) *error = "the result would not be valid (" + parseError + ")";
+        return false;
+    }
+    // Replace the file in one step, so that a failure can't leave it half written.
+    const std::wstring temp = path + L".tmp";
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        out << text;
+        out.flush();
+        if (!out) {
+            if (error) *error = "settings.json.tmp could not be written";
+            return false;
+        }
+    }
+    if (!MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        if (error) *error = WideToUtf8(LastErrorMessage());
+        DeleteFileW(temp.c_str());
+        return false;
+    }
+    return true;
 }
 
 Settings LoadSettings() {

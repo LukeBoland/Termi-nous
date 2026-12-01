@@ -247,6 +247,33 @@ static void TestSections() {
     CHECK(s[6].name == "Python" && s[7].name == "Removed");
 }
 
+static void TestSectionOrderAndSettingsEdits() {
+    std::vector<std::unique_ptr<Tab>> tabs;
+    auto s = BuildSections({}, tabs, {"Serial", "Unknown", "Command Prompt"});
+    CHECK(s.size() == 6);
+    CHECK(s[0].name == "Serial" && s[1].name == "Command Prompt" && s[2].name == "PowerShell" && s[5].name == "SSH");
+
+    Json root;
+    CHECK(Json::Parse(R"({"tabBarMonitor": "pointer", "sectionOrder": ["SSH", "WSL"]})", root));
+    Settings cfg = ParseSettings(root);
+    CHECK(cfg.tabBarMonitor == BarMonitor::Pointer);
+    CHECK((cfg.sectionOrder == std::vector<std::string>{"SSH", "WSL"}));
+    CHECK(cfg.settingsHotkey == (KeyChord{kModCtrl | kModAlt, 0x20}));
+
+    Json order = Json::MakeArray();
+    order.push("a");
+    order.push("b");
+    // Replaces values in place, keeping comments and ignoring nested, commented-out and quoted look-alikes.
+    std::string text = "// top\n{\n  /* \"k\": 0 */ \"n\": {\"k\": 1, \"s\": \"}\\\"k\\\": 2\"}, // \"k\": 3\n  \"k\" : [1, {\"x\": 2}] // end\n}\n";
+    CHECK(SetTopLevelJson(text, "k", order) ==
+          "// top\n{\n  /* \"k\": 0 */ \"n\": {\"k\": 1, \"s\": \"}\\\"k\\\": 2\"}, // \"k\": 3\n  \"k\" : [\"a\",\"b\"] // end\n}\n");
+    CHECK(SetTopLevelJson("{\"a\":true,\"b\":1}", "a", Json(false)) == "{\"a\":false,\"b\":1}");
+    CHECK(SetTopLevelJson("{\"b\":1,}", "b", Json(2)) == "{\"b\":2,}");
+    CHECK(SetTopLevelJson("{}", "a", Json(true)) == "{\n  \"a\": true\n}");
+    CHECK(SetTopLevelJson("{\"b\":1}", "a", Json("x")) == "{\n  \"a\": \"x\",\"b\":1}");
+    for (const char* bad : {"", "[]", "{\"a\"", "{\"a\":", "{\"a", "/*"}) SetTopLevelJson(bad, "k", order);  // no crash
+}
+
 static void TestWorkspaceSplitsAndNavigation() {
     Profile prof;
     prof.name = "TestShell";
@@ -354,6 +381,7 @@ int main() {
     TestConfigInheritanceAndConflicts();
     TestHotkeySettings();
     TestSections();
+    TestSectionOrderAndSettingsEdits();
     TestWorkspaceSplitsAndNavigation();
 #ifdef _WIN32
     TestConPtyNaturalExit();
