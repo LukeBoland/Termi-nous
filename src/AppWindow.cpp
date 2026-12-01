@@ -97,16 +97,6 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow) {
     if (!renderer_.Initialize(hwnd_)) return false;
     renderer_.SetFont(settings_.fontFace, static_cast<float>(settings_.fontSize));
 
-    // Register global Quake summon/dismiss hotkey if configured.
-    if (settings_.globalHotkey.valid()) {
-        UINT fsMod = MOD_NOREPEAT;
-        if (settings_.globalHotkey.mods & kModCtrl) fsMod |= MOD_CONTROL;
-        if (settings_.globalHotkey.mods & kModAlt) fsMod |= MOD_ALT;
-        if (settings_.globalHotkey.mods & kModShift) fsMod |= MOD_SHIFT;
-        if (settings_.globalHotkey.mods & kModWin) fsMod |= MOD_WIN;
-        RegisterHotKey(hwnd_, kGlobalHotkeyQuake, fsMod, settings_.globalHotkey.vk);
-    }
-
     SetTimer(hwnd_, kTimerTabBar, 16, nullptr);
     SetTimer(hwnd_, kTimerCursorBlink, 530, nullptr);
 
@@ -117,6 +107,7 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow) {
     if (!settings_.warnings.empty()) {
         ShowStatusBanner(settings_.warnings.front(), 6000);
     }
+    ApplyHotkeys();
 
     ShowWindow(hwnd_, nCmdShow);
     UpdateWindow(hwnd_);
@@ -299,12 +290,18 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (wParam == kGlobalHotkeyQuake) ToggleQuakeWindow();
             return 0;
 
+        case WM_APP_HOTKEY:
+            if (wParam == 0) ToggleQuakeWindow();
+            else if (renderState_.overlay == OverlayMode::None) SwitchToTab(static_cast<size_t>(wParam) - 1);
+            return 0;
+
         case WM_CLOSE:
             if (settings_.restoreSession) SaveWorkspaceState();
             DestroyWindow(hwnd_);
             return 0;
 
         case WM_DESTROY:
+            keyHook_.Stop();
             tabs_.clear();
             PostQuitMessage(0);
             return 0;
@@ -583,6 +580,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
         ApplyWindowBackdrop();
         ResizeAllPanesToLayout();
         ShowStatusBanner("Reloaded settings.json");
+        ApplyHotkeys();
         InvalidateRect(hwnd_, nullptr, FALSE);
         return true;
     }
@@ -845,10 +843,7 @@ bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {
     if (settings_.tabSwitchFKeys && vk >= VK_F1 && vk <= VK_F12 && mods == settings_.tabSwitchMods) {
         size_t idx = static_cast<size_t>(vk - VK_F1);
         if (idx < tabs_.size()) {
-            activeTab_ = idx;
-            if (ActivePane()) ActivePane()->ClearAlerts();
-            ResizeAllPanesToLayout();
-            InvalidateRect(hwnd_, nullptr, FALSE);
+            SwitchToTab(idx);
             return true;
         }
     }
@@ -1327,8 +1322,35 @@ void AppWindow::ToggleQuakeWindow() {
             SetWindowPos(hwnd_, HWND_TOPMOST, mi.rcWork.left, mi.rcWork.top, monW, monH, SWP_SHOWWINDOW);
         }
     }
-    ShowWindow(hwnd_, SW_SHOW);
+    ShowWindow(hwnd_, IsIconic(hwnd_) ? SW_RESTORE : SW_SHOW);
     SetForegroundWindow(hwnd_);
+}
+
+void AppWindow::SwitchToTab(size_t index) {
+    if (index >= tabs_.size()) return;
+    activeTab_ = index;
+    if (ActivePane()) ActivePane()->ClearAlerts();
+    ResizeAllPanesToLayout();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+// Claims the show/hide hotkey and Windows-key tab switching, using the keyboard hook for what RegisterHotKey can't.
+void AppWindow::ApplyHotkeys() {
+    UnregisterHotKey(hwnd_, kGlobalHotkeyQuake);
+    KeyChord hooked = settings_.globalHotkey;
+    if (hooked.valid()) {
+        UINT fsMod = MOD_NOREPEAT;
+        if (hooked.mods & kModCtrl) fsMod |= MOD_CONTROL;
+        if (hooked.mods & kModAlt) fsMod |= MOD_ALT;
+        if (hooked.mods & kModShift) fsMod |= MOD_SHIFT;
+        if (hooked.mods & kModWin) fsMod |= MOD_WIN;
+        if (RegisterHotKey(hwnd_, kGlobalHotkeyQuake, fsMod, hooked.vk)) hooked = KeyChord();
+    }
+    // Other modifiers reach the window as ordinary key presses, so only Windows-key combinations need the hook.
+    uint8_t tabMods = (settings_.tabSwitchFKeys && (settings_.tabSwitchMods & kModWin)) ? settings_.tabSwitchMods : 0;
+    if (!keyHook_.Start(hwnd_, hooked, tabMods)) {
+        ShowStatusBanner("Some Windows-key shortcuts are unavailable: the keyboard hook could not be installed", 6000);
+    }
 }
 
 void AppWindow::ShowStatusBanner(const std::string& msg, UINT durationMs) {

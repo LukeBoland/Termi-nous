@@ -76,6 +76,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\AppWindow.cpp" />
+    <ClCompile Include="src\KeyHook.cpp" />
     <ClCompile Include="src\Config.cpp" />
     <ClCompile Include="src\Json.cpp" />
     <ClCompile Include="src\main.cpp" />
@@ -86,6 +87,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\AppWindow.h" />
+    <ClInclude Include="src\KeyHook.h" />
     <ClInclude Include="src\Config.h" />
     <ClInclude Include="src\Json.h" />
     <ClInclude Include="src\Renderer.h" />

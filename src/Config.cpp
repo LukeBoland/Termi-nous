@@ -22,7 +22,7 @@ const KeyName kKeyNames[] = {
     {"pgup", 0x21}, {"pageup", 0x21}, {"pgdn", 0x22}, {"pagedown", 0x22}, {"end", 0x23}, {"home", 0x24},
     {"left", 0x25}, {"up", 0x26}, {"right", 0x27}, {"down", 0x28}, {"insert", 0x2D}, {"delete", 0x2E},
     {"del", 0x2E}, {";", 0xBA}, {"=", 0xBB}, {"plus", 0xBB}, {",", 0xBC}, {"-", 0xBD}, {"minus", 0xBD},
-    {".", 0xBE}, {"/", 0xBF}, {"`", 0xC0}, {"backtick", 0xC0}, {"[", 0xDB}, {"\\", 0xDC}, {"]", 0xDD},
+    {".", 0xBE}, {"/", 0xBF}, {"`", 0xC0}, {"backtick", 0xC0}, {"~", 0xC0}, {"tilde", 0xC0}, {"[", 0xDB}, {"\\", 0xDC}, {"]", 0xDD},
     {"'", 0xDE},
 };
 
@@ -135,6 +135,7 @@ uint8_t ParseMods(const std::string& s) {
     if (l.find("ctrl") != std::string::npos) m |= kModCtrl;
     if (l.find("alt") != std::string::npos) m |= kModAlt;
     if (l.find("shift") != std::string::npos) m |= kModShift;
+    if (l.find("win") != std::string::npos) m |= kModWin;
     return m;
 }
 
@@ -271,7 +272,7 @@ Json DefaultSettingsJson() {
     root.set("notifications", true);
     root.set("tabBarAutoHide", true);
     root.set("tabSwitchFKeys", true);
-    root.set("tabSwitchModifier", "none");
+    root.set("tabSwitchModifier", "win");
     root.set("quakeMode", false);
     root.set("globalHotkey", "win+`");
     root.set("editorCommand", "code -g \"{path}:{line}\"");
@@ -348,7 +349,7 @@ Settings ParseSettings(const Json& root) {
     s.opacity = std::clamp(root["opacity"].asNumber(s.opacity), 0.2, 1.0);
     s.tabBarAutoHide = root["tabBarAutoHide"].asBool(s.tabBarAutoHide);
     s.tabSwitchFKeys = root["tabSwitchFKeys"].asBool(s.tabSwitchFKeys);
-    s.tabSwitchMods = ParseMods(root["tabSwitchModifier"].asString("none"));
+    s.tabSwitchMods = ParseMods(root["tabSwitchModifier"].asString("win"));
     s.quakeMode = root["quakeMode"].asBool(s.quakeMode);
     std::string hk = root["globalHotkey"].asString("win+`");
     if (!hk.empty() && !ParseKeyChord(hk, s.globalHotkey)) s.warnings.push_back("Invalid globalHotkey: " + hk);

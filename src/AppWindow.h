@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "Config.h"
+#include "KeyHook.h"
 #include "Renderer.h"
 #include "Win32Common.h"
 #include "Workspace.h"
@@ -70,6 +71,8 @@ private:
     void ApplyWindowBackdrop();
     void ToggleFullscreen();
     void ToggleQuakeWindow();
+    void ApplyHotkeys();
+    void SwitchToTab(size_t index);
     void ShowStatusBanner(const std::string& msg, UINT durationMs = 3500);
     void ShowToastNotification(const std::string& title, const std::string& body);
     void HandleFileDrop(HDROP hDrop);
@@ -77,6 +80,7 @@ private:
     HWND hwnd_ = nullptr;
     Settings settings_;
     Renderer renderer_;
+    KeyHook keyHook_;
     RenderState renderState_;
 
     std::vector<std::unique_ptr<Tab>> tabs_;

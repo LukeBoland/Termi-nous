@@ -29,6 +29,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     add_executable(Termi-nous WIN32
         src/main.cpp
         src/AppWindow.cpp
+        src/KeyHook.cpp
         src/Renderer.cpp
     )
     target_link_libraries(Termi-nous PRIVATE

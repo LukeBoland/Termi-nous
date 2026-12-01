@@ -193,6 +193,22 @@ static void TestConfigInheritanceAndConflicts() {
     CHECK(!s.warnings.empty());  // conflict between newTab and commandPalette detected
 }
 
+static void TestHotkeySettings() {
+    Json root;
+    CHECK(Json::Parse("{}", root));
+    CHECK(ParseSettings(root).tabSwitchMods == kModWin);
+    CHECK(ParseSettings(root).globalHotkey == (KeyChord{kModWin, 0xC0}));
+
+    CHECK(Json::Parse(R"({"tabSwitchModifier": "none", "globalHotkey": "win+~"})", root));
+    CHECK(ParseSettings(root).tabSwitchMods == 0);
+    CHECK(ParseSettings(root).globalHotkey == (KeyChord{kModWin, 0xC0}));
+
+    CHECK(Json::Parse(R"({"tabSwitchModifier": "win+shift", "keybindings": {"find": "win+shift+f3"}})", root));
+    Settings s = ParseSettings(root);
+    CHECK(s.tabSwitchMods == (kModWin | kModShift));
+    CHECK(!s.warnings.empty());  // "find" overlaps tab switching
+}
+
 static void TestWorkspaceSplitsAndNavigation() {
     Profile prof;
     prof.name = "TestShell";
@@ -298,6 +314,7 @@ int main() {
     TestJson();
     TestParseColor();
     TestConfigInheritanceAndConflicts();
+    TestHotkeySettings();
     TestWorkspaceSplitsAndNavigation();
 #ifdef _WIN32
     TestConPtyNaturalExit();
