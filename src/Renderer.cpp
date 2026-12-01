@@ -262,8 +262,8 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
     std::vector<std::wstring> shortBadges(count);
     std::vector<float> labelW(count), longW(count), shortW(count);
     auto badgeWidth = [](float textW) { return textW > 0.0f ? std::max(18.0f, textW) + 11.0f : 2.0f; };
-    const float kGap = 4.0f, kMargin = 8.0f, kPadding = 26.0f, kPlusW = 28.0f;  // kPadding fits the activity dot.
-    float longTotal = 2.0f * kMargin + kPlusW, shortTotal = longTotal;
+    const float kGap = 4.0f, kMargin = 8.0f, kPadding = 26.0f;  // kPadding fits the activity dot.
+    float longTotal = 2.0f * kMargin - kGap, shortTotal = longTotal;
 
     for (size_t i = 0; i < count; ++i) {
         BarItem& it = state.barItems[i];
@@ -315,7 +315,6 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
         state.sectionHits.push_back({i, it.rect});
         x += w + kGap * squeeze;
     }
-    state.newTabButtonRect = RectF{x, 6.0f, x + kPlusW * squeeze, kTabBarHeight - 4.0f};
 
     if (state.overlay != OverlayMode::SectionMenu) return;
     const float rowH = 28.0f, pad = 6.0f, top = kTabBarHeight + 2.0f;
@@ -391,15 +390,6 @@ void Renderer::DrawTabBar(const RenderState& state) {
         }
         rt_->PopAxisAlignedClip();
     }
-
-    // '+' button: a new default session, or the launcher on right click.
-    const RectF& plus = state.newTabButtonRect;
-    brush_->SetColor(RgbToD2D(lightUi ? 0xC8D0DA : 0x283040));
-    rt_->FillRoundedRectangle(
-        D2D1::RoundedRect(D2D1::RectF(plus.left, plus.top, plus.right, plus.bottom), 4.0f, 4.0f), brush_.Get());
-    brush_->SetColor(RgbToD2D(lightUi ? 0x222222 : 0xE2E8F0));
-    rt_->DrawText(L"+", 1, uiFormat_.Get(), D2D1::RectF(plus.left + 9.0f, plus.top + 3.0f, plus.right, plus.bottom),
-                  brush_.Get());
 }
 
 // Drop-down under the section's tab: its open sessions, then the profiles that start new ones.

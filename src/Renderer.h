@@ -83,7 +83,6 @@ struct RenderState {
     std::vector<SectionHitRect> sectionHits;
     std::vector<MenuItemHitRect> menuHits;
     RectF menuRect{};
-    RectF newTabButtonRect{};
 
     // Populated during Render() for mouse hit-testing.
     std::vector<PaneLayout> paneLayouts;

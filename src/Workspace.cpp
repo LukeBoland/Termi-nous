@@ -52,9 +52,9 @@ std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
         {"Command Prompt", 0x6C7A89, "Command Prompt was not found", {}},
         {"Git Bash", 0xF05032, "Git for Windows is not installed", {}},
         {"WSL", 0xE95420, "No WSL distributions are installed", {}},
-        {"SSH", 0xC0392B, "No SSH hosts", {}},
         {"Serial", 0x8E44AD, "No serial profiles in settings.json", {}},
         {"Telnet", 0x0E7490, "No telnet hosts", {}},
+        {"SSH", 0xC0392B, "No SSH hosts", {}},
     };
     auto sectionFor = [&](const std::string& name, uint32_t color) -> SessionSection& {
         for (auto& s : out)
@@ -105,11 +105,22 @@ std::string WslDistroName(const Profile& profile) {
     return name;
 }
 
+std::string ConnectionName(const Profile& profile) {
+    const std::string section = SectionNameFor(profile);
+    if (section == "WSL") return WslDistroName(profile);
+    if (section != "SSH" && section != "Telnet") return {};
+    const std::string prefix = section + ": ";
+    return profile.name.rfind(prefix, 0) == 0 ? profile.name.substr(prefix.size()) : profile.name;
+}
+
 void NumberTabs(const std::vector<std::unique_ptr<Tab>>& tabs) {
     for (const auto& t : tabs) {
         std::string name;
-        if (t->title.empty() && t->activePane && SectionNameFor(t->activePane->profile()) == "WSL")
-            name = WslDistroName(t->activePane->profile());
+        if (t->title.empty() && t->activePane) {
+            const Profile& p = t->activePane->profile();
+            name = ConnectionName(p);
+            if (!name.empty()) name = SectionNameFor(p) + ": " + name;  // Sections are numbered separately.
+        }
         if (name != t->numberedName) {
             t->numberedName = name;
             t->number = 0;
@@ -135,12 +146,13 @@ void NumberTabs(const std::vector<std::unique_ptr<Tab>>& tabs) {
 
 std::string Tab::EffectiveTitle() const {
     if (!title.empty()) return title;
-    // Distros set titles like "user@host: ~", which don't say which distro it is.
-    if (activePane && SectionNameFor(activePane->profile()) == "WSL") {
-        std::string name = WslDistroName(activePane->profile());
-        return showNumber && name == numberedName ? name + " (" + std::to_string(number) + ")" : name;
+    if (activePane) {
+        const Profile& p = activePane->profile();
+        const std::string name = ConnectionName(p);
+        if (name.empty()) return activePane->DisplayTitle();
+        const bool numbered = showNumber && numberedName == SectionNameFor(p) + ": " + name;
+        return numbered ? name + " (" + std::to_string(number) + ")" : name;
     }
-    if (activePane) return activePane->DisplayTitle();
     return "Terminal";
 }
 

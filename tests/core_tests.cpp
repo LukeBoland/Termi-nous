@@ -257,8 +257,8 @@ static void TestSections() {
     std::vector<std::unique_ptr<Tab>> tabs;
     auto none = BuildSections({}, tabs);
     CHECK(none.size() == 7);
-    CHECK(none[0].name == "PowerShell" && none[1].name == "Command Prompt" && none[5].name == "Serial" &&
-          none[6].name == "Telnet");
+    CHECK(none[0].name == "PowerShell" && none[1].name == "Command Prompt" && none[4].name == "Serial" &&
+          none[5].name == "Telnet" && none[6].name == "SSH");
 
     std::vector<Profile> profiles = {make("Python", "python.exe"), make("Windows PowerShell", "powershell.exe"),
                                      make("Command Prompt", "cmd.exe"), make("PowerShell 7", "pwsh.exe"),
@@ -343,6 +343,35 @@ static void TestTabNumbers() {
     CHECK(titles() == "Home;Fedora;Work;Ubuntu;");
     tabs[0]->title.clear();
     CHECK(titles() == "Ubuntu (1);Fedora;Work;Ubuntu (2);");
+
+    // Hosts are named and numbered too, whatever title the other end sets.
+    tabs.clear();
+    auto openHost = [&](HostProtocol protocol, const char* name) {
+        Host h;
+        h.protocol = protocol;
+        h.name = name;
+        h.host = "10.0.0.1";
+        panes.push_back(std::make_shared<PaneSession>(panes.size() + 1, ProfileForHost(h), 80, 24, 100,
+                                                      std::vector<Trigger>{}, ""));
+        panes.back()->terminal().Feed("\x1b]0;user@box: ~\x07");
+        tabs.push_back(std::make_unique<Tab>());
+        tabs.back()->activePane = panes.back().get();
+    };
+    openHost(HostProtocol::Ssh, "Web");
+    openHost(HostProtocol::Telnet, "Web");
+    openHost(HostProtocol::Ssh, "Mail");
+    CHECK(titles() == "Web;Web;Mail;");  // different sections, so not duplicates
+    openHost(HostProtocol::Ssh, "Web");
+    openHost(HostProtocol::Telnet, "Web");
+    CHECK(titles() == "Web (1);Web (1);Mail;Web (2);Web (2);");
+    Profile custom;
+    custom.name = "Jump box";
+    custom.kind = "ssh";
+    custom.commandLine = "ssh.exe me@jump";
+    CHECK(ConnectionName(custom) == "Jump box");
+    custom.kind = "local";
+    custom.commandLine = "cmd.exe";
+    CHECK(ConnectionName(custom).empty());
     tabs.clear();
     NumberTabs(tabs);
 }
@@ -351,7 +380,7 @@ static void TestSectionOrderAndSettingsEdits() {
     std::vector<std::unique_ptr<Tab>> tabs;
     auto s = BuildSections({}, tabs, {"Serial", "Unknown", "Command Prompt"});
     CHECK(s.size() == 7);
-    CHECK(s[0].name == "Serial" && s[1].name == "Command Prompt" && s[2].name == "PowerShell" && s[5].name == "SSH");
+    CHECK(s[0].name == "Serial" && s[1].name == "Command Prompt" && s[2].name == "PowerShell" && s[6].name == "SSH");
 
     Json root;
     CHECK(Json::Parse(R"({"tabBarMonitor": "pointer", "sectionOrder": ["SSH", "WSL"]})", root));

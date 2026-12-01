@@ -482,13 +482,6 @@ void AppWindow::OnBarMouseDown(float x, float y, bool rightButton) {
         else OpenSectionMenu(hit.sectionIndex);
         return;
     }
-    if (renderState_.newTabButtonRect.contains(x, y)) {
-        CloseOverlay();
-        if (rightButton) OpenOverlay(OverlayMode::NewSessionLauncher);
-        else CreateNewTab(settings_.DefaultProfile());
-        SummonPanel();
-        return;
-    }
     if (menuOpen) CancelSectionMenu();
 }
 
