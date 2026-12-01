@@ -106,6 +106,7 @@ public:
         }
 
         alive_ = true;
+        startedAt_ = GetTickCount64();
         reader_ = std::thread([this]() { ReaderLoop(); });
         watcher_ = std::thread([this]() { WatchProcess(); });
 
@@ -130,6 +131,12 @@ public:
 
     void Terminate() override {
         alive_ = false;
+        // Losing its console while it is still starting up makes Windows show the user an "unable to start correctly
+        // (0xc0000142)" error for the shell, so end one that has only just been launched first. It has nothing to lose.
+        if (pi_.hProcess && GetTickCount64() - startedAt_ < kStartupMs) {
+            TerminateProcess(pi_.hProcess, 0);
+            WaitForSingleObject(pi_.hProcess, 1000);
+        }
         ClosePty();
         if (pi_.hProcess && WaitForSingleObject(pi_.hProcess, 50) == WAIT_TIMEOUT) TerminateProcess(pi_.hProcess, 0);
         if (watcher_.joinable()) watcher_.join();
@@ -195,6 +202,8 @@ private:
     Profile profile_;
     std::function<void(const char*, size_t)> onData_;
     std::function<void(int)> onExit_;
+    static constexpr ULONGLONG kStartupMs = 2000;
+    ULONGLONG startedAt_ = 0;
     std::mutex hpcMutex_;
     HPCON hpc_ = nullptr;  // Guarded by hpcMutex_ once the threads are running.
     HANDLE inWrite_ = INVALID_HANDLE_VALUE;
