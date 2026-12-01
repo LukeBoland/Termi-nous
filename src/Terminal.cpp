@@ -406,6 +406,9 @@ void Terminal::CsiDispatch(char32_t c) {
         if (c == 'c' && privateMarker_ == '>' && onResponse) onResponse("\x1b[>0;10;1c");
         return;
     }
+    // With '?', only these mean much the same as without. The rest are something else entirely: vi's "ESC [ ? 4 m" asks
+    // about keyboard modes, and is not an underline.
+    if (priv && c != 'h' && c != 'l' && c != 'J' && c != 'K' && c != 'n') return;
 
     switch (c) {
         case '@': InsertChars(n); break;
@@ -471,9 +474,9 @@ void Terminal::CsiDispatch(char32_t c) {
         case 'm': Sgr(); break;
         case 'n':
             if (!onResponse) break;
-            if (Param(0, 0) == 5) onResponse("\x1b[0n");
+            if (Param(0, 0) == 5 && !priv) onResponse("\x1b[0n");
             else if (Param(0, 0) == 6)
-                onResponse("\x1b[" + std::to_string(cy_ + 1) + ";" + std::to_string(cx_ + 1) + "R");
+                onResponse((priv ? "\x1b[?" : "\x1b[") + std::to_string(cy_ + 1) + ";" + std::to_string(cx_ + 1) + "R");
             break;
         case 'r': {
             int top = std::max(1, Param(0, 1)) - 1;

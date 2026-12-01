@@ -76,6 +76,25 @@ static void TestSgr() {
     CHECK(l.cells[2].fg == kDefaultColor && l.cells[2].attrs == 0);
 }
 
+static void TestPrivateSequences() {
+    Terminal t(10, 4);
+    std::string response;
+    t.onResponse = [&](const std::string& s) { response += s; };
+    t.Feed("\x1b[>4;2m\x1b[?4m\x1b[?1m\x1b[0%mA");  // keyboard modes and queries, not styles
+    CHECK(t.GetLine(t.screenTop()).cells[0].attrs == 0);
+    t.Feed("\x1b[4mB");
+    CHECK((t.GetLine(t.screenTop()).cells[1].attrs & kUnderline) != 0);
+    t.Feed("\x1b[m\x1b[?2;3r\x1b[?9c\x1b[?3X\x1b[?5P");  // must not move the cursor, answer or erase
+    CHECK(t.cursorX() == 2 && t.cursorY() == 0 && response.empty());
+    CHECK(Row(t, 0) == "AB");
+    t.Feed("\x1b[6n\x1b[?6n");
+    CHECK(response == "\x1b[1;3R\x1b[?1;3R");
+    t.Feed("\x1b[?25l");
+    CHECK(!t.cursorVisible());
+    t.Feed("\x1b[?25h\x1b[?2J");
+    CHECK(t.cursorVisible() && Row(t, 0).empty());
+}
+
 static void TestAltScreen() {
     Terminal t(10, 2);
     t.Feed("main");
@@ -638,6 +657,7 @@ int main() {
     TestCursorAndErase();
     TestSgr();
     TestAltScreen();
+    TestPrivateSequences();
     TestOscAndMarks();
     TestDsr();
     TestWideAndSearch();
