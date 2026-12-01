@@ -32,6 +32,7 @@ std::string ProgramName(const std::string& commandLine) {
 
 std::string SectionNameFor(const Profile& profile) {
     if (profile.type == ProfileType::Serial || profile.kind == "serial") return "Serial";
+    if (profile.type == ProfileType::Telnet || profile.kind == "telnet") return "Telnet";
     if (profile.kind == "wsl") return "WSL";
     if (profile.kind == "ssh") return "SSH";
     std::string program = ProgramName(profile.commandLine);
@@ -51,8 +52,9 @@ std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
         {"Command Prompt", 0x6C7A89, "Command Prompt was not found", {}},
         {"Git Bash", 0xF05032, "Git for Windows is not installed", {}},
         {"WSL", 0xE95420, "No WSL distributions are installed", {}},
-        {"SSH", 0xC0392B, "No hosts in ~/.ssh/config", {}},
+        {"SSH", 0xC0392B, "No SSH hosts", {}},
         {"Serial", 0x8E44AD, "No serial profiles in settings.json", {}},
+        {"Telnet", 0x0E7490, "No telnet hosts", {}},
     };
     auto sectionFor = [&](const std::string& name, uint32_t color) -> SessionSection& {
         for (auto& s : out)

@@ -12,6 +12,7 @@
 #include <shlobj.h>
 
 #include "Elevated.h"
+#include "Telnet.h"
 #endif
 
 namespace tn {
@@ -386,6 +387,8 @@ bool PaneSession::Start(HWND notifyHwnd, std::string* errorOut) {
 
     if (profile_.elevated != ElevatedShell::None) {
         session_ = CreateElevatedSession(profile_.elevated, notifyHwnd, onData, onExit);
+    } else if (profile_.type == ProfileType::Telnet) {
+        session_ = CreateTelnetSession(profile_.telnetHost, profile_.telnetPort, onData, onExit);
     } else if (profile_.type == ProfileType::Serial) {
         session_ = std::make_unique<SerialSession>(profile_.serial, onData, onExit);
     } else {

@@ -164,6 +164,64 @@ const char* BarMonitorName(BarMonitor m) {
     }
 }
 
+std::string ValidateHost(const Host& h) {
+    auto has = [](const std::string& s, auto bad) { return std::any_of(s.begin(), s.end(), bad); };
+    auto control = [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7F; };
+    auto notHost = [](char c) {
+        return !std::isalnum(static_cast<unsigned char>(c)) && std::string(".-_:%").find(c) == std::string::npos;
+    };
+    auto notUser = [](char c) {
+        return !std::isalnum(static_cast<unsigned char>(c)) && std::string(".-_@\\+$").find(c) == std::string::npos;
+    };
+    if (h.name.empty()) return "Enter a name.";
+    if (h.name.size() > 100 || has(h.name, control)) return "The name is too long or has characters that can't be used.";
+    if (h.host.empty()) return "Enter the host's name or IP address.";
+    if (h.host.size() > 255 || h.host[0] == '-' || has(h.host, notHost))
+        return "The host must be a host name or IP address, without spaces or other punctuation.";
+    if (h.port < 1 || h.port > 65535) return "The port must be between 1 and 65535.";
+    if (h.protocol != HostProtocol::Ssh) return {};
+    if (!h.user.empty() && (h.user.size() > 100 || h.user[0] == '-' || has(h.user, notUser)))
+        return "The user name has characters that can't be used.";
+    if (!h.identityFile.empty() &&
+        (h.identityFile.size() > 1000 || h.identityFile[0] == '-' || h.identityFile.back() == '\\' ||
+         has(h.identityFile, control) || h.identityFile.find('"') != std::string::npos))
+        return "The key file's path has characters that can't be used.";
+    return {};
+}
+
+Json HostToJson(const Host& h) {
+    Json j = Json::MakeObject();
+    j.set("name", h.name);
+    j.set("protocol", h.protocol == HostProtocol::Ssh ? "ssh" : "telnet");
+    j.set("host", h.host);
+    j.set("port", h.port);
+    if (!h.user.empty()) j.set("user", h.user);
+    if (!h.identityFile.empty()) j.set("identityFile", h.identityFile);
+    return j;
+}
+
+Profile ProfileForHost(const Host& h) {
+    Profile p;
+    const bool ssh = h.protocol == HostProtocol::Ssh;
+    p.name = (ssh ? "SSH: " : "Telnet: ") + h.name;
+    p.guid = "host:" + p.name;
+    p.kind = ssh ? "ssh" : "telnet";
+    p.tabColor = ssh ? 0xC0392B : 0x0E7490;
+    p.hasTabColor = true;
+    p.colorScheme = "Campbell";
+    if (ssh) {
+        p.commandLine = "ssh.exe -p " + std::to_string(h.port);
+        if (!h.user.empty()) p.commandLine += " -l " + h.user;
+        if (!h.identityFile.empty()) p.commandLine += " -i \"" + h.identityFile + "\"";
+        p.commandLine += " -- " + h.host;  // Nothing after this can be taken for an option.
+    } else {
+        p.type = ProfileType::Telnet;
+        p.telnetHost = h.host;
+        p.telnetPort = h.port;
+    }
+    return p;
+}
+
 std::string SetTopLevelJson(const std::string& text, const std::string& key, const Json& value) {
     const size_t n = text.size();
     size_t i = 0;
@@ -534,6 +592,28 @@ Settings ParseSettings(const Json& root) {
         } else {
             s.warnings.push_back("Invalid key binding for " + keys.keyAt(i) + ": " + chord);
         }
+    }
+    const Json& hosts = root["hosts"];
+    for (size_t i = 0; hosts.isArray() && i < hosts.size(); ++i) {
+        const Json& j = hosts.at(i);
+        Host h;
+        const std::string protocol = j["protocol"].asString("ssh");
+        h.protocol = protocol == "telnet" ? HostProtocol::Telnet : HostProtocol::Ssh;
+        h.name = j["name"].asString(j["host"].asString());
+        h.host = j["host"].asString();
+        h.port = j["port"].asInt(DefaultPort(h.protocol));
+        h.user = j["user"].asString();
+        h.identityFile = j["identityFile"].asString();
+        std::string error = protocol == "ssh" || protocol == "telnet" ? ValidateHost(h) : "Unknown protocol: " + protocol;
+        Profile p = ProfileForHost(h);
+        if (error.empty() && s.FindProfile(p.name)) error = "The name is used more than once.";
+        if (!error.empty()) {
+            s.warnings.push_back("Host " + h.name + " was skipped: " + error);
+            continue;
+        }
+        if (root["defaults"]["colorScheme"].isString()) p.colorScheme = root["defaults"]["colorScheme"].asString();
+        s.hosts.push_back(h);
+        s.profiles.push_back(p);
     }
     std::map<KeyChord, std::string> seen;
     for (const auto& [action, chord] : s.keybindings) {

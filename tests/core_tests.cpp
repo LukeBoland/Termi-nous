@@ -8,9 +8,15 @@
 #include "../src/Config.h"
 #include "../src/Json.h"
 #include "../src/Session.h"
+#include "../src/Telnet.h"
 #include "../src/Terminal.h"
 #include "../src/Utf.h"
 #include "../src/Workspace.h"
+
+#ifdef _WIN32
+#include <winsock2.h>
+#pragma comment(lib, "ws2_32.lib")
+#endif
 
 using namespace tn;
 
@@ -231,8 +237,9 @@ static void TestSections() {
     // The built-in sections are present, in order, with nothing installed or open.
     std::vector<std::unique_ptr<Tab>> tabs;
     auto none = BuildSections({}, tabs);
-    CHECK(none.size() == 6);
-    CHECK(none[0].name == "PowerShell" && none[1].name == "Command Prompt" && none[5].name == "Serial");
+    CHECK(none.size() == 7);
+    CHECK(none[0].name == "PowerShell" && none[1].name == "Command Prompt" && none[5].name == "Serial" &&
+          none[6].name == "Telnet");
 
     std::vector<Profile> profiles = {make("Python", "python.exe"), make("Windows PowerShell", "powershell.exe"),
                                      make("Command Prompt", "cmd.exe"), make("PowerShell 7", "pwsh.exe"),
@@ -241,10 +248,10 @@ static void TestSections() {
     tabs.push_back(std::make_unique<Tab>());
     tabs.back()->section = "Removed";
     auto s = BuildSections(profiles, tabs);
-    CHECK(s.size() == 8);
+    CHECK(s.size() == 9);
     CHECK((s[0].profiles == std::vector<size_t>{1, 3}));
     CHECK((s[1].profiles == std::vector<size_t>{2}));
-    CHECK(s[6].name == "Python" && s[7].name == "Removed");
+    CHECK(s[7].name == "Python" && s[8].name == "Removed");
 }
 
 static void TestWslTitles() {
@@ -324,7 +331,7 @@ static void TestTabNumbers() {
 static void TestSectionOrderAndSettingsEdits() {
     std::vector<std::unique_ptr<Tab>> tabs;
     auto s = BuildSections({}, tabs, {"Serial", "Unknown", "Command Prompt"});
-    CHECK(s.size() == 6);
+    CHECK(s.size() == 7);
     CHECK(s[0].name == "Serial" && s[1].name == "Command Prompt" && s[2].name == "PowerShell" && s[5].name == "SSH");
 
     Json root;
@@ -376,6 +383,192 @@ static void TestWorkspaceSplitsAndNavigation() {
     ComputePaneLayout(root.get(), nullptr, RectF{0, 0, 1000, 600}, 4.0f, layouts, divs);
     CHECK(layouts.size() == 2);
 }
+
+static void TestHosts() {
+    Host h;
+    h.name = "Web server";
+    h.host = "web.example.com";
+    CHECK(ValidateHost(h).empty());
+    CHECK(ProfileForHost(h).commandLine == "ssh.exe -p 22 -- web.example.com");
+    h.user = "CORP\\me";
+    h.identityFile = "C:/Users/me/my keys/id";
+    h.port = 2222;
+    CHECK(ValidateHost(h).empty());
+    Profile p = ProfileForHost(h);
+    CHECK(p.commandLine == "ssh.exe -p 2222 -l CORP\\me -i \"C:/Users/me/my keys/id\" -- web.example.com");
+    CHECK(p.name == "SSH: Web server" && SectionNameFor(p) == "SSH");
+
+    auto bad = [&](auto change) {
+        Host b = h;
+        change(b);
+        return !ValidateHost(b).empty();
+    };
+    for (const char* v : {"", "-oProxyCommand=calc", "a b", "a\"b", "a;b", "a&b", "user@host", "a/b", "a\nb"})
+        CHECK(bad([&](Host& b) { b.host = v; }));
+    for (const char* v : {"-l", "a b", "a\"b", "%u", "a\nb"}) CHECK(bad([&](Host& b) { b.user = v; }));
+    for (const char* v : {"-x", "a\"b", "C:\\keys\\", "a\nb"}) CHECK(bad([&](Host& b) { b.identityFile = v; }));
+    for (int v : {0, -1, 65536}) CHECK(bad([&](Host& b) { b.port = v; }));
+    CHECK(bad([&](Host& b) { b.name = ""; }));
+    for (const char* v : {"10.0.0.1", "::1", "fe80::1%eth0", "my_host-1"}) CHECK(!bad([&](Host& b) { b.host = v; }));
+
+    Json root;
+    CHECK(Json::Parse(R"({"hosts": [
+        {"name": "Switch", "protocol": "telnet", "host": "10.0.0.2"},
+        {"name": "Web", "host": "web", "user": "me", "port": 2200},
+        {"name": "Web", "host": "other"},
+        {"name": "Evil", "host": "-oProxyCommand=calc"},
+        {"name": "Odd", "protocol": "gopher", "host": "x"}]})", root));
+    Settings s = ParseSettings(root);
+    CHECK(s.hosts.size() == 2 && s.warnings.size() == 3);
+    CHECK(s.hosts[0].protocol == HostProtocol::Telnet && s.hosts[0].port == 23);
+    const Profile* t = s.FindProfile("Telnet: Switch");
+    CHECK(t && t->type == ProfileType::Telnet && t->telnetHost == "10.0.0.2" && SectionNameFor(*t) == "Telnet");
+    CHECK(s.FindProfile("SSH: Web") && s.FindProfile("SSH: Web")->commandLine == "ssh.exe -p 2200 -l me -- web");
+
+    Json arr = Json::MakeArray(), again = Json::MakeObject();
+    for (const auto& host : s.hosts) arr.push(HostToJson(host));
+    again.set("hosts", arr);
+    CHECK(ParseSettings(again).hosts == s.hosts);
+}
+
+static void TestTelnetCodec() {
+    auto bytes = [](std::initializer_list<int> v) {
+        std::string s;
+        for (int b : v) s += static_cast<char>(b);
+        return s;
+    };
+    TelnetCodec c(80, 24);
+    std::string reply;
+    auto in = [&](const std::string& s) {
+        reply.clear();
+        return c.Receive(s.data(), s.size(), reply);
+    };
+    CHECK(in("plain") == "plain" && reply.empty());
+    CHECK(in("a" + bytes({255, 255}) + "b") == "a" + bytes({255}) + "b");  // an escaped 255
+    CHECK(in(std::string("x\r\0y\r\nz", 7)) == "x\ry\r\nz");
+
+    CHECK(!c.remoteEcho());
+    CHECK(in(bytes({255, 251, 1})).empty() && reply == bytes({255, 253, 1}) && c.remoteEcho());
+    in(bytes({255, 251, 1}));
+    CHECK(reply.empty());  // no answer to what is already so, or both sides would loop
+    in(bytes({255, 252, 1}));
+    CHECK(reply == bytes({255, 254, 1}) && !c.remoteEcho());
+    in(bytes({255, 251, 99, 255, 253, 99}));
+    CHECK(reply == bytes({255, 254, 99, 255, 252, 99}));  // unknown options are refused
+
+    CHECK(c.Resize(100, 30).empty());  // not asked for yet
+    in(bytes({255, 253, 31}));
+    CHECK(reply == bytes({255, 251, 31, 255, 250, 31, 0, 100, 0, 30, 255, 240}));
+    CHECK(c.Resize(255, 300) == bytes({255, 250, 31, 0, 255, 255, 1, 44, 255, 240}));
+
+    in(bytes({255, 250, 24, 1, 255, 240}));
+    CHECK(reply.empty());  // terminal type not agreed
+    in(bytes({255, 253, 24}));
+    CHECK(reply == bytes({255, 251, 24}));
+    in(bytes({255, 250, 24, 1, 255, 240}));
+    CHECK(reply == bytes({255, 250, 24, 0}) + "xterm-256color" + bytes({255, 240}));
+
+    // Commands split across reads, and an endless subnegotiation.
+    CHECK(in("a" + bytes({255})) == "a" && in(bytes({253})).empty() && in(bytes({3}) + "b") == "b");
+    CHECK(reply == bytes({255, 251, 3}));
+    CHECK(in(bytes({255, 250, 24}) + std::string(100000, 'x')).empty());
+    CHECK(in(bytes({255, 240}) + "ok") == "ok");
+
+    CHECK(c.Encode("ls\r") == "ls\r\n" && c.Encode("a\r\nb") == "a\r\nb");
+    CHECK(c.Encode(bytes({255})) == bytes({255, 255}));
+}
+
+#ifdef _WIN32
+// A real connection to a server on this machine.
+static void TestTelnetSession() {
+    WSADATA wsa{};
+    CHECK(WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+    SOCKET listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int size = sizeof(address);
+    CHECK(bind(listener, reinterpret_cast<sockaddr*>(&address), size) == 0 && listen(listener, 2) == 0);
+    getsockname(listener, reinterpret_cast<sockaddr*>(&address), &size);
+
+    Profile prof;
+    prof.name = "Telnet: test";
+    prof.type = ProfileType::Telnet;
+    prof.telnetHost = "127.0.0.1";
+    prof.telnetPort = ntohs(address.sin_port);
+
+    auto waitFor = [](auto done) {
+        for (int i = 0; i < 500 && !done(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return done();
+    };
+    {
+        PaneSession pane(1, prof, 90, 25, 1000, {}, "");
+        CHECK(pane.Start(nullptr));
+        SOCKET peer = accept(listener, nullptr, nullptr);
+        DWORD timeout = 5000;
+        setsockopt(peer, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+        std::string got;
+        auto receive = [&](const std::string& until) {
+            char buf[1024];
+            while (got.find(until) == std::string::npos) {
+                int n = recv(peer, buf, sizeof(buf), 0);
+                if (n <= 0) return false;
+                got.append(buf, static_cast<size_t>(n));
+            }
+            return true;
+        };
+        auto shows = [&](const std::u32string& text) {
+            return waitFor([&] {
+                pane.DrainOutput(true);
+                return pane.terminal().GetAllText().find(text) != std::u32string::npos;
+            });
+        };
+        const char hello[] = "\xFF\xFB\x01\xFF\xFD\x1Flogin: ";
+        send(peer, hello, sizeof(hello) - 1, 0);
+        CHECK(shows(U"login:"));
+        CHECK(receive(std::string("\xFF\xFA\x1F\x00\x5A\x00\x19\xFF\xF0", 9)));  // 90 x 25
+        pane.SendInput("me\r");
+        CHECK(receive("me\r\n"));
+        CHECK(pane.terminal().GetAllText().find(U"me") == std::u32string::npos);  // the server does the echoing
+        pane.Resize(70, 20);
+        CHECK(receive(std::string("\xFF\xFA\x1F\x00\x46\x00\x14\xFF\xF0", 9)));
+        const std::string big(300000, 'x');
+        pane.SendInput(big + "END\r");
+        CHECK(receive("END\r\n"));
+        send(peer, "\r\nbye", 5, 0);
+        closesocket(peer);
+        CHECK(waitFor([&] { return pane.hasExited(); }));
+        CHECK(shows(U"bye") && shows(U"Connection closed"));
+        pane.SendInput("ignored");
+        pane.Resize(80, 24);
+    }
+    {  // Closing the session closes the connection.
+        PaneSession pane(1, prof, 80, 24, 1000, {}, "");
+        CHECK(pane.Start(nullptr));
+        SOCKET peer = accept(listener, nullptr, nullptr);
+        DWORD timeout = 5000;
+        setsockopt(peer, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+        pane.Terminate();
+        char c;
+        CHECK(recv(peer, &c, 1, 0) <= 0 && WSAGetLastError() != WSAETIMEDOUT);
+        closesocket(peer);
+    }
+    closesocket(listener);
+    {  // Nothing is listening any more.
+        PaneSession pane(1, prof, 80, 24, 1000, {}, "");
+        CHECK(pane.Start(nullptr));
+        CHECK(waitFor([&] { return pane.hasExited(); }) && pane.exitCode() == 1);
+        pane.DrainOutput(true);
+        CHECK(pane.terminal().GetAllText().find(U"Could not connect") != std::u32string::npos);
+    }
+    for (int i = 0; i < 20; ++i) {  // Closing at once, while it is still connecting.
+        PaneSession pane(1, prof, 80, 24, 1000, {}, "");
+        CHECK(pane.Start(nullptr));
+        pane.Terminate();
+    }
+    WSACleanup();
+}
+#endif
 
 #ifdef _WIN32
 static bool WaitForExit(PaneSession& p, int timeoutMs) {
@@ -458,8 +651,11 @@ int main() {
     TestSectionOrderAndSettingsEdits();
     TestWslTitles();
     TestTabNumbers();
+    TestHosts();
+    TestTelnetCodec();
     TestWorkspaceSplitsAndNavigation();
 #ifdef _WIN32
+    TestTelnetSession();
     TestConPtyNaturalExit();
     TestConPtyInteractiveExit();
     TestConPtyTerminate();

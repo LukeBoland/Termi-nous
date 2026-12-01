@@ -14,6 +14,7 @@ add_library(terminous_core STATIC
     src/Config.cpp
     src/Session.cpp
     src/Elevated.cpp
+    src/Telnet.cpp
     src/Workspace.cpp
 )
 target_include_directories(terminous_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)

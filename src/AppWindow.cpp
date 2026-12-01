@@ -634,6 +634,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
         return true;
     }
     if (action == "settings") { OpenSettingsDialog(); return true; }
+    if (action == "hosts") { OpenSettingsDialog(SettingsDialog::kHosts); return true; }
     if (action == "togglePanel") { TogglePanel(); return true; }
     if (action == "exit") { PostMessageW(hwnd_, WM_CLOSE, 0, 0); return true; }
     if (action == "newElevatedTab") { CreateElevatedTab(ElevatedShell::Cmd); return true; }
@@ -690,6 +691,7 @@ void AppWindow::RebuildOverlayItems() {
             {"New Windows PowerShell as Administrator", "newElevatedPowerShellTab"},
             {"New Git Bash as Administrator", "newElevatedGitBashTab"},
             {"Settings...", "settings"},
+            {"SSH and Telnet Hosts...", "hosts"},
             {"Open settings.json in Editor", "openSettings"},
             {"Reload settings.json", "reloadSettings"},
             {"Close Active Pane", "closePane"},
@@ -783,6 +785,12 @@ void AppWindow::RebuildOverlayItems() {
             item.indexPayload = static_cast<int>(pi);
             renderState_.overlayItems.push_back(std::move(item));
         }
+        if (section.name == "SSH" || section.name == "Telnet") {
+            OverlayItem item;
+            item.label = "Add a host...";
+            item.actionId = "act:hosts";
+            renderState_.overlayItems.push_back(std::move(item));
+        }
         for (const auto& choice : kElevatedChoices) {
             if (section.name != choice.section || !IsElevatedShellAvailable(choice.shell)) continue;
             OverlayItem item;
@@ -854,7 +862,7 @@ void AppWindow::ActivateOverlaySelection() {
         return;
     }
     CloseOverlay();
-    if (mode == OverlayMode::SectionMenu) SummonPanel();
+    if (mode == OverlayMode::SectionMenu && chosen.actionId != "act:hosts") SummonPanel();
 
     if (chosen.actionId.rfind("act:", 0) == 0) {
         ExecuteAction(chosen.actionId.substr(4));
@@ -948,10 +956,11 @@ bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {
             return true;
         }
         if (vk == VK_TAB && renderState_.overlay == OverlayMode::NewSessionLauncher) {
-            static const char* kCats[] = {"", "local", "wsl", "ssh", "serial"};
+            static const char* kCats[] = {"", "local", "wsl", "ssh", "serial", "telnet"};
+            const int count = static_cast<int>(std::size(kCats));
             int idx = 0;
-            for (int i = 0; i < 5; ++i)
-                if (renderState_.launcherFilterCategory == kCats[i]) idx = (i + 1) % 5;
+            for (int i = 0; i < count; ++i)
+                if (renderState_.launcherFilterCategory == kCats[i]) idx = (i + 1) % count;
             renderState_.launcherFilterCategory = kCats[idx];
             RebuildOverlayItems();
             InvalidateRect(hwnd_, nullptr, FALSE);

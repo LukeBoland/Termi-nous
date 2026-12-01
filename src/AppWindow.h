@@ -107,7 +107,7 @@ private:
     void CloseMenuItem(int itemIndex);
     void ApplyHotkeys();
     void OnHotkey(int id);
-    void OpenSettingsDialog();
+    void OpenSettingsDialog(SettingsDialog::Page page = SettingsDialog::kGeneral);
     void RefreshSections() {
         NumberTabs(tabs_);
         renderState_.sections = BuildSections(settings_.profiles, tabs_, settings_.sectionOrder);

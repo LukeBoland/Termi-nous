@@ -29,6 +29,7 @@ constexpr uint32_t kElevatedColor = 0xC2410C;  // sessions running as administra
 uint32_t KindBadgeColor(const std::string& kind) {
     if (kind == "wsl") return 0xE95420;
     if (kind == "ssh") return 0xC0392B;
+    if (kind == "telnet") return 0x0E7490;
     if (kind == "serial") return 0x8E44AD;
     if (kind == "remote") return 0x16A085;
     return 0x2D7DD2;

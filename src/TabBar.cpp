@@ -582,13 +582,14 @@ void AppWindow::OnHotkey(int id) {
     else if (id >= kHotkeySection) OpenSectionMenu(static_cast<size_t>(id - kHotkeySection));
 }
 
-void AppWindow::OpenSettingsDialog() {
+void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
     if (renderState_.overlay == OverlayMode::SectionMenu) CloseOverlay();
-    BarSettings current;
+    DialogSettings current;
     RefreshSections();
     for (const auto& section : renderState_.sections) current.order.push_back(section.name);
     current.autoHide = settings_.tabBarAutoHide;
     current.monitor = settings_.tabBarMonitor;
+    current.hosts = settings_.hosts;
 
     auto describe = [this](size_t index, const std::string& name) {
         std::string text = name;
@@ -597,14 +598,19 @@ void AppWindow::OpenSettingsDialog() {
         }
         return Utf8ToWide(text);
     };
-    auto save = [this](HWND dialog, const BarSettings& s) {
+    auto save = [this, before = settings_.hosts](HWND dialog, const DialogSettings& s) {
         Json order = Json::MakeArray();
         for (const auto& name : s.order) order.push(name);
         std::string error;
-        if (UpdateSettingsFile({{"sectionOrder", order},
-                                {"tabBarAutoHide", s.autoHide},
-                                {"tabBarMonitor", BarMonitorName(s.monitor)}},
-                               &error)) {
+        std::vector<std::pair<std::string, Json>> changes = {{"sectionOrder", order},
+                                                             {"tabBarAutoHide", s.autoHide},
+                                                             {"tabBarMonitor", BarMonitorName(s.monitor)}};
+        if (!(s.hosts == before)) {  // Otherwise leave the file's list alone, including any entries that were skipped.
+            Json hosts = Json::MakeArray();
+            for (const auto& h : s.hosts) hosts.push(HostToJson(h));
+            changes.push_back({"hosts", hosts});
+        }
+        if (UpdateSettingsFile(changes, &error)) {
             ExecuteAction("reloadSettings");
             return true;
         }
@@ -612,7 +618,7 @@ void AppWindow::OpenSettingsDialog() {
                     MB_ICONERROR);
         return false;
     };
-    settingsDialog_.Show(IsPanelFocused() && barMonitor_ ? barMonitor_ : ActiveMonitor(), current, describe, save);
+    settingsDialog_.Show(IsPanelFocused() && barMonitor_ ? barMonitor_ : ActiveMonitor(), page, current, describe, save);
 }
 
 }  // namespace tn
