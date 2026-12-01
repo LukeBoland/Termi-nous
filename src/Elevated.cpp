@@ -1,0 +1,489 @@
+#include "Elevated.h"
+
+#ifdef _WIN32
+
+#include <bcrypt.h>
+#include <objbase.h>
+#include <sddl.h>
+
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <cstring>
+#include <mutex>
+#include <thread>
+#include <utility>
+
+#include "Utf.h"
+
+#pragma comment(lib, "bcrypt.lib")
+#pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "ole32.lib")
+
+namespace tn {
+
+namespace {
+
+// Each message is a type, a 32-bit length and that many bytes.
+enum class Msg : char {
+    Size = 'S',    // to the helper: columns and rows; the first one starts the shell
+    Input = 'I',   // to the helper
+    Ready = 'K',   // from the helper: it is elevated and the shell is running
+    Output = 'O',  // from the helper
+    Error = 'E',   // from the helper: why the shell could not be started
+    Exit = 'X',    // from the helper: the shell's exit code
+};
+constexpr size_t kHeader = 5;
+constexpr uint32_t kMaxMessage = 1 << 20;
+constexpr DWORD kPipeBuffer = 64 * 1024;
+constexpr DWORD kConnectTimeoutMs = 30000;
+
+std::string Frame(Msg type, const void* data, size_t size) {
+    std::string f(kHeader + size, '\0');
+    f[0] = static_cast<char>(type);
+    uint32_t n = static_cast<uint32_t>(size);
+    std::memcpy(&f[1], &n, sizeof(n));
+    if (size) std::memcpy(&f[kHeader], data, size);
+    return f;
+}
+
+std::string SizeFrame(int cols, int rows) {
+    int32_t v[2] = {cols, rows};
+    return Frame(Msg::Size, v, sizeof(v));
+}
+
+struct Handle {
+    HANDLE h = nullptr;
+    Handle() = default;
+    explicit Handle(HANDLE handle) : h(handle == INVALID_HANDLE_VALUE ? nullptr : handle) {}
+    ~Handle() { reset(); }
+    Handle(const Handle&) = delete;
+    Handle& operator=(const Handle&) = delete;
+    void reset() {
+        if (h) CloseHandle(h);
+        h = nullptr;
+    }
+    explicit operator bool() const { return h != nullptr; }
+};
+
+std::wstring OwnPath() {
+    std::wstring path(32768, L'\0');
+    path.resize(GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())));
+    return path;
+}
+
+std::wstring ProcessPath(HANDLE process) {
+    std::wstring path(32768, L'\0');
+    DWORD size = static_cast<DWORD>(path.size());
+    if (!QueryFullProcessImageNameW(process, 0, path.data(), &size)) return {};
+    path.resize(size);
+    return path;
+}
+
+// Full access for the current user and for administrators (who may be another account, if this user is not one).
+bool MakePipeSecurity(SECURITY_ATTRIBUTES& sa, PSECURITY_DESCRIPTOR& descriptor) {
+    HANDLE raw = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw)) return false;
+    Handle token(raw);
+    DWORD size = 0;
+    GetTokenInformation(token.h, TokenUser, nullptr, 0, &size);
+    std::string buf(size, '\0');
+    if (!GetTokenInformation(token.h, TokenUser, buf.data(), size, &size)) return false;
+    LPWSTR sid = nullptr;
+    if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buf.data())->User.Sid, &sid)) return false;
+    std::wstring sddl = L"D:P(A;;GA;;;" + std::wstring(sid) + L")(A;;GA;;;BA)";
+    LocalFree(sid);
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr))
+        return false;
+    sa = {sizeof(sa), descriptor, FALSE};
+    return true;
+}
+
+// The state a session shares with its threads, which can outlive it while a consent prompt is up.
+struct Link {
+    HWND owner = nullptr;
+    Handle closeEvent{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+
+    std::mutex callbackMutex;  // held during callbacks, so that none is running once the session has been closed
+    bool closed = false;
+    std::function<void(const char*, size_t)> onData;
+    std::function<void(int)> onExit;
+
+    std::mutex mutex;
+    std::condition_variable wake;
+    bool connected = false, finished = false;
+    std::string outgoing;
+    int cols = 80, rows = 24;
+
+    std::atomic<bool> alive{true}, elevated{false};
+    std::atomic<int> exitCode{0};
+
+    void Data(const char* p, size_t n) {
+        std::lock_guard<std::mutex> lock(callbackMutex);
+        if (!closed && onData) onData(p, n);
+    }
+    void Notice(const std::string& text) {
+        std::string s = "\x1b[90m[" + text + "]\x1b[0m\r\n";
+        Data(s.data(), s.size());
+    }
+    void Finish(int code) {
+        exitCode = code;
+        alive = false;
+        std::lock_guard<std::mutex> lock(callbackMutex);
+        if (!closed && onExit) onExit(code);
+    }
+};
+
+// Overlapped reads and writes that give up when the session is closed.
+bool Transfer(Link& link, HANDLE pipe, void* data, DWORD size, bool write) {
+    char* p = static_cast<char*>(data);
+    Handle event(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    while (size > 0) {
+        OVERLAPPED ov{};
+        ov.hEvent = event.h;
+        ResetEvent(event.h);
+        BOOL ok = write ? WriteFile(pipe, p, size, nullptr, &ov) : ReadFile(pipe, p, size, nullptr, &ov);
+        if (!ok && GetLastError() != ERROR_IO_PENDING) return false;
+        HANDLE waits[] = {event.h, link.closeEvent.h};
+        if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) != WAIT_OBJECT_0) CancelIoEx(pipe, &ov);
+        DWORD done = 0;
+        if (!GetOverlappedResult(pipe, &ov, &done, TRUE) || done == 0) return false;
+        p += done;
+        size -= done;
+    }
+    return true;
+}
+
+// Waits for the helper to open a pipe, and makes sure that it was the helper that did.
+bool AwaitHelper(Link& link, HANDLE pipe, HANDLE helper) {
+    Handle event(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    OVERLAPPED ov{};
+    ov.hEvent = event.h;
+    if (!ConnectNamedPipe(pipe, &ov)) {
+        DWORD error = GetLastError();
+        if (error == ERROR_IO_PENDING) {
+            HANDLE waits[] = {event.h, link.closeEvent.h, helper};
+            DWORD wait = WaitForMultipleObjects(3, waits, FALSE, kConnectTimeoutMs);
+            if (wait != WAIT_OBJECT_0) CancelIoEx(pipe, &ov);
+            DWORD unused = 0;
+            if (!GetOverlappedResult(pipe, &ov, &unused, TRUE)) return false;
+        } else if (error != ERROR_PIPE_CONNECTED) {
+            return false;
+        }
+    }
+    ULONG client = 0;
+    return GetNamedPipeClientProcessId(pipe, &client) && client == GetProcessId(helper);
+}
+
+void WriteLoop(std::shared_ptr<Link> link, HANDLE pipe) {
+    for (;;) {
+        std::string batch;
+        {
+            std::unique_lock<std::mutex> lock(link->mutex);
+            link->wake.wait(lock, [&] { return link->finished || !link->outgoing.empty(); });
+            if (link->finished) return;
+            batch.swap(link->outgoing);
+        }
+        if (!Transfer(*link, pipe, batch.data(), static_cast<DWORD>(batch.size()), true)) return;
+    }
+}
+
+int RunLink(const std::shared_ptr<Link>& link) {
+    unsigned char random[16];
+    SECURITY_ATTRIBUTES sa{};
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (BCryptGenRandom(nullptr, random, sizeof(random), BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0 ||
+        !MakePipeSecurity(sa, descriptor)) {
+        link->Notice("Could not prepare the elevated session: " + WideToUtf8(LastErrorMessage()));
+        return 1;
+    }
+    std::wstring name = L"Termi-nous-";
+    for (unsigned char c : random) {
+        name += L"0123456789abcdef"[c >> 4];
+        name += L"0123456789abcdef"[c & 15];
+    }
+    const DWORD flags = FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE;
+    const DWORD mode = PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS;
+    const std::wstring base = L"\\\\.\\pipe\\" + name;
+    Handle out(CreateNamedPipeW((base + L"-out").c_str(), PIPE_ACCESS_INBOUND | flags, mode, 1, 0, kPipeBuffer, 0, &sa));
+    Handle in(CreateNamedPipeW((base + L"-in").c_str(), PIPE_ACCESS_OUTBOUND | flags, mode, 1, kPipeBuffer, 0, 0, &sa));
+    std::string pipeError = (out && in) ? std::string() : WideToUtf8(LastErrorMessage());
+    LocalFree(descriptor);
+    if (!out || !in) {
+        link->Notice("Could not prepare the elevated session: " + pipeError);
+        return 1;
+    }
+
+    const std::wstring exe = OwnPath();
+    const std::wstring args = L"--elevated-host " + name + L" " + std::to_wstring(GetCurrentProcessId());
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
+    sei.hwnd = link->owner;
+    sei.lpVerb = L"runas";
+    sei.lpFile = exe.c_str();
+    sei.lpParameters = args.c_str();
+    sei.nShow = SW_HIDE;
+    link->Notice("Waiting for administrator approval...");
+    if (!ShellExecuteExW(&sei) || !sei.hProcess) {
+        DWORD error = GetLastError();
+        link->Notice(error == ERROR_CANCELLED ? std::string("Administrator approval was declined")
+                                              : "Could not start elevated: " + WideToUtf8(LastErrorMessage(error)));
+        return static_cast<int>(error);
+    }
+    Handle helper(sei.hProcess);
+    if (!AwaitHelper(*link, out.h, helper.h) || !AwaitHelper(*link, in.h, helper.h)) {
+        link->Notice("The elevated session did not connect");
+        return 1;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(link->mutex);
+        link->connected = true;
+        link->outgoing = SizeFrame(link->cols, link->rows);
+    }
+    std::thread writer(WriteLoop, link, in.h);
+
+    int code = 1;
+    bool exited = false;
+    std::string body;
+    for (;;) {
+        char header[kHeader];
+        if (!Transfer(*link, out.h, header, kHeader, false)) break;
+        uint32_t size = 0;
+        std::memcpy(&size, header + 1, sizeof(size));
+        if (size > kMaxMessage) break;
+        body.resize(size);
+        if (size && !Transfer(*link, out.h, body.data(), size, false)) break;
+        Msg type = static_cast<Msg>(header[0]);
+        if (type == Msg::Ready) {
+            link->elevated = true;
+        } else if (type == Msg::Output) {
+            link->Data(body.data(), body.size());
+        } else if (type == Msg::Error) {
+            link->Notice(body);
+        } else if (type == Msg::Exit && size == sizeof(int32_t)) {
+            int32_t v = 0;
+            std::memcpy(&v, body.data(), sizeof(v));
+            code = v;
+            exited = true;
+            break;
+        }
+    }
+    if (!exited) link->Notice("The connection to the elevated session was lost");
+    {
+        std::lock_guard<std::mutex> lock(link->mutex);
+        link->connected = false;
+        link->finished = true;
+    }
+    link->wake.notify_all();
+    SetEvent(link->closeEvent.h);  // Releases the writer if the helper has stopped reading.
+    writer.join();
+    return code;  // Closing the pipes ends the helper.
+}
+
+class ElevatedSession : public ISession {
+public:
+    ElevatedSession(HWND owner, std::function<void(const char*, size_t)> onData, std::function<void(int)> onExit)
+        : link_(std::make_shared<Link>()) {
+        link_->owner = owner;
+        link_->onData = std::move(onData);
+        link_->onExit = std::move(onExit);
+    }
+    ~ElevatedSession() override { Terminate(); }
+
+    bool Start(int cols, int rows, std::string* errorOut) override {
+        if (!link_->closeEvent) {
+            if (errorOut) *errorOut = WideToUtf8(LastErrorMessage());
+            return false;
+        }
+        link_->cols = cols;
+        link_->rows = rows;
+        // Detached, because a consent prompt can't be cancelled and may stay up after the session is closed.
+        std::thread([link = link_]() {
+            HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            int code = RunLink(link);
+            link->Finish(code);
+            if (SUCCEEDED(com)) CoUninitialize();
+        }).detach();
+        return true;
+    }
+
+    // Keys typed before the shell is there are dropped rather than run with rights the user hasn't seen granted yet.
+    void Write(const std::string& data) override {
+        if (!link_->elevated) return;
+        for (size_t i = 0; i < data.size(); i += kMaxMessage) {
+            Send(Frame(Msg::Input, data.data() + i, std::min<size_t>(kMaxMessage, data.size() - i)));
+        }
+    }
+
+    void Resize(int cols, int rows) override {
+        std::lock_guard<std::mutex> lock(link_->mutex);
+        link_->cols = cols;
+        link_->rows = rows;
+        if (!link_->connected) return;
+        link_->outgoing += SizeFrame(cols, rows);
+        link_->wake.notify_all();
+    }
+
+    void Terminate() override {
+        {
+            std::lock_guard<std::mutex> lock(link_->callbackMutex);
+            link_->closed = true;
+            link_->onData = nullptr;
+            link_->onExit = nullptr;
+        }
+        link_->alive = false;
+        SetEvent(link_->closeEvent.h);
+        {
+            std::lock_guard<std::mutex> lock(link_->mutex);
+            link_->finished = true;
+        }
+        link_->wake.notify_all();
+    }
+
+    bool IsAlive() const override { return link_->alive; }
+    int ExitCode() const override { return link_->exitCode; }
+    bool IsElevated() const override { return link_->alive && link_->elevated; }
+
+private:
+    void Send(const std::string& frame) {
+        std::lock_guard<std::mutex> lock(link_->mutex);
+        if (!link_->connected) return;
+        link_->outgoing += frame;
+        link_->wake.notify_all();
+    }
+
+    std::shared_ptr<Link> link_;
+};
+
+// The only shell that runs elevated. Its full path is used so that no other "cmd.exe" can be picked up instead.
+Profile ElevatedShell() {
+    wchar_t dir[MAX_PATH] = L"";
+    GetSystemDirectoryW(dir, MAX_PATH);
+    Profile p;
+    p.name = "Command Prompt";
+    p.commandLine = "\"" + WideToUtf8(dir) + "\\cmd.exe\"";
+    p.startingDirectory = WideToUtf8(dir);
+    return p;
+}
+
+bool ReadExact(HANDLE pipe, void* data, DWORD size) {
+    char* p = static_cast<char*>(data);
+    while (size > 0) {
+        DWORD n = 0;
+        if (!ReadFile(pipe, p, size, &n, nullptr) || n == 0) return false;
+        p += n;
+        size -= n;
+    }
+    return true;
+}
+
+HANDLE OpenHostPipe(const std::wstring& path, DWORD access, DWORD parentId) {
+    // Identification only, so that the non-elevated server can't act with this process's rights.
+    HANDLE pipe = CreateFileW(path.c_str(), access, 0, nullptr, OPEN_EXISTING,
+                              SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+    if (pipe == INVALID_HANDLE_VALUE) return pipe;
+    ULONG server = 0;
+    if (!GetNamedPipeServerProcessId(pipe, &server) || server != parentId) {
+        CloseHandle(pipe);
+        return INVALID_HANDLE_VALUE;
+    }
+    return pipe;
+}
+
+}  // namespace
+
+bool IsProcessElevated() {
+    static const bool elevated = [] {
+        HANDLE raw = nullptr;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw)) return false;
+        Handle token(raw);
+        TOKEN_ELEVATION e{};
+        DWORD size = 0;
+        return GetTokenInformation(token.h, TokenElevation, &e, sizeof(e), &size) && e.TokenIsElevated != 0;
+    }();
+    return elevated;
+}
+
+std::unique_ptr<ISession> CreateElevatedSession(HWND owner, std::function<void(const char*, size_t)> onData,
+                                                std::function<void(int)> onExit) {
+    if (IsProcessElevated()) return CreateLocalSession(ElevatedShell(), std::move(onData), std::move(onExit));
+    return std::make_unique<ElevatedSession>(owner, std::move(onData), std::move(onExit));
+}
+
+int RunElevatedHost(const std::wstring& pipeName, unsigned long parentId) {
+    // The name has a fixed form, so nothing else can be reached through it.
+    const std::wstring prefix = L"Termi-nous-";
+    if (pipeName.size() != prefix.size() + 32 || pipeName.compare(0, prefix.size(), prefix) != 0 ||
+        pipeName.find_first_not_of(L"0123456789abcdef", prefix.size()) != std::wstring::npos)
+        return 2;
+
+    // Only serve the program this is a copy of.
+    Handle parent(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, parentId));
+    if (!parent || CompareStringOrdinal(ProcessPath(parent.h).c_str(), -1, OwnPath().c_str(), -1, TRUE) != CSTR_EQUAL)
+        return 3;
+
+    const std::wstring base = L"\\\\.\\pipe\\" + pipeName;
+    Handle out(OpenHostPipe(base + L"-out", GENERIC_WRITE, parentId));
+    if (!out) return 4;
+    Handle in(OpenHostPipe(base + L"-in", GENERIC_READ, parentId));
+    if (!in) return 4;
+
+    std::mutex outMutex;
+    auto send = [&](Msg type, const void* data, size_t size) {
+        std::string f = Frame(type, data, size);
+        std::lock_guard<std::mutex> lock(outMutex);
+        DWORD n = 0;
+        return WriteFile(out.h, f.data(), static_cast<DWORD>(f.size()), &n, nullptr) && n == f.size();
+    };
+    if (!IsProcessElevated()) {
+        const char text[] = "Windows did not grant administrator rights";
+        send(Msg::Error, text, sizeof(text) - 1);
+        return 5;
+    }
+
+    std::unique_ptr<ISession> session;
+    std::string body;
+    for (;;) {
+        char header[kHeader];
+        if (!ReadExact(in.h, header, kHeader)) break;  // Termi-nous closed the session or has gone.
+        uint32_t size = 0;
+        std::memcpy(&size, header + 1, sizeof(size));
+        if (size > kMaxMessage) break;
+        body.resize(size);
+        if (size && !ReadExact(in.h, body.data(), size)) break;
+
+        Msg type = static_cast<Msg>(header[0]);
+        if (type == Msg::Size && size == 2 * sizeof(int32_t)) {
+            int32_t v[2];
+            std::memcpy(v, body.data(), sizeof(v));
+            int cols = std::clamp<int>(v[0], 2, 1000), rows = std::clamp<int>(v[1], 1, 1000);
+            if (session) {
+                session->Resize(cols, rows);
+                continue;
+            }
+            session = CreateLocalSession(
+                ElevatedShell(), [&](const char* p, size_t n) { send(Msg::Output, p, n); },
+                [&](int code) {
+                    int32_t c = code;
+                    send(Msg::Exit, &c, sizeof(c));
+                });
+            std::string error;
+            send(Msg::Ready, nullptr, 0);
+            if (!session->Start(cols, rows, &error)) {
+                send(Msg::Error, error.data(), error.size());
+                break;
+            }
+        } else if (type == Msg::Input && session) {
+            session->Write(body);
+        }
+    }
+    if (session) session->Terminate();
+    return 0;
+}
+
+}  // namespace tn
+
+#endif  // _WIN32

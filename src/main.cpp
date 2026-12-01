@@ -1,7 +1,15 @@
 #include "AppWindow.h"
+#include "Elevated.h"
 #include <objbase.h>
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
+    int argc = 0;
+    if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
+        if (argc >= 2 && wcscmp(argv[1], L"--elevated-host") == 0) {
+            return argc == 4 ? tn::RunElevatedHost(argv[2], wcstoul(argv[3], nullptr, 10)) : 2;
+        }
+        LocalFree(argv);
+    }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 

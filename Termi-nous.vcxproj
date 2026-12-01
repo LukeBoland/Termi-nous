@@ -84,6 +84,7 @@
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="src\Renderer.cpp" />
     <ClCompile Include="src\Session.cpp" />
+    <ClCompile Include="src\Elevated.cpp" />
     <ClCompile Include="src\Terminal.cpp" />
     <ClCompile Include="src\Workspace.cpp" />
   </ItemGroup>
@@ -95,6 +96,7 @@
     <ClInclude Include="src\Json.h" />
     <ClInclude Include="src\Renderer.h" />
     <ClInclude Include="src\Session.h" />
+    <ClInclude Include="src\Elevated.h" />
     <ClInclude Include="src\Terminal.h" />
     <ClInclude Include="src\Utf.h" />
     <ClInclude Include="src\Win32Common.h" />

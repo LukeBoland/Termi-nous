@@ -24,6 +24,8 @@ uint32_t Xterm256ToRgb(int idx, const ColorScheme& scheme) {
     return (gray << 16) | (gray << 8) | gray;
 }
 
+constexpr uint32_t kElevatedColor = 0xC2410C;  // sessions running as administrator
+
 uint32_t KindBadgeColor(const std::string& kind) {
     if (kind == "wsl") return 0xE95420;
     if (kind == "ssh") return 0xC0392B;
@@ -441,10 +443,23 @@ void Renderer::DrawSectionMenu(const RenderState& state) {
             rt_->DrawText(badge.c_str(), static_cast<UINT32>(badge.size()), uiSmallFormat_.Get(),
                           D2D1::RectF(contentRight - badgeW, r.top + 5.0f, contentRight, r.bottom), brush_.Get());
         }
+        float labelLeft = r.left + (hint ? 8.0f : 26.0f);
+        if (item.elevated) {
+            const std::wstring tag = L"ADMIN";
+            const float tagW = MeasureText(tag, uiSmallFormat_.Get()) + 10.0f;
+            brush_->SetColor(RgbToD2D(kElevatedColor));
+            rt_->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(labelLeft, r.top + 4.0f, labelLeft + tagW, r.bottom - 4.0f), 3.0f, 3.0f),
+                brush_.Get());
+            brush_->SetColor(RgbToD2D(0xFFFFFF));
+            rt_->DrawText(tag.c_str(), static_cast<UINT32>(tag.size()), uiSmallFormat_.Get(),
+                          D2D1::RectF(labelLeft + 5.0f, r.top + 5.0f, labelLeft + tagW, r.bottom), brush_.Get());
+            labelLeft += tagW + 6.0f;
+        }
         std::wstring label = Utf8ToWide(item.label);
         brush_->SetColor(RgbToD2D(hint ? 0x8892A0 : (lightUi ? 0x111111 : 0xE2E8F0)));
         rt_->DrawText(label.c_str(), static_cast<UINT32>(label.size()), uiFormat_.Get(),
-                      D2D1::RectF(r.left + (hint ? 8.0f : 26.0f), r.top + 4.0f, contentRight - badgeW - 6.0f, r.bottom),
+                      D2D1::RectF(labelLeft, r.top + 4.0f, contentRight - badgeW - 6.0f, r.bottom),
                       brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
         if (session) {
             brush_->SetColor(RgbToD2D(0x8892A0));
@@ -476,7 +491,8 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
     rt_->FillRectangle(D2D1::RectF(bounds.left, bounds.top, bounds.right, bounds.top + kPaneHeaderHeight),
                        brush_.Get());
 
-    uint32_t kindCol = prof.hasTabColor ? prof.tabColor : KindBadgeColor(prof.kind);
+    const bool elevated = pane->isElevated();
+    uint32_t kindCol = elevated ? kElevatedColor : prof.hasTabColor ? prof.tabColor : KindBadgeColor(prof.kind);
     brush_->SetColor(RgbToD2D(kindCol));
     rt_->FillRoundedRectangle(
         D2D1::RoundedRect(D2D1::RectF(bounds.left + 6.0f, bounds.top + 4.0f, bounds.left + 58.0f,
@@ -485,7 +501,7 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
         brush_.Get());
 
     if (uiSmallFormat_) {
-        std::wstring kindText = Utf8ToWide(Upper(prof.kind));
+        std::wstring kindText = elevated ? L"ADMIN" : Utf8ToWide(Upper(prof.kind));
         brush_->SetColor(RgbToD2D(0xFFFFFF));
         rt_->DrawText(kindText.c_str(), static_cast<UINT32>(kindText.size()), uiSmallFormat_.Get(),
                       D2D1::RectF(bounds.left + 10.0f, bounds.top + 4.0f, bounds.left + 56.0f,

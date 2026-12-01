@@ -10,6 +10,8 @@
 
 #ifdef _WIN32
 #include <shlobj.h>
+
+#include "Elevated.h"
 #endif
 
 namespace tn {
@@ -199,6 +201,8 @@ private:
         if (onExit_) onExit_(exitCode_);
     }
 
+    bool IsElevated() const override { return alive_ && IsProcessElevated(); }
+
     Profile profile_;
     std::function<void(const char*, size_t)> onData_;
     std::function<void(int)> onExit_;
@@ -340,6 +344,13 @@ private:
 
 #endif  // _WIN32
 
+#ifdef _WIN32
+std::unique_ptr<ISession> CreateLocalSession(const Profile& profile, std::function<void(const char*, size_t)> onData,
+                                             std::function<void(int)> onExit) {
+    return std::make_unique<ConPtySession>(profile, std::move(onData), std::move(onExit));
+}
+#endif
+
 PaneSession::PaneSession(uint64_t id, const Profile& profile, int cols, int rows, int scrollback,
                          const std::vector<Trigger>& triggers, const std::string& logDir)
     : id_(id), profile_(profile), term_(cols, rows, static_cast<size_t>(std::max(0, scrollback))) {
@@ -373,7 +384,9 @@ bool PaneSession::Start(HWND notifyHwnd, std::string* errorOut) {
     auto onData = [this](const char* data, size_t len) { OnRawDataFromThread(data, len); };
     auto onExit = [this](int code) { OnExitFromThread(code); };
 
-    if (profile_.type == ProfileType::Serial) {
+    if (profile_.elevated) {
+        session_ = CreateElevatedSession(notifyHwnd, onData, onExit);
+    } else if (profile_.type == ProfileType::Serial) {
         session_ = std::make_unique<SerialSession>(profile_.serial, onData, onExit);
     } else {
         session_ = std::make_unique<ConPtySession>(profile_, onData, onExit);

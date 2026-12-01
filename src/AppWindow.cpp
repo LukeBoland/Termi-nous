@@ -366,6 +366,21 @@ void AppWindow::CreateNewTab(const Profile& profile, const std::string& contextT
     SwitchToTab(tabs_.size() - 1);
 }
 
+// Opens a Command Prompt as administrator. Windows asks for approval, depending on its settings.
+void AppWindow::CreateElevatedTab() {
+    Profile profile;
+    for (const auto& p : settings_.profiles) {
+        if (SectionNameFor(p) != "Command Prompt") continue;
+        profile = p;  // for its appearance; what runs elevated is fixed
+        break;
+    }
+    if (profile.name.empty()) profile.name = "Command Prompt";
+    profile.commandLine = "cmd.exe";
+    profile.startupCommand.clear();
+    profile.elevated = true;
+    CreateNewTab(profile);
+}
+
 void AppWindow::CloseTab(size_t index) {
     if (index >= tabs_.size()) return;
     const std::string section = tabs_[index]->section;
@@ -601,13 +616,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "settings") { OpenSettingsDialog(); return true; }
     if (action == "togglePanel") { TogglePanel(); return true; }
     if (action == "exit") { PostMessageW(hwnd_, WM_CLOSE, 0, 0); return true; }
-    if (action == "elevatePane") {
-        if (PaneSession* p = ActivePane()) {
-            std::wstring cmd = Utf8ToWide(p->profile().commandLine.empty() ? "powershell.exe" : p->profile().commandLine);
-            ShellExecuteW(hwnd_, L"runas", L"cmd.exe", (L"/c start " + cmd).c_str(), nullptr, SW_SHOWNORMAL);
-        }
-        return true;
-    }
+    if (action == "newElevatedTab") { CreateElevatedTab(); return true; }
     return false;
 }
 
@@ -655,7 +664,7 @@ void AppWindow::RebuildOverlayItems() {
             {"Toggle Distraction-Free Focus Mode", "toggleFocusMode"},
             {"Toggle Privacy / Screen-Share Mode", "togglePrivacyMode"},
             {"Toggle Fullscreen", "toggleFullscreen"},
-            {"Launch Elevated (Run as Administrator) Shell", "elevatePane"},
+            {"New Command Prompt as Administrator", "newElevatedTab"},
             {"Settings...", "settings"},
             {"Open settings.json in Editor", "openSettings"},
             {"Reload settings.json", "reloadSettings"},
@@ -731,6 +740,9 @@ void AppWindow::RebuildOverlayItems() {
             if (t.section != section.name) continue;
             OverlayItem item;
             item.label = t.EffectiveTitle();
+            std::vector<PaneSession*> panes;
+            CollectPanes(t.root.get(), panes);
+            for (PaneSession* p : panes) item.elevated = item.elevated || p->isElevated();
             if (ti == activeTab_) item.badge = "Current";
             else if (t.activePane && t.activePane->hasExited()) item.badge = "Exited";
             else if (t.HasBell()) item.badge = "Bell";
@@ -744,6 +756,12 @@ void AppWindow::RebuildOverlayItems() {
             item.label = "+ New " + settings_.profiles[pi].name;
             item.actionId = "newProfileTab";
             item.indexPayload = static_cast<int>(pi);
+            renderState_.overlayItems.push_back(std::move(item));
+        }
+        if (section.name == "Command Prompt") {
+            OverlayItem item;
+            item.label = "+ New Command Prompt (Administrator)";
+            item.actionId = "act:newElevatedTab";
             renderState_.overlayItems.push_back(std::move(item));
         }
         if (renderState_.overlayItems.empty()) {

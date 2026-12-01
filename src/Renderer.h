@@ -28,6 +28,7 @@ struct OverlayItem {
     std::string badge;
     std::string actionId;
     int indexPayload = -1;
+    bool elevated = false;  // marked as running as administrator
 };
 
 // One section's tab, as laid out by Renderer::LayoutBar.

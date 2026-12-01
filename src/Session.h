@@ -34,7 +34,14 @@ public:
     virtual void Terminate() = 0;
     virtual bool IsAlive() const = 0;
     virtual int ExitCode() const { return 0; }
+    virtual bool IsElevated() const { return false; }  // confirmed to be running with administrator rights
 };
+
+#ifdef _WIN32
+// A shell in a pseudoconsole of this process.
+std::unique_ptr<ISession> CreateLocalSession(const Profile& profile, std::function<void(const char*, size_t)> onData,
+                                             std::function<void(int)> onExit);
+#endif
 
 struct CompiledTrigger {
     Trigger spec;
@@ -76,6 +83,7 @@ public:
     const Terminal& terminal() const { return term_; }
 
     bool isAlive() const { return session_ && session_->IsAlive(); }
+    bool isElevated() const { return session_ && session_->IsElevated(); }
     bool hasExited() const { return exited_; }
     int exitCode() const { return exitCode_; }
 
