@@ -247,6 +247,42 @@ static void TestSections() {
     CHECK(s[6].name == "Python" && s[7].name == "Removed");
 }
 
+static void TestWslTitles() {
+    Profile p;
+    p.name = "Ubuntu (WSL)";
+    p.kind = "wsl";
+    auto distro = [&](const char* cmd) {
+        p.commandLine = cmd;
+        return WslDistroName(p);
+    };
+    CHECK(distro("wsl.exe -d Ubuntu-24.04 --cd ~") == "Ubuntu-24.04");
+    CHECK(distro("wsl.exe --cd ~ --distribution Debian") == "Debian");
+    CHECK(distro("wsl --distribution=Alpine") == "Alpine");
+    CHECK(distro("\"C:/Windows/System32/wsl.exe\" -d \"My Distro\"") == "My Distro");
+    CHECK(distro("wsl.exe --cd ~") == "Ubuntu");             // from the profile's name
+    CHECK(distro("wsl.exe -e grep -d skip x") == "Ubuntu");  // not an option of wsl itself
+    CHECK(distro("wsl.exe -d") == "Ubuntu");
+    CHECK(distro("") == "Ubuntu");
+
+    p.commandLine = "wsl.exe -d kali-linux --cd ~";
+    auto pane = std::make_shared<PaneSession>(1, p, 80, 24, 100, std::vector<Trigger>{}, "");
+    pane->terminal().Feed("\x1b]0;user@host: ~\x07");
+    Tab tab;
+    tab.activePane = pane.get();
+    CHECK(tab.EffectiveTitle() == "kali-linux");
+    tab.title = "Work";  // a name the user gave it wins
+    CHECK(tab.EffectiveTitle() == "Work");
+
+    Profile cmd;
+    cmd.name = "Command Prompt";
+    cmd.commandLine = "cmd.exe";
+    auto other = std::make_shared<PaneSession>(2, cmd, 80, 24, 100, std::vector<Trigger>{}, "");
+    other->terminal().Feed("\x1b]0;a title\x07");
+    Tab local;
+    local.activePane = other.get();
+    CHECK(local.EffectiveTitle() == "a title");  // other sections are unchanged
+}
+
 static void TestSectionOrderAndSettingsEdits() {
     std::vector<std::unique_ptr<Tab>> tabs;
     auto s = BuildSections({}, tabs, {"Serial", "Unknown", "Command Prompt"});
@@ -382,6 +418,7 @@ int main() {
     TestHotkeySettings();
     TestSections();
     TestSectionOrderAndSettingsEdits();
+    TestWslTitles();
     TestWorkspaceSplitsAndNavigation();
 #ifdef _WIN32
     TestConPtyNaturalExit();

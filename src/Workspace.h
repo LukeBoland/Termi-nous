@@ -73,6 +73,9 @@ struct SessionSection {
 // The section a profile's sessions belong to, e.g. "PowerShell" for both Windows PowerShell and PowerShell 7.
 std::string SectionNameFor(const Profile& profile);
 
+// The distro a WSL profile starts: the one its command names, or else the profile's name without its "(WSL)" suffix.
+std::string WslDistroName(const Profile& profile);
+
 // All sections in display order. The built-in ones are always present, so a section's F key doesn't depend on what
 // is installed or open; sections for custom profiles follow. Sections named in `order` come first, in that order.
 std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,

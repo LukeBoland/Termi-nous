@@ -73,8 +73,40 @@ std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
     return out;
 }
 
+std::string WslDistroName(const Profile& profile) {
+    std::vector<std::string> args;
+    std::string current;
+    bool quoted = false, any = false;
+    for (char c : profile.commandLine + " ") {
+        if (c == '"') {
+            quoted = !quoted;
+            any = true;
+        } else if (c == ' ' && !quoted) {
+            if (any) args.push_back(current);
+            current.clear();
+            any = false;
+        } else {
+            current += c;
+            any = true;
+        }
+    }
+    for (size_t i = 1; i < args.size(); ++i) {
+        const std::string& a = args[i];
+        const std::string option = "--distribution";
+        if ((a == "-d" || a == option) && i + 1 < args.size()) return args[i + 1];
+        if (a.rfind(option + "=", 0) == 0) return a.substr(option.size() + 1);
+        if (a == "--" || a == "-e" || a == "--exec") break;  // The rest is a command to run in the distro.
+    }
+    const std::string suffix = " (WSL)", &name = profile.name;
+    if (name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0)
+        return name.substr(0, name.size() - suffix.size());
+    return name;
+}
+
 std::string Tab::EffectiveTitle() const {
     if (!title.empty()) return title;
+    // Distros set titles like "user@host: ~", which don't say which distro it is.
+    if (activePane && SectionNameFor(activePane->profile()) == "WSL") return WslDistroName(activePane->profile());
     if (activePane) return activePane->DisplayTitle();
     return "Terminal";
 }
