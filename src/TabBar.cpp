@@ -194,7 +194,9 @@ void AppWindow::PlacePanel() {
                            ? 0
                            : static_cast<int>(std::lround(Renderer::kTabBarHeight * scale));
     const int below = std::max<int>(100, (fullscreen_ ? m.bottom : mi.rcWork.bottom) - m.top - stripH);
-    int w = fullscreen_ ? monW : std::max(monW * settings_.panelWidthPercent / 100, std::min(monW, 400));
+    // The terminal is never narrower than the tabs above it.
+    const int tabsW = std::min(monW, static_cast<int>(std::ceil(renderState_.barContentWidth * scale)));
+    int w = fullscreen_ ? monW : std::max(monW * settings_.panelWidthPercent / 100, tabsW);
     int h = fullscreen_ ? below : std::max(below * settings_.panelHeightPercent / 100, std::min(below, 150));
     if (sizing_) {
         RECT rc{};
@@ -325,6 +327,13 @@ void AppWindow::TogglePanel() {
     else SummonPanel();
 }
 
+// Using the notification area has already taken the focus away, so go by whether the terminal is mostly in view.
+void AppWindow::TogglePanelFromTray() {
+    const bool inView = IsWindowVisible(hwnd_) && slide_ > 0.5f && tuck_ < 0.5f;
+    if (inView && !dismissed_) DismissPanel();
+    else SummonPanel();
+}
+
 // The panel stays centered at the top, so it resizes by its bottom corners and edges.
 LRESULT AppWindow::HitTestPanel(LPARAM lParam) const {
     RECT rc{};
@@ -345,7 +354,8 @@ void AppWindow::OnPanelSizing(WPARAM edge, RECT* rect) const {
     const bool fromRight = edge == WMSZ_RIGHT || edge == WMSZ_BOTTOMRIGHT;
     if (fromLeft || fromRight) {
         int half = static_cast<int>(fromLeft ? center - rect->left : rect->right - center);
-        half = std::clamp(half, std::min(200, limit), limit);
+        const int tabsHalf = static_cast<int>(std::ceil(renderState_.barContentWidth * barRenderer_.dpiScale() / 2.0f));
+        half = std::clamp(half, std::min(tabsHalf, limit), limit);
         rect->left = center - half;
         rect->right = center + half;
     }

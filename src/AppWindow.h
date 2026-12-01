@@ -96,6 +96,7 @@ private:
     void SummonPanel();
     void DismissPanel();
     void TogglePanel();
+    void TogglePanelFromTray();
     void OnBarMouseDown(float x, float y, bool rightButton);
     bool OpenSectionMenu(size_t sectionIndex);
     void CancelSectionMenu();

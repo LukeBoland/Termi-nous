@@ -173,8 +173,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             OnPanelSized();
             return 0;
         case WM_APP_TRAY:
-            // Clicking the icon takes the focus away, so go by whether the terminal is in view.
-            if (LOWORD(lParam) == WM_LBUTTONUP) IsWindowVisible(hwnd_) && !dismissed_ ? DismissPanel() : SummonPanel();
+            if (LOWORD(lParam) == WM_LBUTTONUP) TogglePanelFromTray();
             else if (LOWORD(lParam) == WM_RBUTTONUP) ShowTrayMenu();
             return 0;
 
@@ -1415,7 +1414,6 @@ void AppWindow::ShowTrayMenu() {
     AppendMenuW(menu, MF_STRING, kExit, L"Exit Termi-nous");
     POINT pt{};
     GetCursorPos(&pt);
-    const bool inView = IsWindowVisible(hwnd_) && !dismissed_;
     trayMenu_ = true;
     SetForegroundWindow(bar_);  // Otherwise the menu wouldn't close when clicking elsewhere.
     UINT_PTR chosen = static_cast<UINT_PTR>(
@@ -1423,7 +1421,7 @@ void AppWindow::ShowTrayMenu() {
     DestroyMenu(menu);
     trayMenu_ = false;
     if (GetForegroundWindow() == bar_ && IsWindow(returnFocus_)) SetForegroundWindow(returnFocus_);
-    if (chosen == kShow) inView ? DismissPanel() : SummonPanel();
+    if (chosen == kShow) TogglePanelFromTray();
     else if (chosen == kSettings) OpenSettingsDialog();
     else if (chosen == kExit) ExecuteAction("exit");
 }
