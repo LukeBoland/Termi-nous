@@ -34,6 +34,10 @@ enum Attr : uint16_t {
     kWide = 1 << 8,          // first half of a double-width glyph
     kWideSpacer = 1 << 9,    // second half placeholder
     kDoubleUnderline = 1 << 10,
+    kCurlyUnderline = 1 << 11,
+    kDottedUnderline = 1 << 12,
+    kDashedUnderline = 1 << 13,
+    kAnyUnderline = kUnderline | kDoubleUnderline | kCurlyUnderline | kDottedUnderline | kDashedUnderline,
 };
 
 struct Cell {

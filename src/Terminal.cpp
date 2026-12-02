@@ -604,10 +604,15 @@ void Terminal::Sgr() {
         if (subs > 0) {
             auto sub = [&](size_t k) { return Param(i + 1 + k, 0); };
             if (p == 4) {
-                pen_.attrs &= static_cast<uint16_t>(~(kUnderline | kDoubleUnderline));
-                const int style = sub(0);  // 0 none, 1 single, 2 double, 3 curly, 4 dotted, 5 dashed
-                if (style == 2) pen_.attrs |= kDoubleUnderline;
-                else if (style != 0) pen_.attrs |= kUnderline;
+                pen_.attrs &= static_cast<uint16_t>(~kAnyUnderline);
+                switch (sub(0)) {
+                    case 0: break;
+                    case 2: pen_.attrs |= kDoubleUnderline; break;
+                    case 3: pen_.attrs |= kCurlyUnderline; break;
+                    case 4: pen_.attrs |= kDottedUnderline; break;
+                    case 5: pen_.attrs |= kDashedUnderline; break;
+                    default: pen_.attrs |= kUnderline; break;  // 1, and styles from the future
+                }
             } else if (p == 38 || p == 48) {
                 const int mode = sub(0);
                 Color col = kDefaultColor;
@@ -627,15 +632,15 @@ void Terminal::Sgr() {
             case 1: pen_.attrs |= kBold; break;
             case 2: pen_.attrs |= kFaint; break;
             case 3: pen_.attrs |= kItalic; break;
-            case 4: pen_.attrs = static_cast<uint16_t>((pen_.attrs & ~kDoubleUnderline) | kUnderline); break;
+            case 4: pen_.attrs = static_cast<uint16_t>((pen_.attrs & ~kAnyUnderline) | kUnderline); break;
             case 5: case 6: pen_.attrs |= kBlink; break;
             case 7: pen_.attrs |= kInverse; break;
             case 8: pen_.attrs |= kInvisible; break;
             case 9: pen_.attrs |= kStrike; break;
-            case 21: pen_.attrs = static_cast<uint16_t>((pen_.attrs & ~kUnderline) | kDoubleUnderline); break;
+            case 21: pen_.attrs = static_cast<uint16_t>((pen_.attrs & ~kAnyUnderline) | kDoubleUnderline); break;
             case 22: pen_.attrs &= static_cast<uint16_t>(~(kBold | kFaint)); break;
             case 23: pen_.attrs &= static_cast<uint16_t>(~kItalic); break;
-            case 24: pen_.attrs &= static_cast<uint16_t>(~(kUnderline | kDoubleUnderline)); break;
+            case 24: pen_.attrs &= static_cast<uint16_t>(~kAnyUnderline); break;
             case 25: pen_.attrs &= static_cast<uint16_t>(~kBlink); break;
             case 27: pen_.attrs &= static_cast<uint16_t>(~kInverse); break;
             case 28: pen_.attrs &= static_cast<uint16_t>(~kInvisible); break;

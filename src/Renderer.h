@@ -130,6 +130,7 @@ private:
                   bool isBroadcast);
     float MeasureText(const std::wstring& text, IDWriteTextFormat* format) const;
     void DrawSectionMenu(const RenderState& state);
+    void DrawUnderline(uint16_t attrs, float left, float right, float baseline);
     void DrawOverlay(const RenderState& state, float width, float height);
     void DrawStatusBanner(const std::string& msg, float width, float height);
 
@@ -138,6 +139,7 @@ private:
     ComPtr<IDWriteFactory> dwFactory_;
     ComPtr<ID2D1HwndRenderTarget> rt_;
     ComPtr<ID2D1SolidColorBrush> brush_;
+    ComPtr<ID2D1StrokeStyle> dottedStroke_, dashedStroke_;
     ComPtr<IDWriteTextFormat> termFormat_;
     ComPtr<IDWriteTextFormat> termBoldFormat_;
     ComPtr<IDWriteTextFormat> uiFormat_;

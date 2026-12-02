@@ -392,6 +392,59 @@ void Renderer::DrawTabBar(const RenderState& state) {
     }
 }
 
+// Draws the underline style in `attrs` from left to right. Patterns are laid out from the start of the line, so that
+// they carry on smoothly when a line's text is drawn in several pieces.
+void Renderer::DrawUnderline(uint16_t attrs, float left, float right, float baseline) {
+    const float x0 = left;
+    auto line = [&](float y, ID2D1StrokeStyle* style) {
+        rt_->DrawLine(D2D1::Point2F(left, y), D2D1::Point2F(right, y), brush_.Get(), 1.0f, style);
+    };
+    if (attrs & kCurlyUnderline) {
+        // A wave one cell long and two pixels high, made of quadratic curves.
+        const float period = std::max(4.0f, cellWidth_), amp = 1.5f, mid = baseline - 0.5f;
+        ComPtr<ID2D1PathGeometry> path;
+        ComPtr<ID2D1GeometrySink> sink;
+        if (FAILED(d2dFactory_->CreatePathGeometry(path.GetAddressOf())) || FAILED(path->Open(sink.GetAddressOf()))) {
+            line(baseline, nullptr);
+            return;
+        }
+        // Start on a crest of the pattern, measured from the line's left end (x0 is a whole number of cells from it).
+        const float half = period / 2.0f;
+        float x = x0;
+        bool up = true;
+        sink->BeginFigure(D2D1::Point2F(x, mid), D2D1_FIGURE_BEGIN_HOLLOW);
+        while (x < right - 0.01f) {
+            const float next = std::min(x + half, right);
+            const float t = (next - x) / half;  // shorter last piece
+            sink->AddQuadraticBezier(
+                D2D1::QuadraticBezierSegment(D2D1::Point2F(x + (next - x) / 2.0f, mid + (up ? -2.0f : 2.0f) * amp * t),
+                                             D2D1::Point2F(next, mid)));
+            x = next;
+            up = !up;
+        }
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        sink->Close();
+        rt_->DrawGeometry(path.Get(), brush_.Get(), 1.0f);
+        return;
+    }
+    if (attrs & (kDottedUnderline | kDashedUnderline)) {
+        ComPtr<ID2D1StrokeStyle>& style = (attrs & kDottedUnderline) ? dottedStroke_ : dashedStroke_;
+        if (!style) {
+            // In units of the line's width: dots of 1 with gaps of 1; dashes of 3 with gaps of 2.
+            const float dots[] = {1.0f, 1.0f}, dashes[] = {3.0f, 2.0f};
+            const float* pattern = (attrs & kDottedUnderline) ? dots : dashes;
+            const auto props = D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT,
+                                                           D2D1_CAP_STYLE_FLAT, D2D1_LINE_JOIN_MITER, 10.0f,
+                                                           D2D1_DASH_STYLE_CUSTOM, 0.0f);
+            d2dFactory_->CreateStrokeStyle(props, pattern, 2, style.GetAddressOf());
+        }
+        line(baseline, style.Get());
+        return;
+    }
+    line(baseline, nullptr);
+    if (attrs & kDoubleUnderline) line(baseline - 2.0f, nullptr);
+}
+
 // Drop-down under the section's tab: its open sessions, then the profiles that start new ones.
 void Renderer::DrawSectionMenu(const RenderState& state) {
     bool lightUi = (state.settings->theme == "light");
@@ -578,7 +631,7 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
         while (col < cols && col < static_cast<int>(line.cells.size())) {
             const Cell& first = line.cells[static_cast<size_t>(col)];
             if ((first.attrs & kWideSpacer) || (first.attrs & kInvisible) ||
-                ((first.ch == U' ' || first.ch == 0) && !(first.attrs & (kUnderline | kDoubleUnderline | kStrike)))) {
+                ((first.ch == U' ' || first.ch == 0) && !(first.attrs & (kAnyUnderline | kStrike)))) {
                 ++col;
                 continue;
             }
@@ -619,14 +672,7 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
                     rt_->DrawTextLayout(D2D1::Point2F(rx, y), layout.Get(), brush_.Get());
                 }
             }
-            if (first.attrs & (kUnderline | kDoubleUnderline)) {
-                rt_->DrawLine(D2D1::Point2F(rx, y + cellHeight_ - 2.0f), D2D1::Point2F(rx + rw, y + cellHeight_ - 2.0f),
-                              brush_.Get(), 1.0f);
-            }
-            if (first.attrs & kDoubleUnderline) {
-                rt_->DrawLine(D2D1::Point2F(rx, y + cellHeight_ - 4.0f), D2D1::Point2F(rx + rw, y + cellHeight_ - 4.0f),
-                              brush_.Get(), 1.0f);
-            }
+            if (first.attrs & kAnyUnderline) DrawUnderline(first.attrs, rx, rx + rw, y + cellHeight_ - 2.0f);
             if (first.attrs & kStrike) {
                 rt_->DrawLine(D2D1::Point2F(rx, y + cellHeight_ * 0.5f), D2D1::Point2F(rx + rw, y + cellHeight_ * 0.5f),
                               brush_.Get(), 1.0f);

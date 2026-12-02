@@ -97,12 +97,12 @@ static void TestPrivateSequences() {
 }
 
 static void TestSgrSubParameters() {
-    Terminal t(20, 2);
+    Terminal t(40, 2);  // wide enough for every column checked below
     auto attrs = [&](int col) { return t.GetLine(t.screenTop()).cells[static_cast<size_t>(col)].attrs; };
     auto fg = [&](int col) { return t.GetLine(t.screenTop()).cells[static_cast<size_t>(col)].fg; };
     auto bg = [&](int col) { return t.GetLine(t.screenTop()).cells[static_cast<size_t>(col)].bg; };
     t.Feed("\x1b[4:3mA\x1b[4:0mB\x1b[4:2mC\x1b[24mD\x1b[21mE\x1b[4mF\x1b[0m");
-    CHECK(attrs(0) == kUnderline);  // curly is shown as single, and is not italic (3)
+    CHECK(attrs(0) == kCurlyUnderline);  // and not italic (3)
     CHECK(attrs(1) == 0 && attrs(2) == kDoubleUnderline && attrs(3) == 0);
     CHECK(attrs(4) == kDoubleUnderline && attrs(5) == kUnderline);
     t.Feed("\x1b[38:2::1:2:3mG\x1b[38:2:4:5:6mH\x1b[48:5:9mI\x1b[38:5:200;1mJ\x1b[0m");
@@ -111,7 +111,10 @@ static void TestSgrSubParameters() {
     t.Feed("\x1b[58:2::9:9:9;3mK\x1b[0;58;5;1;9mL\x1b[0;59;38;2;7;8;9mM\x1b[0m");  // underline colour is skipped
     CHECK(attrs(10) == kItalic && attrs(11) == kStrike && fg(12) == RgbColor(7, 8, 9) && attrs(12) == 0);
     t.Feed("\x1b[1:2:3;4:9mN\x1b[38:2mO\x1b[:4mP\x1b[0m");  // odd forms do no harm
-    CHECK(attrs(13) == kUnderline);
+    CHECK(attrs(13) == kUnderline);  // an unknown style is a single underline
+    t.Feed("\x1b[4:4mQ\x1b[4:5mR\x1b[4:3;4mS\x1b[4:5;24mT\x1b[21;4:4mU\x1b[0m");
+    CHECK(attrs(16) == kDottedUnderline && attrs(17) == kDashedUnderline && attrs(18) == kUnderline);
+    CHECK(attrs(19) == 0 && attrs(20) == kDottedUnderline);  // one style at a time
 }
 
 static void TestPacedWriter() {
