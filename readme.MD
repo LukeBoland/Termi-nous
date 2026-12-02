@@ -18,7 +18,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 
 - **Drop-down panel** on the monitor with the focused window, the one with the mouse pointer, or a fixed one. It can slide away by itself or stay in view.
 - **One tab per kind of session**, each with a submenu of its open sessions and the new ones you can start. You can reorder tabs and hide the ones you don't use.
-- **Shells:** Windows PowerShell, PowerShell 7, Command Prompt, Git Bash and every installed WSL distribution are found automatically.
+- **Shells:** Command Prompt, Git Bash, every installed WSL distribution, and every version of PowerShell are found automatically. See [PowerShell versions](#powershell-versions).
 - **SSH and telnet hosts** saved by name. Hosts in `~/.ssh/config` are listed too. The telnet client is built in.
 - **SSH tunnels:** local, remote and SOCKS port forwards through a saved SSH host. They run in the background, can start with Termi-nous, and reconnect when the connection drops.
 - **Serial ports** saved by name, with all the usual line settings. A saved configuration can use a fixed port or ask which one to open.
@@ -79,7 +79,7 @@ Windows may put the notification area icon behind the `^` arrow. Drag it onto th
 
 ### Session names
 
-WSL sessions are named after their distribution, and SSH, telnet and serial sessions after the name you gave them. When several share a name they are numbered, such as *Web (1)* and *Web (2)*. Other sessions show the title their shell sets. `Ctrl+Shift+R` gives any session a name of your own.
+WSL sessions are named after their distribution, PowerShell sessions after their version, and SSH, telnet and serial sessions after the name you gave them. When several share a name they are numbered, such as *Web (1)* and *Web (2)*. Other sessions show the title their shell sets. `Ctrl+Shift+R` gives any session a name of your own.
 
 ### Selecting and pasting
 
@@ -186,6 +186,22 @@ A profile of your own gets its own tab if it doesn't belong to one of the built-
 ]
 ```
 
+## PowerShell versions
+
+The PowerShell submenu offers every version Termi-nous finds:
+
+| Install | Name in the menu |
+|---|---|
+| Windows PowerShell 5.1 | *Windows PowerShell*, and *Windows PowerShell (x86)* for the 32-bit one |
+| Installer, under `Program Files\PowerShell` | *PowerShell 7*, *PowerShell 7 Preview*, *PowerShell 6*: one for each folder, side by side. 32-bit ones end in *(x86)* |
+| Microsoft Store | *PowerShell 7 (Store)*, *PowerShell 7 Preview (Store)* |
+| .NET tool (`dotnet tool install -g PowerShell`) | *PowerShell (.NET tool)* |
+| Scoop (`pwsh`, `pwsh-preview`) | *PowerShell (Scoop)*, *PowerShell Preview (Scoop)* |
+
+A name stays the same when that install is updated, so `defaultProfile` and restored tabs keep working. To use another copy, add a profile whose `commandline` runs it, and it joins the PowerShell tab.
+
+Windows PowerShell, PowerShell 7 and PowerShell 7 Preview from `Program Files` can also be opened as administrator. Copies from the Store, the .NET tool or Scoop can't: they live in folders your own account can change, so running them as administrator would let any program you run gain those rights.
+
 ## SSH tunnels
 
 A tunnel forwards a port through one of your saved SSH hosts, without a terminal:
@@ -210,7 +226,7 @@ Tunnels can't ask for anything, so they need a key file or the SSH agent rather 
 
 ## Administrator shells
 
-Command Prompt, PowerShell and Git Bash can be opened as administrator from their submenus. They are marked **ADMIN** in the submenu and the pane's header. Windows asks for approval, depending on its User Account Control settings.
+Command Prompt, PowerShell (see [PowerShell versions](#powershell-versions) for which ones) and Git Bash can be opened as administrator from their submenus. They are marked **ADMIN** in the submenu and the pane's header. Windows asks for approval, depending on its User Account Control settings.
 
 Termi-nous itself stays unelevated. It starts a hidden elevated copy of itself, which runs the shell and relays its input and output over private named pipes. Each end checks that the other is the process it expects. The elevated copy runs only those shells, from System32 or Program Files. Administrator sessions are never started by settings, and come back as ordinary ones after a restart.
 
@@ -224,7 +240,6 @@ Before relying on this, know that:
 
 - **Telnet isn't encrypted.** Anyone on the network path can read it, including passwords.
 - **Serial sessions** haven't been tested with real hardware.
-- **PowerShell 7** is supported but has had little testing.
 - **SSH password prompts** come from the OpenSSH client and should work, but only key logins have been tested.
 
 [progress.MD](progress.MD) lists what is done and planned, and [features.MD](features.MD) is the full specification, much of which is still to come.

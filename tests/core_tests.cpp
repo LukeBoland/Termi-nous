@@ -464,6 +464,16 @@ static void TestWslTitles() {
     Tab local;
     local.activePane = other.get();
     CHECK(local.EffectiveTitle() == "a title");  // other sections are unchanged
+
+    // PowerShell's title is its path, so its tabs are named after the version instead.
+    Profile ps;
+    ps.name = "Windows PowerShell (x86)";
+    ps.commandLine = "\"C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoLogo";
+    auto shell = std::make_shared<PaneSession>(3, ps, 80, 24, 100, std::vector<Trigger>{}, "");
+    shell->terminal().Feed("\x1b]0;C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe\x07");
+    Tab psTab;
+    psTab.activePane = shell.get();
+    CHECK(psTab.EffectiveTitle() == "Windows PowerShell (x86)");
 }
 
 static void TestTabNumbers() {
@@ -595,6 +605,31 @@ static void TestWorkspaceSplitsAndNavigation() {
     CHECK(ClosePaneNode(root, p2.get()));
     ComputePaneLayout(root.get(), nullptr, RectF{0, 0, 1000, 600}, 4.0f, layouts, divs);
     CHECK(layouts.size() == 2);
+}
+
+static void TestPowerShellVersions() {
+    CHECK(PwshFolderName("7") == "PowerShell 7");
+    CHECK(PwshFolderName("7-preview") == "PowerShell 7 Preview");
+    CHECK(PwshFolderName("6") == "PowerShell 6");
+    CHECK(StorePackageMajorVersion(
+              "C:\\Program Files\\WindowsApps\\Microsoft.PowerShell_7.7.0.0_x64__8wekyb3d8bbwe\\pwsh.exe") == "7");
+    CHECK(StorePackageMajorVersion(
+              "C:\\Program Files\\WindowsApps\\Microsoft.PowerShellPreview_10.0.1.0_x64__8wekyb3d8bbwe\\pwsh.exe") ==
+          "10");
+    for (const char* odd : {"", "pwsh.exe", "\\pwsh.exe", "C:\\Apps\\PowerShell\\pwsh.exe", "C:\\x_y\\pwsh.exe",
+                            "C:\\x_7\\pwsh.exe"})
+        CHECK(StorePackageMajorVersion(odd).empty());
+
+    // Every kind of install lands in the PowerShell tab.
+    for (const char* cmd : {"powershell.exe -NoLogo", "\"C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe\"",
+                            "\"C:\\Program Files\\PowerShell\\7-preview\\pwsh.exe\" -NoLogo",
+                            "\"C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh-preview.exe\" -NoLogo",
+                            "\"C:\\Users\\me\\.dotnet\\tools\\pwsh.exe\""}) {
+        Profile p;
+        p.name = "x";
+        p.commandLine = cmd;
+        CHECK(SectionNameFor(p) == "PowerShell");
+    }
 }
 
 static void TestTunnels() {
@@ -1035,6 +1070,7 @@ int main() {
     TestTabNumbers();
     TestHosts();
     TestTunnels();
+    TestPowerShellVersions();
     TestSerialPresets();
     TestTelnetCodec();
     TestWorkspaceSplitsAndNavigation();

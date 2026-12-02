@@ -7,7 +7,7 @@ How to use and build Termi-nous is in [readme.MD](readme.MD). The full specifica
 ### Foundation
 - [x] **Text and JSON** ([Utf.h](src/Utf.h), [Json.cpp](src/Json.cpp)): UTF-8/16/32 conversion; JSONC parser (comments, trailing commas) and serializer. Saving settings changes single keys and keeps the rest of the file, with its comments.
 - [x] **Terminal emulator** ([Terminal.cpp](src/Terminal.cpp)): main and alternate screens, scrollback, resizing, CSI/ESC/OSC sequences, styles with 16, 256 and 24-bit colours, DEC graphics, wide characters. Shell integration (OSC 133), working directory (OSC 7, OSC 9;9), titles (OSC 0/2). Search, and line and block text extraction. Private CSI sequences are kept apart from their ordinary namesakes. Colon-separated style parameters; single, double, curly, dotted and dashed underlines, with underline colours (SGR 58 and 59).
-- [x] **Settings and discovery** ([Config.cpp](src/Config.cpp)): `%APPDATA%\Termi-nous\settings.json`, profile inheritance, colour schemes, triggers, quick commands, shortcuts with conflict detection. Finds PowerShell, Command Prompt, Git Bash, WSL distributions and `~/.ssh/config` hosts.
+- [x] **Settings and discovery** ([Config.cpp](src/Config.cpp)): `%APPDATA%\Termi-nous\settings.json`, profile inheritance, colour schemes, triggers, quick commands, shortcuts with conflict detection. Finds Command Prompt, Git Bash, WSL distributions, `~/.ssh/config` hosts, and PowerShell: Windows PowerShell (64 and 32-bit), and PowerShell 6 and later from Program Files (side-by-side versions and previews), the Microsoft Store, the .NET tool and Scoop.
 
 ### Sessions
 - [x] **Local shells** ([Session.cpp](src/Session.cpp)): ConPTY sessions with environment, startup command, exit detection and safe shutdown. A shell closed while still starting no longer causes a Windows error message.
@@ -17,7 +17,7 @@ How to use and build Termi-nous is in [readme.MD](readme.MD). The full specifica
 - [x] **SSH tunnels** ([Tunnels.cpp](src/Tunnels.cpp)): local, remote and SOCKS forwards through saved SSH hosts, each a hidden `ssh -N` in a job object. Its log shows when the forward is open or why it failed; dropped tunnels reconnect after 2 s, doubling to once a minute. Started and stopped from the SSH menu, which shows their state, or automatically on start.
 - [x] **Telnet** ([Telnet.cpp](src/Telnet.cpp)): built-in client with echo, window size and terminal type negotiation.
 - [x] **Serial** ([Session.cpp](src/Session.cpp), [SerialPorts.cpp](src/SerialPorts.cpp)): line settings, flow control, delays, local echo; paced sending on its own thread; saved configurations with a fixed port or one chosen each time.
-- [x] **Administrator shells** ([Elevated.cpp](src/Elevated.cpp)): Command Prompt, PowerShell and Git Bash, through an elevated helper limited to them. Marked `ADMIN`, never restored elevated.
+- [x] **Administrator shells** ([Elevated.cpp](src/Elevated.cpp)): Command Prompt, PowerShell (Windows PowerShell, PowerShell 7 and 7 Preview) and Git Bash, through an elevated helper limited to them. Marked `ADMIN`, never restored elevated.
 
 ### Interface
 - [x] **Drop-down panel** ([TabBar.cpp](src/TabBar.cpp)): a tab bar with the terminal attached, sliding together at the top of the active monitor. Auto-hide or pinned, resizable, hidden over full-screen programs, aware of each monitor's scaling.
@@ -39,6 +39,7 @@ Also tried in the running program on Windows 11:
 | Area | State |
 |---|---|
 | PowerShell, Command Prompt, Git Bash, WSL (Ubuntu, Fedora) | Tested |
+| PowerShell versions | Windows PowerShell 64 and 32-bit, PowerShell 7.7 from the Microsoft Store |
 | Administrator shells | Tested, with Windows set to approve without asking. The approval prompt itself is untested |
 | SSH | Key and passphrase logins, refused logins, disconnecting. Password login is untested |
 | SSH tunnels | Local, remote and SOCKS forwards against a test server; an unknown host key, a port in use, starting and stopping from the menu, the server going away and coming back, no ssh left running after exit |
@@ -48,7 +49,7 @@ Also tried in the running program on Windows 11:
 | Splits, selection, copy and paste | Tested |
 | Settings dialog | Tested. Keyboard navigation in it is mostly untested |
 | Session Finished notification | Windows receives it. Not seen on screen by a test |
-| PowerShell 7, light and high contrast themes, backdrops, drag and drop | Untested |
+| PowerShell 7 from Program Files, light and high contrast themes, backdrops, drag and drop | Untested |
 
 ## Known issues
 

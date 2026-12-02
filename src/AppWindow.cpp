@@ -63,6 +63,7 @@ constexpr ElevatedChoice kElevatedChoices[] = {
     {ElevatedShell::Cmd, "Command Prompt", "Command Prompt", "cmd.exe"},
     {ElevatedShell::PowerShell, "PowerShell", "Windows PowerShell", "powershell.exe"},
     {ElevatedShell::Pwsh, "PowerShell", "PowerShell 7", "pwsh.exe"},
+    {ElevatedShell::PwshPreview, "PowerShell", "PowerShell 7 Preview", "pwsh.exe"},
     {ElevatedShell::GitBash, "Git Bash", "Git Bash", "bash.exe"},
 };
 

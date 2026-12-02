@@ -36,7 +36,7 @@ std::string SectionNameFor(const Profile& profile) {
     if (profile.kind == "wsl") return "WSL";
     if (profile.kind == "ssh") return "SSH";
     std::string program = ProgramName(profile.commandLine);
-    if (program.empty() || program == "powershell" || program == "pwsh") return "PowerShell";
+    if (program.empty() || program == "powershell" || program.rfind("pwsh", 0) == 0) return "PowerShell";  // and pwsh-preview
     if (program == "cmd") return "Command Prompt";
     if (program == "bash") return "Git Bash";
     if (program == "wsl") return "WSL";
@@ -120,6 +120,8 @@ std::string WslDistroName(const Profile& profile) {
 std::string ConnectionName(const Profile& profile) {
     const std::string section = SectionNameFor(profile);
     if (section == "WSL") return WslDistroName(profile);
+    // PowerShell's own title is just its path, which doesn't tell the versions apart.
+    if (section == "PowerShell") return profile.name;
     if (section != "SSH" && section != "Telnet" && section != "Serial") return {};
     const std::string prefix = section + ": ";
     std::string name = profile.name.rfind(prefix, 0) == 0 ? profile.name.substr(prefix.size()) : profile.name;

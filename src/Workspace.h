@@ -83,8 +83,8 @@ std::string SectionNameFor(const Profile& profile);
 std::string WslDistroName(const Profile& profile);
 
 // What a tab of this profile is named after, for the sections where the title set by the other end doesn't say what it
-// is connected to: the distro for WSL, the host for SSH and telnet, and the saved name for serial ports, with the port
-// if it was asked for. Empty for the others.
+// is connected to: the distro for WSL, the host for SSH and telnet, the saved name for serial ports, with the port
+// if it was asked for, and the version for PowerShell, whose own title is its path. Empty for the others.
 std::string ConnectionName(const Profile& profile);
 
 // Numbers the tabs that are named after the same distro or host. A tab keeps its number while it is open; new ones get

@@ -81,6 +81,7 @@ constexpr ShellInfo kShells[] = {
     {ElevatedShell::Cmd, L"cmd", false, L"\\cmd.exe", L""},
     {ElevatedShell::PowerShell, L"powershell", false, L"\\WindowsPowerShell\\v1.0\\powershell.exe", L" -NoLogo"},
     {ElevatedShell::Pwsh, L"pwsh", true, L"\\PowerShell\\7\\pwsh.exe", L" -NoLogo"},
+    {ElevatedShell::PwshPreview, L"pwsh-preview", true, L"\\PowerShell\\7-preview\\pwsh.exe", L" -NoLogo"},
     {ElevatedShell::GitBash, L"gitbash", true, L"\\Git\\bin\\bash.exe", L" --login -i"},
 };
 

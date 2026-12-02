@@ -7,6 +7,7 @@
 #ifdef _WIN32
 #include "Win32Common.h"
 #include <shlobj.h>
+#include <winioctl.h>
 #include <fstream>
 #include <sstream>
 #include "Utf.h"
@@ -283,6 +284,32 @@ Profile ProfileForSerial(const SerialPreset& preset) {
 std::string DescribeSerial(const SerialSettings& s) {
     const char parity = s.parity.empty() ? 'N' : static_cast<char>(std::toupper(static_cast<unsigned char>(s.parity[0])));
     return std::to_string(s.baudRate) + " " + std::to_string(s.dataBits) + parity + s.stopBits;
+}
+
+std::string PwshFolderName(const std::string& folder) {
+    std::string name = "PowerShell ";
+    const size_t dash = folder.find('-');
+    name += folder.substr(0, dash);
+    if (dash != std::string::npos) {
+        std::string channel = folder.substr(dash + 1);  // preview, rc...
+        if (!channel.empty()) channel[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(channel[0])));
+        name += " " + channel;
+    }
+    return name;
+}
+
+std::string StorePackageMajorVersion(const std::string& target) {
+    // The package's folder is named <name>_<version>_<architecture>__<publisher>.
+    const size_t slash = target.find_last_of("\\/");
+    if (slash == std::string::npos || slash == 0) return {};
+    const size_t start = target.find_last_of("\\/", slash - 1);
+    const std::string folder = target.substr(start == std::string::npos ? 0 : start + 1, slash - start - 1);
+    const size_t underscore = folder.find('_');
+    if (underscore == std::string::npos) return {};
+    size_t end = underscore + 1;
+    while (end < folder.size() && std::isdigit(static_cast<unsigned char>(folder[end]))) ++end;
+    if (end == underscore + 1 || end >= folder.size() || folder[end] != '.') return {};
+    return folder.substr(underscore + 1, end - underscore - 1);
 }
 
 const char* TunnelTypeName(TunnelType type) {
@@ -958,15 +985,89 @@ Profile MakeLocal(const std::string& name, const std::string& cmd, const std::st
     return p;
 }
 
+// Where a Microsoft Store app alias, such as WindowsApps\pwsh.exe, leads. Empty if it isn't one.
+std::wstring AppAliasTarget(const std::wstring& path) {
+    HANDLE h = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    std::vector<unsigned char> buf(MAXIMUM_REPARSE_DATA_BUFFER_SIZE);
+    DWORD got = 0;
+    const BOOL ok = DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, nullptr, 0, buf.data(), static_cast<DWORD>(buf.size()),
+                                    &got, nullptr);
+    CloseHandle(h);
+    // The tag, the data's length and a reserved word, then a version and three strings: the package, the app and
+    // the program.
+    constexpr DWORD kAppExecLink = 0x8000001B;
+    if (!ok || got < 12 || *reinterpret_cast<const DWORD*>(buf.data()) != kAppExecLink) return {};
+    const auto* text = reinterpret_cast<const wchar_t*>(buf.data() + 12);
+    const size_t count = (got - 12) / sizeof(wchar_t);
+    std::vector<std::wstring> parts(1);
+    for (size_t i = 0; i < count && parts.size() <= 3; ++i) {
+        if (text[i]) parts.back() += text[i];
+        else parts.emplace_back();
+    }
+    return parts.size() >= 3 ? parts[2] : std::wstring();
+}
+
+// Every PowerShell 7 or later that is installed in the usual places: by its installer under Program Files (including
+// side-by-side previews and older versions), from the Microsoft Store, as a .NET tool, or with Scoop.
+void DiscoverPwsh(std::vector<Profile>& out) {
+    auto add = [&](const std::string& name, const std::wstring& path) {
+        for (const Profile& p : out)
+            if (p.name == name) return;
+        out.push_back(MakeLocal(name, WideToUtf8(L"\"" + path + L"\" -NoLogo"), "PS7", "local", 0x5391FE));
+    };
+    for (const auto& [root, suffix] : {std::pair<const wchar_t*, const char*>{L"%ProgramFiles%", ""},
+                                       {L"%ProgramFiles(x86)%", " (x86)"}}) {
+        const std::wstring base = ExpandEnv(std::wstring(root) + L"\\PowerShell\\");
+        if (base.find(L'%') != std::wstring::npos) continue;  // no such folder variable, as on 32-bit Windows
+        std::vector<std::wstring> folders;
+        WIN32_FIND_DATAW fd;
+        HANDLE find = FindFirstFileW((base + L"*").c_str(), &fd);
+        if (find == INVALID_HANDLE_VALUE) continue;
+        do {
+            const std::wstring folder = fd.cFileName;
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && folder != L"." && folder != L".." &&
+                FileExists(base + folder + L"\\pwsh.exe"))
+                folders.push_back(folder);
+        } while (FindNextFileW(find, &fd));
+        FindClose(find);
+        std::sort(folders.begin(), folders.end());  // 7 before 7-preview
+        for (const auto& folder : folders) add(PwshFolderName(WideToUtf8(folder)) + suffix, base + folder + L"\\pwsh.exe");
+    }
+
+    const std::wstring apps = ExpandEnv(L"%LOCALAPPDATA%\\Microsoft\\WindowsApps\\");
+    for (const auto& [alias, channel] : {std::pair<const wchar_t*, const char*>{L"pwsh.exe", ""},
+                                         {L"pwsh-preview.exe", " Preview"}}) {
+        const std::wstring target = AppAliasTarget(apps + alias);
+        if (target.empty()) continue;
+        const std::string major = StorePackageMajorVersion(WideToUtf8(target));
+        add("PowerShell" + (major.empty() ? "" : " " + major) + channel + " (Store)", apps + alias);
+    }
+
+    const std::wstring tool = ExpandEnv(L"%USERPROFILE%\\.dotnet\\tools\\pwsh.exe");
+    if (FileExists(tool)) add("PowerShell (.NET tool)", tool);
+
+    std::wstring scoop = ExpandEnv(L"%SCOOP%");
+    if (scoop.find(L'%') != std::wstring::npos) scoop = ExpandEnv(L"%USERPROFILE%\\scoop");
+    for (const auto& [app, name] : {std::pair<const wchar_t*, const char*>{L"pwsh", "PowerShell (Scoop)"},
+                                    {L"pwsh-preview", "PowerShell Preview (Scoop)"}}) {
+        const std::wstring path = scoop + L"\\apps\\" + app + L"\\current\\pwsh.exe";
+        if (FileExists(path)) add(name, path);
+    }
+}
+
 }  // namespace
 
 std::vector<Profile> DiscoverProfiles() {
     std::vector<Profile> out;
     out.push_back(MakeLocal("Windows PowerShell", "powershell.exe -NoLogo", "PS", "local", 0x2D7DD2));
-
-    std::wstring pwsh = ExpandEnv(L"%ProgramFiles%\\PowerShell\\7\\pwsh.exe");
-    if (FileExists(pwsh))
-        out.push_back(MakeLocal("PowerShell 7", WideToUtf8(L"\"" + pwsh + L"\" -NoLogo"), "PS7", "local", 0x5391FE));
+    // The 32-bit one, for modules and COM objects that only come in 32 bits.
+    const std::wstring wow = ExpandEnv(L"%SystemRoot%\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe");
+    if (FileExists(wow))
+        out.push_back(MakeLocal("Windows PowerShell (x86)", WideToUtf8(L"\"" + wow + L"\" -NoLogo"), "PS", "local",
+                                0x2D7DD2));
+    DiscoverPwsh(out);
 
     out.push_back(MakeLocal("Command Prompt", "cmd.exe", "C:\\", "local", 0x6C7A89));
 

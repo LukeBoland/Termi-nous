@@ -93,7 +93,7 @@ struct Tunnel {
 };
 
 // Shells that can run as administrator. What each one runs is fixed (see Elevated.cpp).
-enum class ElevatedShell { None, Cmd, PowerShell, Pwsh, GitBash };
+enum class ElevatedShell { None, Cmd, PowerShell, Pwsh, GitBash, PwshPreview };
 
 struct Profile {
     std::string name;
@@ -226,6 +226,13 @@ std::vector<ColorScheme> BuiltinSchemes();
 Json MergeJson(const Json& base, const Json& overlay);
 uint32_t ParseColor(const std::string& s, uint32_t def);
 
+// Names for PowerShell 7 and later. Each install keeps its name across updates, since saved tabs refer to it.
+// The name for a folder under Program Files\PowerShell: "7" is PowerShell 7, "7-preview" is PowerShell 7 Preview.
+std::string PwshFolderName(const std::string& folder);
+// The major version in the path a Microsoft Store alias leads to, such as
+// "C:\Program Files\WindowsApps\Microsoft.PowerShell_7.7.0.0_x64__8wekyb3d8bbwe\pwsh.exe", or "" if it has none.
+std::string StorePackageMajorVersion(const std::string& target);
+
 #ifdef _WIN32
 std::wstring SettingsDirectory();
 // Why a host can't be used, or nothing if it can. What it allows is what is safe to put on ssh's command line.
@@ -261,7 +268,7 @@ bool UpdateSettingsFile(const std::vector<std::pair<std::string, Json>>& values,
 std::wstring SettingsPath();
 // Load settings from disk (creating defaults if needed) and append discovered profiles.
 Settings LoadSettings();
-// Discover WSL distributions, Git Bash, PowerShell 7 and ~/.ssh/config hosts.
+// Discover WSL distributions, Git Bash, every installed PowerShell and ~/.ssh/config hosts.
 std::vector<Profile> DiscoverProfiles();
 #endif
 
