@@ -85,6 +85,13 @@ A Windows multi-terminal host should feel like a modern terminal workspace: fast
 - Support FTP, SFTP, and TFTP connections for transferring files to and from remote hosts, including an optional SFTP sidebar that automatically follows the active SSH session's working directory.
 - Support VNC and RDP connections to remote desktops from the same workspace.
 - Support serial console sessions on any available COM port, with configurable connection settings (baud rate, data bits, parity, stop bits, flow control), configurable line/character transmit delays, hex/ASCII views, and XMODEM/YMODEM/ZMODEM file transfers.
+- Provide a built-in TFTP server for loading firmware and configurations onto network devices and saving them back:
+  - Start and stop it on demand from the tab bar or command palette, serving a chosen folder, and show it as running so it is never left on by accident.
+  - Let users choose the listening address and port (69 by default), whether devices may upload as well as download, and whether existing files may be overwritten.
+  - Keep transfers inside the served folder, refusing paths that try to leave it.
+  - Support the common option extensions (block size, transfer size, timeout, and window size) for faster transfers of large images.
+  - Show each transfer live with the device's address, file name, direction, progress, and result, and keep a log of recent transfers.
+  - Offer to add the Windows Firewall rule it needs, and explain clearly when the port is already in use by another TFTP server.
 
 ### 9. Customization and theming
 - Allow themes, fonts, icon packs, transparency, and background image support.
