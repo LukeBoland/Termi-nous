@@ -610,8 +610,8 @@ Settings ParseSettings(const Json& root) {
     for (size_t i = 0; hidden.isArray() && i < hidden.size(); ++i) s.hiddenSections.push_back(hidden.at(i).asString());
     s.tabSwitchFKeys = root["tabSwitchFKeys"].asBool(s.tabSwitchFKeys);
     s.tabSwitchMods = ParseMods(root["tabSwitchModifier"].asString("ctrl+alt"));
-    s.panelWidthPercent = std::clamp(root["panelWidthPercent"].asInt(s.panelWidthPercent), 20, 100);
-    s.panelHeightPercent = std::clamp(root["panelHeightPercent"].asInt(s.panelHeightPercent), 15, 100);
+    s.panelWidthPercent = std::clamp(root["panelWidthPercent"].asNumber(s.panelWidthPercent), 20.0, 100.0);
+    s.panelHeightPercent = std::clamp(root["panelHeightPercent"].asNumber(s.panelHeightPercent), 15.0, 100.0);
     std::string hk = root["globalHotkey"].asString("ctrl+alt+`");
     if (!hk.empty() && hk != "none" && !ParseKeyChord(hk, s.globalHotkey))
         s.warnings.push_back("Invalid globalHotkey: " + hk);

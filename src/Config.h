@@ -169,8 +169,8 @@ struct Settings {
     uint8_t tabSwitchMods = kModCtrl | kModAlt;  // modifier needed with F1..F12 for tab switching
     bool tabSwitchFKeys = true;
 
-    int panelWidthPercent = 70;        // terminal panel size, relative to its monitor
-    int panelHeightPercent = 50;
+    double panelWidthPercent = 70;     // terminal panel size, relative to its monitor
+    double panelHeightPercent = 50;
     KeyChord globalHotkey;             // system-wide summon/dismiss
     KeyChord settingsHotkey;           // system-wide, opens the settings dialog
 

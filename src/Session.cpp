@@ -283,6 +283,13 @@ public:
         SetCommTimeouts(hComm_, &to);
 
         alive_ = true;
+        // Text is sent on its own thread, since writing can wait on flow control and the delays.
+        writer_.Start(
+            [this](const char* p, size_t n) {
+                DWORD written = 0;
+                return WriteFile(hComm_, p, static_cast<DWORD>(n), &written, nullptr) != FALSE;
+            },
+            cfg_.charDelayMs, cfg_.lineDelayMs);
         std::string banner = "\x1b[36m[Connected to " + cfg_.port + " @ " + std::to_string(cfg_.baudRate) + " baud]\x1b[0m\r\n";
         if (onData_) onData_(banner.data(), banner.size());
         reader_ = std::thread([this]() { ReaderLoop(); });
@@ -291,18 +298,7 @@ public:
 
     void Write(const std::string& data) override {
         if (!alive_ || hComm_ == INVALID_HANDLE_VALUE || data.empty()) return;
-        std::lock_guard<std::mutex> lock(writeMutex_);
-        if (cfg_.charDelayMs <= 0 && cfg_.lineDelayMs <= 0) {
-            DWORD written = 0;
-            WriteFile(hComm_, data.data(), static_cast<DWORD>(data.size()), &written, nullptr);
-        } else {
-            for (char c : data) {
-                DWORD written = 0;
-                WriteFile(hComm_, &c, 1, &written, nullptr);
-                if (cfg_.charDelayMs > 0) Sleep(static_cast<DWORD>(cfg_.charDelayMs));
-                if ((c == '\r' || c == '\n') && cfg_.lineDelayMs > 0) Sleep(static_cast<DWORD>(cfg_.lineDelayMs));
-            }
-        }
+        writer_.Write(data);
         if (cfg_.localEcho && onData_) onData_(data.data(), data.size());
     }
 
@@ -310,6 +306,7 @@ public:
 
     void Terminate() override {
         alive_ = false;
+        writer_.Stop([](std::thread& t) { CancelSynchronousIo(t.native_handle()); });
         if (hComm_ != INVALID_HANDLE_VALUE) {
             CancelIoEx(hComm_, nullptr);
             CloseHandle(hComm_);
@@ -340,7 +337,7 @@ private:
     std::function<void(const char*, size_t)> onData_;
     std::function<void(int)> onExit_;
     HANDLE hComm_ = INVALID_HANDLE_VALUE;
-    std::mutex writeMutex_;
+    PacedWriter writer_;
     std::thread reader_;
     std::atomic<bool> alive_{false};
 };
@@ -348,6 +345,68 @@ private:
 }  // namespace
 
 #endif  // _WIN32
+
+void PacedWriter::Start(Sink sink, int charDelayMs, int lineDelayMs) {
+    Stop();
+    sink_ = std::move(sink);
+    charDelayMs_ = std::max(0, charDelayMs);
+    lineDelayMs_ = std::max(0, lineDelayMs);
+    stopping_ = false;
+    running_ = true;
+    thread_ = std::thread([this] { Run(); });
+}
+
+void PacedWriter::Write(const std::string& data) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (stopping_ || !running_) return;
+        queue_ += data;
+    }
+    wake_.notify_all();
+}
+
+size_t PacedWriter::pending() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return queue_.size();
+}
+
+void PacedWriter::Run() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    for (;;) {
+        wake_.wait(lock, [&] { return stopping_ || !queue_.empty(); });
+        if (stopping_) break;
+        std::string batch;
+        if (charDelayMs_ == 0 && lineDelayMs_ == 0) {
+            batch.swap(queue_);
+        } else {
+            batch = queue_.substr(0, 1);
+            queue_.erase(0, 1);
+        }
+        lock.unlock();
+        const bool sent = sink_(batch.data(), batch.size());
+        lock.lock();
+        if (!sent) break;
+        int pause = charDelayMs_;
+        if (batch.size() == 1 && (batch[0] == '\r' || batch[0] == '\n')) pause += lineDelayMs_;
+        if (pause > 0 && wake_.wait_for(lock, std::chrono::milliseconds(pause), [&] { return stopping_; })) break;
+    }
+    running_ = false;
+}
+
+void PacedWriter::Stop(const std::function<void(std::thread&)>& cancel) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        stopping_ = true;
+        queue_.clear();
+    }
+    wake_.notify_all();
+    if (!thread_.joinable()) return;
+    while (cancel && running_) {
+        cancel(thread_);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    thread_.join();
+}
 
 #ifdef _WIN32
 std::unique_ptr<ISession> CreateLocalSession(const Profile& profile, std::function<void(const char*, size_t)> onData,

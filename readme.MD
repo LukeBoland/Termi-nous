@@ -202,9 +202,7 @@ Before relying on this, know that:
 - **Serial sessions** haven't been tested with real hardware.
 - **PowerShell 7** is supported but has had little testing.
 - **SSH password prompts** come from the OpenSSH client and should work, but only key logins have been tested.
-- Colours and underline styles given with colon-separated parameters, such as curly underlines, aren't fully supported.
-- Opening a submenu in focus mode briefly resizes the terminal.
-- Panel sizes are kept in whole percentages, so the panel can shift by a few pixels after you resize it.
+- Curly, dotted and dashed underlines are drawn as single ones, and underline colours aren't shown.
 
 [progress.MD](progress.MD) lists what is done and planned, and [features.MD](features.MD) is the full specification, much of which is still to come.
 

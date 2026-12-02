@@ -96,6 +96,86 @@ static void TestPrivateSequences() {
     CHECK(t.cursorVisible() && Row(t, 0).empty());
 }
 
+static void TestSgrSubParameters() {
+    Terminal t(20, 2);
+    auto attrs = [&](int col) { return t.GetLine(t.screenTop()).cells[static_cast<size_t>(col)].attrs; };
+    auto fg = [&](int col) { return t.GetLine(t.screenTop()).cells[static_cast<size_t>(col)].fg; };
+    auto bg = [&](int col) { return t.GetLine(t.screenTop()).cells[static_cast<size_t>(col)].bg; };
+    t.Feed("\x1b[4:3mA\x1b[4:0mB\x1b[4:2mC\x1b[24mD\x1b[21mE\x1b[4mF\x1b[0m");
+    CHECK(attrs(0) == kUnderline);  // curly is shown as single, and is not italic (3)
+    CHECK(attrs(1) == 0 && attrs(2) == kDoubleUnderline && attrs(3) == 0);
+    CHECK(attrs(4) == kDoubleUnderline && attrs(5) == kUnderline);
+    t.Feed("\x1b[38:2::1:2:3mG\x1b[38:2:4:5:6mH\x1b[48:5:9mI\x1b[38:5:200;1mJ\x1b[0m");
+    CHECK(fg(6) == RgbColor(1, 2, 3) && fg(7) == RgbColor(4, 5, 6) && bg(8) == PaletteColor(9));
+    CHECK(fg(9) == PaletteColor(200) && attrs(9) == kBold);
+    t.Feed("\x1b[58:2::9:9:9;3mK\x1b[0;58;5;1;9mL\x1b[0;59;38;2;7;8;9mM\x1b[0m");  // underline colour is skipped
+    CHECK(attrs(10) == kItalic && attrs(11) == kStrike && fg(12) == RgbColor(7, 8, 9) && attrs(12) == 0);
+    t.Feed("\x1b[1:2:3;4:9mN\x1b[38:2mO\x1b[:4mP\x1b[0m");  // odd forms do no harm
+    CHECK(attrs(13) == kUnderline);
+}
+
+static void TestPacedWriter() {
+    using Clock = std::chrono::steady_clock;
+    std::mutex m;
+    std::vector<std::pair<std::string, Clock::time_point>> sent;
+    auto sink = [&](const char* p, size_t n) {
+        std::lock_guard<std::mutex> lock(m);
+        sent.push_back({std::string(p, n), Clock::now()});
+        return true;
+    };
+    auto waitFor = [&](size_t count) {
+        for (int i = 0; i < 300; ++i) {
+            {
+                std::lock_guard<std::mutex> lock(m);
+                if (sent.size() >= count) return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    };
+    {  // Without delays, text goes in one piece.
+        PacedWriter w;
+        w.Start(sink, 0, 0);
+        w.Write("hello");
+        CHECK(waitFor(1) && sent[0].first == "hello");
+    }
+    sent.clear();
+    {  // With them, the caller isn't held up, and the pauses are kept.
+        PacedWriter w;
+        w.Start(sink, 20, 100);
+        const auto t0 = Clock::now();
+        w.Write("ab\rc");
+        CHECK(Clock::now() - t0 < std::chrono::milliseconds(15));
+        CHECK(waitFor(4));
+        std::string all;
+        for (const auto& s : sent) all += s.first;
+        CHECK(all == "ab\rc");
+        CHECK(sent[1].second - sent[0].second >= std::chrono::milliseconds(18));
+        CHECK(sent[3].second - sent[2].second >= std::chrono::milliseconds(110));
+    }
+    sent.clear();
+    {  // Stopping drops what is still waiting, at once, even in the middle of a long pause.
+        PacedWriter w;
+        w.Start(sink, 5000, 0);
+        w.Write("xyz");
+        CHECK(waitFor(1));
+        const auto t0 = Clock::now();
+        w.Stop();
+        CHECK(Clock::now() - t0 < std::chrono::milliseconds(500) && sent.size() == 1);
+        w.Write("ignored");
+    }
+    {  // A sink that is stuck is cancelled.
+        std::atomic<bool> release{false};
+        PacedWriter w;
+        w.Start([&](const char*, size_t) { while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(5)); return false; }, 0, 0);
+        w.Write("x");
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        int calls = 0;
+        w.Stop([&](std::thread&) { ++calls; release = true; });
+        CHECK(calls >= 1);
+    }
+}
+
 static void TestAltScreen() {
     Terminal t(10, 2);
     t.Feed("main");
@@ -465,6 +545,14 @@ static void TestSectionOrderAndSettingsEdits() {
           "// top\n{\n  /* \"k\": 0 */ \"n\": {\"k\": 1, \"s\": \"}\\\"k\\\": 2\"}, // \"k\": 3\n  \"k\" : [\"a\",\"b\"] // end\n}\n");
     CHECK(SetTopLevelJson("{\"a\":true,\"b\":1}", "a", Json(false)) == "{\"a\":false,\"b\":1}");
     CHECK(SetTopLevelJson("{\"b\":1,}", "b", Json(2)) == "{\"b\":2,}");
+    CHECK(Json(62.3).Dump(0) == "62.3" && Json(0.1).Dump(0) == "0.1" && Json(-1.5e-7).Dump(0) == "-1.5e-07");
+    for (double v : {62.3, 70.0, 1.0 / 3.0, 12345.6789, 1e300}) {
+        Json back;
+        CHECK(Json::Parse(Json(v).Dump(0), back) && back.asNumber() == v);
+    }
+    Json sizes;
+    CHECK(Json::Parse(R"({"panelWidthPercent": 62.37, "panelHeightPercent": 7})", sizes));
+    CHECK(ParseSettings(sizes).panelWidthPercent == 62.37 && ParseSettings(sizes).panelHeightPercent == 15.0);
     CHECK(SetTopLevelJson("{}", "a", Json(true)) == "{\n  \"a\": true\n}");
     CHECK(SetTopLevelJson("{\"b\":1}", "a", Json("x")) == "{\n  \"a\": \"x\",\"b\":1}");
     for (const char* bad : {"", "[]", "{\"a\"", "{\"a\":", "{\"a", "/*"}) SetTopLevelJson(bad, "k", order);  // no crash
@@ -817,6 +905,8 @@ int main() {
     TestSgr();
     TestAltScreen();
     TestPrivateSequences();
+    TestSgrSubParameters();
+    TestPacedWriter();
     TestOscAndMarks();
     TestDsr();
     TestWideAndSearch();

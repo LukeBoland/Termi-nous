@@ -578,7 +578,7 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
         while (col < cols && col < static_cast<int>(line.cells.size())) {
             const Cell& first = line.cells[static_cast<size_t>(col)];
             if ((first.attrs & kWideSpacer) || (first.attrs & kInvisible) ||
-                ((first.ch == U' ' || first.ch == 0) && !(first.attrs & (kUnderline | kStrike)))) {
+                ((first.ch == U' ' || first.ch == 0) && !(first.attrs & (kUnderline | kDoubleUnderline | kStrike)))) {
                 ++col;
                 continue;
             }
@@ -619,8 +619,12 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
                     rt_->DrawTextLayout(D2D1::Point2F(rx, y), layout.Get(), brush_.Get());
                 }
             }
-            if (first.attrs & kUnderline) {
+            if (first.attrs & (kUnderline | kDoubleUnderline)) {
                 rt_->DrawLine(D2D1::Point2F(rx, y + cellHeight_ - 2.0f), D2D1::Point2F(rx + rw, y + cellHeight_ - 2.0f),
+                              brush_.Get(), 1.0f);
+            }
+            if (first.attrs & kDoubleUnderline) {
+                rt_->DrawLine(D2D1::Point2F(rx, y + cellHeight_ - 4.0f), D2D1::Point2F(rx + rw, y + cellHeight_ - 4.0f),
                               brush_.Get(), 1.0f);
             }
             if (first.attrs & kStrike) {

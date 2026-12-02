@@ -1,5 +1,7 @@
 #include "Json.h"
 
+#include <charconv>
+
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -263,11 +265,14 @@ void Json::DumpTo(std::string& out, int indent, int depth) const {
         case Type::Bool: out += bool_ ? "true" : "false"; break;
         case Type::Number: {
             char buf[64];
-            if (std::floor(num_) == num_ && std::fabs(num_) < 1e15)
+            if (std::floor(num_) == num_ && std::fabs(num_) < 1e15) {
                 std::snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(num_));
-            else
-                std::snprintf(buf, sizeof(buf), "%.17g", num_);
-            out += buf;
+                out += buf;
+            } else {
+                // The shortest text that reads back as the same number: 62.3 rather than 62.299999999999997.
+                auto [end, ec] = std::to_chars(buf, buf + sizeof(buf), num_);
+                out.append(buf, ec == std::errc() ? end : buf);
+            }
             break;
         }
         case Type::String: EscapeString(out, str_); break;

@@ -33,6 +33,7 @@ enum Attr : uint16_t {
     kStrike = 1 << 7,
     kWide = 1 << 8,          // first half of a double-width glyph
     kWideSpacer = 1 << 9,    // second half placeholder
+    kDoubleUnderline = 1 << 10,
 };
 
 struct Cell {
@@ -172,6 +173,8 @@ private:
     // Parser state.
     State state_ = State::Ground;
     std::vector<int> params_;
+    std::vector<bool> subParams_;  // whether each parameter came after ':', as part of the one before
+    bool nextIsSub_ = false;
     bool paramHasValue_ = false;
     std::string intermediates_;
     char privateMarker_ = 0;

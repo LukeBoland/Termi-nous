@@ -198,14 +198,18 @@ void AppWindow::PlacePanel() {
     const float scale = barRenderer_.dpiScale();
     const int monW = m.right - m.left;
     const bool menu = renderState_.overlay == OverlayMode::SectionMenu;
-    const int stripH = renderState_.focusMode && !menu
-                           ? 0
-                           : static_cast<int>(std::lround(Renderer::kTabBarHeight * scale));
-    const int below = std::max<int>(100, (fullscreen_ ? m.bottom : mi.rcWork.bottom) - m.top - stripH);
+    // In focus mode the terminal takes the strip's place. A menu then shows the strip over it, rather than moving it
+    // down, which would resize it.
+    const int fullStrip = static_cast<int>(std::lround(Renderer::kTabBarHeight * scale));
+    const int paneTop = renderState_.focusMode ? 0 : fullStrip;
+    const int stripH = renderState_.focusMode && !menu ? 0 : fullStrip;
+    const int below = std::max<int>(100, (fullscreen_ ? m.bottom : mi.rcWork.bottom) - m.top - paneTop);
     // The terminal is never narrower than the tabs above it.
     const int tabsW = std::min(monW, static_cast<int>(std::ceil(renderState_.barContentWidth * scale)));
-    int w = fullscreen_ ? monW : std::max(monW * settings_.panelWidthPercent / 100, tabsW);
-    int h = fullscreen_ ? below : std::max(below * settings_.panelHeightPercent / 100, std::min(below, 150));
+    int w = fullscreen_ ? monW : std::max(static_cast<int>(std::lround(monW * settings_.panelWidthPercent / 100.0)), tabsW);
+    int h = fullscreen_ ? below
+                        : std::max(static_cast<int>(std::lround(below * settings_.panelHeightPercent / 100.0)),
+                                   std::min(below, 150));
     if (sizing_) {
         RECT rc{};
         GetWindowRect(hwnd_, &rc);
@@ -215,13 +219,13 @@ void AppWindow::PlacePanel() {
     w = std::min(w, monW);
 
     // How far the panel is above its resting place, and how much of the terminal is out of view.
-    const int hidden = static_cast<int>(std::lround((1.0f - slide_) * static_cast<float>(stripH + (tuck_ < 1.0f ? h : 0))));
-    const int stripHidden = std::min(hidden, stripH);
+    const int hidden = static_cast<int>(std::lround((1.0f - slide_) * static_cast<float>(paneTop + (tuck_ < 1.0f ? h : 0))));
+    const int stripHidden = std::min(hidden, paneTop);
     const int paneHidden = std::min(h, std::max(hidden - stripHidden, static_cast<int>(std::lround(tuck_ * h))));
     const int paneVisible = slide_ > 0.0f ? h - paneHidden : 0;
 
     const int left = m.left + (monW - w) / 2;
-    const int top = m.top + stripH - stripHidden;
+    const int top = m.top + paneTop - stripHidden;
     RECT now{};
     GetWindowRect(hwnd_, &now);
     if (!sizing_ && (now.left != left || now.top != top || now.right - now.left != w || now.bottom - now.top != h)) {
@@ -379,8 +383,10 @@ void AppWindow::OnPanelSized() {
     if (!GetMonitorInfoW(barMonitor_, &mi) || !GetWindowRect(hwnd_, &rc)) return;
     const int below = std::max<int>(1, mi.rcWork.bottom - rc.top);
     const int monW = mi.rcMonitor.right - mi.rcMonitor.left;
-    settings_.panelWidthPercent = std::clamp(static_cast<int>(std::lround(100.0 * (rc.right - rc.left) / monW)), 20, 100);
-    settings_.panelHeightPercent = std::clamp(static_cast<int>(std::lround(100.0 * (rc.bottom - rc.top) / below)), 15, 100);
+    // To a hundredth of a percent, which is less than a pixel, so the panel stays the size it was made.
+    auto percent = [](int part, int whole) { return std::round(10000.0 * part / whole) / 100.0; };
+    settings_.panelWidthPercent = std::clamp(percent(rc.right - rc.left, monW), 20.0, 100.0);
+    settings_.panelHeightPercent = std::clamp(percent(rc.bottom - rc.top, below), 15.0, 100.0);
     std::string error;
     if (!UpdateSettingsFile({{"panelWidthPercent", settings_.panelWidthPercent},
                              {"panelHeightPercent", settings_.panelHeightPercent}},

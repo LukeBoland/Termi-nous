@@ -144,6 +144,8 @@ void Terminal::ProcessCodepoint(char32_t c) {
             if (c == '[') {
                 state_ = State::Csi;
                 params_.clear();
+                subParams_.clear();
+                nextIsSub_ = false;
                 paramHasValue_ = false;
                 intermediates_.clear();
                 privateMarker_ = 0;
@@ -176,14 +178,22 @@ void Terminal::ProcessCodepoint(char32_t c) {
             if (c == 0x1B) { state_ = State::Escape; intermediates_.clear(); return; }
             if (c < 0x20) { Execute(c); return; }
             if (c >= '0' && c <= '9') {
-                if (!paramHasValue_) { params_.push_back(0); paramHasValue_ = true; }
+                if (!paramHasValue_) {
+                    params_.push_back(0);
+                    subParams_.push_back(nextIsSub_);
+                    paramHasValue_ = true;
+                }
                 int& p = params_.back();
                 if (p < 100000) p = p * 10 + static_cast<int>(c - '0');
                 return;
             }
             if (c == ';' || c == ':') {
-                if (!paramHasValue_) params_.push_back(-1);  // default marker
+                if (!paramHasValue_) {
+                    params_.push_back(-1);  // default marker
+                    subParams_.push_back(nextIsSub_);
+                }
                 paramHasValue_ = false;
+                nextIsSub_ = c == ':';
                 return;
             }
             if (c == '?' || c == '>' || c == '<' || c == '=') { privateMarker_ = static_cast<char>(c); return; }
@@ -390,7 +400,10 @@ void Terminal::RestoreCursor() {
 }
 
 void Terminal::CsiDispatch(char32_t c) {
-    if (paramHasValue_ == false && !params_.empty()) params_.push_back(-1);
+    if (paramHasValue_ == false && !params_.empty()) {
+        params_.push_back(-1);
+        subParams_.push_back(nextIsSub_);
+    }
     const bool priv = privateMarker_ == '?';
     int n = std::max(1, Param(0, 1));
 
@@ -585,26 +598,56 @@ void Terminal::Sgr() {
     if (params_.empty()) { pen_ = Cell(); return; }
     for (size_t i = 0; i < params_.size(); ++i) {
         int p = params_[i] < 0 ? 0 : params_[i];
+        // Parts written with ':' belong to this parameter, such as the style in 4:3 or the colour in 38:2::r:g:b.
+        size_t subs = 0;
+        while (i + 1 + subs < params_.size() && subParams_[i + 1 + subs]) ++subs;
+        if (subs > 0) {
+            auto sub = [&](size_t k) { return Param(i + 1 + k, 0); };
+            if (p == 4) {
+                pen_.attrs &= static_cast<uint16_t>(~(kUnderline | kDoubleUnderline));
+                const int style = sub(0);  // 0 none, 1 single, 2 double, 3 curly, 4 dotted, 5 dashed
+                if (style == 2) pen_.attrs |= kDoubleUnderline;
+                else if (style != 0) pen_.attrs |= kUnderline;
+            } else if (p == 38 || p == 48) {
+                const int mode = sub(0);
+                Color col = kDefaultColor;
+                bool ok = true;
+                if (mode == 5 && subs >= 2) col = PaletteColor(sub(1));
+                else if (mode == 2 && subs >= 5) col = RgbColor(sub(2), sub(3), sub(4));  // with a colour space
+                else if (mode == 2 && subs == 4) col = RgbColor(sub(1), sub(2), sub(3));
+                else ok = false;
+                if (ok) (p == 38 ? pen_.fg : pen_.bg) = col;
+            }
+            // Others, such as an underline colour (58:...), are recognised and left out.
+            i += subs;
+            continue;
+        }
         switch (p) {
             case 0: { Cell fresh; pen_ = fresh; break; }
             case 1: pen_.attrs |= kBold; break;
             case 2: pen_.attrs |= kFaint; break;
             case 3: pen_.attrs |= kItalic; break;
-            case 4: pen_.attrs |= kUnderline; break;
+            case 4: pen_.attrs = static_cast<uint16_t>((pen_.attrs & ~kDoubleUnderline) | kUnderline); break;
             case 5: case 6: pen_.attrs |= kBlink; break;
             case 7: pen_.attrs |= kInverse; break;
             case 8: pen_.attrs |= kInvisible; break;
             case 9: pen_.attrs |= kStrike; break;
-            case 21: pen_.attrs |= kUnderline; break;
+            case 21: pen_.attrs = static_cast<uint16_t>((pen_.attrs & ~kUnderline) | kDoubleUnderline); break;
             case 22: pen_.attrs &= static_cast<uint16_t>(~(kBold | kFaint)); break;
             case 23: pen_.attrs &= static_cast<uint16_t>(~kItalic); break;
-            case 24: pen_.attrs &= static_cast<uint16_t>(~kUnderline); break;
+            case 24: pen_.attrs &= static_cast<uint16_t>(~(kUnderline | kDoubleUnderline)); break;
             case 25: pen_.attrs &= static_cast<uint16_t>(~kBlink); break;
             case 27: pen_.attrs &= static_cast<uint16_t>(~kInverse); break;
             case 28: pen_.attrs &= static_cast<uint16_t>(~kInvisible); break;
             case 29: pen_.attrs &= static_cast<uint16_t>(~kStrike); break;
             case 39: pen_.fg = kDefaultColor; break;
             case 49: pen_.bg = kDefaultColor; break;
+            case 58: {  // underline colour, which isn't shown: skip it
+                const int mode = Param(i + 1, -1);
+                i += mode == 5 ? 2 : mode == 2 ? 4 : 0;
+                break;
+            }
+            case 59: break;
             case 38: case 48: {
                 Color col = kDefaultColor;
                 int mode = Param(i + 1, -1);
