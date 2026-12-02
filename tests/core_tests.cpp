@@ -2,6 +2,12 @@
 // Build on any platform:  cmake -B build -DTERMINOUS_TESTS_ONLY=ON && cmake --build build && ctest --test-dir build
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <set>
 #include <map>
 #include <string>
 #include <thread>
@@ -9,6 +15,7 @@
 #include "../src/Config.h"
 #include "../src/Json.h"
 #include "../src/Session.h"
+#include "../src/Sftp.h"
 #include "../src/Telnet.h"
 #include "../src/Terminal.h"
 #include "../src/Tunnels.h"
@@ -607,6 +614,340 @@ static void TestWorkspaceSplitsAndNavigation() {
     CHECK(layouts.size() == 2);
 }
 
+// An SFTP server in memory, enough of one to test the client against.
+class FakeSftpServer : public SftpTransport {
+public:
+    std::map<std::string, std::string> files;
+    std::set<std::string> dirs = {"/", "/home", "/home/me"};
+    size_t maxRead = 1 << 20;  // smaller makes the server answer reads short
+    bool denyWrites = false;
+    bool closed = false;
+    int reads = 0;
+
+    bool Write(const std::string& data) override {
+        if (closed) return false;
+        in_ += data;
+        while (in_.size() >= 4) {
+            sftp::Reader h(in_.data(), 4);
+            const uint32_t n = h.U32();
+            if (in_.size() < 4 + n) break;
+            Handle(in_.substr(4, n));
+            in_.erase(0, 4 + n);
+        }
+        return true;
+    }
+    bool Read(char* data, size_t size) override {
+        if (closed || out_.size() < size) return false;
+        std::memcpy(data, out_.data(), size);
+        out_.erase(0, size);
+        return true;
+    }
+
+private:
+    void Status(uint32_t id, uint32_t code) {
+        out_ += sftp::Writer(sftp::kStatus).U32(id).U32(code).Str(code ? "failed" : "").Str("").Finish();
+    }
+    SftpAttrs AttrsOf(const std::string& path) {
+        SftpAttrs a;
+        a.flags = SftpAttrs::kPermissions | SftpAttrs::kSize;
+        a.permissions = dirs.count(path) ? 040755 : 0100644;
+        a.size = dirs.count(path) ? 0 : files[path].size();
+        return a;
+    }
+    void Handle(const std::string& body) {
+        sftp::Reader r(body.data(), body.size());
+        const uint8_t type = r.Byte();
+        if (type == sftp::kInit) {
+            out_ += sftp::Writer(sftp::kVersion).U32(3).Finish();
+            return;
+        }
+        const uint32_t id = r.U32();
+        switch (type) {
+            case sftp::kRealpath: {
+                std::string path = r.Str();
+                if (path == ".") path = "/home/me";
+                out_ += sftp::Writer(sftp::kName).U32(id).U32(1).Str(path).Str("").Attrs(SftpAttrs{}).Finish();
+                return;
+            }
+            case sftp::kStat: {
+                const std::string path = r.Str();
+                if (!dirs.count(path) && !files.count(path)) return Status(id, sftp::kNoSuchFile);
+                out_ += sftp::Writer(sftp::kAttrs).U32(id).Attrs(AttrsOf(path)).Finish();
+                return;
+            }
+            case sftp::kOpendir: {
+                const std::string path = r.Str();
+                if (!dirs.count(path)) return Status(id, sftp::kNoSuchFile);
+                std::vector<std::string> names = {".", ".."};
+                for (const auto& d : dirs)
+                    if (d != "/" && d != path && SftpParent(d) == path) names.push_back(d);
+                for (const auto& [f, content] : files)
+                    if (SftpParent(f) == path) names.push_back(f);
+                const std::string handle = "d" + std::to_string(nextHandle_++);
+                listings_[handle] = {path, names};
+                out_ += sftp::Writer(sftp::kHandle).U32(id).Str(handle).Finish();
+                return;
+            }
+            case sftp::kReaddir: {
+                auto& [path, names] = listings_[r.Str()];
+                if (names.empty()) return Status(id, sftp::kEof);
+                const size_t count = std::min<size_t>(2, names.size());  // a few at a time
+                sftp::Writer w(sftp::kName);
+                w.U32(id).U32(static_cast<uint32_t>(count));
+                for (size_t i = 0; i < count; ++i) {
+                    const std::string& full = names[i];
+                    const std::string name = full.substr(full.find_last_of('/') + 1);
+                    w.Str(name).Str("-rw-r--r-- " + name).Attrs(AttrsOf(full));
+                }
+                names.erase(names.begin(), names.begin() + static_cast<std::ptrdiff_t>(count));
+                out_ += w.Finish();
+                return;
+            }
+            case sftp::kOpen: {
+                const std::string path = r.Str();
+                const uint32_t flags = r.U32();
+                if (flags & sftp::kWriteFlag) {
+                    if (denyWrites) return Status(id, sftp::kPermissionDenied);
+                    if (flags & sftp::kTruncate) files[path].clear();
+                } else if (!files.count(path)) {
+                    return Status(id, sftp::kNoSuchFile);
+                }
+                const std::string handle = "f" + std::to_string(nextHandle_++);
+                open_[handle] = path;
+                out_ += sftp::Writer(sftp::kHandle).U32(id).Str(handle).Finish();
+                return;
+            }
+            case sftp::kFstat:
+                out_ += sftp::Writer(sftp::kAttrs).U32(id).Attrs(AttrsOf(open_[r.Str()])).Finish();
+                return;
+            case sftp::kRead: {
+                const std::string& content = files[open_[r.Str()]];
+                const uint64_t offset = r.U64();
+                const uint32_t length = r.U32();
+                ++reads;
+                if (offset >= content.size()) return Status(id, sftp::kEof);
+                const std::string data = content.substr(static_cast<size_t>(offset), std::min<size_t>(length, maxRead));
+                out_ += sftp::Writer(sftp::kData).U32(id).Str(data).Finish();
+                return;
+            }
+            case sftp::kWrite: {
+                std::string& content = files[open_[r.Str()]];
+                const uint64_t offset = r.U64();
+                const std::string data = r.Str();
+                if (content.size() < offset + data.size()) content.resize(static_cast<size_t>(offset + data.size()));
+                content.replace(static_cast<size_t>(offset), data.size(), data);
+                return Status(id, sftp::kOk);
+            }
+            case sftp::kClose: return Status(id, sftp::kOk);
+            case sftp::kMkdir: dirs.insert(r.Str()); return Status(id, sftp::kOk);
+            case sftp::kRemove: return Status(id, files.erase(r.Str()) ? sftp::kOk : sftp::kNoSuchFile);
+            case sftp::kRmdir: return Status(id, dirs.erase(r.Str()) ? sftp::kOk : sftp::kNoSuchFile);
+            case sftp::kRename: {
+                const std::string from = r.Str(), to = r.Str();
+                if (!files.count(from)) return Status(id, sftp::kNoSuchFile);
+                files[to] = files[from];
+                files.erase(from);
+                return Status(id, sftp::kOk);
+            }
+        }
+        Status(id, sftp::kFailure);
+    }
+
+    std::string in_, out_;
+    int nextHandle_ = 1;
+    std::map<std::string, std::pair<std::string, std::vector<std::string>>> listings_;
+    std::map<std::string, std::string> open_;
+};
+
+static std::string ReadFileBytes(const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+static void TestSftp() {
+    // Packets.
+    SftpAttrs a;
+    a.flags = SftpAttrs::kSize | SftpAttrs::kPermissions | SftpAttrs::kTimes;
+    a.size = 0x123456789ull;
+    a.permissions = 040755;
+    a.mtime = 1700000000;
+    const std::string packet = sftp::Writer(sftp::kAttrs).U32(7).Attrs(a).Finish();
+    sftp::Reader r(packet.data(), packet.size());
+    CHECK(r.U32() == packet.size() - 4 && r.Byte() == sftp::kAttrs && r.U32() == 7);
+    const SftpAttrs back = r.Attrs();
+    CHECK(r.ok() && r.left() == 0 && back.size == a.size && back.mtime == a.mtime && back.isDirectory());
+    CHECK(!(r.U32() || r.ok()));  // reading past the end
+
+    FakeSftpServer server;
+    server.dirs.insert("/home/me/docs");
+    server.files["/home/me/B.txt"] = "bee";
+    server.files["/home/me/a.txt"] = "ay";
+    std::string big;
+    for (int i = 0; i < 300000; ++i) big += static_cast<char>((i * 7919) % 251);
+    server.files["/home/me/big.bin"] = big;
+    SftpClient client(server);
+    std::string error, home;
+    CHECK(client.Init(error) && client.RealPath(".", home, error) && home == "/home/me");
+
+    std::vector<SftpEntry> list;
+    CHECK(client.List(home, list, error) && list.size() == 4);
+    CHECK(list.size() == 4 && list[0].name == "docs" && list[0].attrs.isDirectory() && list[1].name == "a.txt" &&
+          list[2].name == "B.txt" && list[3].name == "big.bin" && list[3].attrs.size == big.size());
+    CHECK(!client.List("/nowhere", list, error) && error.find("no such file") != std::string::npos);
+
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "tn_sftp_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    // Short answers to reads, so that the rest has to be asked for.
+    server.maxRead = 10000;
+    int calls = 0;
+    uint64_t lastDone = 0, lastTotal = 0;
+    CHECK(client.Download("/home/me/big.bin", dir / "big.bin",
+                          [&](uint64_t done, uint64_t total) {
+                              ++calls;
+                              lastDone = done;
+                              lastTotal = total;
+                              return true;
+                          },
+                          error));
+    CHECK(ReadFileBytes(dir / "big.bin") == big && lastDone == big.size() && lastTotal == big.size() && calls > 10);
+    CHECK(!std::filesystem::exists(dir / "big.bin.part"));
+
+    // Cancelling leaves no file, and the connection can still be used.
+    server.maxRead = 1 << 20;
+    CHECK(!client.Download("/home/me/big.bin", dir / "cancelled.bin", [](uint64_t, uint64_t) { return false; }, error));
+    CHECK(error == "Cancelled." && !std::filesystem::exists(dir / "cancelled.bin") &&
+          !std::filesystem::exists(dir / "cancelled.bin.part"));
+    CHECK(client.List(home, list, error) && list.size() == 4);
+    CHECK(!client.Download("/home/me/none", dir / "none", nullptr, error) && error.find("no such file") != std::string::npos);
+    CHECK(!std::filesystem::exists(dir / "none"));
+
+    // Uploads, including an empty file.
+    std::string upload(100000, 'u');
+    upload[99999] = 'z';
+    { std::ofstream(dir / "up.bin", std::ios::binary) << upload; }
+    { std::ofstream(dir / "empty.txt", std::ios::binary); }
+    uint64_t upDone = 0;
+    CHECK(client.Upload(dir / "up.bin", "/home/me/docs/up.bin", [&](uint64_t done, uint64_t) { upDone = done; return true; }, error));
+    CHECK(server.files["/home/me/docs/up.bin"] == upload && upDone == upload.size());
+    CHECK(client.Upload(dir / "empty.txt", "/home/me/empty.txt", nullptr, error) && server.files.count("/home/me/empty.txt") &&
+          server.files["/home/me/empty.txt"].empty());
+    server.denyWrites = true;
+    CHECK(!client.Upload(dir / "up.bin", "/etc/up.bin", nullptr, error) && error.find("permission denied") != std::string::npos);
+    server.denyWrites = false;
+    CHECK(!client.Upload(dir / "missing", "/home/me/x", nullptr, error));
+
+    // Folders and names.
+    CHECK(client.MakeFolder("/home/me/new", error) && server.dirs.count("/home/me/new"));
+    CHECK(client.Rename("/home/me/a.txt", "/home/me/c.txt", error) && server.files.count("/home/me/c.txt"));
+    CHECK(client.RemoveFile("/home/me/c.txt", error) && !server.files.count("/home/me/c.txt"));
+    CHECK(!client.RemoveFile("/home/me/c.txt", error));
+    CHECK(client.RemoveFolder("/home/me/new", error));
+    SftpAttrs st;
+    CHECK(client.Stat("/home/me/docs", st, error) && st.isDirectory());
+
+    // A connection that has gone stays gone.
+    server.closed = true;
+    CHECK(!client.List(home, list, error) && error == "The connection closed.");
+    server.closed = false;
+    CHECK(!client.List(home, list, error) && error == "The connection closed.");
+    std::filesystem::remove_all(dir);
+
+    CHECK(SftpJoin("/home/me", "a") == "/home/me/a" && SftpJoin("/", "etc") == "/etc");
+    CHECK(SftpParent("/home/me/a") == "/home/me" && SftpParent("/home") == "/" && SftpParent("/") == "/" &&
+          SftpParent("/home/me/") == "/home");
+
+    const std::string opts = " -s -T -o BatchMode=yes -o ClearAllForwardings=yes -o ConnectTimeout=20 -o ServerAliveInterval=15";
+    CHECK(SftpCommandLine("ssh.exe -p 2222 -l me -- web") == "ssh.exe" + opts + " -p 2222 -l me -- web sftp");
+    CHECK(SftpCommandLine("ssh.exe box") == "ssh.exe" + opts + " box sftp");
+    CHECK(SftpCommandLine("\"C:\\Program Files\\OpenSSH\\ssh.exe\" -i \"C:\\my keys\\id\" me@box") ==
+          "\"C:\\Program Files\\OpenSSH\\ssh.exe\"" + opts + " -i \"C:\\my keys\\id\" me@box sftp");
+    CHECK(SftpCommandLine("ssh.exe -A -p 22 box") == "ssh.exe" + opts + " -A -p 22 box sftp");
+    CHECK(SftpCommandLine("ssh.exe box -t tmux").empty());  // runs a command of its own
+    CHECK(SftpCommandLine("ssh.exe -p 22").empty());
+    CHECK(SftpCommandLine("cmd.exe /c ssh box").empty());
+
+    CHECK(RemoteFolderFromTerminal("/srv/my%20site", "me@web: ~", "/home/me") == "/srv/my site");  // OSC 7 wins
+    CHECK(RemoteFolderFromTerminal("", "me@web: ~/src/app", "/home/me") == "/home/me/src/app");
+    CHECK(RemoteFolderFromTerminal("", "me@web: ~", "/home/me") == "/home/me");
+    CHECK(RemoteFolderFromTerminal("", "root@web:/etc/nginx", "/root") == "/etc/nginx");
+    CHECK(RemoteFolderFromTerminal("", "me@web: ~", "").empty());
+    for (const char* title : {"", "vim notes.txt", "Windows PowerShell", "a b@c: /x", "me@web: top"})
+        CHECK(RemoteFolderFromTerminal("", title, "/home/me").empty());
+}
+
+#ifdef _WIN32
+// Against a real server, when TN_SFTP_TEST holds an ssh command line for one, such as
+// "ssh.exe -i key -p 22022 -l me 127.0.0.1". Skipped otherwise.
+static void TestSftpLive() {
+    char* raw = nullptr;
+    size_t rawSize = 0;
+    if (_dupenv_s(&raw, &rawSize, "TN_SFTP_TEST") != 0 || !raw) return;
+    const std::string ssh = raw;
+    std::free(raw);
+    if (ssh.empty()) return;
+    std::printf("SFTP against %s\n", ssh.c_str());
+    auto finishAll = [](SftpConnection& c, int& pending) {
+        for (int i = 0; i < 600 && pending > 0; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            c.Poll();
+        }
+    };
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "tn_sftp_live";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    std::string big;
+    for (int i = 0; i < 5000000; ++i) big += static_cast<char>((i * 31) % 253);
+    { std::ofstream(dir / "big.bin", std::ios::binary) << big; }
+    {
+        SftpConnection c(SftpCommandLine(ssh), nullptr);
+        int pending = 0;
+        auto queue = [&](SftpConnection::Job job, std::function<void(bool, const std::string&)> check) {
+            ++pending;
+            c.Queue(std::move(job), [&pending, check](bool ok, const std::string& error) {
+                --pending;
+                check(ok, error);
+            });
+        };
+        std::vector<SftpEntry> list;
+        queue([&](SftpClient& client, std::string& error) { return client.List(".", list, error); },
+              [](bool ok, const std::string& error) { CHECK(ok); if (!ok) std::printf("  list: %s\n", error.c_str()); });
+        queue([&](SftpClient& client, std::string& error) {
+                  return client.MakeFolder("tn-live", error) &&
+                         client.Upload(dir / "big.bin", "tn-live/big.bin", nullptr, error) &&
+                         client.Download("tn-live/big.bin", dir / "back.bin", nullptr, error) &&
+                         client.RemoveFile("tn-live/big.bin", error) && client.RemoveFolder("tn-live", error);
+              },
+              [](bool ok, const std::string& error) { CHECK(ok); if (!ok) std::printf("  round trip: %s\n", error.c_str()); });
+        const auto start = std::chrono::steady_clock::now();
+        finishAll(c, pending);
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        CHECK(pending == 0 && c.connected() && !c.home().empty());
+        CHECK(ReadFileBytes(dir / "back.bin") == big);
+        std::printf("  home %s, %zu entries, 5 MB up and down in %lld ms\n", c.home().c_str(), list.size(),
+                    static_cast<long long>(ms));
+    }
+    {
+        // A refused login says why.
+        std::string refused = ssh;
+        refused.replace(refused.find(" -l ") + 4, refused.find(' ', refused.find(" -l ") + 4) - refused.find(" -l ") - 4,
+                        "nobody");
+        SftpConnection c(SftpCommandLine(refused), nullptr);
+        int pending = 1;
+        std::string why;
+        c.Queue([](SftpClient&, std::string&) { return true; }, [&](bool ok, const std::string& error) {
+            --pending;
+            CHECK(!ok);
+            why = error;
+        });
+        finishAll(c, pending);
+        std::printf("  refused: %s\n", why.c_str());
+        CHECK(why.find("refused the login") != std::string::npos && !c.connected());
+    }
+    std::filesystem::remove_all(dir);
+}
+#endif
+
 static void TestPowerShellVersions() {
     CHECK(PwshFolderName("7") == "PowerShell 7");
     CHECK(PwshFolderName("7-preview") == "PowerShell 7 Preview");
@@ -1071,6 +1412,7 @@ int main() {
     TestHosts();
     TestTunnels();
     TestPowerShellVersions();
+    TestSftp();
     TestSerialPresets();
     TestTelnetCodec();
     TestWorkspaceSplitsAndNavigation();
@@ -1079,6 +1421,7 @@ int main() {
     TestConPtyNaturalExit();
     TestConPtyInteractiveExit();
     TestConPtyTerminate();
+    TestSftpLive();
 #endif
     if (g_failures == 0) std::printf("All tests passed\n");
     return g_failures == 0 ? 0 : 1;

@@ -57,7 +57,7 @@ SshLogLine ClassifySshLine(const std::string& raw) {
         r.message = "Its host's key is new or has changed: open the host in an SSH tab to accept it.";
     } else if (line.find("Permission denied (") != std::string::npos) {
         r.kind = SshLogLine::Fatal;
-        r.message = "The server refused the login. Tunnels need a key or the SSH agent, not a password.";
+        r.message = "The server refused the login. Without a terminal to type in, ssh needs a key or the SSH agent.";
     } else if (const std::string port = NumberAfter(line, "cannot listen to port: "); !port.empty()) {
         r.message = "Port " + port + " can't be used on this computer: another program has it, or it is reserved.";
     } else if (const std::string rport = NumberAfter(line, "remote port forwarding failed for listen port ");
