@@ -21,6 +21,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - **Shells:** Command Prompt, Git Bash, every installed WSL distribution, and every version of PowerShell are found automatically. See [PowerShell versions](#powershell-versions).
 - **SSH and telnet hosts** saved by name. Hosts in `~/.ssh/config` are listed too. The telnet client is built in.
 - **SSH tunnels:** local, remote and SOCKS port forwards through a saved SSH host. They run in the background, can start with Termi-nous, and reconnect when the connection drops.
+- **Remote files:** a sidebar beside an SSH session lists the files on its host and follows the shell's folder. Download, upload by dragging files onto it, rename, delete and make folders. See [Remote files](#remote-files-sftp).
 - **Serial ports** saved by name, with all the usual line settings. A saved configuration can use a fixed port or ask which one to open.
 - **Administrator shells** next to ordinary ones, clearly marked.
 - **Split panes** with zoom, resizing and typing into several panes at once.
@@ -122,6 +123,7 @@ All of these can be changed under **Settings > Shortcuts**. The first three work
 | `Alt+Enter` | Full screen |
 | `Ctrl+Shift+Enter` | Focus mode (hide the tabs) |
 | `Ctrl+Shift+M` | Privacy mode (mask IP addresses and secrets) |
+| `Ctrl+Shift+L` | Remote files sidebar, for SSH sessions |
 | `Ctrl+,` | Open `settings.json` |
 
 If another program already holds one of the first three, Termi-nous takes it over with a keyboard hook while it is running.
@@ -201,6 +203,17 @@ The PowerShell submenu offers every version Termi-nous finds:
 A name stays the same when that install is updated, so `defaultProfile` and restored tabs keep working. To use another copy, add a profile whose `commandline` runs it, and it joins the PowerShell tab.
 
 Windows PowerShell, PowerShell 7 and PowerShell 7 Preview from `Program Files` can also be opened as administrator. Copies from the Store, the .NET tool or Scoop can't: they live in folders your own account can change, so running them as administrator would let any program you run gain those rights.
+
+## Remote files (SFTP)
+
+Press `Ctrl+Shift+L` in an SSH session, or choose *Toggle Remote Files Sidebar* in the command palette, to show the files on its host beside the terminal. The sidebar follows the shell: when you `cd`, it goes there too. It knows where the shell is from OSC 7, or from the `user@host: ~/folder` title that most Linux prompts set. You can browse elsewhere in the meantime; the next `cd` brings it back.
+
+- **Double-click** a folder to open it, or a file to download it to your Downloads folder. A name that is already there gets a number, such as *report (2).pdf*.
+- **Drop files** from Explorer onto the sidebar, or use its upload button, to upload them to the folder shown.
+- **Right-click** to download somewhere else, rename, delete, make a folder, or copy a file's remote path.
+- The buttons along the top go up a folder, refresh, upload and close. A transfer shows its progress at the bottom, with a button to cancel it.
+
+The sidebar opens its own SSH connection, with the same host, user, port and key as the session. Like tunnels, it can't type a password, so it needs a key or the SSH agent, and a host key you have already accepted. Sessions that run a command of their own, such as `ssh host -t tmux`, can't show their files. Whole folders can't be uploaded or downloaded yet.
 
 ## SSH tunnels
 

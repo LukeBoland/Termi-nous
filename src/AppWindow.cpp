@@ -212,6 +212,8 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             PAINTSTRUCT ps{};
             BeginPaint(hwnd_, &ps);
             renderState_.activeTab = activeTab_;
+            // The sidebar comes and goes with the active session, and the panes make room for it.
+            if (UpdateFileSidebar()) ResizeAllPanesToLayout();
             renderer_.Render(renderState_);
             EndPaint(hwnd_, &ps);
             return 0;
@@ -224,6 +226,8 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                 TickPanel();
             } else if (wParam == kTimerCursorBlink) {
                 InvalidateBar();  // Also keeps the bar's session counts and activity dots current.
+                // The sidebar follows the terminal's folder, and shows how transfers are going.
+                if (fileSidebar_) InvalidateRect(hwnd_, nullptr, FALSE);
                 if (settings_.cursorBlink) {
                     renderState_.cursorBlinkOn = !renderState_.cursorBlinkOn;
                     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -318,6 +322,11 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_MOUSEWHEEL: {
             int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+            POINT at{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};  // on the screen
+            ScreenToClient(hwnd_, &at);
+            if (OnSidebarWheel(static_cast<float>(at.x) / renderer_.dpiScale(),
+                               static_cast<float>(at.y) / renderer_.dpiScale(), delta))
+                return 0;
             if (CurrentModifiers() & kModCtrl) {
                 renderState_.fontZoomDelta = std::clamp(renderState_.fontZoomDelta + (delta > 0 ? 1.0 : -1.0), -6.0, 24.0);
                 ResizeAllPanesToLayout();
@@ -336,6 +345,18 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             PollTunnels();
             return 0;
 
+        case WM_APP_SFTP:
+            PollFileSidebar();
+            return 0;
+
+        case WM_LBUTTONDBLCLK: {
+            const float x = static_cast<float>(GET_X_LPARAM(lParam)) / renderer_.dpiScale();
+            const float y = static_cast<float>(GET_Y_LPARAM(lParam)) / renderer_.dpiScale();
+            SetFocus(hwnd_);
+            if (!OnSidebarMouseDown(x, y, false, true)) OnMouseDown(x, y, false);
+            return 0;
+        }
+
         case WM_HOTKEY:
         case WM_APP_HOTKEY:
             OnHotkey(static_cast<int>(wParam));
@@ -351,6 +372,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             settingsDialog_.Close();
             KillTimer(hwnd_, kTimerTunnels);
             tunnels_.reset();  // ends their ssh processes
+            browsers_.clear();  // and the sidebar's
             if (bar_) DestroyWindow(bar_);
             tabs_.clear();
             PostQuitMessage(0);
@@ -510,7 +532,8 @@ void AppWindow::ResizeAllPanesToLayout() {
     float scale = renderer_.dpiScale();
     float w = static_cast<float>(rc.right - rc.left) / scale;
     float h = static_cast<float>(rc.bottom - rc.top) / scale;
-    RectF area{0.0f, 0.0f, std::max(100.0f, w), std::max(60.0f, h)};
+    UpdateFileSidebar();
+    RectF area{0.0f, 0.0f, std::max(100.0f, w - renderState_.sidebarWidth), std::max(60.0f, h)};
 
     if (Tab* tab = ActiveTab()) {
         std::vector<PaneLayout> layouts;
@@ -657,6 +680,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "hosts") { OpenSettingsDialog(SettingsDialog::kHosts); return true; }
     if (action == "serialPorts") { OpenSettingsDialog(SettingsDialog::kSerial); return true; }
     if (action == "tunnels") { OpenSettingsDialog(SettingsDialog::kTunnels); return true; }
+    if (action == "toggleFileSidebar") { ToggleFileSidebar(); return true; }
     if (action == "stopTunnels") {
         if (tunnels_) tunnels_->StopAll();
         ShowStatusBanner("Stopped all tunnels");
@@ -721,6 +745,7 @@ void AppWindow::RebuildOverlayItems() {
             {"SSH and Telnet Hosts...", "hosts"},
             {"Serial Ports...", "serialPorts"},
             {"SSH Tunnels...", "tunnels"},
+            {"Toggle Remote Files Sidebar (SFTP)", "toggleFileSidebar"},
             {"Stop All SSH Tunnels", "stopTunnels"},
             {"Open settings.json in Editor", "openSettings"},
             {"Reload settings.json", "reloadSettings"},
@@ -1270,6 +1295,7 @@ void AppWindow::OnMouseDown(float x, float y, bool rightButton) {
         CloseOverlay();
         return;
     }
+    if (OnSidebarMouseDown(x, y, rightButton, false)) return;
 
     // Split divider drag hit-testing.
     for (const auto& div : renderState_.dividerHits) {
@@ -1614,6 +1640,7 @@ void AppWindow::ShowToastNotification(const std::string& title, const std::strin
 }
 
 void AppWindow::HandleFileDrop(HDROP hDrop) {
+    if (OnSidebarDrop(hDrop)) return;  // uploaded
     PaneSession* p = ActivePane();
     UINT count = DragQueryFileW(hDrop, 0xFFFFFFFF, nullptr, 0);
     std::string combined;

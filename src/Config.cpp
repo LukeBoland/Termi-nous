@@ -76,6 +76,7 @@ const ShortcutInfo kShortcuts[] = {
     {"toggleFullscreen", "alt+enter", "Full screen"},
     {"toggleFocusMode", "ctrl+shift+enter", "Focus mode (hide the tabs)"},
     {"togglePrivacyMode", "ctrl+shift+m", "Privacy mode"},
+    {"toggleFileSidebar", "ctrl+shift+l", "Remote files sidebar (SSH sessions)"},
     {"openSettings", "ctrl+,", "Open settings.json"},
 };
 

@@ -515,6 +515,57 @@ struct TunnelEditor {
     }
 };
 
+// A small modal box that asks for one line of text.
+struct TextPrompt {
+    std::wstring title, prompt;
+    std::string value;
+    HWND hwnd = nullptr;
+
+    static INT_PTR CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+        if (msg == WM_INITDIALOG) {
+            SetWindowLongPtrW(hwnd, DWLP_USER, lParam);
+            auto* self = reinterpret_cast<TextPrompt*>(lParam);
+            self->hwnd = hwnd;
+            CenterOnOwner(hwnd);
+            SetDlgItemTextW(hwnd, kIdNote, self->prompt.c_str());
+            SetText(hwnd, kIdName, self->value);
+            SendDlgItemMessageW(hwnd, kIdName, EM_SETSEL, 0, -1);
+            SetFocus(GetDlgItem(hwnd, kIdName));
+            return FALSE;  // the focus has been set
+        }
+        auto* self = reinterpret_cast<TextPrompt*>(GetWindowLongPtrW(hwnd, DWLP_USER));
+        if (!self || msg != WM_COMMAND) return FALSE;
+        if (LOWORD(wParam) == IDOK) {
+            self->value = GetText(hwnd, kIdName);
+            EndDialog(hwnd, IDOK);
+            return TRUE;
+        }
+        if (LOWORD(wParam) == IDCANCEL) {
+            EndDialog(hwnd, IDCANCEL);
+            return TRUE;
+        }
+        return FALSE;
+    }
+};
+
+}  // namespace
+
+bool AskForText(HWND owner, const std::wstring& title, const std::wstring& prompt, std::string& value) {
+    TextPrompt p{title, prompt, value};
+    TemplateBuilder t(title.c_str(), WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 232, 74);
+    t.Add(kStatic, L"", kIdNote, SS_LEFT, 10, 8, 212, 9);
+    t.Add(kEditBox, L"", kIdName, WS_TABSTOP | ES_AUTOHSCROLL, 10, 22, 212, 13, WS_EX_CLIENTEDGE);
+    t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 51, 54, 15);
+    t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 51, 54, 15);
+    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, TextPrompt::Proc,
+                                reinterpret_cast<LPARAM>(&p)) != IDOK)
+        return false;
+    value = p.value;
+    return true;
+}
+
+namespace {
+
 // Puts text in a row of a report list, adding the row with its first column.
 void SetRow(HWND list, int row, std::initializer_list<std::wstring> cells) {
     int column = 0;

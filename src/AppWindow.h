@@ -1,11 +1,14 @@
 // Main Win32 application window hosting the multi-tab, split-pane terminal workspace.
 #pragma once
 
+#include <filesystem>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "Config.h"
+#include "FileSidebar.h"
 #include "KeyHook.h"
 #include "Renderer.h"
 #include "SettingsDialog.h"
@@ -120,6 +123,22 @@ private:
     void ShowToastNotification(const std::string& title, const std::string& body);
     void HandleFileDrop(HDROP hDrop);
     void PollTunnels();
+
+    // The remote files sidebar (FileSidebar.cpp).
+    void ToggleFileSidebar();
+    RemoteBrowser* ActiveBrowser(bool create);
+    bool UpdateFileSidebar();  // true if its width changed
+    void PollFileSidebar();
+    void BrowseTo(RemoteBrowser& b, const std::string& path);
+    bool InSidebar(float x) const;
+    bool OnSidebarMouseDown(float x, float y, bool rightButton, bool doubleClick);
+    bool OnSidebarWheel(float x, float y, int delta);
+    bool OnSidebarDrop(HDROP drop);
+    void OpenSidebarRow(RemoteBrowser& b, int row);
+    void ShowSidebarMenu(RemoteBrowser& b, int row);
+    void DownloadEntry(RemoteBrowser& b, const SftpEntry& e, const std::filesystem::path& to);
+    void UploadFiles(RemoteBrowser& b, std::vector<std::filesystem::path> files);
+    void RunSidebarJob(RemoteBrowser& b, const std::string& doing, SftpConnection::Job job, bool refresh);
     void ToggleTunnel(size_t index);
 
     HWND hwnd_ = nullptr;
@@ -129,6 +148,9 @@ private:
     SettingsDialog settingsDialog_;
     std::unique_ptr<TunnelManager> tunnels_;
     std::string tunnelStates_;  // as last shown
+    bool fileSidebar_ = false;
+    std::map<std::string, std::unique_ptr<RemoteBrowser>> browsers_;  // by SFTP command line
+    ULONGLONG browsersPruned_ = 0;
     RenderState renderState_;
 
     std::vector<std::unique_ptr<Tab>> tabs_;

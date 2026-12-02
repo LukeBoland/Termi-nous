@@ -26,6 +26,9 @@ struct DialogSettings {
     uint8_t tabMods = 0;
 };
 
+// Asks for one line of text in a small modal box, starting with `value`. False if cancelled.
+bool AskForText(HWND owner, const std::wstring& title, const std::wstring& prompt, std::string& value);
+
 class SettingsDialog {
 public:
     enum Page { kGeneral, kHosts, kTunnels, kSerial, kShortcuts, kPageCount };
