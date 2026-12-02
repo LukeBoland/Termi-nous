@@ -20,6 +20,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - **One tab per kind of session**, each with a submenu of its open sessions and the new ones you can start. You can reorder tabs and hide the ones you don't use.
 - **Shells:** Windows PowerShell, PowerShell 7, Command Prompt, Git Bash and every installed WSL distribution are found automatically.
 - **SSH and telnet hosts** saved by name. Hosts in `~/.ssh/config` are listed too. The telnet client is built in.
+- **SSH tunnels:** local, remote and SOCKS port forwards through a saved SSH host. They run in the background, can start with Termi-nous, and reconnect when the connection drops.
 - **Serial ports** saved by name, with all the usual line settings. A saved configuration can use a fixed port or ask which one to open.
 - **Administrator shells** next to ordinary ones, clearly marked.
 - **Split panes** with zoom, resizing and typing into several panes at once.
@@ -131,6 +132,7 @@ Press `Ctrl+Alt+Space`.
 
 - **General:** which tabs to show and in what order, auto-hide, and which monitor to use. A hidden tab takes up no shortcut key. If a session of that kind is open, its tab is shown at the end until you close it.
 - **Hosts:** SSH and telnet hosts. SSH hosts can have a user name and key file. Passwords are never stored.
+- **Tunnels:** port forwards through a saved SSH host. See [SSH tunnels](#ssh-tunnels).
 - **Serial:** named serial configurations, with a fixed port or *Ask each time*.
 - **Shortcuts:** select an action, click the box and press the new keys.
 
@@ -161,7 +163,7 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `keybindings` | | Action to shortcut, or `"none"` |
 | `editorCommand` | `code -g "{path}:{line}"` | Used to open files that are clicked |
 | `logDirectory` | `Documents\Termi-nous Logs` | Where recordings go |
-| `hosts`, `serialPorts` | | Written by the dialog |
+| `hosts`, `tunnels`, `serialPorts` | | Written by the dialog |
 | `profiles`, `defaults` | | Your own profiles, and settings they all share |
 | `schemes` | | Your own colour schemes. *Campbell*, *One Half Light*, *High Contrast* and *Dracula* are built in |
 | `triggers` | | Regular expressions to highlight or be notified about |
@@ -183,6 +185,28 @@ A profile of your own gets its own tab if it doesn't belong to one of the built-
   { "name": "Python (logged)", "inherits": "Python", "logging": true }
 ]
 ```
+
+## SSH tunnels
+
+A tunnel forwards a port through one of your saved SSH hosts, without a terminal:
+
+- **Local:** a port on this computer leads to an address the server can reach, such as a database behind it.
+- **Remote:** a port on the server leads back to an address this computer can reach.
+- **Dynamic:** a SOCKS proxy on this computer, with connections made from the server.
+
+Add them on the *Tunnels* page of the settings, or with *Add a tunnel...* in the SSH menu. The SSH menu lists each tunnel with its state: *Off*, *Connecting*, *Open*, *Retrying* or *Failed*. Choose one to start or stop it. *Stop All SSH Tunnels* in the command palette stops them all. A tunnel that drops is tried again after 2 seconds, then 4, 8 and so on up to once a minute. A banner says when one opens, drops or fails, and why.
+
+Tunnels can't ask for anything, so they need a key file or the SSH agent rather than a password, and a host key you have already accepted. If a tunnel fails because of the host key, open the host once in an SSH tab and accept its key. A refused login or an unknown host key stops the tunnel; other problems, such as a port in use or the server being unreachable, are retried.
+
+```jsonc
+"tunnels": [
+  { "name": "Database", "host": "Web", "type": "local", "listenPort": 15432, "targetHost": "db", "targetPort": 5432, "autoStart": true },
+  { "name": "Proxy", "host": "Web", "type": "dynamic", "listenPort": 1080 },
+  { "name": "Preview", "host": "Web", "type": "remote", "listenPort": 8080, "targetHost": "localhost", "targetPort": 3000 }
+]
+```
+
+`bindAddress` sets the address to listen on, such as `*` for all of them. Without it, only this computer (or, for a remote tunnel, the server itself) can connect.
 
 ## Administrator shells
 

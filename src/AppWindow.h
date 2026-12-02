@@ -9,6 +9,7 @@
 #include "KeyHook.h"
 #include "Renderer.h"
 #include "SettingsDialog.h"
+#include "Tunnels.h"
 #include "Win32Common.h"
 #include "Workspace.h"
 
@@ -118,12 +119,16 @@ private:
     void ShowStatusBanner(const std::string& msg, UINT durationMs = 3500);
     void ShowToastNotification(const std::string& title, const std::string& body);
     void HandleFileDrop(HDROP hDrop);
+    void PollTunnels();
+    void ToggleTunnel(size_t index);
 
     HWND hwnd_ = nullptr;
     Settings settings_;
     Renderer renderer_;
     KeyHook keyHook_;
     SettingsDialog settingsDialog_;
+    std::unique_ptr<TunnelManager> tunnels_;
+    std::string tunnelStates_;  // as last shown
     RenderState renderState_;
 
     std::vector<std::unique_ptr<Tab>> tabs_;

@@ -35,10 +35,13 @@ constexpr UINT WM_APP_SESSION_EXIT = WM_APP + 2;
 constexpr UINT WM_APP_TRAY = WM_APP + 3;
 // Posted by KeyHook with the hotkey id in wParam, like WM_HOTKEY.
 constexpr UINT WM_APP_HOTKEY = WM_APP + 4;
+// Posted by tunnel reader threads when ssh has said something or ended.
+constexpr UINT WM_APP_TUNNEL = WM_APP + 5;
 
 constexpr UINT_PTR kTimerTabBar = 1;
 constexpr UINT_PTR kTimerCursorBlink = 2;
 constexpr UINT_PTR kTimerStatus = 3;
+constexpr UINT_PTR kTimerTunnels = 4;
 
 inline std::wstring LastErrorMessage(DWORD err = GetLastError()) {
     wchar_t* buf = nullptr;

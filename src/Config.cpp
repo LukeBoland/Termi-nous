@@ -285,6 +285,97 @@ std::string DescribeSerial(const SerialSettings& s) {
     return std::to_string(s.baudRate) + " " + std::to_string(s.dataBits) + parity + s.stopBits;
 }
 
+const char* TunnelTypeName(TunnelType type) {
+    switch (type) {
+        case TunnelType::Remote: return "remote";
+        case TunnelType::Dynamic: return "dynamic";
+        default: return "local";
+    }
+}
+
+const Host* FindTunnelHost(const Tunnel& t, const std::vector<Host>& hosts) {
+    for (const Host& h : hosts)
+        if (h.protocol == HostProtocol::Ssh && h.name == t.host) return &h;
+    return nullptr;
+}
+
+namespace {
+
+// A host name or IP address that is safe on ssh's command line, as for hosts.
+bool IsAddress(const std::string& s) {
+    return !s.empty() && s.size() <= 255 && s[0] != '-' && std::all_of(s.begin(), s.end(), [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || std::string(".-_:%").find(c) != std::string::npos;
+    });
+}
+
+// IPv6 addresses go in brackets, so that their colons aren't taken for the ones between the parts of a forward.
+std::string ForwardAddress(const std::string& address) {
+    return address.find(':') == std::string::npos ? address : "[" + address + "]";
+}
+
+}  // namespace
+
+std::string ValidateTunnel(const Tunnel& t, const std::vector<Host>& hosts) {
+    if (t.name.empty()) return "Enter a name.";
+    if (t.name.size() > 100 || std::any_of(t.name.begin(), t.name.end(),
+                                           [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7F; }))
+        return "The name is too long or has characters that can't be used.";
+    if (t.host.empty()) return "Choose the SSH host that the tunnel goes through.";
+    if (!FindTunnelHost(t, hosts)) return "There is no saved SSH host called \"" + t.host + "\".";
+    if (t.listenPort < 1 || t.listenPort > 65535) return "The port to listen on must be between 1 and 65535.";
+    if (!t.bindAddress.empty() && t.bindAddress != "*" && !IsAddress(t.bindAddress))
+        return "The address to listen on must be a host name or IP address, or * for all of them.";
+    if (t.type == TunnelType::Dynamic) return {};
+    if (!IsAddress(t.targetHost))
+        return "The destination must be a host name or IP address, without spaces or other punctuation.";
+    if (t.targetPort < 1 || t.targetPort > 65535) return "The destination port must be between 1 and 65535.";
+    return {};
+}
+
+Json TunnelToJson(const Tunnel& t) {
+    Json j = Json::MakeObject();
+    j.set("name", t.name);
+    j.set("host", t.host);
+    j.set("type", TunnelTypeName(t.type));
+    if (!t.bindAddress.empty()) j.set("bindAddress", t.bindAddress);
+    j.set("listenPort", t.listenPort);
+    if (t.type != TunnelType::Dynamic) {
+        j.set("targetHost", t.targetHost);
+        j.set("targetPort", t.targetPort);
+    }
+    j.set("autoStart", t.autoStart);
+    return j;
+}
+
+std::string DescribeTunnel(const Tunnel& t) {
+    const std::string listen =
+        (t.bindAddress.empty() ? std::string("localhost") : t.bindAddress == "*" ? std::string("all addresses")
+                                                                                   : t.bindAddress) +
+        ":" + std::to_string(t.listenPort);
+    const std::string arrow = " \xE2\x86\x92 ";
+    switch (t.type) {
+        case TunnelType::Remote:
+            return "server's " + listen + arrow + t.targetHost + ":" + std::to_string(t.targetPort) + " here";
+        case TunnelType::Dynamic: return "SOCKS proxy on " + listen;
+        default: return listen + arrow + t.targetHost + ":" + std::to_string(t.targetPort);
+    }
+}
+
+std::string TunnelCommandLine(const Tunnel& t, const Host& h) {
+    // -N: no command; -T: no terminal; -v: the log that shows how the tunnel is doing.
+    std::string cmd =
+        "ssh.exe -N -T -v -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 "
+        "-o ServerAliveCountMax=3 -o ConnectTimeout=20 -p " +
+        std::to_string(h.port);
+    if (!h.user.empty()) cmd += " -l " + h.user;
+    if (!h.identityFile.empty()) cmd += " -i \"" + h.identityFile + "\"";
+    std::string spec = t.bindAddress.empty() ? "" : ForwardAddress(t.bindAddress) + ":";
+    spec += std::to_string(t.listenPort);
+    if (t.type != TunnelType::Dynamic) spec += ":" + ForwardAddress(t.targetHost) + ":" + std::to_string(t.targetPort);
+    cmd += t.type == TunnelType::Local ? " -L " : t.type == TunnelType::Remote ? " -R " : " -D ";
+    return cmd + spec + " -- " + h.host;
+}
+
 std::string SetTopLevelJson(const std::string& text, const std::string& key, const Json& value) {
     const size_t n = text.size();
     size_t i = 0;
@@ -718,6 +809,33 @@ Settings ParseSettings(const Json& root) {
         if (root["defaults"]["colorScheme"].isString()) p.colorScheme = root["defaults"]["colorScheme"].asString();
         s.hosts.push_back(h);
         s.profiles.push_back(p);
+    }
+    const Json& tunnels = root["tunnels"];
+    for (size_t i = 0; tunnels.isArray() && i < tunnels.size(); ++i) {
+        const Json& j = tunnels.at(i);
+        Tunnel t;
+        t.name = j["name"].asString();
+        t.host = j["host"].asString();
+        const std::string type = j["type"].asString("local");
+        t.type = type == "remote" ? TunnelType::Remote : type == "dynamic" ? TunnelType::Dynamic : TunnelType::Local;
+        t.bindAddress = j["bindAddress"].asString();
+        t.listenPort = j["listenPort"].asInt(0);
+        t.targetHost = j["targetHost"].asString(t.targetHost);
+        t.targetPort = j["targetPort"].asInt(0);
+        t.autoStart = j["autoStart"].asBool(false);
+        std::string error = type == "local" || type == "remote" || type == "dynamic" ? ValidateTunnel(t, s.hosts)
+                                                                                     : "Unknown type: " + type;
+        for (const Tunnel& other : s.tunnels)
+            if (error.empty() && other.name == t.name) error = "The name is used more than once.";
+        if (!error.empty()) {
+            s.warnings.push_back("Tunnel " + t.name + " was skipped: " + error);
+            continue;
+        }
+        if (t.type == TunnelType::Dynamic) {
+            t.targetHost = "localhost";
+            t.targetPort = 0;
+        }
+        s.tunnels.push_back(t);
     }
     const Json& serialPorts = root["serialPorts"];
     for (size_t i = 0; serialPorts.isArray() && i < serialPorts.size(); ++i) {

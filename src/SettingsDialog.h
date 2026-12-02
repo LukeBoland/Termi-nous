@@ -1,5 +1,5 @@
-// Modeless settings dialog: the tab bar (section order, auto-hide, monitor), the SSH and telnet hosts, the saved serial
-// port configurations, and the keyboard shortcuts.
+// Modeless settings dialog: the tab bar (section order, auto-hide, monitor), the SSH and telnet hosts, SSH tunnels, the
+// saved serial port configurations, and the keyboard shortcuts.
 #pragma once
 
 #include <functional>
@@ -18,6 +18,7 @@ struct DialogSettings {
     BarMonitor monitor = BarMonitor::Focused;
     std::vector<Host> hosts;
     std::vector<SerialPreset> serialPorts;
+    std::vector<Tunnel> tunnels;
     std::vector<std::string> hidden;  // section names
     std::map<std::string, KeyChord> keybindings;
     KeyChord globalHotkey, settingsHotkey;
@@ -27,7 +28,7 @@ struct DialogSettings {
 
 class SettingsDialog {
 public:
-    enum Page { kGeneral, kHosts, kSerial, kShortcuts, kPageCount };
+    enum Page { kGeneral, kHosts, kTunnels, kSerial, kShortcuts, kPageCount };
 
     ~SettingsDialog() { Close(); }
 
@@ -66,6 +67,9 @@ private:
     void RemoveSerial();
     void EditHost(int index);  // -1 adds one
     void RemoveHost();
+    void FillTunnels(int selected);
+    void EditTunnel(int index);  // -1 adds one
+    void RemoveTunnel();
     void UpdateButtons();
 
     HWND hwnd_ = nullptr;

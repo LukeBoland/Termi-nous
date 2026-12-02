@@ -14,6 +14,7 @@ How to use and build Termi-nous is in [readme.MD](readme.MD). The full specifica
 - [x] **Pane features**: regex triggers, command history, asciicast v2 recording, output export.
 - [x] **WSL**: sessions named after their distribution.
 - [x] **SSH** hosts, through the OpenSSH client. Values are checked so that they can't be taken for options.
+- [x] **SSH tunnels** ([Tunnels.cpp](src/Tunnels.cpp)): local, remote and SOCKS forwards through saved SSH hosts, each a hidden `ssh -N` in a job object. Its log shows when the forward is open or why it failed; dropped tunnels reconnect after 2 s, doubling to once a minute. Started and stopped from the SSH menu, which shows their state, or automatically on start.
 - [x] **Telnet** ([Telnet.cpp](src/Telnet.cpp)): built-in client with echo, window size and terminal type negotiation.
 - [x] **Serial** ([Session.cpp](src/Session.cpp), [SerialPorts.cpp](src/SerialPorts.cpp)): line settings, flow control, delays, local echo; paced sending on its own thread; saved configurations with a fixed port or one chosen each time.
 - [x] **Administrator shells** ([Elevated.cpp](src/Elevated.cpp)): Command Prompt, PowerShell and Git Bash, through an elevated helper limited to them. Marked `ADMIN`, never restored elevated.
@@ -23,7 +24,7 @@ How to use and build Termi-nous is in [readme.MD](readme.MD). The full specifica
 - [x] **Section tabs**: one per kind of session (PowerShell, Command Prompt, Git Bash, WSL, Serial, Telnet, SSH, then custom profiles), with a submenu and an F key. They can be reordered and hidden. Sessions that share a name are numbered.
 - [x] **Split panes** ([Workspace.cpp](src/Workspace.cpp)): splitting, directional focus, resizing by key and mouse, zoom, broadcast, saved layout.
 - [x] **Rendering** ([Renderer.cpp](src/Renderer.cpp)): Direct2D and DirectWrite, text aligned to the cell grid, fallback fonts, selection, search and trigger highlights, privacy mode.
-- [x] **Settings dialog** ([SettingsDialog.cpp](src/SettingsDialog.cpp)): General, Hosts, Serial and Shortcuts pages.
+- [x] **Settings dialog** ([SettingsDialog.cpp](src/SettingsDialog.cpp)): General, Hosts, Tunnels, Serial and Shortcuts pages.
 - [x] **Shortcuts**: all can be changed. Global ones use a keyboard hook ([KeyHook.cpp](src/KeyHook.cpp)) if another program holds them.
 - [x] **Windows integration** ([AppWindow.cpp](src/AppWindow.cpp)): notification area icon and notifications, clipboard history, paste protection, smart links, dropped files with WSL path translation, dark mode and backdrops.
 
@@ -40,6 +41,7 @@ Also tried in the running program on Windows 11:
 | PowerShell, Command Prompt, Git Bash, WSL (Ubuntu, Fedora) | Tested |
 | Administrator shells | Tested, with Windows set to approve without asking. The approval prompt itself is untested |
 | SSH | Key and passphrase logins, refused logins, disconnecting. Password login is untested |
+| SSH tunnels | Local, remote and SOCKS forwards against a test server; an unknown host key, a port in use, starting and stopping from the menu, the server going away and coming back, no ssh left running after exit |
 | Telnet | Login, full-screen programs, resizing, disconnecting |
 | Serial | Settings and errors only. Untested with a device |
 | Panel, monitors, mixed scaling, full-screen programs | Tested at 100% and 150% |
@@ -54,7 +56,7 @@ None known. Fixed most recently: colon-separated style parameters (curly and dou
 
 ## Next
 
-- [ ] **Phase 2: SSH tunnels and SFTP**: a port-forwarding manager (local, remote, SOCKS) and an SFTP sidebar that follows the session's working directory.
+- [ ] **Phase 2: SFTP**: an SFTP sidebar that follows the session's working directory. (The tunnel manager is done.)
 - [ ] **Phase 3: AI assistant**: chat and prompt translation with local or cloud models, secret redaction and per-session permission.
 - [ ] **Phase 4: remote desktops and serial transfers**: RDP and VNC in tabs; hex view and X/Y/ZMODEM for serial sessions.
 - [ ] **Phase 5: graphics and structured output**: Sixel, Kitty and iTerm2 images; an inspector for JSON, YAML and CSV.

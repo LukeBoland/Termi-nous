@@ -619,6 +619,7 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
     current.monitor = settings_.tabBarMonitor;
     current.hosts = settings_.hosts;
     current.serialPorts = settings_.serialPorts;
+    current.tunnels = settings_.tunnels;
 
     // While a new shortcut is being pressed, the ones in use must not act on it.
     auto capturing = [this](bool on) { on ? ReleaseHotkeys() : ApplyHotkeys(); };
@@ -655,6 +656,19 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
             Json hosts = Json::MakeArray();
             for (const auto& h : s.hosts) hosts.push(HostToJson(h));
             changes.push_back({"hosts", hosts});
+        }
+        // A host that a tunnel went through may have become a telnet host.
+        for (const Tunnel& t : s.tunnels) {
+            const std::string problem = ValidateTunnel(t, s.hosts);
+            if (problem.empty()) continue;
+            MessageBoxW(dialog, Utf8ToWide("Tunnel " + t.name + " needs changing: " + problem).c_str(), L"Termi-nous",
+                        MB_ICONWARNING);
+            return false;
+        }
+        if (!(s.tunnels == before.tunnels)) {
+            Json tunnels = Json::MakeArray();
+            for (const auto& t : s.tunnels) tunnels.push(TunnelToJson(t));
+            changes.push_back({"tunnels", tunnels});
         }
         if (UpdateSettingsFile(changes, &error)) {
             ExecuteAction("reloadSettings");

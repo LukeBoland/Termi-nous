@@ -11,6 +11,7 @@
 #include "../src/Session.h"
 #include "../src/Telnet.h"
 #include "../src/Terminal.h"
+#include "../src/Tunnels.h"
 #include "../src/Utf.h"
 #include "../src/Workspace.h"
 
@@ -596,6 +597,107 @@ static void TestWorkspaceSplitsAndNavigation() {
     CHECK(layouts.size() == 2);
 }
 
+static void TestTunnels() {
+    Host web;
+    web.name = "Web";
+    web.host = "web.example.com";
+    web.user = "me";
+    web.port = 2222;
+    Host sw;
+    sw.name = "Switch";
+    sw.protocol = HostProtocol::Telnet;
+    sw.host = "10.0.0.2";
+    const std::vector<Host> hosts = {web, sw};
+
+    Tunnel t;
+    t.name = "Database";
+    t.host = "Web";
+    t.listenPort = 15432;
+    t.targetHost = "db";
+    t.targetPort = 5432;
+    CHECK(ValidateTunnel(t, hosts).empty());
+    const std::string common =
+        "ssh.exe -N -T -v -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 "
+        "-o ServerAliveCountMax=3 -o ConnectTimeout=20 -p 2222 -l me ";
+    CHECK(TunnelCommandLine(t, web) == common + "-L 15432:db:5432 -- web.example.com");
+    CHECK(DescribeTunnel(t) == "localhost:15432 \xE2\x86\x92 db:5432");
+    Tunnel r = t;
+    r.type = TunnelType::Remote;
+    r.bindAddress = "*";
+    r.targetHost = "::1";
+    CHECK(ValidateTunnel(r, hosts).empty());
+    CHECK(TunnelCommandLine(r, web) == common + "-R *:15432:[::1]:5432 -- web.example.com");
+    Tunnel d = t;
+    d.type = TunnelType::Dynamic;
+    d.bindAddress = "127.0.0.1";
+    d.targetHost = "";  // not used
+    CHECK(ValidateTunnel(d, hosts).empty());
+    CHECK(TunnelCommandLine(d, web) == common + "-D 127.0.0.1:15432 -- web.example.com");
+    CHECK(DescribeTunnel(d) == "SOCKS proxy on 127.0.0.1:15432");
+
+    auto bad = [&](auto change) {
+        Tunnel b = t;
+        change(b);
+        return !ValidateTunnel(b, hosts).empty();
+    };
+    CHECK(bad([](Tunnel& b) { b.name = ""; }));
+    CHECK(bad([](Tunnel& b) { b.host = "Switch"; }));  // telnet
+    CHECK(bad([](Tunnel& b) { b.host = "Nowhere"; }));
+    for (int v : {0, -1, 65536}) {
+        CHECK(bad([&](Tunnel& b) { b.listenPort = v; }));
+        CHECK(bad([&](Tunnel& b) { b.targetPort = v; }));
+    }
+    for (const char* v : {"", "-oProxyCommand=calc", "a b", "a\"b", "a;b", "a/b"}) CHECK(bad([&](Tunnel& b) { b.targetHost = v; }));
+    for (const char* v : {"-x", "a b", "**"}) CHECK(bad([&](Tunnel& b) { b.bindAddress = v; }));
+
+    Json root;
+    CHECK(Json::Parse(R"({"hosts": [{"name": "Web", "host": "web"}, {"name": "Sw", "protocol": "telnet", "host": "s"}],
+        "tunnels": [
+        {"name": "Db", "host": "Web", "listenPort": 15432, "targetHost": "db", "targetPort": 5432, "autoStart": true},
+        {"name": "Socks", "host": "Web", "type": "dynamic", "listenPort": 1080},
+        {"name": "Back", "host": "Web", "type": "remote", "bindAddress": "0.0.0.0", "listenPort": 8080, "targetPort": 80},
+        {"name": "Db", "host": "Web", "listenPort": 1, "targetPort": 1},
+        {"name": "Telnet", "host": "Sw", "listenPort": 1, "targetPort": 1},
+        {"name": "Odd", "host": "Web", "type": "sideways", "listenPort": 1, "targetPort": 1}]})", root));
+    Settings s = ParseSettings(root);
+    CHECK(s.tunnels.size() == 3 && s.warnings.size() == 3);
+    CHECK(s.tunnels[0].autoStart && s.tunnels[0].type == TunnelType::Local && s.tunnels[0].targetPort == 5432);
+    CHECK(s.tunnels[1].type == TunnelType::Dynamic && !s.tunnels[1].autoStart);
+    CHECK(s.tunnels[2].type == TunnelType::Remote && s.tunnels[2].targetHost == "localhost");
+    Json arr = Json::MakeArray(), again = Json::MakeObject(), hostArr = Json::MakeArray();
+    for (const auto& tunnel : s.tunnels) arr.push(TunnelToJson(tunnel));
+    for (const auto& host : s.hosts) hostArr.push(HostToJson(host));
+    again.set("hosts", hostArr);
+    again.set("tunnels", arr);
+    CHECK(ParseSettings(again).tunnels == s.tunnels);
+
+    // What ssh -v says, from OpenSSH for Windows 9.5.
+    auto kind = [](const char* line) { return ClassifySshLine(line).kind; };
+    CHECK(kind("OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2") == SshLogLine::Ignore);
+    CHECK(kind("debug1: Connection established.") == SshLogLine::Ignore);
+    CHECK(kind("Warning: Permanently added '[127.0.0.1]:22022' (ED25519) to the list of known hosts.") ==
+          SshLogLine::Ignore);
+    CHECK(kind("Authenticated to 127.0.0.1 ([127.0.0.1]:22022) using \"publickey\".\r") == SshLogLine::Authenticated);
+    CHECK(kind("debug1: Local forwarding listening on 127.0.0.1 port 18080.") == SshLogLine::Ignore);
+    CHECK(kind("debug1: channel 1: new port-listener [port listener] (inactive timeout: 0)") == SshLogLine::Forwarding);
+    CHECK(kind("debug1: remote forward success for: listen 18082, connect localhost:22") == SshLogLine::Forwarding);
+    CHECK(kind("bind [127.0.0.1]:135: Permission denied") == SshLogLine::Ignore);
+    CHECK(kind("Could not request local forwarding.") == SshLogLine::Ignore);
+    SshLogLine l = ClassifySshLine("channel_setup_fwd_listener_tcpip: cannot listen to port: 135");
+    CHECK(l.kind == SshLogLine::Error && l.message.find("Port 135 can't be used") == 0);
+    l = ClassifySshLine("Error: remote port forwarding failed for listen port 8080");
+    CHECK(l.kind == SshLogLine::Error && l.message.find("port 8080") != std::string::npos);
+    l = ClassifySshLine("nobody@127.0.0.1: Permission denied (publickey).");
+    CHECK(l.kind == SshLogLine::Fatal);
+    CHECK(kind("Host key verification failed.") == SshLogLine::Fatal);
+    l = ClassifySshLine("ssh: connect to host 127.0.0.1 port 22022: Connection refused");
+    CHECK(l.kind == SshLogLine::Error && l.message == "Connect to host 127.0.0.1 port 22022: Connection refused");
+    CHECK(kind("") == SshLogLine::Ignore);
+
+    CHECK(RetryDelayMs(1) == 2000 && RetryDelayMs(2) == 4000 && RetryDelayMs(5) == 32000);
+    CHECK(RetryDelayMs(6) == 60000 && RetryDelayMs(100) == 60000);
+}
+
 static void TestHosts() {
     Host h;
     h.name = "Web server";
@@ -932,6 +1034,7 @@ int main() {
     TestWslTitles();
     TestTabNumbers();
     TestHosts();
+    TestTunnels();
     TestSerialPresets();
     TestTelnetCodec();
     TestWorkspaceSplitsAndNavigation();

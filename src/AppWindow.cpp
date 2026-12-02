@@ -117,6 +117,11 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow) {
     SetTimer(hwnd_, kTimerTabBar, 16, nullptr);
     SetTimer(hwnd_, kTimerCursorBlink, 530, nullptr);
 
+    // Tunnels run in the background, whether or not their host has a tab open.
+    tunnels_ = std::make_unique<TunnelManager>([hwnd = hwnd_] { PostMessageW(hwnd, WM_APP_TUNNEL, 0, 0); });
+    tunnels_->Configure(settings_.tunnels, settings_.hosts);
+    SetTimer(hwnd_, kTimerTunnels, 1000, nullptr);
+
     if (!settings_. restoreSession || !RestoreWorkspaceState()) {
         CreateNewTab(settings_.DefaultProfile());
     }
@@ -222,6 +227,8 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                     renderState_.cursorBlinkOn = !renderState_.cursorBlinkOn;
                     InvalidateRect(hwnd_, nullptr, FALSE);
                 }
+            } else if (wParam == kTimerTunnels) {
+                PollTunnels();
             } else if (wParam == kTimerStatus) {
                 KillTimer(hwnd_, kTimerStatus);
                 renderState_.statusBanner.clear();
@@ -324,6 +331,10 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             HandleFileDrop(reinterpret_cast<HDROP>(wParam));
             return 0;
 
+        case WM_APP_TUNNEL:
+            PollTunnels();
+            return 0;
+
         case WM_HOTKEY:
         case WM_APP_HOTKEY:
             OnHotkey(static_cast<int>(wParam));
@@ -337,6 +348,8 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_DESTROY:
             keyHook_.Stop();
             settingsDialog_.Close();
+            KillTimer(hwnd_, kTimerTunnels);
+            tunnels_.reset();  // ends their ssh processes
             if (bar_) DestroyWindow(bar_);
             tabs_.clear();
             PostQuitMessage(0);
@@ -630,6 +643,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     }
     if (action == "reloadSettings") {
         settings_ = LoadSettings();
+        if (tunnels_) tunnels_->Configure(settings_.tunnels, settings_.hosts);
         ApplyWindowBackdrop();
         ResizeAllPanesToLayout();
         ShowStatusBanner("Reloaded settings.json");
@@ -641,6 +655,12 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "settings") { OpenSettingsDialog(); return true; }
     if (action == "hosts") { OpenSettingsDialog(SettingsDialog::kHosts); return true; }
     if (action == "serialPorts") { OpenSettingsDialog(SettingsDialog::kSerial); return true; }
+    if (action == "tunnels") { OpenSettingsDialog(SettingsDialog::kTunnels); return true; }
+    if (action == "stopTunnels") {
+        if (tunnels_) tunnels_->StopAll();
+        ShowStatusBanner("Stopped all tunnels");
+        return true;
+    }
     if (action == "togglePanel") { TogglePanel(); return true; }
     if (action == "exit") { PostMessageW(hwnd_, WM_CLOSE, 0, 0); return true; }
     if (action == "newElevatedTab") { CreateElevatedTab(ElevatedShell::Cmd); return true; }
@@ -699,6 +719,8 @@ void AppWindow::RebuildOverlayItems() {
             {"Settings...", "settings"},
             {"SSH and Telnet Hosts...", "hosts"},
             {"Serial Ports...", "serialPorts"},
+            {"SSH Tunnels...", "tunnels"},
+            {"Stop All SSH Tunnels", "stopTunnels"},
             {"Open settings.json in Editor", "openSettings"},
             {"Reload settings.json", "reloadSettings"},
             {"Close Active Pane", "closePane"},
@@ -814,10 +836,27 @@ void AppWindow::RebuildOverlayItems() {
             item.actionId = "act:serialPorts";
             renderState_.overlayItems.push_back(std::move(item));
         }
+        if (section.name == "SSH" && tunnels_) {
+            // Each tunnel, with how it is doing. Choosing one starts or stops it.
+            for (size_t i = 0; i < tunnels_->size(); ++i) {
+                OverlayItem item;
+                item.label = "Tunnel " + tunnels_->tunnel(i).name + ": " + DescribeTunnel(tunnels_->tunnel(i));
+                item.badge = TunnelStateName(tunnels_->state(i));
+                item.actionId = "toggleTunnel";
+                item.indexPayload = static_cast<int>(i);
+                renderState_.overlayItems.push_back(std::move(item));
+            }
+        }
         if (section.name == "SSH" || section.name == "Telnet") {
             OverlayItem item;
             item.label = "Add a host...";
             item.actionId = "act:hosts";
+            renderState_.overlayItems.push_back(std::move(item));
+        }
+        if (section.name == "SSH") {
+            OverlayItem item;
+            item.label = "Add a tunnel...";
+            item.actionId = "act:tunnels";
             renderState_.overlayItems.push_back(std::move(item));
         }
         for (const auto& choice : kElevatedChoices) {
@@ -891,7 +930,8 @@ void AppWindow::ActivateOverlaySelection() {
         return;
     }
     CloseOverlay();
-    const bool opensDialog = chosen.actionId == "act:hosts" || chosen.actionId == "act:serialPorts";
+    const bool opensDialog = chosen.actionId == "act:hosts" || chosen.actionId == "act:serialPorts" ||
+                             chosen.actionId == "act:tunnels" || chosen.actionId == "toggleTunnel";
     const bool asksPort = chosen.actionId == "newProfileTab" && chosen.indexPayload >= 0 &&
                           chosen.indexPayload < static_cast<int>(settings_.profiles.size()) &&
                           settings_.profiles[static_cast<size_t>(chosen.indexPayload)].askPort;
@@ -909,6 +949,8 @@ void AppWindow::ActivateOverlaySelection() {
         if (chosen.indexPayload >= 0 && chosen.indexPayload < static_cast<int>(tabs_.size())) {
             SwitchToTab(static_cast<size_t>(chosen.indexPayload));
         }
+    } else if (chosen.actionId == "toggleTunnel") {
+        if (chosen.indexPayload >= 0) ToggleTunnel(static_cast<size_t>(chosen.indexPayload));
     } else if (chosen.actionId == "openPort") {
         Profile profile = portProfile_;
         profile.serial.port = chosen.detail;
@@ -1485,6 +1527,40 @@ void AppWindow::CycleTab(int direction) {
     if (it == order.end()) return;
     size_t pos = static_cast<size_t>(it - order.begin());
     SwitchToTab(order[(pos + (direction > 0 ? 1 : order.size() - 1)) % order.size()]);
+}
+
+void AppWindow::PollTunnels() {
+    if (!tunnels_) return;
+    std::vector<std::string> news = tunnels_->Poll();
+    if (news.size() == 1) ShowStatusBanner(news.front(), 6000);
+    else if (news.size() > 1)
+        ShowStatusBanner(news.front() + " (" + std::to_string(news.size() - 1) + " more in the SSH menu)", 8000);
+    // Keep an open SSH menu's badges current.
+    std::string states;
+    for (size_t i = 0; i < tunnels_->size(); ++i) states += TunnelStateName(tunnels_->state(i));
+    if (states != tunnelStates_) {
+        tunnelStates_ = states;
+        if (renderState_.overlay == OverlayMode::SectionMenu && !choosingPort_) {
+            RebuildOverlayItems();
+            InvalidateBar();
+        }
+    }
+}
+
+void AppWindow::ToggleTunnel(size_t index) {
+    if (!tunnels_ || index >= tunnels_->size()) return;
+    const std::string name = tunnels_->tunnel(index).name;
+    if (tunnels_->running(index)) {
+        tunnels_->Stop(index);
+        ShowStatusBanner("Tunnel " + name + " stopped");
+    } else {
+        tunnels_->Start(index);
+        ShowStatusBanner(tunnels_->state(index) == TunnelState::Failed
+                             ? "Tunnel " + name + " couldn't start. " + tunnels_->message(index)
+                             : "Opening tunnel " + name + "...",
+                         5000);
+    }
+    PollTunnels();
 }
 
 void AppWindow::ShowStatusBanner(const std::string& msg, UINT durationMs) {

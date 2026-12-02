@@ -68,6 +68,30 @@ struct SerialPreset {
     bool operator==(const SerialPreset& o) const { return name == o.name && serial == o.serial; }
 };
 
+// An SSH port forward that runs in the background through one of the saved SSH hosts.
+enum class TunnelType {
+    Local,    // -L: a port here leads to an address the server can reach
+    Remote,   // -R: a port on the server leads to an address this computer can reach
+    Dynamic,  // -D: a SOCKS proxy here, with connections made from the server
+};
+
+struct Tunnel {
+    std::string name;
+    std::string host;               // the name of a saved SSH host
+    TunnelType type = TunnelType::Local;
+    std::string bindAddress;        // what the listening end listens on; empty for its loopback address only
+    int listenPort = 0;
+    std::string targetHost = "localhost";  // where connections are passed to; not for Dynamic
+    int targetPort = 0;
+    bool autoStart = false;         // start when Termi-nous starts
+
+    bool operator==(const Tunnel& o) const {
+        return name == o.name && host == o.host && type == o.type && bindAddress == o.bindAddress &&
+               listenPort == o.listenPort && targetHost == o.targetHost && targetPort == o.targetPort &&
+               autoStart == o.autoStart;
+    }
+};
+
 // Shells that can run as administrator. What each one runs is fixed (see Elevated.cpp).
 enum class ElevatedShell { None, Cmd, PowerShell, Pwsh, GitBash };
 
@@ -179,6 +203,7 @@ struct Settings {
 
     std::vector<Host> hosts;           // each is also one of the profiles
     std::vector<SerialPreset> serialPorts;  // likewise
+    std::vector<Tunnel> tunnels;
     std::vector<Trigger> triggers;
     std::vector<QuickCommand> commands;
     std::map<std::string, KeyChord> keybindings;  // action -> chord
@@ -215,6 +240,17 @@ Json SerialToJson(const SerialPreset& preset);
 Profile ProfileForSerial(const SerialPreset& preset);
 // The usual shorthand, e.g. "115200 8N1".
 std::string DescribeSerial(const SerialSettings& serial);
+
+// The same for tunnels. A tunnel's host must be one of `hosts`, and an SSH one.
+const char* TunnelTypeName(TunnelType type);  // as in settings.json: local, remote, dynamic
+std::string ValidateTunnel(const Tunnel& tunnel, const std::vector<Host>& hosts);
+Json TunnelToJson(const Tunnel& tunnel);
+// Where connections go, such as "localhost:8080 → db:5432".
+std::string DescribeTunnel(const Tunnel& tunnel);
+// The ssh command that keeps the tunnel open, without a terminal. It never asks for anything: a password or an
+// unknown host key make it fail instead.
+std::string TunnelCommandLine(const Tunnel& tunnel, const Host& host);
+const Host* FindTunnelHost(const Tunnel& tunnel, const std::vector<Host>& hosts);
 
 // Returns JSONC `text` with one top-level key set, leaving comments and everything else as they were.
 std::string SetTopLevelJson(const std::string& text, const std::string& key, const Json& value);
