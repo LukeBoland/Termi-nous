@@ -10,6 +10,7 @@
 
 #include <commdlg.h>  // after windows.h
 #include <shlobj.h>
+#include <shobjidl.h>
 
 namespace tn {
 
@@ -43,6 +44,34 @@ std::filesystem::path FreeName(const std::filesystem::path& folder, const std::s
 std::string PathName(const std::filesystem::path& p) {
     const auto s = p.filename().u8string();
     return std::string(s.begin(), s.end());
+}
+
+// "1 file", "3 files".
+std::string Counted(int n, const char* what) { return std::to_string(n) + " " + what + (n == 1 ? "" : "s"); }
+
+// ", 2 links skipped", or nothing.
+std::string Skipped(int n) { return n ? ", " + std::to_string(n) + (n == 1 ? " link skipped" : " links skipped") : ""; }
+
+// Asks for a local folder. False if cancelled.
+bool PickFolder(HWND owner, const std::wstring& title, std::filesystem::path& out) {
+    IFileOpenDialog* dialog = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) return false;
+    bool chosen = false;
+    FILEOPENDIALOGOPTIONS options = 0;
+    dialog->GetOptions(&options);
+    dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+    dialog->SetTitle(title.c_str());
+    IShellItem* item = nullptr;
+    PWSTR path = nullptr;
+    if (SUCCEEDED(dialog->Show(owner)) && SUCCEEDED(dialog->GetResult(&item)) &&
+        SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+        out = path;
+        chosen = true;
+    }
+    CoTaskMemFree(path);
+    if (item) item->Release();
+    dialog->Release();
+    return chosen;
 }
 
 // A name for a new remote file or folder: one part of a path.
@@ -333,12 +362,12 @@ void AppWindow::OpenSidebarRow(RemoteBrowser& b, int row) {
                 } else if (*isFolder) {
                     BrowseTo(*target, path);
                 } else {
-                    DownloadEntry(*target, entry, FreeName(DownloadsFolder(), entry.name));
+                    DownloadEntry(*target, entry, FreeName(DownloadsFolder(), WindowsFileName(entry.name)));
                 }
                 InvalidateRect(hwnd_, nullptr, FALSE);
             });
     } else {
-        DownloadEntry(b, *e, FreeName(DownloadsFolder(), e->name));
+        DownloadEntry(b, *e, FreeName(DownloadsFolder(), WindowsFileName(e->name)));
     }
 }
 
@@ -360,25 +389,23 @@ void AppWindow::RunSidebarJob(RemoteBrowser& b, const std::string& doing, SftpCo
 }
 
 void AppWindow::ShowSidebarMenu(RemoteBrowser& b, int row) {
-    enum { kOpen = 1, kDownload, kDownloadTo, kRename, kDelete, kUpload, kNewFolder, kRefresh, kCopyPath };
+    enum { kOpen = 1, kDownload, kDownloadTo, kRename, kDelete, kUpload, kUploadFolder, kNewFolder, kRefresh, kCopyPath };
     const SftpEntry* e = b.EntryAt(row);
     const bool folder = e && e->attrs.isDirectory();
     HMENU menu = CreatePopupMenu();
     if (e) {
-        if (folder) {
-            AppendMenuW(menu, MF_STRING, kOpen, L"Open");
-        } else {
-            AppendMenuW(menu, MF_STRING, kDownload, L"Download");
-            AppendMenuW(menu, MF_STRING, kDownloadTo, L"Download to...");
-        }
-        AppendMenuW(menu, MF_STRING, kRename, L"Rename...");
-        AppendMenuW(menu, MF_STRING, kDelete, L"Delete");
-        AppendMenuW(menu, MF_STRING, kCopyPath, L"Copy path");
+        if (folder) AppendMenuW(menu, MF_STRING, kOpen, L"&Open");
+        AppendMenuW(menu, MF_STRING, kDownload, L"&Download");
+        AppendMenuW(menu, MF_STRING, kDownloadTo, L"Download &to...");
+        AppendMenuW(menu, MF_STRING, kRename, L"&Rename...");
+        AppendMenuW(menu, MF_STRING, kDelete, L"De&lete");
+        AppendMenuW(menu, MF_STRING, kCopyPath, L"&Copy path");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     }
-    AppendMenuW(menu, MF_STRING, kUpload, L"Upload files here...");
-    AppendMenuW(menu, MF_STRING, kNewFolder, L"New folder...");
-    AppendMenuW(menu, MF_STRING, kRefresh, L"Refresh");
+    AppendMenuW(menu, MF_STRING, kUpload, L"&Upload files here...");
+    AppendMenuW(menu, MF_STRING, kUploadFolder, L"Upload a f&older here...");
+    AppendMenuW(menu, MF_STRING, kNewFolder, L"&New folder...");
+    AppendMenuW(menu, MF_STRING, kRefresh, L"Re&fresh");
     POINT pt{};
     GetCursorPos(&pt);
     const int choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
@@ -387,10 +414,16 @@ void AppWindow::ShowSidebarMenu(RemoteBrowser& b, int row) {
     const std::string folderPath = b.folder;
     switch (choice) {
         case kOpen: OpenSidebarRow(b, row); break;
-        case kDownload: if (e) DownloadEntry(b, *e, FreeName(DownloadsFolder(), e->name)); break;
+        case kDownload: if (e) DownloadEntry(b, *e, FreeName(DownloadsFolder(), WindowsFileName(e->name))); break;
         case kDownloadTo: {
             if (!e) break;
-            std::wstring path = Utf8ToWide(e->name);
+            if (folder) {
+                std::filesystem::path into;
+                if (PickFolder(hwnd_, L"Download " + Utf8ToWide(e->name) + L" into", into))
+                    DownloadEntry(b, *e, FreeName(into, WindowsFileName(e->name)));
+                break;
+            }
+            std::wstring path = Utf8ToWide(WindowsFileName(e->name));
             path.resize(32768, L'\0');
             OPENFILENAMEW ofn{};
             ofn.lStructSize = sizeof(ofn);
@@ -440,6 +473,11 @@ void AppWindow::ShowSidebarMenu(RemoteBrowser& b, int row) {
             }
             break;
         }
+        case kUploadFolder: {
+            std::filesystem::path chosen;
+            if (PickFolder(hwnd_, L"Upload a folder to " + Utf8ToWide(folderPath), chosen)) UploadFiles(b, {chosen});
+            break;
+        }
         case kNewFolder: {
             std::string name;
             if (!AskForText(hwnd_, L"New folder", L"Name of the new folder:", name)) break;
@@ -459,26 +497,30 @@ void AppWindow::ShowSidebarMenu(RemoteBrowser& b, int row) {
 
 void AppWindow::DownloadEntry(RemoteBrowser& b, const SftpEntry& e, const std::filesystem::path& to) {
     const std::string remote = SftpJoin(b.folder, e.name);
+    const bool folder = e.attrs.isDirectory();
     auto progress = std::make_shared<RemoteBrowser::Progress>();
-    progress->total = e.attrs.size;
+    progress->total = folder ? 0 : e.attrs.size;
+    auto count = std::make_shared<SftpClient::TreeCount>();
     SftpConnection* connection = b.connection.get();
     RemoteBrowser* target = &b;
     b.connection->Queue(
-        [remote, to, progress, connection](SftpClient& client, std::string& error) {
-            return client.Download(remote, to,
-                                   [progress, connection](uint64_t done, uint64_t total) {
-                                       progress->done = done;
-                                       if (total) progress->total = total;
-                                       return !connection->cancelled();
-                                   },
-                                   error);
+        [remote, to, folder, progress, count, connection](SftpClient& client, std::string& error) {
+            const SftpProgress report = [progress, connection](uint64_t done, uint64_t total) {
+                progress->done = done;
+                if (total) progress->total = total;
+                return !connection->cancelled();
+            };
+            return folder ? client.DownloadFolder(remote, to, report, *count, error)
+                          : client.Download(remote, to, report, error);
         },
-        [this, target, progress, to](bool ok, const std::string& error) {
+        [this, target, progress, count, folder, to](bool ok, const std::string& error) {
             if (target->progress == progress) target->progress.reset();
             const std::string name = PathName(to);
-            target->message = ok ? "Downloaded " + name : error;
+            std::string done = "Downloaded " + name;
+            if (folder) done += " (" + Counted(count->files, "file") + Skipped(count->skipped) + ")";
+            target->message = ok ? done : folder && count->files ? error + " " + Counted(count->files, "file") + " copied." : error;
             target->error = !ok;
-            if (ok) ShowStatusBanner("Downloaded " + name + " to " + WideToUtf8(to.parent_path().wstring()), 6000);
+            if (ok) ShowStatusBanner(done + " to " + WideToUtf8(to.parent_path().wstring()), 6000);
             InvalidateRect(hwnd_, nullptr, FALSE);
         });
     // Shown from when it starts; jobs before it are quick.
@@ -487,40 +529,135 @@ void AppWindow::DownloadEntry(RemoteBrowser& b, const SftpEntry& e, const std::f
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-void AppWindow::UploadFiles(RemoteBrowser& b, std::vector<std::filesystem::path> files) {
-    if (b.folder.empty() || files.empty()) return;
-    std::vector<std::filesystem::path> plain;
-    int folders = 0;
-    for (auto& f : files) {
+void AppWindow::UploadFiles(RemoteBrowser& b, std::vector<std::filesystem::path> items) {
+    if (b.folder.empty() || items.empty()) return;
+    const bool folders = std::any_of(items.begin(), items.end(), [](const std::filesystem::path& p) {
         std::error_code ec;
-        if (std::filesystem::is_directory(f, ec)) ++folders;
-        else plain.push_back(std::move(f));
+        return std::filesystem::is_directory(p, ec);
+    });
+    if (!folders) {
+        ConfirmUpload(b, std::move(items), -1, 0);
+        return;
     }
-    if (folders) ShowStatusBanner("Folders can't be uploaded yet, only files.", 5000);
-    if (plain.empty()) return;
+    // A folder can hold far more than it seems to, so count it first and say how much it is. The counting runs on
+    // the connection's thread, so a big folder doesn't stop the window.
+    struct Count {
+        int files = 0;
+        uint64_t bytes = 0;
+    };
+    auto counted = std::make_shared<Count>();
+    RemoteBrowser* target = &b;
     const std::string folder = b.folder;
-    auto progress = std::make_shared<RemoteBrowser::Progress>();
-    for (const auto& f : plain) {
-        std::error_code ec;
-        progress->total += std::filesystem::file_size(f, ec);
+    b.message = "Counting what to upload...";
+    b.error = false;
+    b.connection->Queue(
+        [items, counted](SftpClient&, std::string& error) {
+            namespace fs = std::filesystem;
+            for (const auto& item : items) {
+                std::error_code ec;
+                if (!fs::is_directory(item, ec)) {
+                    ++counted->files;
+                    counted->bytes += fs::file_size(item, ec);
+                    continue;
+                }
+                for (fs::recursive_directory_iterator it(item, fs::directory_options::skip_permission_denied, ec), end;
+                     !ec && it != end; it.increment(ec)) {
+                    if (it->is_symlink(ec)) {
+                        it.disable_recursion_pending();
+                    } else if (it->is_regular_file(ec)) {
+                        ++counted->files;
+                        counted->bytes += it->file_size(ec);
+                    }
+                }
+                if (ec) {
+                    error = "Couldn't look through " + PathName(item) + ": " + ec.message();
+                    return false;
+                }
+            }
+            return true;
+        },
+        [this, target, items, counted, folder](bool ok, const std::string& error) {
+            target->message = ok ? "" : error;
+            target->error = !ok;
+            if (ok && target->folder == folder) ConfirmUpload(*target, items, counted->files, counted->bytes);
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        });
+}
+
+// Asks before uploading folders (`files` is how many they hold, or -1 for only files) and before replacing what is
+// there already, then uploads.
+void AppWindow::ConfirmUpload(RemoteBrowser& b, std::vector<std::filesystem::path> items, int files, uint64_t bytes) {
+    const std::string folder = b.folder;
+    std::wstring clashes;
+    int clashCount = 0;
+    for (const auto& item : items) {
+        const std::string name = PathName(item);
+        for (const SftpEntry& e : b.entries) {
+            if (e.name != name) continue;
+            if (++clashCount <= 8) clashes += L"\n    " + Utf8ToWide(name);
+            break;
+        }
     }
+    if (clashCount > 8) clashes += L"\n    and " + std::to_wstring(clashCount - 8) + L" more";
+    std::wstring question;
+    if (files >= 0) {
+        const std::wstring what = items.size() == 1 ? Utf8ToWide(PathName(items[0])) : std::to_wstring(items.size()) + L" items";
+        question = L"Upload " + what + L" to " + Utf8ToWide(b.host) + L":" + Utf8ToWide(folder) + L"?\n\nThat is " +
+                   Utf8ToWide(Counted(files, "file") + ", " + FormatSize(bytes)) + L".";
+    }
+    if (clashCount) {
+        if (!question.empty()) question += L"\n\n";
+        question += L"These are already there:\n" + clashes +
+                    L"\n\nThey will be replaced. Folders are merged: files with the same names are replaced, and "
+                    L"others are kept.";
+        if (files < 0) question += L"\n\nReplace them?";
+    }
+    if (!question.empty() &&
+        MessageBoxW(hwnd_, question.c_str(), L"Termi-nous", (clashCount ? MB_ICONWARNING : MB_ICONQUESTION) | MB_YESNO |
+                                                                 MB_DEFBUTTON2) != IDYES)
+        return;
+
+    auto progress = std::make_shared<RemoteBrowser::Progress>();
+    auto count = std::make_shared<SftpClient::TreeCount>();
     SftpConnection* connection = b.connection.get();
     RemoteBrowser* target = &b;
-    const size_t count = plain.size();
     b.connection->Queue(
-        [plain, folder, progress, connection](SftpClient& client, std::string& error) {
-            uint64_t before = 0;
-            for (const auto& f : plain) {
+        [items, folder, progress, count, connection](SftpClient& client, std::string& error) {
+            namespace fs = std::filesystem;
+            // Everything's size first, for one total across files and folders.
+            std::vector<uint64_t> sizes;
+            for (const auto& item : items) {
                 std::error_code ec;
-                const uint64_t size = std::filesystem::file_size(f, ec);
-                if (!client.Upload(f, SftpJoin(folder, PathName(f)),
-                                   [&](uint64_t done, uint64_t) {
-                                       progress->done = before + done;
-                                       return !connection->cancelled();
-                                   },
-                                   error))
-                    return false;
-                before += size;
+                uint64_t size = 0;
+                if (fs::is_directory(item, ec)) {
+                    for (fs::recursive_directory_iterator it(item, fs::directory_options::skip_permission_denied, ec), end;
+                         !ec && it != end; it.increment(ec))
+                        if (!it->is_symlink(ec) && it->is_regular_file(ec)) size += it->file_size(ec);
+                } else {
+                    size = fs::file_size(item, ec);
+                }
+                sizes.push_back(size);
+                progress->total += size;
+            }
+            uint64_t before = 0;
+            for (size_t i = 0; i < items.size(); ++i) {
+                const SftpProgress report = [&](uint64_t done, uint64_t) {
+                    progress->done = before + done;
+                    return !connection->cancelled();
+                };
+                const std::string to = SftpJoin(folder, PathName(items[i]));
+                std::error_code ec;
+                if (fs::is_directory(items[i], ec)) {
+                    SftpClient::TreeCount one;
+                    const bool ok = client.UploadFolder(items[i], to, report, one, error);
+                    count->files += one.files;
+                    count->skipped += one.skipped;
+                    if (!ok) return false;
+                } else {
+                    if (!client.Upload(items[i], to, report, error)) return false;
+                    ++count->files;
+                }
+                before += sizes[i];
                 progress->done = before;
             }
             return true;
@@ -528,16 +665,16 @@ void AppWindow::UploadFiles(RemoteBrowser& b, std::vector<std::filesystem::path>
         [this, target, progress, count, folder](bool ok, const std::string& error) {
             if (target->progress == progress) target->progress.reset();
             if (ok) {
-                ShowStatusBanner(count == 1 ? "Uploaded 1 file" : "Uploaded " + std::to_string(count) + " files", 5000);
-                if (target->folder == folder) BrowseTo(*target, folder);
+                ShowStatusBanner("Uploaded " + Counted(count->files, "file") + Skipped(count->skipped), 5000);
             } else {
-                target->message = error;
+                target->message = count->files ? error + " " + Counted(count->files, "file") + " copied." : error;
                 target->error = true;
             }
+            if (ok && target->folder == folder) BrowseTo(*target, folder);
             InvalidateRect(hwnd_, nullptr, FALSE);
         });
     b.progress = progress;
-    b.transfer = count == 1 ? "Uploading " + PathName(plain[0]) : "Uploading " + std::to_string(count) + " files";
+    b.transfer = items.size() == 1 ? "Uploading " + PathName(items[0]) : "Uploading " + std::to_string(items.size()) + " items";
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 

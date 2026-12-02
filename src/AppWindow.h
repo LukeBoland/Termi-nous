@@ -137,7 +137,8 @@ private:
     void OpenSidebarRow(RemoteBrowser& b, int row);
     void ShowSidebarMenu(RemoteBrowser& b, int row);
     void DownloadEntry(RemoteBrowser& b, const SftpEntry& e, const std::filesystem::path& to);
-    void UploadFiles(RemoteBrowser& b, std::vector<std::filesystem::path> files);
+    void UploadFiles(RemoteBrowser& b, std::vector<std::filesystem::path> items);  // files and folders
+    void ConfirmUpload(RemoteBrowser& b, std::vector<std::filesystem::path> items, int files, uint64_t bytes);
     void RunSidebarJob(RemoteBrowser& b, const std::string& doing, SftpConnection::Job job, bool refresh);
     void ToggleTunnel(size_t index);
 

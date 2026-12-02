@@ -209,11 +209,11 @@ Windows PowerShell, PowerShell 7 and PowerShell 7 Preview from `Program Files` c
 Press `Ctrl+Shift+L` in an SSH session, or choose *Toggle Remote Files Sidebar* in the command palette, to show the files on its host beside the terminal. The sidebar follows the shell: when you `cd`, it goes there too. It knows where the shell is from OSC 7, or from the `user@host: ~/folder` title that most Linux prompts set. You can browse elsewhere in the meantime; the next `cd` brings it back.
 
 - **Double-click** a folder to open it, or a file to download it to your Downloads folder. A name that is already there gets a number, such as *report (2).pdf*.
-- **Drop files** from Explorer onto the sidebar, or use its upload button, to upload them to the folder shown.
-- **Right-click** to download somewhere else, rename, delete, make a folder, or copy a file's remote path.
+- **Drop files or folders** from Explorer onto the sidebar, or use its upload button, to upload them to the folder shown. Before uploading a folder it says how many files and how much that is, and asks; it also asks before replacing anything already there. A folder that is already there is merged with the one uploaded: files with the same names are replaced, and others are kept.
+- **Right-click** to download a file or a whole folder, here or somewhere else, upload a folder, rename, delete, make a folder, or copy a remote path.
 - The buttons along the top go up a folder, refresh, upload and close. A transfer shows its progress at the bottom, with a button to cancel it.
 
-The sidebar opens its own SSH connection, with the same host, user, port and key as the session. If it needs a password or a key's passphrase, a small box asks for it; see [Passwords for tunnels and files](#passwords-for-tunnels-and-files). Sessions that run a command of their own, such as `ssh host -t tmux`, can't show their files. Whole folders can't be uploaded or downloaded yet.
+The sidebar opens its own SSH connection, with the same host, user, port and key as the session. If it needs a password or a key's passphrase, a small box asks for it; see [Passwords for tunnels and files](#passwords-for-tunnels-and-files). Sessions that run a command of their own, such as `ssh host -t tmux`, can't show their files. Links inside folders are skipped rather than followed, and remote names that Windows doesn't allow, such as `what?.txt`, are saved with `_` in place of the characters it refuses.
 
 ## SSH tunnels
 

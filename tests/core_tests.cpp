@@ -619,6 +619,7 @@ class FakeSftpServer : public SftpTransport {
 public:
     std::map<std::string, std::string> files;
     std::set<std::string> dirs = {"/", "/home", "/home/me"};
+    std::set<std::string> links;
     size_t maxRead = 1 << 20;  // smaller makes the server answer reads short
     bool denyWrites = false;
     bool closed = false;
@@ -650,7 +651,7 @@ private:
     SftpAttrs AttrsOf(const std::string& path) {
         SftpAttrs a;
         a.flags = SftpAttrs::kPermissions | SftpAttrs::kSize;
-        a.permissions = dirs.count(path) ? 040755 : 0100644;
+        a.permissions = links.count(path) ? 0120777 : dirs.count(path) ? 040755 : 0100644;
         a.size = dirs.count(path) ? 0 : files[path].size();
         return a;
     }
@@ -681,6 +682,8 @@ private:
                 std::vector<std::string> names = {".", ".."};
                 for (const auto& d : dirs)
                     if (d != "/" && d != path && SftpParent(d) == path) names.push_back(d);
+                for (const auto& l : links)
+                    if (SftpParent(l) == path) names.push_back(l);
                 for (const auto& [f, content] : files)
                     if (SftpParent(f) == path) names.push_back(f);
                 const std::string handle = "d" + std::to_string(nextHandle_++);
@@ -739,7 +742,10 @@ private:
                 return Status(id, sftp::kOk);
             }
             case sftp::kClose: return Status(id, sftp::kOk);
-            case sftp::kMkdir: dirs.insert(r.Str()); return Status(id, sftp::kOk);
+            case sftp::kMkdir: {
+                const std::string path = r.Str();
+                return Status(id, !files.count(path) && dirs.insert(path).second ? sftp::kOk : sftp::kFailure);
+            }
             case sftp::kRemove: return Status(id, files.erase(r.Str()) ? sftp::kOk : sftp::kNoSuchFile);
             case sftp::kRmdir: return Status(id, dirs.erase(r.Str()) ? sftp::kOk : sftp::kNoSuchFile);
             case sftp::kRename: {
@@ -837,6 +843,43 @@ static void TestSftp() {
     server.denyWrites = false;
     CHECK(!client.Upload(dir / "missing", "/home/me/x", nullptr, error));
 
+    // Whole folders, both ways.
+    server.dirs.insert({"/home/me/site", "/home/me/site/css", "/home/me/site/empty"});
+    server.files["/home/me/site/index.html"] = "<h1>hi</h1>";
+    server.files["/home/me/site/css/a.css"] = std::string(70000, 'c');
+    server.files["/home/me/site/what?.txt"] = "odd name";
+    server.links.insert("/home/me/site/loop");  // would lead back up
+    SftpClient::TreeCount count;
+    uint64_t treeDone = 0, treeTotal = 0;
+    auto watch = [&](uint64_t done, uint64_t total) {
+        treeDone = done;
+        treeTotal = total;
+        return true;
+    };
+    CHECK(client.DownloadFolder("/home/me/site", dir / "site", watch, count, error));
+    CHECK(count.files == 3 && count.folders == 3 && count.skipped == 1);
+    CHECK(treeTotal == 70000 + 11 + 8 && treeDone == treeTotal);
+    CHECK(ReadFileBytes(dir / "site" / "index.html") == "<h1>hi</h1>" &&
+          ReadFileBytes(dir / "site" / "css" / "a.css").size() == 70000 &&
+          ReadFileBytes(dir / "site" / "what_.txt") == "odd name" && std::filesystem::is_directory(dir / "site" / "empty"));
+    CHECK(client.UploadFolder(dir / "site", "/home/me/copy", watch, count, error));
+    CHECK(count.files == 3 && count.folders == 3 && count.skipped == 0 && treeDone == treeTotal);
+    CHECK(server.files["/home/me/copy/css/a.css"].size() == 70000 && server.files["/home/me/copy/what_.txt"] == "odd name");
+    CHECK(server.dirs.count("/home/me/copy/empty") && server.dirs.count("/home/me/copy/css"));
+    // Again, over the folders that are now there.
+    server.files["/home/me/copy/index.html"] = "old";
+    CHECK(client.UploadFolder(dir / "site", "/home/me/copy", nullptr, count, error) &&
+          server.files["/home/me/copy/index.html"] == "<h1>hi</h1>");
+    // A file where a folder should go.
+    server.files["/home/me/clash"] = "x";
+    CHECK(!client.UploadFolder(dir / "site", "/home/me/clash", nullptr, count, error) && !error.empty());
+    // Cancelling before anything is copied.
+    CHECK(!client.DownloadFolder("/home/me/site", dir / "cancelled", [](uint64_t, uint64_t) { return false; }, count, error));
+    CHECK(error == "Cancelled." && !std::filesystem::exists(dir / "cancelled"));
+    CHECK(WindowsFileName("a:b*c.txt") == "a_b_c.txt" && WindowsFileName("dots..") == "dots__" &&
+          WindowsFileName("con") == "_con" && WindowsFileName("COM3.log") == "_COM3.log" &&
+          WindowsFileName("console") == "console" && WindowsFileName("") == "_");
+
     // Folders and names.
     CHECK(client.MakeFolder("/home/me/new", error) && server.dirs.count("/home/me/new"));
     CHECK(client.Rename("/home/me/a.txt", "/home/me/c.txt", error) && server.files.count("/home/me/c.txt"));
@@ -919,8 +962,27 @@ static void TestSftpLive() {
                          client.RemoveFile("tn-live/big.bin", error) && client.RemoveFolder("tn-live", error);
               },
               [](bool ok, const std::string& error) { CHECK(ok); if (!ok) std::printf("  round trip: %s\n", error.c_str()); });
+        // A folder there and back, with a folder inside and an empty one.
+        std::filesystem::create_directories(dir / "tree" / "inner");
+        std::filesystem::create_directories(dir / "tree" / "empty");
+        { std::ofstream(dir / "tree" / "top.txt", std::ios::binary) << "top"; }
+        { std::ofstream(dir / "tree" / "inner" / "deep.bin", std::ios::binary) << big.substr(0, 200000); }
+        SftpClient::TreeCount up, down;
+        queue([&](SftpClient& client, std::string& error) {
+                  std::string ignored;
+                  const bool ok = client.UploadFolder(dir / "tree", "tn-live-tree", nullptr, up, error) &&
+                                  client.DownloadFolder("tn-live-tree", dir / "back", nullptr, down, error);
+                  for (const char* f : {"tn-live-tree/top.txt", "tn-live-tree/inner/deep.bin"}) client.RemoveFile(f, ignored);
+                  for (const char* d : {"tn-live-tree/inner", "tn-live-tree/empty", "tn-live-tree"}) client.RemoveFolder(d, ignored);
+                  return ok;
+              },
+              [](bool ok, const std::string& error) { CHECK(ok); if (!ok) std::printf("  folders: %s\n", error.c_str()); });
         const auto start = std::chrono::steady_clock::now();
         finishAll(c, pending);
+        CHECK(up.files == 2 && up.folders == 3 && down.files == 2 && down.folders == 3);
+        CHECK(ReadFileBytes(dir / "back" / "top.txt") == "top" &&
+              ReadFileBytes(dir / "back" / "inner" / "deep.bin") == big.substr(0, 200000) &&
+              std::filesystem::is_directory(dir / "back" / "empty"));
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
         CHECK(pending == 0 && c.connected() && !c.home().empty());
         CHECK(ReadFileBytes(dir / "back.bin") == big);

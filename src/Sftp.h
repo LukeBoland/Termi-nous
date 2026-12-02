@@ -114,6 +114,20 @@ public:
     bool Upload(const std::filesystem::path& local, const std::string& remote, const SftpProgress& progress,
                 std::string& error);
 
+    // Whole folders. Links are skipped rather than followed, so that one can't lead round in a circle. Progress counts
+    // the bytes of every file; the total is known once the folder has been looked through.
+    struct TreeCount {
+        int files = 0;    // copied
+        int folders = 0;  // made
+        int skipped = 0;  // links, and other things that aren't files or folders
+    };
+    // Copies a remote folder to `local`, which is made if needed. Files already there are replaced.
+    bool DownloadFolder(const std::string& remote, const std::filesystem::path& local, const SftpProgress& progress,
+                        TreeCount& count, std::string& error);
+    // Copies a local folder to `remote`, which is made if needed. Files already there are replaced.
+    bool UploadFolder(const std::filesystem::path& local, const std::string& remote, const SftpProgress& progress,
+                      TreeCount& count, std::string& error);
+
     // How many reads or writes are in flight at once, and how big each is.
     static constexpr int kWindow = 16;
     static constexpr uint32_t kChunk = 32768;
@@ -138,6 +152,9 @@ private:
     bool broken_ = false;  // the connection can't be used any more
 };
 
+// A remote name as a Windows file name: characters Windows doesn't allow become "_", and so do trailing dots and
+// spaces, which it drops. Reserved names such as "con" get a "_" in front.
+std::string WindowsFileName(const std::string& name);
 // Joins a remote folder and a name with "/".
 std::string SftpJoin(const std::string& folder, const std::string& name);
 // The folder a remote path is in: "/home/me" for "/home/me/file", "/" for "/home".

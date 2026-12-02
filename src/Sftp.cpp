@@ -530,6 +530,174 @@ bool SftpClient::Upload(const std::filesystem::path& local, const std::string& r
     return true;
 }
 
+namespace {
+
+std::filesystem::path PathFromUtf8(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
+
+std::string Utf8FromPath(const std::filesystem::path& p) {
+    const auto s = p.u8string();
+    return std::string(s.begin(), s.end());
+}
+
+// Joins progress over several files into one count for the whole lot.
+struct TreeProgress {
+    const SftpProgress& outer;
+    uint64_t before = 0, total = 0;
+    SftpProgress ForFile() {
+        return [this](uint64_t done, uint64_t) { return !outer || outer(before + done, total); };
+    }
+};
+
+constexpr int kMaxTreeEntries = 200000;  // a folder bigger than this is more likely a mistake
+
+}  // namespace
+
+std::string WindowsFileName(const std::string& name) {
+    std::string out;
+    for (char c : name)
+        out += (static_cast<unsigned char>(c) < 0x20 || std::string("<>:\"/\\|?*").find(c) != std::string::npos) ? '_' : c;
+    for (size_t i = out.size(); i > 0 && (out[i - 1] == '.' || out[i - 1] == ' '); --i) out[i - 1] = '_';
+    if (out.empty()) return "_";
+    // con, prn, aux, nul, com1 to com9 and lpt1 to lpt9, with or without an extension, name devices.
+    std::string stem = out.substr(0, out.find('.'));
+    std::transform(stem.begin(), stem.end(), stem.begin(),
+                   [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
+    const bool device = stem == "con" || stem == "prn" || stem == "aux" || stem == "nul" ||
+                        (stem.size() == 4 && (stem.rfind("com", 0) == 0 || stem.rfind("lpt", 0) == 0) &&
+                         stem[3] >= '1' && stem[3] <= '9');
+    return device ? "_" + out : out;
+}
+
+bool SftpClient::DownloadFolder(const std::string& remote, const std::filesystem::path& local,
+                                const SftpProgress& progress, TreeCount& count, std::string& error) {
+    count = TreeCount{};
+    // First look through the whole folder, so that the total is known.
+    struct File {
+        std::string remote;
+        std::filesystem::path local;
+        uint64_t size;
+    };
+    std::vector<File> files;
+    std::vector<std::filesystem::path> folders = {local};
+    std::vector<std::pair<std::string, std::filesystem::path>> pending = {{remote, local}};
+    uint64_t total = 0;
+    int seen = 0;
+    while (!pending.empty()) {
+        auto [from, to] = pending.back();
+        pending.pop_back();
+        std::vector<SftpEntry> entries;
+        if (!List(from, entries, error)) return false;
+        for (const SftpEntry& e : entries) {
+            if (++seen > kMaxTreeEntries) {
+                error = remote + " has more than " + std::to_string(kMaxTreeEntries) + " files and folders.";
+                return false;
+            }
+            const std::string path = SftpJoin(from, e.name);
+            const std::filesystem::path target = to / PathFromUtf8(WindowsFileName(e.name));
+            const uint32_t type = e.attrs.permissions & 0170000;
+            if (e.attrs.isDirectory()) {
+                folders.push_back(target);
+                pending.push_back({path, target});
+            } else if (!(e.attrs.flags & SftpAttrs::kPermissions) || type == 0100000) {
+                files.push_back({path, target, e.attrs.size});
+                total += e.attrs.size;
+            } else {
+                ++count.skipped;  // a link, a device, a socket...
+            }
+        }
+    }
+    if (progress && !progress(0, total)) {
+        error = "Cancelled.";
+        return false;
+    }
+    for (const auto& folder : folders) {
+        std::error_code ec;
+        std::filesystem::create_directories(folder, ec);
+        if (ec) {
+            error = "Couldn't make the folder " + Utf8FromPath(folder) + ": " + ec.message();
+            return false;
+        }
+        ++count.folders;
+    }
+    TreeProgress tree{progress, 0, total};
+    for (const File& f : files) {
+        if (!Download(f.remote, f.local, tree.ForFile(), error)) return false;
+        tree.before += f.size;
+        ++count.files;
+    }
+    return true;
+}
+
+bool SftpClient::UploadFolder(const std::filesystem::path& local, const std::string& remote,
+                              const SftpProgress& progress, TreeCount& count, std::string& error) {
+    count = TreeCount{};
+    namespace fs = std::filesystem;
+    std::vector<std::pair<fs::path, std::string>> files;  // local file, remote path
+    std::vector<std::string> folders = {remote};
+    uint64_t total = 0;
+    int seen = 0;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(local, fs::directory_options::skip_permission_denied, ec), end;
+         !ec && it != end; it.increment(ec)) {
+        if (++seen > kMaxTreeEntries) {
+            error = Utf8FromPath(local.filename()) + " has more than " + std::to_string(kMaxTreeEntries) +
+                    " files and folders.";
+            return false;
+        }
+        const fs::file_status link = it->symlink_status(ec);
+        bool isLink = fs::is_symlink(link);
+#ifdef _WIN32
+        isLink = isLink || link.type() == fs::file_type::junction;
+#endif
+        const auto generic = fs::relative(it->path(), local, ec).generic_u8string();  // with "/" between folders
+        const std::string relative(generic.begin(), generic.end());
+        const std::string target = SftpJoin(remote, relative);
+        if (isLink) {
+            ++count.skipped;
+            it.disable_recursion_pending();
+        } else if (it->is_directory(ec)) {
+            folders.push_back(target);
+        } else if (it->is_regular_file(ec)) {
+            const uint64_t size = it->file_size(ec);
+            files.push_back({it->path(), target});
+            total += size;
+        } else {
+            ++count.skipped;
+        }
+    }
+    if (ec) {
+        error = "Couldn't look through " + Utf8FromPath(local.filename()) + ": " + ec.message();
+        return false;
+    }
+    if (progress && !progress(0, total)) {
+        error = "Cancelled.";
+        return false;
+    }
+    for (const std::string& folder : folders) {
+        // A folder that is already there is fine; anything else in the way isn't.
+        std::string ignored;
+        if (!MakeFolder(folder, ignored)) {
+            if (broken_) {
+                error = kClosed;
+                return false;
+            }
+            SftpAttrs a;
+            if (!Stat(folder, a, error) || !a.isDirectory()) {
+                if (error.empty()) error = folder + ": something other than a folder is already there.";
+                return false;
+            }
+        }
+        ++count.folders;
+    }
+    TreeProgress tree{progress, 0, total};
+    for (const auto& [from, to] : files) {
+        if (!Upload(from, to, tree.ForFile(), error)) return false;
+        tree.before += fs::file_size(from, ec);
+        ++count.files;
+    }
+    return true;
+}
+
 std::string SftpJoin(const std::string& folder, const std::string& name) {
     if (folder.empty()) return name;
     return folder.back() == '/' ? folder + name : folder + "/" + name;
