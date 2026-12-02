@@ -17,6 +17,7 @@
 #include "../src/Session.h"
 #include "../src/Sftp.h"
 #include "../src/SftpDrag.h"
+#include "../src/Tftp.h"
 #include "../src/Telnet.h"
 #include "../src/Terminal.h"
 #include "../src/Tunnels.h"
@@ -25,6 +26,7 @@
 
 #ifdef _WIN32
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <shlobj.h>
 #pragma comment(lib, "ws2_32.lib")
@@ -1104,6 +1106,286 @@ static void TestSftpLive() {
 }
 #endif
 
+static void TestTftpProtocol() {
+    tftp::Request r;
+    r.op = tftp::kRrq;
+    r.file = "configs/switch1.cfg";
+    r.mode = "octet";
+    r.options = {{"blksize", "1428"}, {"tsize", "0"}, {"windowsize", "200"}, {"timeout", "0"}, {"multicast", ""}};
+    const std::string wire = tftp::MakeRequest(r);
+    tftp::Request back;
+    CHECK(tftp::ParseRequest(wire.data(), wire.size(), back) && back.file == r.file && back.mode == "octet" &&
+          back.options.size() == 5);
+    std::string upper = wire;
+    upper.replace(upper.find("octet"), 5, "OCTET");
+    CHECK(tftp::ParseRequest(upper.data(), upper.size(), back) && back.mode == "octet");
+    CHECK(!tftp::ParseRequest(wire.data(), 3, back));
+    const std::string ack = tftp::MakeAck(7);
+    CHECK(!tftp::ParseRequest(ack.data(), ack.size(), back) && tftp::OpcodeOf(ack.data(), ack.size()) == tftp::kAck &&
+          tftp::Block(ack.data(), ack.size()) == 7);
+    const std::string err = tftp::MakeError(tftp::kNotFound, "File not found");
+    CHECK(tftp::ErrorMessage(err.data(), err.size()) == "File not found");
+
+    // Options: within limits, timeout 0 is refused, and unknown ones are left out of the reply.
+    tftp::Agreed a = tftp::Negotiate(r, 5000);
+    CHECK(a.blockSize == 1428 && a.window == 64 && a.timeoutSeconds == 3 && a.sizeKnown && a.size == 5000);
+    CHECK(a.reply.size() == 3 && a.reply[1].second == "5000" && a.reply[2].second == "64");
+    r.options = {{"blksize", "4"}, {"blksize", "99999"}};
+    a = tftp::Negotiate(r, 0);
+    CHECK(a.blockSize == 65464 && a.reply.size() == 1);
+    r.op = tftp::kWrq;
+    r.options = {{"tsize", "123456"}};
+    a = tftp::Negotiate(r, 0);
+    CHECK(a.sizeKnown && a.size == 123456 && a.reply[0].second == "123456");
+    r.options = {};
+    CHECK(tftp::Negotiate(r, 0).reply.empty());
+
+    CHECK(tftp::ToNetascii("a\nb\r\nc\rd") == std::string("a\r\nb\r\nc\r\0d", 10));
+    CHECK(tftp::FromNetascii(std::string("a\r\nb\r\0c", 7)) == "a\r\nb\rc");
+
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "tn_tftp_paths";
+    std::filesystem::create_directories(root / "sub");
+    std::filesystem::path p;
+    std::string why;
+    CHECK(tftp::ResolvePath(root, "/sub/fw.bin", p, why) && p == root / "sub" / "fw.bin");
+    CHECK(tftp::ResolvePath(root, "sub\\fw.bin", p, why) && p == root / "sub" / "fw.bin");
+    CHECK(tftp::ResolvePath(root, "new.cfg", p, why) && p == root / "new.cfg");
+    for (const char* bad : {"../secret", "sub/../../x", "c:/windows/win.ini", "C:\\x", "file.txt:stream", "con",
+                            "a?b", "/", "", "trailing."})
+        CHECK(!tftp::ResolvePath(root, bad, p, why) && !why.empty());
+    std::filesystem::remove_all(root);
+}
+
+#ifdef _WIN32
+// A small TFTP client over loopback, which can also misbehave on purpose.
+struct TftpTestClient {
+    SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    sockaddr_in server{};
+    bool learned = false;  // the transfer's own port
+    TftpTestClient(int port) {
+        sockaddr_in local{};
+        local.sin_family = AF_INET;
+        inet_pton(AF_INET, "127.0.0.1", &local.sin_addr);
+        bind(s, reinterpret_cast<sockaddr*>(&local), sizeof(local));
+        server.sin_family = AF_INET;
+        server.sin_port = htons(static_cast<u_short>(port));
+        inet_pton(AF_INET, "127.0.0.1", &server.sin_addr);
+        DWORD ms = 3000;
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&ms), sizeof(ms));
+    }
+    ~TftpTestClient() { closesocket(s); }
+    void Send(const std::string& p) {
+        sendto(s, p.data(), static_cast<int>(p.size()), 0, reinterpret_cast<sockaddr*>(&server), sizeof(server));
+    }
+    std::string Receive() {
+        char buf[70000];
+        sockaddr_in from{};
+        int len = sizeof(from);
+        const int n = recvfrom(s, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &len);
+        if (n <= 0) return {};
+        if (!learned) server.sin_port = from.sin_port, learned = true;
+        return std::string(buf, static_cast<size_t>(n));
+    }
+    // A whole download; options as given. Returns the file, or "" with `error` set.
+    std::string Get(const std::string& file, std::vector<std::pair<std::string, std::string>> options, std::string& error,
+                    uint32_t block = 512, std::vector<std::pair<std::string, std::string>>* oack = nullptr,
+                    const std::string& mode = "octet") {
+        tftp::Request r;
+        r.op = tftp::kRrq;
+        r.file = file;
+        r.mode = mode;
+        r.options = std::move(options);
+        Send(tftp::MakeRequest(r));
+        std::string out;
+        uint16_t expected = 1;
+        for (;;) {
+            const std::string p = Receive();
+            if (p.empty()) {
+                error = "timed out";
+                return {};
+            }
+            const uint16_t op = tftp::OpcodeOf(p.data(), p.size());
+            if (op == tftp::kError) {
+                error = tftp::ErrorMessage(p.data(), p.size()) + " (" + std::to_string(tftp::Block(p.data(), p.size())) + ")";
+                return {};
+            }
+            if (op == tftp::kOack) {
+                if (oack) {
+                    std::vector<std::string> fields;
+                    size_t start = 2;
+                    for (size_t i = 2; i < p.size(); ++i)
+                        if (p[i] == '\0') fields.emplace_back(p.data() + start, i - start), start = i + 1;
+                    for (size_t i = 0; i + 1 < fields.size(); i += 2) oack->push_back({fields[i], fields[i + 1]});
+                }
+                Send(tftp::MakeAck(0));
+                continue;
+            }
+            if (op != tftp::kData) continue;
+            if (tftp::Block(p.data(), p.size()) != expected) continue;
+            out.append(p.data() + 4, p.size() - 4);
+            Send(tftp::MakeAck(expected));
+            ++expected;
+            if (p.size() - 4 < block) return out;
+        }
+    }
+    bool Put(const std::string& file, const std::string& content, std::string& error) {
+        tftp::Request r;
+        r.op = tftp::kWrq;
+        r.file = file;
+        r.mode = "octet";
+        Send(tftp::MakeRequest(r));
+        uint16_t block = 0;
+        size_t offset = 0;
+        for (;;) {
+            const std::string p = Receive();
+            if (p.empty()) {
+                error = "timed out";
+                return false;
+            }
+            const uint16_t op = tftp::OpcodeOf(p.data(), p.size());
+            if (op == tftp::kError) {
+                error = tftp::ErrorMessage(p.data(), p.size()) + " (" + std::to_string(tftp::Block(p.data(), p.size())) + ")";
+                return false;
+            }
+            if (op != tftp::kAck || tftp::Block(p.data(), p.size()) != block) continue;
+            if (block > 0 && (offset == content.size() + 1)) return true;  // the short last block was acknowledged
+            const size_t len = std::min<size_t>(512, content.size() - std::min(offset, content.size()));
+            ++block;
+            Send(tftp::MakeData(block, content.data() + std::min(offset, content.size()), len));
+            offset = len < 512 ? content.size() + 1 : offset + len;
+        }
+    }
+};
+
+static void TestTftpServer() {
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "tn_tftp_server";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "sub");
+    std::string fw;
+    for (int i = 0; i < 300000; ++i) fw += static_cast<char>((i * 131) % 256);
+    { std::ofstream(root / "sub" / "fw.bin", std::ios::binary) << fw; }
+    { std::ofstream(root / "exact.bin", std::ios::binary) << std::string(1024, 'x'); }
+    { std::ofstream(root / "notes.txt", std::ios::binary) << "one\ntwo\n"; }
+    { std::ofstream(std::filesystem::temp_directory_path() / "tn_tftp_secret.txt") << "secret"; }
+
+    int wakes = 0;
+    TftpServer server([&] { ++wakes; });
+    TftpSettings settings;
+    settings.folder = root.wstring();
+    settings.address = "127.0.0.1";  // loopback only, so that Windows Firewall has nothing to ask
+    settings.port = 0;               // any free port
+    settings.allowUploads = true;
+    std::string error;
+    CHECK(server.Start(settings, error) && server.running() && server.port() > 0);
+    const int port = server.port();
+
+    {
+        TftpTestClient c(port);
+        CHECK(c.Get("/sub/fw.bin", {}, error) == fw);  // plain, 512 bytes at a time
+    }
+    {
+        TftpTestClient c(port);
+        std::vector<std::pair<std::string, std::string>> oack;
+        CHECK(c.Get("sub\\fw.bin", {{"blksize", "1428"}, {"tsize", "0"}, {"windowsize", "8"}}, error, 1428, &oack) == fw);
+        CHECK(oack.size() == 3 && oack[1].first == "tsize" && oack[1].second == std::to_string(fw.size()));
+    }
+    {
+        TftpTestClient c(port);
+        CHECK(c.Get("exact.bin", {}, error) == std::string(1024, 'x'));  // ends with an empty block
+    }
+    {
+        TftpTestClient c(port);
+        CHECK(c.Get("notes.txt", {}, error, 512, nullptr, "netascii") == "one\r\ntwo\r\n");
+    }
+    for (const char* bad : {"../tn_tftp_secret.txt", "missing.bin"}) {
+        TftpTestClient c(port);
+        CHECK(c.Get(bad, {}, error).empty() && !error.empty());
+    }
+
+    // Uploads: in place only once complete, not over an existing file unless allowed.
+    std::string upload(2000, 'u');
+    {
+        TftpTestClient c(port);
+        CHECK(c.Put("backup.cfg", upload, error));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(ReadFileBytes(root / "backup.cfg") == upload);
+    {
+        TftpTestClient c(port);
+        CHECK(!c.Put("backup.cfg", "new", error) && error.find("(6)") != std::string::npos);
+        CHECK(ReadFileBytes(root / "backup.cfg") == upload);
+    }
+
+    // A device that misses a block: the server sends it again once the agreed second has passed.
+    {
+        TftpTestClient c(port);
+        tftp::Request r;
+        r.op = tftp::kRrq;
+        r.file = "notes.txt";
+        r.mode = "octet";
+        r.options = {{"timeout", "1"}};
+        c.Send(tftp::MakeRequest(r));
+        CHECK(tftp::OpcodeOf(c.Receive().data(), 2) == tftp::kOack);
+        c.Send(tftp::MakeAck(0));
+        const std::string first = c.Receive();  // not acknowledged
+        const auto before = std::chrono::steady_clock::now();
+        const std::string again = c.Receive();
+        const auto waited = std::chrono::steady_clock::now() - before;
+        CHECK(!first.empty() && again == first && waited > std::chrono::milliseconds(700));
+        c.Send(tftp::MakeAck(1));
+    }
+
+    server.Stop();
+    CHECK(!server.running());
+    settings.allowUploads = false;
+    settings.allowOverwrite = true;
+    CHECK(server.Start(settings, error));
+    {
+        TftpTestClient c(server.port());
+        CHECK(!c.Put("other.cfg", "x", error) && error.find("(2)") != std::string::npos);
+    }
+    // The same port twice: the second says so.
+    {
+        TftpServer second(nullptr);
+        TftpSettings same = settings;
+        same.port = server.port();
+        CHECK(!second.Start(same, error) && error.find("already in use") != std::string::npos);
+    }
+    const auto transfers = server.Transfers();
+    CHECK(!transfers.empty() && transfers.back().upload && transfers.back().state == TftpTransfer::Failed);
+    server.Stop();
+    CHECK(wakes > 0);
+    const std::filesystem::path missing = root / "nope";
+    settings.folder = missing.wstring();
+    CHECK(!server.Start(settings, error) && error.find("folder") != std::string::npos);
+
+    // An independent client, when asked for: curl, as shipped with Windows.
+    char* raw = nullptr;
+    size_t rawSize = 0;
+    if (_dupenv_s(&raw, &rawSize, "TN_TFTP_CURL") == 0 && raw) {
+        std::free(raw);
+        settings.folder = root.wstring();
+        settings.allowUploads = true;
+        CHECK(server.Start(settings, error));
+        const std::string url = "tftp://127.0.0.1:" + std::to_string(server.port()) + "/";
+        const std::string out = (root / "curl.out").string();
+        auto run = [](const std::string& cmd) { return std::system(("\"" + cmd + "\"").c_str()); };
+        const std::string curl = "C:\\Windows\\System32\\curl.exe -s -S --max-time 30 ";
+        CHECK(run(curl + url + "sub/fw.bin -o " + out) == 0 && ReadFileBytes(out) == fw);
+        CHECK(run(curl + "--tftp-blksize 1428 " + url + "sub/fw.bin -o " + out) == 0 && ReadFileBytes(out) == fw);
+        CHECK(run(curl + "--tftp-no-options " + url + "exact.bin -o " + out) == 0 && ReadFileBytes(out) == std::string(1024, 'x'));
+        CHECK(run(curl + "-T " + (root / "sub" / "fw.bin").string() + " " + url + "uploaded.bin") == 0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        CHECK(ReadFileBytes(root / "uploaded.bin") == fw);
+        CHECK(run(curl + url + "../tn_tftp_secret.txt -o " + out + " 2>nul") != 0);
+        server.Stop();
+        std::printf("TFTP checked with curl\n");
+    }
+    std::filesystem::remove_all(root);
+    std::filesystem::remove(std::filesystem::temp_directory_path() / "tn_tftp_secret.txt");
+}
+#endif
+
 static void TestPowerShellVersions() {
     CHECK(PwshFolderName("7") == "PowerShell 7");
     CHECK(PwshFolderName("7-preview") == "PowerShell 7 Preview");
@@ -1569,6 +1851,7 @@ int main() {
     TestTunnels();
     TestPowerShellVersions();
     TestSftp();
+    TestTftpProtocol();
     TestSerialPresets();
     TestTelnetCodec();
     TestWorkspaceSplitsAndNavigation();
@@ -1577,6 +1860,7 @@ int main() {
     TestConPtyNaturalExit();
     TestConPtyInteractiveExit();
     TestConPtyTerminate();
+    TestTftpServer();
     TestSftpLive();
 #endif
     if (g_failures == 0) std::printf("All tests passed\n");

@@ -91,6 +91,7 @@
     <ClCompile Include="src\Tunnels.cpp" />
     <ClCompile Include="src\Sftp.cpp" />
     <ClCompile Include="src\SftpDrag.cpp" />
+    <ClCompile Include="src\Tftp.cpp" />
     <ClCompile Include="src\Terminal.cpp" />
     <ClCompile Include="src\Workspace.cpp" />
   </ItemGroup>
@@ -109,6 +110,7 @@
     <ClInclude Include="src\Tunnels.h" />
     <ClInclude Include="src\Sftp.h" />
     <ClInclude Include="src\SftpDrag.h" />
+    <ClInclude Include="src\Tftp.h" />
     <ClInclude Include="src\Terminal.h" />
     <ClInclude Include="src\Utf.h" />
     <ClInclude Include="src\Win32Common.h" />

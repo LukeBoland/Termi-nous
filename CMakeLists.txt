@@ -18,6 +18,7 @@ add_library(terminous_core STATIC
     src/Tunnels.cpp
     src/Sftp.cpp
     src/SftpDrag.cpp
+    src/Tftp.cpp
     src/Workspace.cpp
 )
 target_include_directories(terminous_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
