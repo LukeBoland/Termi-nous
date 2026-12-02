@@ -54,10 +54,10 @@ SshLogLine ClassifySshLine(const std::string& raw) {
     r.kind = SshLogLine::Error;
     if (line.find("Host key verification failed") != std::string::npos) {
         r.kind = SshLogLine::Fatal;
-        r.message = "Its host's key is new or has changed: open the host in an SSH tab to accept it.";
+        r.message = "The host's key wasn't accepted, or has changed since it was.";
     } else if (line.find("Permission denied (") != std::string::npos) {
         r.kind = SshLogLine::Fatal;
-        r.message = "The server refused the login. Without a terminal to type in, ssh needs a key or the SSH agent.";
+        r.message = "The server refused the login: the password or key wasn't accepted, or the login was cancelled.";
     } else if (const std::string port = NumberAfter(line, "cannot listen to port: "); !port.empty()) {
         r.message = "Port " + port + " can't be used on this computer: another program has it, or it is reserved.";
     } else if (const std::string rport = NumberAfter(line, "remote port forwarding failed for listen port ");
@@ -99,6 +99,41 @@ struct TunnelManager::Channel {
 namespace {
 
 uint64_t Now() { return GetTickCount64(); }
+
+std::wstring& AskPassProgram() {
+    static std::wstring path;
+    return path;
+}
+
+}  // namespace
+
+void SetAskPassProgram(const std::wstring& path) { AskPassProgram() = path; }
+
+std::wstring AskPassEnvironment(const std::string& purpose) {
+    if (AskPassProgram().empty()) return {};
+    const std::wstring ours[] = {
+        L"SSH_ASKPASS=" + AskPassProgram(),
+        L"SSH_ASKPASS_REQUIRE=force",  // even without a display, as on Windows
+        L"TERMINOUS_ASKPASS=1",
+        L"TERMINOUS_ASKPASS_TITLE=" + Utf8ToWide(purpose),
+    };
+    auto replaced = [](const wchar_t* entry) {
+        for (const wchar_t* name : {L"SSH_ASKPASS=", L"SSH_ASKPASS_REQUIRE=", L"TERMINOUS_ASKPASS=", L"TERMINOUS_ASKPASS_TITLE="})
+            if (_wcsnicmp(entry, name, wcslen(name)) == 0) return true;
+        return false;
+    };
+    std::wstring block;
+    if (wchar_t* env = GetEnvironmentStringsW()) {
+        for (const wchar_t* p = env; *p; p += wcslen(p) + 1)
+            if (!replaced(p)) block.append(p).push_back(L'\0');
+        FreeEnvironmentStringsW(env);
+    }
+    for (const auto& entry : ours) block.append(entry).push_back(L'\0');
+    block.push_back(L'\0');
+    return block;
+}
+
+namespace {
 
 // Once ssh is logged in, a forward that hasn't said it is ready after this long is taken to be.
 constexpr uint64_t kOpenAfterMs = 4000;
@@ -194,10 +229,13 @@ bool TunnelManager::Launch(Entry& e) {
     si.lpAttributeList = attrs;
 
     std::wstring cmd = Utf8ToWide(TunnelCommandLine(e.tunnel, e.host));
+    std::wstring env = AskPassEnvironment("Tunnel " + e.tunnel.name);
+    AllowSetForegroundWindow(ASFW_ANY);  // so that a password box can come to the front
     PROCESS_INFORMATION pi{};
-    const BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE,
-                                   CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
-                                   nullptr, &si.StartupInfo, &pi);
+    const BOOL ok = CreateProcessW(
+        nullptr, cmd.data(), nullptr, nullptr, TRUE,
+        CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+        env.empty() ? nullptr : env.data(), nullptr, &si.StartupInfo, &pi);
     const DWORD error = GetLastError();
     DeleteProcThreadAttributeList(attrs);
     CloseHandle(writeEnd);

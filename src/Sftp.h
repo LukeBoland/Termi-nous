@@ -142,8 +142,8 @@ private:
 std::string SftpJoin(const std::string& folder, const std::string& name);
 // The folder a remote path is in: "/home/me" for "/home/me/file", "/" for "/home".
 std::string SftpParent(const std::string& path);
-// The command that starts the SFTP subsystem through the same ssh command an SSH profile runs, without asking for
-// anything (a password or an unknown host key make it fail instead). Empty if the profile's command can't be used.
+// The command that starts the SFTP subsystem through the same ssh command an SSH profile runs, without a terminal:
+// anything it has to ask goes through the askpass program. Empty if the profile's command can't be used.
 std::string SftpCommandLine(const std::string& sshCommandLine);
 // The folder an SSH session's terminal says it is in: from OSC 7 (a file:// address), or from the usual
 // "user@host: folder" title. `home` stands for "~". Empty if neither says.
@@ -155,7 +155,8 @@ std::string RemoteFolderFromTerminal(const std::string& osc7, const std::string&
 class SftpConnection {
 public:
     // `wake` is called from the worker thread when a job has finished.
-    SftpConnection(std::string commandLine, std::function<void()> wake);
+    // `purpose` names it if ssh has to ask for a password, such as "Files on Web".
+    SftpConnection(std::string commandLine, std::function<void()> wake, std::string purpose = {});
     ~SftpConnection();
     SftpConnection(const SftpConnection&) = delete;
     SftpConnection& operator=(const SftpConnection&) = delete;

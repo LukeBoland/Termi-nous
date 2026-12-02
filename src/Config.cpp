@@ -392,7 +392,7 @@ std::string DescribeTunnel(const Tunnel& t) {
 std::string TunnelCommandLine(const Tunnel& t, const Host& h) {
     // -N: no command; -T: no terminal; -v: the log that shows how the tunnel is doing.
     std::string cmd =
-        "ssh.exe -N -T -v -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 "
+        "ssh.exe -N -T -v -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 "
         "-o ServerAliveCountMax=3 -o ConnectTimeout=20 -p " +
         std::to_string(h.port);
     if (!h.user.empty()) cmd += " -l " + h.user;

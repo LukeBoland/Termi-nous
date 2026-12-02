@@ -16,6 +16,7 @@ How to use and build Termi-nous is in [readme.MD](readme.MD). The full specifica
 - [x] **SSH** hosts, through the OpenSSH client. Values are checked so that they can't be taken for options.
 - [x] **SSH tunnels** ([Tunnels.cpp](src/Tunnels.cpp)): local, remote and SOCKS forwards through saved SSH hosts, each a hidden `ssh -N` in a job object. Its log shows when the forward is open or why it failed; dropped tunnels reconnect after 2 s, doubling to once a minute. Started and stopped from the SSH menu, which shows their state, or automatically on start.
 - [x] **SFTP** ([Sftp.cpp](src/Sftp.cpp)): an SFTP version 3 client over `ssh -s ... sftp`, on a worker thread, with 16 reads or writes in flight. Lists, downloads, uploads, renames, deletes and makes folders.
+- [x] **Passwords without a terminal** ([main.cpp](src/main.cpp), [SettingsDialog.cpp](src/SettingsDialog.cpp)): tunnels and the sidebar run ssh with Termi-nous as its askpass program (`SSH_ASKPASS_REQUIRE=force`), which asks for passwords and passphrases, and whether to trust new host keys, in a small box.
 - [x] **Telnet** ([Telnet.cpp](src/Telnet.cpp)): built-in client with echo, window size and terminal type negotiation.
 - [x] **Serial** ([Session.cpp](src/Session.cpp), [SerialPorts.cpp](src/SerialPorts.cpp)): line settings, flow control, delays, local echo; paced sending on its own thread; saved configurations with a fixed port or one chosen each time.
 - [x] **Administrator shells** ([Elevated.cpp](src/Elevated.cpp)): Command Prompt, PowerShell (Windows PowerShell, PowerShell 7 and 7 Preview) and Git Bash, through an elevated helper limited to them. Marked `ADMIN`, never restored elevated.
@@ -46,6 +47,7 @@ Also tried in the running program on Windows 11:
 | SSH | Key and passphrase logins, refused logins, disconnecting. Password login is untested |
 | SSH tunnels | Local, remote and SOCKS forwards against a test server; an unknown host key, a port in use, starting and stopping from the menu, the server going away and coming back, no ssh left running after exit |
 | Remote files | Against a test server through both OpenSSH clients: following `cd`, opening folders, the up button, downloads (checked byte for byte), making a folder; uploads through the client. Dropping files on the sidebar is untested |
+| Askpass | Both OpenSSH clients: a new host key, then a key passphrase, directly and through a tunnel and the sidebar; cancelling stops a tunnel without asking again. Password logins untested (the test server can't check passwords) |
 | Telnet | Login, full-screen programs, resizing, disconnecting |
 | Serial | Settings and errors only. Untested with a device |
 | Panel, monitors, mixed scaling, full-screen programs | Tested at 100% and 150% |
@@ -60,7 +62,7 @@ None known. Fixed most recently: colon-separated style parameters (curly and dou
 
 ## Next
 
-- [ ] **Phase 2, what is left**: uploading and downloading whole folders; dragging files out of the sidebar; logging in with a password (through ssh's askpass).
+- [ ] **Phase 2, what is left**: uploading and downloading whole folders; dragging files out of the sidebar.
 - [ ] **Phase 3: AI assistant**: chat and prompt translation with local or cloud models, secret redaction and per-session permission.
 - [ ] **Phase 4: remote desktops and serial transfers**: RDP and VNC in tabs; hex view and X/Y/ZMODEM for serial sessions.
 - [ ] **Phase 5: graphics and structured output**: Sixel, Kitty and iTerm2 images; an inspector for JSON, YAML and CSV.

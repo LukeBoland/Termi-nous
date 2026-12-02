@@ -26,6 +26,10 @@ struct DialogSettings {
     uint8_t tabMods = 0;
 };
 
+// Runs Termi-nous as ssh's askpass program: shows what ssh asks (a password, a passphrase, whether to trust a host
+// key) and writes the answer to standard output for ssh. Returns the exit code ssh expects.
+int RunAskPass(const std::wstring& prompt);
+
 // Asks for one line of text in a small modal box, starting with `value`. False if cancelled.
 bool AskForText(HWND owner, const std::wstring& title, const std::wstring& prompt, std::string& value);
 

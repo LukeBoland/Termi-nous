@@ -96,7 +96,8 @@ RemoteBrowser* AppWindow::ActiveBrowser(bool create) {
     b->commandLine = command;
     const std::string name = ConnectionName(pane->profile());
     b->host = name.empty() ? pane->profile().name : name;
-    b->connection = std::make_unique<SftpConnection>(command, [hwnd = hwnd_] { PostMessageW(hwnd, WM_APP_SFTP, 0, 0); });
+    b->connection = std::make_unique<SftpConnection>(
+        command, [hwnd = hwnd_] { PostMessageW(hwnd, WM_APP_SFTP, 0, 0); }, "Files on " + b->host);
     b->message = "Connecting to " + b->host + "...";
     RemoteBrowser* raw = b.get();
     browsers_[command] = std::move(b);
@@ -107,7 +108,8 @@ RemoteBrowser* AppWindow::ActiveBrowser(bool create) {
 void AppWindow::BrowseTo(RemoteBrowser& b, const std::string& path) {
     if (!b.connection->connected() && !b.connection->busy() && b.error) {
         // The connection failed or dropped: start again.
-        b.connection = std::make_unique<SftpConnection>(b.commandLine, [hwnd = hwnd_] { PostMessageW(hwnd, WM_APP_SFTP, 0, 0); });
+        b.connection = std::make_unique<SftpConnection>(
+            b.commandLine, [hwnd = hwnd_] { PostMessageW(hwnd, WM_APP_SFTP, 0, 0); }, "Files on " + b.host);
     }
     b.listing = true;
     if (b.connection->connected()) b.message = "Loading...";

@@ -550,6 +550,106 @@ struct TextPrompt {
 
 }  // namespace
 
+namespace {
+
+// What ssh asked: a secret to type, a question to answer yes or no, or something just to show.
+struct AskPassBox {
+    enum Kind { Secret, YesNoAnswer, Confirm, Notice } kind = Secret;
+    std::wstring prompt;
+    std::wstring answer;
+
+    static INT_PTR CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+        if (msg == WM_INITDIALOG) {
+            SetWindowLongPtrW(hwnd, DWLP_USER, lParam);
+            auto* self = reinterpret_cast<AskPassBox*>(lParam);
+            SetDlgItemTextW(hwnd, kIdNote, self->prompt.c_str());
+            if (self->kind != Secret) ShowWindow(GetDlgItem(hwnd, kIdName), SW_HIDE);
+            if (self->kind == YesNoAnswer || self->kind == Confirm) {
+                SetDlgItemTextW(hwnd, IDOK, L"&Yes");
+                SetDlgItemTextW(hwnd, IDCANCEL, L"&No");
+            } else if (self->kind == Notice) {
+                ShowWindow(GetDlgItem(hwnd, IDCANCEL), SW_HIDE);
+            }
+            // In the middle of the monitor the mouse is on, above the terminal, which is always on top.
+            POINT cursor{};
+            GetCursorPos(&cursor);
+            MONITORINFO mi{sizeof(mi)};
+            RECT r{};
+            if (GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST), &mi) && GetWindowRect(hwnd, &r))
+                SetWindowPos(hwnd, HWND_TOPMOST, (mi.rcWork.left + mi.rcWork.right - (r.right - r.left)) / 2,
+                             (mi.rcWork.top + mi.rcWork.bottom - (r.bottom - r.top)) / 2, 0, 0, SWP_NOSIZE);
+            SetForegroundWindow(hwnd);
+            SetFocus(GetDlgItem(hwnd, self->kind == Secret ? kIdName : IDOK));
+            return FALSE;
+        }
+        auto* self = reinterpret_cast<AskPassBox*>(GetWindowLongPtrW(hwnd, DWLP_USER));
+        if (!self || msg != WM_COMMAND) return FALSE;
+        if (LOWORD(wParam) == IDOK) {
+            if (self->kind == Secret) {
+                HWND edit = GetDlgItem(hwnd, kIdName);
+                self->answer.assign(static_cast<size_t>(GetWindowTextLengthW(edit)) + 1, L'\0');
+                self->answer.resize(static_cast<size_t>(GetWindowTextW(edit, self->answer.data(),
+                                                                       static_cast<int>(self->answer.size()))));
+                SetWindowTextW(edit, L"");
+            } else if (self->kind == YesNoAnswer) {
+                self->answer = L"yes";
+            }
+            EndDialog(hwnd, IDOK);
+            return TRUE;
+        }
+        if (LOWORD(wParam) == IDCANCEL) {
+            EndDialog(hwnd, IDCANCEL);
+            return TRUE;
+        }
+        return FALSE;
+    }
+};
+
+std::wstring EnvironmentValue(const wchar_t* name) {
+    std::wstring value(32767, L'\0');
+    value.resize(GetEnvironmentVariableW(name, value.data(), static_cast<DWORD>(value.size())));
+    return value;
+}
+
+}  // namespace
+
+int RunAskPass(const std::wstring& prompt) {
+    AskPassBox box;
+    box.prompt = prompt;
+    // ssh's prompts end in a space, and its questions about host keys run over several lines.
+    while (!box.prompt.empty() && (box.prompt.back() == L' ' || box.prompt.back() == L'\n')) box.prompt.pop_back();
+    const std::wstring kind = EnvironmentValue(L"SSH_ASKPASS_PROMPT");
+    if (kind == L"confirm") box.kind = AskPassBox::Confirm;
+    else if (kind == L"none") box.kind = AskPassBox::Notice;
+    else if (box.prompt.find(L"(yes/no") != std::wstring::npos) box.kind = AskPassBox::YesNoAnswer;
+    const std::wstring purpose = EnvironmentValue(L"TERMINOUS_ASKPASS_TITLE");
+    const std::wstring title = purpose.empty() ? L"Termi-nous: SSH" : L"Termi-nous: " + purpose;
+
+    TemplateBuilder t(title.c_str(), WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_SETFOREGROUND, 0, 0, 280,
+                      112);
+    t.Add(kStatic, L"", kIdNote, SS_LEFT | SS_NOPREFIX | SS_EDITCONTROL, 10, 8, 260, 56);
+    t.Add(kEditBox, L"", kIdName, WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD, 10, 68, 260, 13, WS_EX_CLIENTEDGE);
+    t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 158, 90, 54, 15);
+    t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 216, 90, 54, 15);
+    const INT_PTR result =
+        DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), nullptr, AskPassBox::Proc, reinterpret_cast<LPARAM>(&box));
+    if (result != IDOK) {
+        // ssh takes no answer as a refusal; for a yes or no question, say so.
+        if (box.kind == AskPassBox::YesNoAnswer) box.answer = L"no";
+        else return 1;
+    }
+    if (box.kind == AskPassBox::Confirm || box.kind == AskPassBox::Notice) return 0;
+
+    std::string out = WideToUtf8(box.answer) + "\n";
+    HANDLE stdOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD written = 0;
+    const bool ok = stdOut && stdOut != INVALID_HANDLE_VALUE &&
+                    WriteFile(stdOut, out.data(), static_cast<DWORD>(out.size()), &written, nullptr);
+    SecureZeroMemory(out.data(), out.size());
+    SecureZeroMemory(box.answer.data(), box.answer.size() * sizeof(wchar_t));
+    return ok ? 0 : 1;
+}
+
 bool AskForText(HWND owner, const std::wstring& title, const std::wstring& prompt, std::string& value) {
     TextPrompt p{title, prompt, value};
     TemplateBuilder t(title.c_str(), WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 232, 74);

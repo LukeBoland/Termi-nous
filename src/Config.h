@@ -254,8 +254,8 @@ std::string ValidateTunnel(const Tunnel& tunnel, const std::vector<Host>& hosts)
 Json TunnelToJson(const Tunnel& tunnel);
 // Where connections go, such as "localhost:8080 → db:5432".
 std::string DescribeTunnel(const Tunnel& tunnel);
-// The ssh command that keeps the tunnel open, without a terminal. It never asks for anything: a password or an
-// unknown host key make it fail instead.
+// The ssh command that keeps the tunnel open, without a terminal. Anything it has to ask, such as a password, goes
+// through the askpass program (see AskPassEnvironment).
 std::string TunnelCommandLine(const Tunnel& tunnel, const Host& host);
 const Host* FindTunnelHost(const Tunnel& tunnel, const std::vector<Host>& hosts);
 

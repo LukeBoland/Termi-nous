@@ -592,7 +592,7 @@ std::string SftpCommandLine(const std::string& sshCommandLine) {
     if (host == 0 || host >= words.size() || host + 1 != words.size()) return {};
 
     std::string cmd = words[0] +
-                      " -s -T -o BatchMode=yes -o ClearAllForwardings=yes -o ConnectTimeout=20 -o ServerAliveInterval=15";
+                      " -s -T -o ClearAllForwardings=yes -o ConnectTimeout=20 -o ServerAliveInterval=15";
     for (size_t i = 1; i < words.size(); ++i) cmd += " " + words[i];
     return cmd + " sftp";
 }
@@ -665,6 +665,7 @@ private:
 
 struct SftpConnection::Impl {
     std::string commandLine;
+    std::string purpose;  // for a password box
     std::function<void()> wake;
     HANDLE process = nullptr, job = nullptr, toSsh = nullptr, fromSsh = nullptr, errors = nullptr;
     std::thread worker, errorReader;
@@ -704,10 +705,13 @@ bool SftpConnection::Impl::Launch(std::string& error) {
     si.StartupInfo.hStdError = errWrite;
     si.lpAttributeList = attrs;
     std::wstring cmd = Utf8ToWide(commandLine);
+    std::wstring env = AskPassEnvironment(purpose);
+    AllowSetForegroundWindow(ASFW_ANY);  // so that a password box can come to the front
     PROCESS_INFORMATION pi{};
-    const BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE,
-                                   CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
-                                   nullptr, &si.StartupInfo, &pi);
+    const BOOL ok = CreateProcessW(
+        nullptr, cmd.data(), nullptr, nullptr, TRUE,
+        CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+        env.empty() ? nullptr : env.data(), nullptr, &si.StartupInfo, &pi);
     const DWORD err = GetLastError();
     DeleteProcThreadAttributeList(attrs);
     for (HANDLE theirs : {inRead, outWrite, errWrite}) CloseHandle(theirs);
@@ -755,7 +759,9 @@ std::string SftpConnection::Impl::Failure(const std::string& fallback) {
     return sshError.empty() ? fallback : sshError;
 }
 
-SftpConnection::SftpConnection(std::string commandLine, std::function<void()> wake) : impl_(std::make_unique<Impl>()) {
+SftpConnection::SftpConnection(std::string commandLine, std::function<void()> wake, std::string purpose)
+    : impl_(std::make_unique<Impl>()) {
+    impl_->purpose = std::move(purpose);
     impl_->commandLine = std::move(commandLine);
     impl_->wake = std::move(wake);
     impl_->worker = std::thread([this] {

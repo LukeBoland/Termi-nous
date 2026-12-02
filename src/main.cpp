@@ -1,16 +1,30 @@
 #include "AppWindow.h"
 #include "Elevated.h"
+#include "SettingsDialog.h"
+#include "Tunnels.h"
 #include <objbase.h>
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     int argc = 0;
     if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
         if (argc >= 2 && wcscmp(argv[1], L"--elevated-host") == 0) {
             return argc == 5 ? tn::RunElevatedHost(argv[2], argv[3], wcstoul(argv[4], nullptr, 10)) : 2;
         }
+        // Started by ssh, for a tunnel or the files sidebar, to ask for a password.
+        if (GetEnvironmentVariableW(L"TERMINOUS_ASKPASS", nullptr, 0) > 0) {
+            const std::wstring prompt = argc >= 2 ? argv[1] : L"";
+            LocalFree(argv);
+            return tn::RunAskPass(prompt);
+        }
         LocalFree(argv);
     }
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    {
+        // ssh without a terminal asks for passwords through this program.
+        std::wstring self(32768, L'\0');
+        self.resize(GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size())));
+        tn::SetAskPassProgram(self);
+    }
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
     int exitCode = 0;

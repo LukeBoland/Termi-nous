@@ -213,7 +213,7 @@ Press `Ctrl+Shift+L` in an SSH session, or choose *Toggle Remote Files Sidebar* 
 - **Right-click** to download somewhere else, rename, delete, make a folder, or copy a file's remote path.
 - The buttons along the top go up a folder, refresh, upload and close. A transfer shows its progress at the bottom, with a button to cancel it.
 
-The sidebar opens its own SSH connection, with the same host, user, port and key as the session. Like tunnels, it can't type a password, so it needs a key or the SSH agent, and a host key you have already accepted. Sessions that run a command of their own, such as `ssh host -t tmux`, can't show their files. Whole folders can't be uploaded or downloaded yet.
+The sidebar opens its own SSH connection, with the same host, user, port and key as the session. If it needs a password or a key's passphrase, a small box asks for it; see [Passwords for tunnels and files](#passwords-for-tunnels-and-files). Sessions that run a command of their own, such as `ssh host -t tmux`, can't show their files. Whole folders can't be uploaded or downloaded yet.
 
 ## SSH tunnels
 
@@ -225,7 +225,7 @@ A tunnel forwards a port through one of your saved SSH hosts, without a terminal
 
 Add them on the *Tunnels* page of the settings, or with *Add a tunnel...* in the SSH menu. The SSH menu lists each tunnel with its state: *Off*, *Connecting*, *Open*, *Retrying* or *Failed*. Choose one to start or stop it. *Stop All SSH Tunnels* in the command palette stops them all. A tunnel that drops is tried again after 2 seconds, then 4, 8 and so on up to once a minute. A banner says when one opens, drops or fails, and why.
 
-Tunnels can't ask for anything, so they need a key file or the SSH agent rather than a password, and a host key you have already accepted. If a tunnel fails because of the host key, open the host once in an SSH tab and accept its key. A refused login or an unknown host key stops the tunnel; other problems, such as a port in use or the server being unreachable, are retried.
+A tunnel that needs a password, a key's passphrase or a decision about a new host key asks in a small box; see [Passwords for tunnels and files](#passwords-for-tunnels-and-files). A refused or cancelled login, or a host key that isn't accepted, stops the tunnel; other problems, such as a port in use or the server being unreachable, are retried.
 
 ```jsonc
 "tunnels": [
@@ -236,6 +236,16 @@ Tunnels can't ask for anything, so they need a key file or the SSH agent rather 
 ```
 
 `bindAddress` sets the address to listen on, such as `*` for all of them. Without it, only this computer (or, for a remote tunnel, the server itself) can connect.
+
+## Passwords for tunnels and files
+
+Tunnels and the files sidebar run `ssh` without a terminal to type in. When `ssh` needs to ask something, it runs Termi-nous again as its *askpass* program, which shows a small box titled after what is asking, such as *Termi-nous: Tunnel Database* or *Termi-nous: Files on Web*:
+
+- **A password or a key's passphrase:** type it and press Enter. It goes straight to `ssh` and isn't kept or written anywhere.
+- **A new host key:** the box shows its fingerprint and asks whether to trust it. *Yes* adds it to `~/.ssh/known_hosts`, as `ssh` would in a terminal.
+- **Cancel** refuses the login, and the tunnel stops rather than asking again.
+
+Each new connection asks again: a tunnel that reconnects, or the sidebar for another host. A key loaded into the SSH agent avoids being asked at all.
 
 ## Administrator shells
 
@@ -253,7 +263,7 @@ Before relying on this, know that:
 
 - **Telnet isn't encrypted.** Anyone on the network path can read it, including passwords.
 - **Serial sessions** haven't been tested with real hardware.
-- **SSH password prompts** come from the OpenSSH client and should work, but only key logins have been tested.
+- **SSH passwords** are asked for by the OpenSSH client. Key passphrases have been tested, in SSH tabs and through the password box for tunnels and the sidebar; password logins themselves haven't.
 
 [progress.MD](progress.MD) lists what is done and planned, and [features.MD](features.MD) is the full specification, much of which is still to come.
 

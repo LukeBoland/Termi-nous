@@ -857,7 +857,7 @@ static void TestSftp() {
     CHECK(SftpParent("/home/me/a") == "/home/me" && SftpParent("/home") == "/" && SftpParent("/") == "/" &&
           SftpParent("/home/me/") == "/home");
 
-    const std::string opts = " -s -T -o BatchMode=yes -o ClearAllForwardings=yes -o ConnectTimeout=20 -o ServerAliveInterval=15";
+    const std::string opts = " -s -T -o ClearAllForwardings=yes -o ConnectTimeout=20 -o ServerAliveInterval=15";
     CHECK(SftpCommandLine("ssh.exe -p 2222 -l me -- web") == "ssh.exe" + opts + " -p 2222 -l me -- web sftp");
     CHECK(SftpCommandLine("ssh.exe box") == "ssh.exe" + opts + " box sftp");
     CHECK(SftpCommandLine("\"C:\\Program Files\\OpenSSH\\ssh.exe\" -i \"C:\\my keys\\id\" me@box") ==
@@ -993,7 +993,7 @@ static void TestTunnels() {
     t.targetPort = 5432;
     CHECK(ValidateTunnel(t, hosts).empty());
     const std::string common =
-        "ssh.exe -N -T -v -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 "
+        "ssh.exe -N -T -v -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 "
         "-o ServerAliveCountMax=3 -o ConnectTimeout=20 -p 2222 -l me ";
     CHECK(TunnelCommandLine(t, web) == common + "-L 15432:db:5432 -- web.example.com");
     CHECK(DescribeTunnel(t) == "localhost:15432 \xE2\x86\x92 db:5432");
