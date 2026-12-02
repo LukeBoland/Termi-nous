@@ -210,6 +210,7 @@ Press `Ctrl+Shift+L` in an SSH session, or choose *Toggle Remote Files Sidebar* 
 
 - **Double-click** a folder to open it, or a file to download it to your Downloads folder. A name that is already there gets a number, such as *report (2).pdf*.
 - **Drop files or folders** from Explorer onto the sidebar, or use its upload button, to upload them to the folder shown. Before uploading a folder it says how many files and how much that is, and asks; it also asks before replacing anything already there. A folder that is already there is merged with the one uploaded: files with the same names are replaced, and others are kept.
+- **Drag** a file or folder out of the sidebar into Explorer, or onto the desktop, to copy it there. Explorer is told the names and sizes straight away, and each file is downloaded when it is dropped, so nothing is fetched while you are still dragging. Termi-nous waits while the files come down.
 - **Right-click** to download a file or a whole folder, here or somewhere else, upload a folder, rename, delete, make a folder, or copy a remote path.
 - The buttons along the top go up a folder, refresh, upload and close. A transfer shows its progress at the bottom, with a button to cancel it.
 

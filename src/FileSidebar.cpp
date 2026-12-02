@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "AppWindow.h"
+#include "SftpDrag.h"
 #include "Utf.h"
 
 #include <commdlg.h>  // after windows.h
@@ -291,8 +292,18 @@ bool AppWindow::OnSidebarMouseDown(float x, float y, bool rightButton, bool doub
             b->connection->Cancel();
         } else if (hit.action == "row") {
             b->selected = hit.row;
-            if (doubleClick) OpenSidebarRow(*b, hit.row);
-            else if (rightButton) ShowSidebarMenu(*b, hit.row);
+            if (doubleClick) {
+                OpenSidebarRow(*b, hit.row);
+            } else if (rightButton) {
+                ShowSidebarMenu(*b, hit.row);
+            } else if (GetAsyncKeyState(VK_LBUTTON) & 0x8000) {
+                // Pulling a row away drags it out, into Explorer for example.
+                InvalidateRect(hwnd_, nullptr, FALSE);
+                UpdateWindow(hwnd_);
+                POINT at{};
+                GetCursorPos(&at);
+                if (DragDetect(hwnd_, at)) StartSidebarDrag(*b, hit.row);
+            }
         }
         InvalidateRect(hwnd_, nullptr, FALSE);
         return true;
@@ -331,6 +342,54 @@ bool AppWindow::OnSidebarDrop(HDROP drop) {
     DragFinish(drop);
     if (b) UploadFiles(*b, std::move(files));
     return true;
+}
+
+// Drags a file or folder out of the sidebar. Explorer is told what it holds now, and each file is downloaded when
+// it is dropped; the window waits meanwhile.
+void AppWindow::StartSidebarDrag(RemoteBrowser& b, int row) {
+    const SftpEntry* e = b.EntryAt(row);
+    if (!e || b.folder.empty()) return;
+    if (b.connection->busy() || b.progress) {
+        ShowStatusBanner("Wait for the transfer to finish, then drag again.", 4000);
+        return;
+    }
+    struct Collected {
+        std::vector<RemoteDragItem> items;
+        int skipped = 0;
+    };
+    auto collected = std::make_shared<Collected>();  // the job may outlive a wait that runs out of time
+    const std::string folder = b.folder;
+    const SftpEntry entry = *e;
+    std::string error;
+    HCURSOR before = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+    const bool ok = b.connection->RunAndWait(
+        [collected, folder, entry](SftpClient& client, std::string& err) {
+            return CollectDragItems(client, folder, {entry}, collected->items, collected->skipped, err);
+        },
+        error, 30000);
+    SetCursor(before);
+    if (!ok) {
+        ShowStatusBanner(error, 5000);
+        return;
+    }
+    static int drags = 0;
+    const std::filesystem::path temp = std::filesystem::temp_directory_path() / L"Termi-nous drags" /
+                                       (std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++drags));
+    SftpConnection* connection = b.connection.get();  // this browser stays while the drag lasts: the window waits
+    IDataObject* data = CreateRemoteDataObject(
+        collected->items,
+        [connection](const std::string& remote, const std::filesystem::path& local, std::string& err) {
+            return connection->RunAndWait(
+                [remote, local](SftpClient& client, std::string& e2) { return client.Download(remote, local, nullptr, e2); },
+                err, INFINITE);
+        },
+        temp);
+    if (!data) return;
+    DWORD effect = DROPEFFECT_NONE;
+    const HRESULT hr = SHDoDragDrop(hwnd_, data, nullptr, DROPEFFECT_COPY, &effect);
+    data->Release();
+    if (hr == DRAGDROP_S_DROP && collected->skipped)
+        ShowStatusBanner(Skipped(collected->skipped).substr(2) + ": links and paths too long for Windows aren't copied.", 5000);
 }
 
 void AppWindow::OpenSidebarRow(RemoteBrowser& b, int row) {

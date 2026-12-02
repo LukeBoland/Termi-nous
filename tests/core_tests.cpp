@@ -16,6 +16,7 @@
 #include "../src/Json.h"
 #include "../src/Session.h"
 #include "../src/Sftp.h"
+#include "../src/SftpDrag.h"
 #include "../src/Telnet.h"
 #include "../src/Terminal.h"
 #include "../src/Tunnels.h"
@@ -24,6 +25,8 @@
 
 #ifdef _WIN32
 #include <winsock2.h>
+#include <windows.h>
+#include <shlobj.h>
 #pragma comment(lib, "ws2_32.lib")
 #endif
 
@@ -652,7 +655,7 @@ private:
         SftpAttrs a;
         a.flags = SftpAttrs::kPermissions | SftpAttrs::kSize;
         a.permissions = links.count(path) ? 0120777 : dirs.count(path) ? 040755 : 0100644;
-        a.size = dirs.count(path) ? 0 : files[path].size();
+        a.size = files.count(path) ? files.at(path).size() : 0;  // without adding the path to files
         return a;
     }
     void Handle(const std::string& body) {
@@ -880,6 +883,26 @@ static void TestSftp() {
           WindowsFileName("con") == "_con" && WindowsFileName("COM3.log") == "_COM3.log" &&
           WindowsFileName("console") == "console" && WindowsFileName("") == "_");
 
+    // What dragging out describes: each folder before what it holds, with Windows names and "\" between folders.
+    std::vector<SftpEntry> site;
+    CHECK(client.List("/home/me", site, error));
+    site.erase(std::remove_if(site.begin(), site.end(), [](const SftpEntry& e) { return e.name != "site"; }), site.end());
+    std::vector<RemoteDragItem> drag;
+    int dragSkipped = 0;
+    CHECK(site.size() == 1 && CollectDragItems(client, "/home/me", site, drag, dragSkipped, error));
+    std::map<std::wstring, RemoteDragItem> byName;
+    for (const auto& item : drag) byName[item.relative] = item;
+    if (!(drag.size() == 6 && dragSkipped == 1)) {
+        std::printf("  drag: %zu items, %d skipped, error '%s':", drag.size(), dragSkipped, error.c_str());
+        for (const auto& item : drag) std::printf(" [%ls]", item.relative.c_str());
+        std::printf("\n");
+    }
+    CHECK(drag.size() == 6 && dragSkipped == 1 && drag[0].relative == L"site" && drag[0].folder);
+    CHECK(byName.count(L"site\\css\\a.css") && byName[L"site\\css\\a.css"].size == 70000 &&
+          byName[L"site\\css\\a.css"].remote == "/home/me/site/css/a.css");
+    CHECK(byName.count(L"site\\what_.txt") && byName.count(L"site\\empty") && byName[L"site\\empty"].folder);
+    CHECK(!CollectDragItems(client, "/home/me", site, drag, dragSkipped, error, 3) && error.find("Download") != std::string::npos);
+
     // Folders and names.
     CHECK(client.MakeFolder("/home/me/new", error) && server.dirs.count("/home/me/new"));
     CHECK(client.Rename("/home/me/a.txt", "/home/me/c.txt", error) && server.files.count("/home/me/c.txt"));
@@ -988,6 +1011,77 @@ static void TestSftpLive() {
         CHECK(ReadFileBytes(dir / "back.bin") == big);
         std::printf("  home %s, %zu entries, 5 MB up and down in %lld ms\n", c.home().c_str(), list.size(),
                     static_cast<long long>(ms));
+    }
+    {
+        // Dragging out of the sidebar: the shell's own drop target for a folder, which is what Explorer uses when
+        // something is dropped on it, copies the virtual files.
+        OleInitialize(nullptr);
+        SftpConnection c(SftpCommandLine(ssh), nullptr);
+        std::string error;
+        SftpClient::TreeCount up;
+        if (!c.RunAndWait([&](SftpClient& client, std::string& e) { return client.UploadFolder(dir / "tree", "tn-live-drag", nullptr, up, e); },
+                          error, 60000)) {
+            CHECK(!"upload for the drag");
+            std::printf("  %s\n", error.c_str());
+        }
+        std::vector<SftpEntry> home;
+        std::vector<RemoteDragItem> items;
+        int skipped = 0;
+        CHECK(c.RunAndWait([&](SftpClient& client, std::string& e) {
+                  if (!client.List(".", home, e)) return false;
+                  home.erase(std::remove_if(home.begin(), home.end(), [](const SftpEntry& x) { return x.name != "tn-live-drag"; }),
+                             home.end());
+                  return CollectDragItems(client, ".", home, items, skipped, e);
+              },
+              error, 60000));
+        if (!error.empty()) std::printf("  collecting: %s\n", error.c_str());
+        CHECK(items.size() == 5);  // the folder, inner, empty, top.txt and inner\deep.bin
+        int fetched = 0;
+        IDataObject* data = CreateRemoteDataObject(
+            items,
+            [&](const std::string& remote, const std::filesystem::path& local, std::string& e) {
+                ++fetched;
+                return c.RunAndWait([&](SftpClient& client, std::string& e2) { return client.Download(remote, local, nullptr, e2); },
+                                    e, 60000);
+            },
+            dir / "dragtemp");
+        CHECK(data != nullptr);
+        const std::filesystem::path dropped = dir / "dropped";
+        std::filesystem::create_directories(dropped);
+        PIDLIST_ABSOLUTE pidl = nullptr;
+        IShellFolder* parent = nullptr;
+        PCUITEMID_CHILD child = nullptr;
+        IDropTarget* target = nullptr;
+        if (data && SUCCEEDED(SHParseDisplayName(dropped.c_str(), nullptr, &pidl, 0, nullptr)) &&
+            SUCCEEDED(SHBindToParent(pidl, IID_PPV_ARGS(&parent), &child)) &&
+            SUCCEEDED(parent->GetUIObjectOf(nullptr, 1, &child, IID_IDropTarget, nullptr, reinterpret_cast<void**>(&target)))) {
+            DWORD effect = DROPEFFECT_COPY;
+            POINTL at{0, 0};
+            CHECK(SUCCEEDED(target->DragEnter(data, MK_LBUTTON, at, &effect)) && (effect & DROPEFFECT_COPY));
+            CHECK(fetched == 0);  // nothing is downloaded by just passing over
+            effect = DROPEFFECT_COPY;
+            CHECK(SUCCEEDED(target->Drop(data, MK_LBUTTON, at, &effect)));
+            target->Release();
+        } else {
+            CHECK(!"no drop target");
+        }
+        if (parent) parent->Release();
+        CoTaskMemFree(pidl);
+        if (data) data->Release();
+        CHECK(fetched == 2);
+        CHECK(ReadFileBytes(dropped / "tn-live-drag" / "top.txt") == "top" &&
+              ReadFileBytes(dropped / "tn-live-drag" / "inner" / "deep.bin") == big.substr(0, 200000) &&
+              std::filesystem::is_directory(dropped / "tn-live-drag" / "empty"));
+        CHECK(!std::filesystem::exists(dir / "dragtemp"));  // cleaned up with the data object
+        std::printf("  dragged out: %zu items, %d files downloaded on drop\n", items.size(), fetched);
+        c.RunAndWait([](SftpClient& client, std::string& e) {
+            std::string ignored;
+            for (const char* f : {"tn-live-drag/top.txt", "tn-live-drag/inner/deep.bin"}) client.RemoveFile(f, ignored);
+            for (const char* d : {"tn-live-drag/inner", "tn-live-drag/empty", "tn-live-drag"}) client.RemoveFolder(d, e);
+            return true;
+        },
+                     error, 30000);
+        OleUninitialize();
     }
     {
         // A refused login says why.

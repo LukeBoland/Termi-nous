@@ -183,6 +183,10 @@ public:
     using Job = std::function<bool(SftpClient& client, std::string& error)>;
     using Done = std::function<void(bool ok, const std::string& error)>;
     void Queue(Job job, Done done);
+    // Runs a job and waits up to `timeoutMs` for it, on any thread, without needing Poll. For things that can't wait
+    // for a reply later, such as Explorer asking for a dragged file's contents. False with an error if it failed,
+    // couldn't run, or took too long.
+    bool RunAndWait(Job job, std::string& error, unsigned long timeoutMs);
     // Runs the `done` of finished jobs. Call it on the window's thread.
     void Poll();
     // Asks a running transfer to stop.

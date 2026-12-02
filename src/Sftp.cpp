@@ -1008,6 +1008,47 @@ void SftpConnection::Queue(Job job, Done done) {
     impl_->ready.notify_one();
 }
 
+bool SftpConnection::RunAndWait(Job job, std::string& error, unsigned long timeoutMs) {
+    struct Result {
+        HANDLE finished = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        std::mutex mutex;
+        bool ran = false, ok = false;
+        std::string error;
+        ~Result() { ::CloseHandle(finished); }
+    };
+    // Set when the job is let go, which it is whether it ran, was skipped because the connection failed, or the
+    // connection closed first. So the wait always ends.
+    struct Signal {
+        std::shared_ptr<Result> result;
+        ~Signal() { SetEvent(result->finished); }
+    };
+    auto result = std::make_shared<Result>();
+    auto signal = std::make_shared<Signal>();  // not from a copy, whose end would set the event at once
+    signal->result = result;
+    Queue(
+        [job = std::move(job), signal](SftpClient& client, std::string& e) {
+            const bool ok = job(client, e);
+            std::lock_guard<std::mutex> lock(signal->result->mutex);
+            signal->result->ran = true;
+            signal->result->ok = ok;
+            signal->result->error = e;
+            return ok;
+        },
+        nullptr);
+    signal.reset();
+    if (WaitForSingleObject(result->finished, timeoutMs) != WAIT_OBJECT_0) {
+        error = "The connection is busy.";
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(result->mutex);
+    if (!result->ran) {
+        error = "The connection isn't open.";
+        return false;
+    }
+    error = result->error;
+    return result->ok;
+}
+
 void SftpConnection::Poll() {
     std::vector<std::pair<Done, std::pair<bool, std::string>>> finished;
     {

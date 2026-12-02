@@ -136,6 +136,7 @@ private:
     bool OnSidebarDrop(HDROP drop);
     void OpenSidebarRow(RemoteBrowser& b, int row);
     void ShowSidebarMenu(RemoteBrowser& b, int row);
+    void StartSidebarDrag(RemoteBrowser& b, int row);
     void DownloadEntry(RemoteBrowser& b, const SftpEntry& e, const std::filesystem::path& to);
     void UploadFiles(RemoteBrowser& b, std::vector<std::filesystem::path> items);  // files and folders
     void ConfirmUpload(RemoteBrowser& b, std::vector<std::filesystem::path> items, int files, uint64_t bytes);

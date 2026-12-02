@@ -27,7 +27,7 @@ How to use and build Termi-nous is in [readme.MD](readme.MD). The full specifica
 - [x] **Split panes** ([Workspace.cpp](src/Workspace.cpp)): splitting, directional focus, resizing by key and mouse, zoom, broadcast, saved layout.
 - [x] **Rendering** ([Renderer.cpp](src/Renderer.cpp)): Direct2D and DirectWrite, text aligned to the cell grid, fallback fonts, selection, search and trigger highlights, privacy mode.
 - [x] **Settings dialog** ([SettingsDialog.cpp](src/SettingsDialog.cpp)): General, Hosts, Tunnels, Serial and Shortcuts pages.
-- [x] **Remote files sidebar** ([FileSidebar.cpp](src/FileSidebar.cpp)): beside the active SSH session, following its folder (OSC 7, or the `user@host: folder` title most prompts set). Double-click to open folders and download files to Downloads; drop files or folders on it to upload, after saying how much a folder holds; right-click to download files or folders, here or elsewhere, rename, delete, make a folder or copy the path. Shows transfer progress, which can be cancelled.
+- [x] **Remote files sidebar** ([FileSidebar.cpp](src/FileSidebar.cpp)): beside the active SSH session, following its folder (OSC 7, or the `user@host: folder` title most prompts set). Double-click to open folders and download files to Downloads; drop files or folders on it to upload, after saying how much a folder holds; drag files and folders out into Explorer (as virtual files, downloaded on drop: [SftpDrag.cpp](src/SftpDrag.cpp)); right-click to download files or folders, here or elsewhere, rename, delete, make a folder or copy the path. Shows transfer progress, which can be cancelled.
 - [x] **Shortcuts**: all can be changed. Global ones use a keyboard hook ([KeyHook.cpp](src/KeyHook.cpp)) if another program holds them.
 - [x] **Windows integration** ([AppWindow.cpp](src/AppWindow.cpp)): notification area icon and notifications, clipboard history, paste protection, smart links, dropped files with WSL path translation, dark mode and backdrops.
 
@@ -46,7 +46,7 @@ Also tried in the running program on Windows 11:
 | Administrator shells | Tested, with Windows set to approve without asking. The approval prompt itself is untested |
 | SSH | Key and passphrase logins, refused logins, disconnecting. Password login is untested |
 | SSH tunnels | Local, remote and SOCKS forwards against a test server; an unknown host key, a port in use, starting and stopping from the menu, the server going away and coming back, no ssh left running after exit |
-| Remote files | Against a test server through both OpenSSH clients: following `cd`, opening folders, the up button, downloads (checked byte for byte), making a folder; whole folders both ways (from the menu and the folder picker), the upload question and replacing. Dropping files on the sidebar is untested |
+| Remote files | Against a test server through both OpenSSH clients: following `cd`, opening folders, the up button, downloads (checked byte for byte), making a folder; whole folders both ways (from the menu and the folder picker), the upload question and replacing. Dragging out: the shell's own drop target, as Explorer uses on a drop, copied a folder with nothing fetched until the drop; an actual mouse drag hasn't been tried by a test. Dropping files on the sidebar is untested |
 | Askpass | Both OpenSSH clients: a new host key, then a key passphrase, directly and through a tunnel and the sidebar; cancelling stops a tunnel without asking again. Password logins untested (the test server can't check passwords) |
 | Telnet | Login, full-screen programs, resizing, disconnecting |
 | Serial | Settings and errors only. Untested with a device |
@@ -62,7 +62,7 @@ None known. Fixed most recently: colon-separated style parameters (curly and dou
 
 ## Next
 
-- [ ] **Phase 2, what is left**: dragging files out of the sidebar into Explorer.
+- [x] **Phase 2**: SSH tunnels, SFTP, the remote files sidebar with folders and dragging out, and passwords without a terminal.
 - [ ] **Phase 3: AI assistant**: chat and prompt translation with local or cloud models, secret redaction and per-session permission.
 - [ ] **Phase 4: remote desktops and serial transfers**: RDP and VNC in tabs; hex view and X/Y/ZMODEM for serial sessions.
 - [ ] **Phase 5: graphics and structured output**: Sixel, Kitty and iTerm2 images; an inspector for JSON, YAML and CSV.
