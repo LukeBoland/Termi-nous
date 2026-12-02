@@ -1351,7 +1351,12 @@ static void TestTftpServer() {
         same.port = server.port();
         CHECK(!second.Start(same, error) && error.find("already in use") != std::string::npos);
     }
-    const auto transfers = server.Transfers();
+    // The device hears of the refusal a moment before the transfer is marked as failed.
+    auto transfers = server.Transfers();
+    for (int i = 0; i < 50 && !transfers.empty() && transfers.back().state == TftpTransfer::Running; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        transfers = server.Transfers();
+    }
     CHECK(!transfers.empty() && transfers.back().upload && transfers.back().state == TftpTransfer::Failed);
     server.Stop();
     CHECK(wakes > 0);

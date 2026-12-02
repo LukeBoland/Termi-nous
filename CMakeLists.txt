@@ -36,6 +36,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         src/main.cpp
         src/AppWindow.cpp
         src/FileSidebar.cpp
+        src/TftpWindow.cpp
         src/KeyHook.cpp
         src/SerialPorts.cpp
         src/SettingsDialog.cpp

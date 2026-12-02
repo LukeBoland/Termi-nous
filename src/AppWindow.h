@@ -12,6 +12,8 @@
 #include "KeyHook.h"
 #include "Renderer.h"
 #include "SettingsDialog.h"
+#include "Tftp.h"
+#include "TftpWindow.h"
 #include "Tunnels.h"
 #include "Win32Common.h"
 #include "Workspace.h"
@@ -123,6 +125,8 @@ private:
     void ShowToastNotification(const std::string& title, const std::string& body);
     void HandleFileDrop(HDROP hDrop);
     void PollTunnels();
+    void OpenTftpWindow();
+    void PollTftp();
 
     // The remote files sidebar (FileSidebar.cpp).
     void ToggleFileSidebar();
@@ -151,6 +155,9 @@ private:
     std::unique_ptr<TunnelManager> tunnels_;
     std::string tunnelStates_;  // as last shown
     bool fileSidebar_ = false;
+    std::unique_ptr<TftpServer> tftp_;  // made when first wanted
+    TftpWindow tftpWindow_;
+    std::map<uint64_t, bool> tftpTold_;  // transfers whose end has been shown
     std::map<std::string, std::unique_ptr<RemoteBrowser>> browsers_;  // by SFTP command line
     ULONGLONG browsersPruned_ = 0;
     RenderState renderState_;

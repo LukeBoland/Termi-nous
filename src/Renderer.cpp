@@ -329,6 +329,13 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
         shortTotal += shortW[i] + labelW[i] + kPadding + kGap;
     }
 
+    // A running TFTP server is shown after the tabs.
+    const float tftpW = state.tftpRunning ? MeasureText(L"TFTP", uiSmallFormat_.Get()) + 28.0f : 0.0f;
+    if (tftpW > 0.0f) {
+        longTotal += tftpW + kGap;
+        shortTotal += tftpW + kGap;
+    }
+
     // Use full shortcuts ("Ctrl+Alt+F1") if they all fit, otherwise just "F1", and finally squeeze the tabs.
     const bool useLong = longTotal <= maxWidth;
     const float total = useLong ? longTotal : shortTotal;
@@ -346,6 +353,7 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
         state.sectionHits.push_back({i, it.rect});
         x += w + kGap * squeeze;
     }
+    state.tftpRect = tftpW > 0.0f ? RectF{x, 9.0f, x + tftpW * squeeze, kTabBarHeight - 5.0f} : RectF{};
 
     if (state.overlay != OverlayMode::SectionMenu) return;
     const float rowH = 28.0f, pad = 6.0f, top = kTabBarHeight + 2.0f;
@@ -381,6 +389,17 @@ void Renderer::RenderBar(const RenderState& state) {
 
 void Renderer::DrawTabBar(const RenderState& state) {
     bool lightUi = (state.settings->theme == "light");
+    if (state.tftpRunning && state.tftpRect.right > state.tftpRect.left) {
+        const RectF& r = state.tftpRect;
+        brush_->SetColor(RgbToD2D(0x15803D));
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left, r.top, r.right, r.bottom), 9.0f, 9.0f), brush_.Get());
+        brush_->SetColor(RgbToD2D(0x86EFAC));
+        const float mid = (r.top + r.bottom) / 2.0f;
+        rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.left + 11.0f, mid), 3.5f, 3.5f), brush_.Get());
+        brush_->SetColor(RgbToD2D(0xFFFFFF));
+        rt_->DrawText(L"TFTP", 4, uiSmallFormat_.Get(), D2D1::RectF(r.left + 19.0f, r.top + 3.0f, r.right, r.bottom),
+                      brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
     for (size_t i = 0; i < state.barItems.size(); ++i) {
         const BarItem& it = state.barItems[i];
         const RectF& tr = it.rect;

@@ -482,6 +482,11 @@ void AppWindow::OnBarMouseDown(float x, float y, bool rightButton) {
         }
         if (renderState_.menuRect.contains(x, y)) return;
     }
+    if (renderState_.tftpRunning && renderState_.tftpRect.contains(x, y)) {
+        if (menuOpen) CancelSectionMenu();
+        OpenTftpWindow();
+        return;
+    }
     for (const auto& hit : renderState_.sectionHits) {
         if (!hit.rect.contains(x, y)) continue;
         if (menuOpen && hit.sectionIndex == renderState_.menuSection) CancelSectionMenu();

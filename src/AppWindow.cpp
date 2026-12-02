@@ -142,6 +142,7 @@ int AppWindow::MessageLoop() {
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0)) {
         if (settingsDialog_.hwnd() && IsDialogMessageW(settingsDialog_.hwnd(), &msg)) continue;
+        if (tftpWindow_.hwnd() && IsDialogMessageW(tftpWindow_.hwnd(), &msg)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
@@ -349,6 +350,10 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             PollFileSidebar();
             return 0;
 
+        case WM_APP_TFTP:
+            PollTftp();
+            return 0;
+
         case WM_LBUTTONDBLCLK: {
             const float x = static_cast<float>(GET_X_LPARAM(lParam)) / renderer_.dpiScale();
             const float y = static_cast<float>(GET_Y_LPARAM(lParam)) / renderer_.dpiScale();
@@ -373,6 +378,8 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             KillTimer(hwnd_, kTimerTunnels);
             tunnels_.reset();  // ends their ssh processes
             browsers_.clear();  // and the sidebar's
+            tftpWindow_.Close();
+            tftp_.reset();  // stops serving
             if (bar_) DestroyWindow(bar_);
             tabs_.clear();
             PostQuitMessage(0);
@@ -681,6 +688,14 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "serialPorts") { OpenSettingsDialog(SettingsDialog::kSerial); return true; }
     if (action == "tunnels") { OpenSettingsDialog(SettingsDialog::kTunnels); return true; }
     if (action == "toggleFileSidebar") { ToggleFileSidebar(); return true; }
+    if (action == "tftpServer") { OpenTftpWindow(); return true; }
+    if (action == "stopTftp") {
+        if (tftp_ && tftp_->running()) {
+            tftp_->Stop();
+            ShowStatusBanner("Stopped the TFTP server");
+        }
+        return true;
+    }
     if (action == "stopTunnels") {
         if (tunnels_) tunnels_->StopAll();
         ShowStatusBanner("Stopped all tunnels");
@@ -746,6 +761,8 @@ void AppWindow::RebuildOverlayItems() {
             {"Serial Ports...", "serialPorts"},
             {"SSH Tunnels...", "tunnels"},
             {"Toggle Remote Files Sidebar (SFTP)", "toggleFileSidebar"},
+            {"TFTP Server...", "tftpServer"},
+            {"Stop TFTP Server", "stopTftp"},
             {"Stop All SSH Tunnels", "stopTunnels"},
             {"Open settings.json in Editor", "openSettings"},
             {"Reload settings.json", "reloadSettings"},
@@ -1571,6 +1588,54 @@ void AppWindow::PollTunnels() {
             RebuildOverlayItems();
             InvalidateBar();
         }
+    }
+}
+
+void AppWindow::OpenTftpWindow() {
+    if (!tftp_) tftp_ = std::make_unique<TftpServer>([hwnd = hwnd_] { PostMessageW(hwnd, WM_APP_TFTP, 0, 0); });
+    TftpSettings initial;
+    initial.folder = Utf8ToWide(settings_.tftp.folder);
+    initial.address = settings_.tftp.address;
+    initial.port = settings_.tftp.port;
+    initial.allowUploads = settings_.tftp.allowUploads;
+    initial.allowOverwrite = settings_.tftp.allowOverwrite;
+    // Kept when the server starts with them, so that the next time begins the same way.
+    auto save = [this](const TftpSettings& s) {
+        settings_.tftp.folder = WideToUtf8(s.folder);
+        settings_.tftp.address = s.address;
+        settings_.tftp.port = s.port;
+        settings_.tftp.allowUploads = s.allowUploads;
+        settings_.tftp.allowOverwrite = s.allowOverwrite;
+        Json j = Json::MakeObject();
+        j.set("folder", settings_.tftp.folder);
+        j.set("address", s.address);
+        j.set("port", s.port);
+        j.set("allowUploads", s.allowUploads);
+        j.set("allowOverwrite", s.allowOverwrite);
+        std::string error;
+        if (!UpdateSettingsFile({{"tftp", j}}, &error)) ShowStatusBanner("The TFTP settings couldn't be saved: " + error, 5000);
+    };
+    tftpWindow_.Show(IsPanelFocused() && barMonitor_ ? barMonitor_ : ActiveMonitor(), *tftp_, initial, save);
+}
+
+void AppWindow::PollTftp() {
+    const bool running = tftp_ && tftp_->running();
+    if (running != renderState_.tftpRunning) {
+        renderState_.tftpRunning = running;
+        InvalidateBar();
+    }
+    tftpWindow_.Refresh();
+    if (!tftp_) return;
+    // Say when a transfer ends, unless the window is there showing it.
+    const bool watching = tftpWindow_.hwnd() && IsWindowVisible(tftpWindow_.hwnd()) && !IsIconic(tftpWindow_.hwnd());
+    for (const TftpTransfer& t : tftp_->Transfers()) {
+        if (t.state == TftpTransfer::Running || tftpTold_[t.id]) continue;
+        tftpTold_[t.id] = true;
+        if (watching) continue;
+        const std::string what = t.upload ? "received " + t.file + " from " + t.peer : "sent " + t.file + " to " + t.peer;
+        ShowStatusBanner(t.state == TftpTransfer::Done ? "TFTP: " + what
+                                                       : "TFTP: " + t.file + " for " + t.peer + " failed. " + t.message,
+                         6000);
     }
 }
 

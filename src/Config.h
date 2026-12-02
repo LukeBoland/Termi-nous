@@ -204,6 +204,14 @@ struct Settings {
     std::vector<Host> hosts;           // each is also one of the profiles
     std::vector<SerialPreset> serialPorts;  // likewise
     std::vector<Tunnel> tunnels;
+    // The TFTP server: the folder to serve (empty for %USERPROFILE%\TFTP), where to listen, and what devices may do.
+    struct {
+        std::string folder;
+        std::string address = "0.0.0.0";
+        int port = 69;
+        bool allowUploads = true;
+        bool allowOverwrite = false;
+    } tftp;
     std::vector<Trigger> triggers;
     std::vector<QuickCommand> commands;
     std::map<std::string, KeyChord> keybindings;  // action -> chord

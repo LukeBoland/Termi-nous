@@ -77,6 +77,7 @@
   <ItemGroup>
     <ClCompile Include="src\AppWindow.cpp" />
     <ClCompile Include="src\FileSidebar.cpp" />
+    <ClCompile Include="src\TftpWindow.cpp" />
     <ClCompile Include="src\KeyHook.cpp" />
     <ClCompile Include="src\SerialPorts.cpp" />
     <ClCompile Include="src\SettingsDialog.cpp" />
@@ -98,6 +99,8 @@
   <ItemGroup>
     <ClInclude Include="src\AppWindow.h" />
     <ClInclude Include="src\FileSidebar.h" />
+    <ClInclude Include="src\DialogKit.h" />
+    <ClInclude Include="src\TftpWindow.h" />
     <ClInclude Include="src\KeyHook.h" />
     <ClInclude Include="src\SerialPorts.h" />
     <ClInclude Include="src\SettingsDialog.h" />

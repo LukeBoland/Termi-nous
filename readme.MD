@@ -22,6 +22,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - **SSH and telnet hosts** saved by name. Hosts in `~/.ssh/config` are listed too. The telnet client is built in.
 - **SSH tunnels:** local, remote and SOCKS port forwards through a saved SSH host. They run in the background, can start with Termi-nous, and reconnect when the connection drops.
 - **Remote files:** a sidebar beside an SSH session lists the files on its host and follows the shell's folder. Download, upload by dragging files onto it, rename, delete and make folders. See [Remote files](#remote-files-sftp).
+- **TFTP server** for loading firmware and configurations onto network devices and saving them back, with a live list of transfers. See [TFTP server](#tftp-server).
 - **Serial ports** saved by name, with all the usual line settings. A saved configuration can use a fixed port or ask which one to open.
 - **Administrator shells** next to ordinary ones, clearly marked.
 - **Split panes** with zoom, resizing and typing into several panes at once.
@@ -165,7 +166,7 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `keybindings` | | Action to shortcut, or `"none"` |
 | `editorCommand` | `code -g "{path}:{line}"` | Used to open files that are clicked |
 | `logDirectory` | `Documents\Termi-nous Logs` | Where recordings go |
-| `hosts`, `tunnels`, `serialPorts` | | Written by the dialog |
+| `hosts`, `tunnels`, `serialPorts`, `tftp` | | Written by the dialogs |
 | `profiles`, `defaults` | | Your own profiles, and settings they all share |
 | `schemes` | | Your own colour schemes. *Campbell*, *One Half Light*, *High Contrast* and *Dracula* are built in |
 | `triggers` | | Regular expressions to highlight or be notified about |
@@ -237,6 +238,19 @@ A tunnel that needs a password, a key's passphrase or a decision about a new hos
 ```
 
 `bindAddress` sets the address to listen on, such as `*` for all of them. Without it, only this computer (or, for a remote tunnel, the server itself) can connect.
+
+## TFTP server
+
+Choose *TFTP Server...* in the command palette to serve a folder over TFTP, for switches, routers, phones and other devices that load firmware and configurations that way, or save them back.
+
+- **Folder:** what devices can download, and where their uploads go. It starts as `%USERPROFILE%\TFTP`. Devices can't reach anything outside it.
+- **Listen on:** all networks, this computer only, or one network. The port is TFTP's own, 69, unless you change it.
+- **Uploads** can be turned off, and by default they can't replace a file that is already there. An upload only takes the place of the old file once it has all arrived.
+- **Start** and **Stop**. While it runs, a green **TFTP** mark sits at the end of the tab bar; click it to open the window. Closing the window leaves the server running; *Stop TFTP Server* in the command palette stops it.
+- The window lists each transfer as it happens: when, which device, which file, which way, how far, and how it ended. With the window closed, a banner says when a transfer ends.
+- Devices on other computers can only reach the server if Windows Firewall lets them. *Allow through Windows Firewall...* adds a rule for Termi-nous, on private and work networks only, after asking for administrator approval.
+
+Larger blocks, transfer size, timeout and window size are agreed with devices that ask for them, which makes big images much quicker. Binary (octet) and text (netascii) modes are both supported. If another TFTP server already has the port, Termi-nous says so.
 
 ## Passwords for tunnels and files
 

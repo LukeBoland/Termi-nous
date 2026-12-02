@@ -101,6 +101,9 @@ struct RenderState {
 
     std::string statusBanner;
 
+    bool tftpRunning = false;  // shown at the end of the tab bar, so that it isn't left on unnoticed
+    RectF tftpRect{};          // populated by LayoutBar
+
     float sidebarWidth = 0.0f;  // 0 when the sidebar isn't shown
     SidebarView sidebar;
     std::vector<SidebarHit> sidebarHits;  // populated by Render()
