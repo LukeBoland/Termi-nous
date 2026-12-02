@@ -30,6 +30,17 @@ A Windows multi-terminal host should feel like a modern terminal workspace: fast
 - Let users define per-profile defaults for startup directory, font, theme, and behavior.
 - Support profile inheritance and custom environment variables.
 - Add per-host color and icon customization for quick recognition.
+- Support DOSBox (including DOSBox-X and DOSBox Staging) as a profile type:
+  - Detect installed copies and offer each as a launchable session.
+  - Embed the emulator's window in a pane or tab instead of leaving it as a separate floating window, with options to pop it out or run it full screen.
+  - Let each profile set the DOSBox configuration file, the directories mounted as drive letters (defaulting to the current working directory as `C:`), and startup commands such as running a program or batch file.
+  - Pass keyboard focus and hotkeys correctly between the emulator and Termi-nous, so the global shortcuts still work while DOSBox has the keyboard.
+- Support the leading AI coding agents that run in a terminal (Claude Code, OpenAI Codex CLI, Gemini CLI, GitHub Copilot CLI, Aider and OpenCode):
+  - Detect which are installed, natively or in WSL, and offer each as a profile that starts in the chosen project directory.
+  - Render them faithfully by supporting the terminal features they rely on: 24-bit colour, synchronized output (mode 2026), bracketed paste, the Kitty keyboard protocol for modified keys such as Shift+Enter, OSC 8 hyperlinks, and focus reporting.
+  - Turn their attention signals (bell, OSC 9 and OSC 777 notifications) into tab badges and Windows notifications, so a user knows when an agent is waiting for approval or has finished.
+  - Allow several agents to run side by side in split panes, each in its own directory or Git worktree.
+  - Accept dropped files and images as paths the agent can read, with Windows-to-WSL path translation where needed.
 
 ### 4. Windows-native integration
 - Integrate cleanly with Windows Terminal settings and modern console behavior.
