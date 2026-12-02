@@ -640,7 +640,7 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
             while (col < cols && col < static_cast<int>(line.cells.size())) {
                 const Cell& c = line.cells[static_cast<size_t>(col)];
                 if (c.attrs & kWideSpacer) { ++col; continue; }
-                if (c.fg != first.fg || c.bg != first.bg ||
+                if (c.fg != first.fg || c.bg != first.bg || c.underline != first.underline ||
                     ((c.attrs & ~(kWide | kWideSpacer)) != (first.attrs & ~(kWide | kWideSpacer))))
                     break;
                 char32_t ch = (state.privacyMode && static_cast<size_t>(col) < privacyRow.size())
@@ -672,7 +672,11 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
                     rt_->DrawTextLayout(D2D1::Point2F(rx, y), layout.Get(), brush_.Get());
                 }
             }
-            if (first.attrs & kAnyUnderline) DrawUnderline(first.attrs, rx, rx + rw, y + cellHeight_ - 2.0f);
+            if (first.attrs & kAnyUnderline) {
+                if (first.underline != kDefaultColor) brush_->SetColor(ResolveColor(first.underline, scheme, true, 0));
+                DrawUnderline(first.attrs, rx, rx + rw, y + cellHeight_ - 2.0f);
+                brush_->SetColor(ResolveColor(fgCode, scheme, !inv, first.attrs));  // for strikethrough
+            }
             if (first.attrs & kStrike) {
                 rt_->DrawLine(D2D1::Point2F(rx, y + cellHeight_ * 0.5f), D2D1::Point2F(rx + rw, y + cellHeight_ * 0.5f),
                               brush_.Get(), 1.0f);

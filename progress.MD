@@ -6,7 +6,7 @@ How to use and build Termi-nous is in [readme.MD](readme.MD). The full specifica
 
 ### Foundation
 - [x] **Text and JSON** ([Utf.h](src/Utf.h), [Json.cpp](src/Json.cpp)): UTF-8/16/32 conversion; JSONC parser (comments, trailing commas) and serializer. Saving settings changes single keys and keeps the rest of the file, with its comments.
-- [x] **Terminal emulator** ([Terminal.cpp](src/Terminal.cpp)): main and alternate screens, scrollback, resizing, CSI/ESC/OSC sequences, styles with 16, 256 and 24-bit colours, DEC graphics, wide characters. Shell integration (OSC 133), working directory (OSC 7, OSC 9;9), titles (OSC 0/2). Search, and line and block text extraction. Private CSI sequences are kept apart from their ordinary namesakes. Colon-separated style parameters; single, double, curly, dotted and dashed underlines.
+- [x] **Terminal emulator** ([Terminal.cpp](src/Terminal.cpp)): main and alternate screens, scrollback, resizing, CSI/ESC/OSC sequences, styles with 16, 256 and 24-bit colours, DEC graphics, wide characters. Shell integration (OSC 133), working directory (OSC 7, OSC 9;9), titles (OSC 0/2). Search, and line and block text extraction. Private CSI sequences are kept apart from their ordinary namesakes. Colon-separated style parameters; single, double, curly, dotted and dashed underlines, with underline colours (SGR 58 and 59).
 - [x] **Settings and discovery** ([Config.cpp](src/Config.cpp)): `%APPDATA%\Termi-nous\settings.json`, profile inheritance, colour schemes, triggers, quick commands, shortcuts with conflict detection. Finds PowerShell, Command Prompt, Git Bash, WSL distributions and `~/.ssh/config` hosts.
 
 ### Sessions
@@ -51,8 +51,6 @@ Also tried in the running program on Windows 11:
 ## Known issues
 
 None known. Fixed most recently: colon-separated style parameters (curly and double underlines, colours written with colons), the terminal resizing when a menu opens in focus mode, panel sizes rounded to whole percentages, and long serial delays holding up the interface.
-
-Underline colours (SGR 58) are not shown: underlines take the text colour.
 
 ## Next
 

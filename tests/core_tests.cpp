@@ -108,13 +108,19 @@ static void TestSgrSubParameters() {
     t.Feed("\x1b[38:2::1:2:3mG\x1b[38:2:4:5:6mH\x1b[48:5:9mI\x1b[38:5:200;1mJ\x1b[0m");
     CHECK(fg(6) == RgbColor(1, 2, 3) && fg(7) == RgbColor(4, 5, 6) && bg(8) == PaletteColor(9));
     CHECK(fg(9) == PaletteColor(200) && attrs(9) == kBold);
-    t.Feed("\x1b[58:2::9:9:9;3mK\x1b[0;58;5;1;9mL\x1b[0;59;38;2;7;8;9mM\x1b[0m");  // underline colour is skipped
+    t.Feed("\x1b[58:2::9:9:9;3mK\x1b[0;58;5;1;9mL\x1b[0;59;38;2;7;8;9mM\x1b[0m");  // underline colours don't touch other styles
     CHECK(attrs(10) == kItalic && attrs(11) == kStrike && fg(12) == RgbColor(7, 8, 9) && attrs(12) == 0);
+    auto ul = [&](int col) { return t.GetLine(t.screenTop()).cells[static_cast<size_t>(col)].underline; };
+    CHECK(ul(10) == RgbColor(9, 9, 9) && ul(11) == PaletteColor(1) && ul(12) == kDefaultColor);
     t.Feed("\x1b[1:2:3;4:9mN\x1b[38:2mO\x1b[:4mP\x1b[0m");  // odd forms do no harm
     CHECK(attrs(13) == kUnderline);  // an unknown style is a single underline
     t.Feed("\x1b[4:4mQ\x1b[4:5mR\x1b[4:3;4mS\x1b[4:5;24mT\x1b[21;4:4mU\x1b[0m");
     CHECK(attrs(16) == kDottedUnderline && attrs(17) == kDashedUnderline && attrs(18) == kUnderline);
     CHECK(attrs(19) == 0 && attrs(20) == kDottedUnderline);  // one style at a time
+    t.Feed("\x1b[4;58:5:2mV\x1b[58:2:0:10:20:30mW\x1b[59mX\x1b[58;2;1;2;3mY\x1b[0mZ");
+    CHECK(ul(21) == PaletteColor(2) && ul(22) == RgbColor(10, 20, 30) && ul(23) == kDefaultColor);
+    CHECK(ul(24) == RgbColor(1, 2, 3) && ul(25) == kDefaultColor && attrs(24) == kUnderline);
+    CHECK(fg(24) == kDefaultColor);  // the text keeps its own colour
 }
 
 static void TestPacedWriter() {

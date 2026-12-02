@@ -23,7 +23,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - **Serial ports** saved by name, with all the usual line settings. A saved configuration can use a fixed port or ask which one to open.
 - **Administrator shells** next to ordinary ones, clearly marked.
 - **Split panes** with zoom, resizing and typing into several panes at once.
-- **Terminal emulation:** 24-bit colour, single, double, curly, dotted and dashed underlines, alternate screen, wide characters and emoji, scrollback, and shell integration through OSC 7, 9;9 and 133.
+- **Terminal emulation:** 24-bit colour, single, double, curly, dotted and dashed underlines in their own colours (SGR 58), alternate screen, wide characters and emoji, scrollback, and shell integration through OSC 7, 9;9 and 133.
 - **Text tools:** line and block selection, search, clipboard history, links to web addresses and files, and highlighting by regular expression.
 - **Safer pasting:** a warning before pasting several lines or risky commands.
 - **Workspace restore:** your tabs, splits and directories come back when you start again.
@@ -202,7 +202,6 @@ Before relying on this, know that:
 - **Serial sessions** haven't been tested with real hardware.
 - **PowerShell 7** is supported but has had little testing.
 - **SSH password prompts** come from the OpenSSH client and should work, but only key logins have been tested.
-- Underline colours aren't shown: underlines take the colour of their text.
 
 [progress.MD](progress.MD) lists what is done and planned, and [features.MD](features.MD) is the full specification, much of which is still to come.
 

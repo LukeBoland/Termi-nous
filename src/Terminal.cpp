@@ -613,7 +613,7 @@ void Terminal::Sgr() {
                     case 5: pen_.attrs |= kDashedUnderline; break;
                     default: pen_.attrs |= kUnderline; break;  // 1, and styles from the future
                 }
-            } else if (p == 38 || p == 48) {
+            } else if (p == 38 || p == 48 || p == 58) {
                 const int mode = sub(0);
                 Color col = kDefaultColor;
                 bool ok = true;
@@ -621,9 +621,9 @@ void Terminal::Sgr() {
                 else if (mode == 2 && subs >= 5) col = RgbColor(sub(2), sub(3), sub(4));  // with a colour space
                 else if (mode == 2 && subs == 4) col = RgbColor(sub(1), sub(2), sub(3));
                 else ok = false;
-                if (ok) (p == 38 ? pen_.fg : pen_.bg) = col;
+                if (ok) (p == 38 ? pen_.fg : p == 48 ? pen_.bg : pen_.underline) = col;
             }
-            // Others, such as an underline colour (58:...), are recognised and left out.
+            // Others are recognised and left out.
             i += subs;
             continue;
         }
@@ -647,13 +647,8 @@ void Terminal::Sgr() {
             case 29: pen_.attrs &= static_cast<uint16_t>(~kStrike); break;
             case 39: pen_.fg = kDefaultColor; break;
             case 49: pen_.bg = kDefaultColor; break;
-            case 58: {  // underline colour, which isn't shown: skip it
-                const int mode = Param(i + 1, -1);
-                i += mode == 5 ? 2 : mode == 2 ? 4 : 0;
-                break;
-            }
-            case 59: break;
-            case 38: case 48: {
+            case 59: pen_.underline = kDefaultColor; break;
+            case 38: case 48: case 58: {
                 Color col = kDefaultColor;
                 int mode = Param(i + 1, -1);
                 if (mode == 5) {
@@ -665,7 +660,7 @@ void Terminal::Sgr() {
                 } else {
                     break;
                 }
-                (p == 38 ? pen_.fg : pen_.bg) = col;
+                (p == 38 ? pen_.fg : p == 48 ? pen_.bg : pen_.underline) = col;
                 break;
             }
             default:

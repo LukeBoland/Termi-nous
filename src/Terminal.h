@@ -44,6 +44,7 @@ struct Cell {
     char32_t ch = U' ';
     Color fg = kDefaultColor;
     Color bg = kDefaultColor;
+    Color underline = kDefaultColor;  // the text colour by default
     uint16_t attrs = 0;
 };
 
