@@ -73,6 +73,7 @@ A Windows multi-terminal host should feel like a modern terminal workspace: fast
 - Support customizable regex highlighting and triggers to colorize patterns (such as `ERROR`, `WARN`, IP addresses, or stack traces) and fire visual or audio alerts.
 - Support clickable smart links (Ctrl+Click) for file paths, line numbers, URLs, Git commit hashes, and IP addresses.
 - Export text-session output to files, with options to export an individual session or all text sessions.
+- Integrate with Everything (voidtools) for instant local file search: find files and folders by name across all drives from the command palette or a search box, then insert the path at the cursor (quoted, or translated for WSL), open a new session in that folder, `cd` there, open the file in the editor, or upload it to a remote host through the files sidebar. Use the Everything SDK or IPC when Everything is running, and fall back to Windows Search or a plain directory scan when it isn't.
 
 ### 8. Remote, SSH, and serial support
 - Connect to local Linux environments, SSH targets, and remote servers through a single interface.
@@ -139,6 +140,7 @@ A Windows multi-terminal host should feel like a modern terminal workspace: fast
 
 ### 16. Security, auditing, and secret management
 - Provide a built-in secret vault backed by Windows Credential Manager / DPAPI to inject sensitive environment variables or credentials into sessions without exposing them in plaintext config or shell history.
+- Integrate with password managers (1Password, Bitwarden, KeePass/KeePassXC, Dashlane, Keeper, and the Windows Credential Manager) through their command-line tools or local APIs: fill passwords at login and `sudo` prompts and in the askpass box for tunnels and file transfers, link saved hosts to vault entries, and inject secrets as environment variables. The user unlocks the password manager and approves each use, and nothing retrieved is stored, logged, recorded, or shown on screen.
 - Include smart paste protection that warns before pasting multi-line commands, privileged commands (`sudo`, `rm -rf`), or clipboard text containing hidden ANSI escape sequences.
 - Support timestamped session recording and audit logging (including `asciicast` playback format) with optional automatic logging for production profiles.
 - Offer a one-click privacy / screen-sharing mode that masks IP addresses, hostnames, and sensitive variables on screen during demos or calls.
