@@ -1,6 +1,6 @@
 # Termi-nous
 
-A drop-down terminal for Windows. A bar of tabs and a terminal slide down from the top of the screen when you need them and back up when you don't. Each tab holds one kind of session: PowerShell, Command Prompt, Git Bash, WSL, serial, telnet or SSH.
+A drop-down terminal for Windows. A bar of tabs and a terminal slide down from the top of the screen when you need them and back up when you don't. Each tab holds one kind of session: PowerShell, Command Prompt and WSL are built in, and Git Bash, serial, telnet and SSH come from plugins that can be loaded and unloaded while it runs.
 
 Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It uses no third-party libraries.
 
@@ -10,6 +10,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - [Using Termi-nous](#using-termi-nous)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Settings](#settings)
+- [Plugins](#plugins)
 - [Administrator shells](#administrator-shells)
 - [Limitations](#limitations)
 - [Development](#development)
@@ -18,12 +19,14 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 
 - **Drop-down panel** on the monitor with the focused window, the one with the mouse pointer, or a fixed one. It can slide away by itself or stay in view.
 - **One tab per kind of session**, each with a submenu of its open sessions and the new ones you can start. You can reorder tabs and hide the ones you don't use.
-- **Shells:** Command Prompt, Git Bash, every installed WSL distribution, and every version of PowerShell are found automatically. See [PowerShell versions](#powershell-versions).
-- **SSH and telnet hosts** saved by name. Hosts in `~/.ssh/config` are listed too. The telnet client is built in.
-- **SSH tunnels:** local, remote and SOCKS port forwards through a saved SSH host. They run in the background, can start with Termi-nous, and reconnect when the connection drops.
-- **Remote files:** a sidebar beside an SSH session lists the files on its host and follows the shell's folder. Download, upload by dragging files onto it, rename, delete and make folders. See [Remote files](#remote-files-sftp).
-- **TFTP server** for loading firmware and configurations onto network devices and saving them back, with a live list of transfers. See [TFTP server](#tftp-server).
-- **Serial ports** saved by name, with all the usual line settings. A saved configuration can use a fixed port or ask which one to open.
+- **Shells:** Command Prompt, every installed WSL distribution, and every version of PowerShell are found automatically. See [PowerShell versions](#powershell-versions).
+- **Git Bash** (plugin), found where Git for Windows puts it.
+- **SSH and telnet hosts** (plugins) saved by name. Hosts in `~/.ssh/config` are listed too. The telnet client is built in.
+- **SSH tunnels** (SSH plugin): local, remote and SOCKS port forwards through a saved SSH host. They run in the background, can start with Termi-nous, and reconnect when the connection drops.
+- **Remote files** (SSH plugin): a sidebar beside an SSH session lists the files on its host and follows the shell's folder. Download, upload by dragging files onto it, rename, delete and make folders. See [Remote files](#remote-files-sftp).
+- **TFTP server** (plugin) for loading firmware and configurations onto network devices and saving them back, with a live list of transfers. See [TFTP server](#tftp-server).
+- **Serial ports** (plugin) saved by name, with all the usual line settings. A saved configuration can use a fixed port or ask which one to open.
+- **Plugins:** each of those is a DLL that can be loaded and unloaded from the settings while Termi-nous runs, and you can write your own. See [Plugins](#plugins).
 - **Administrator shells** next to ordinary ones, clearly marked.
 - **Split panes** with zoom, resizing and typing into several panes at once.
 - **Terminal emulation:** 24-bit colour, single, double, curly, dotted and dashed underlines in their own colours (SGR 58), alternate screen, wide characters and emoji, scrollback, and shell integration through OSC 7, 9;9 and 133.
@@ -43,7 +46,7 @@ Optional: Git for Windows in Program Files for Git Bash, the OpenSSH client for 
 
 ### Visual Studio
 
-Open `Termi-nous.sln`, choose `Release | x64` and build. The program is written to `x64\Release\Termi-nous.exe`.
+Open `Termi-nous.sln`, choose `Release | x64` and build. The program is written to `x64\Release\Termi-nous.exe`, and its plugins to `x64\Release\plugins`.
 
 ### CMake
 
@@ -55,9 +58,9 @@ cmake --build out/build/windows-x64-release
 ctest --test-dir out/build/windows-x64-release --output-on-failure
 ```
 
-Use `windows-x64-debug` for a debug build.
+Use `windows-x64-debug` for a debug build. The plugins are written to `plugins` in the build folder.
 
-There is no installer. `Termi-nous.exe` runs from wherever you put it.
+There is no installer. `Termi-nous.exe` runs from wherever you put it, with its `plugins` folder beside it.
 
 ## Using Termi-nous
 
@@ -91,7 +94,7 @@ WSL sessions are named after their distribution, PowerShell sessions after their
 
 ## Keyboard shortcuts
 
-All of these can be changed under **Settings > Shortcuts**. The first three work in every program, and the rest in the panel.
+All of these can be changed under **Settings > Shortcuts**, or in `keybindings`. The first three work in every program, and the rest in the panel. A plugin's commands are named after it, such as `ssh.toggleFileSidebar`.
 
 | Shortcut | Action |
 |---|---|
@@ -101,7 +104,7 @@ All of these can be changed under **Settings > Shortcuts**. The first three work
 | `Ctrl+Shift+P` | Command palette |
 | `Ctrl+Shift+T` | Session launcher |
 | `Ctrl+Shift+N` | New session of the default shell |
-| `Ctrl+Shift+A` / `S` / `G` | New Command Prompt / Windows PowerShell / Git Bash as administrator |
+| `Ctrl+Shift+A` / `S` / `G` | New Command Prompt / Windows PowerShell / Git Bash (plugin) as administrator |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous session |
 | `Ctrl+Shift+R` | Rename session |
 | `Ctrl+Shift+W` | Close pane or session |
@@ -124,7 +127,7 @@ All of these can be changed under **Settings > Shortcuts**. The first three work
 | `Alt+Enter` | Full screen |
 | `Ctrl+Shift+Enter` | Focus mode (hide the tabs) |
 | `Ctrl+Shift+M` | Privacy mode (mask IP addresses and secrets) |
-| `Ctrl+Shift+L` | Remote files sidebar, for SSH sessions |
+| `Ctrl+Shift+L` | Remote files sidebar, for SSH sessions (plugin) |
 | `Ctrl+,` | Open `settings.json` |
 
 If another program already holds one of the first three, Termi-nous takes it over with a keyboard hook while it is running.
@@ -134,10 +137,15 @@ If another program already holds one of the first three, Termi-nous takes it ove
 Press `Ctrl+Alt+Space`.
 
 - **General:** which tabs to show and in what order, auto-hide, and which monitor to use. A hidden tab takes up no shortcut key. If a session of that kind is open, its tab is shown at the end until you close it.
-- **Hosts:** SSH and telnet hosts. SSH hosts can have a user name and key file. Passwords are never stored.
-- **Tunnels:** port forwards through a saved SSH host. See [SSH tunnels](#ssh-tunnels).
-- **Serial:** named serial configurations, with a fixed port or *Ask each time*.
 - **Shortcuts:** select an action, click the box and press the new keys.
+- **Plugins:** which are loaded, and each one's own settings. See [Plugins](#plugins).
+
+The plugins have windows of their own for what they keep, opened with *Settings...* on the Plugins page, from the command palette, or with *Add a host...* and the like in their tab's submenu:
+
+- **SSH Hosts and Tunnels:** SSH hosts, with an optional user name and key file, and port forwards through them. Passwords are never stored. See [SSH tunnels](#ssh-tunnels).
+- **Telnet Hosts:** telnet hosts and their ports.
+- **Serial Ports:** named serial configurations, with a fixed port or *Ask each time*.
+- **TFTP Server:** see [TFTP server](#tftp-server).
 
 Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain comments and trailing commas. The dialog changes only the settings you change. Use *Reload settings.json* in the command palette after editing the file by hand. The open tabs are kept in `workspace.json` next to it.
 
@@ -166,7 +174,8 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `keybindings` | | Action to shortcut, or `"none"` |
 | `editorCommand` | `code -g "{path}:{line}"` | Used to open files that are clicked |
 | `logDirectory` | `Documents\Termi-nous Logs` | Where recordings go |
-| `hosts`, `tunnels`, `serialPorts`, `tftp` | | Written by the dialogs |
+| `hosts`, `tunnels`, `telnetHosts`, `serialPorts`, `tftp` | | Written by the plugins' windows |
+| `disabledPlugins` | | Plugins not to load, by id, written by the Plugins page |
 | `profiles`, `defaults` | | Your own profiles, and settings they all share |
 | `schemes` | | Your own colour schemes. *Campbell*, *One Half Light*, *High Contrast* and *Dracula* are built in |
 | `triggers` | | Regular expressions to highlight or be notified about |
@@ -225,7 +234,7 @@ A tunnel forwards a port through one of your saved SSH hosts, without a terminal
 - **Remote:** a port on the server leads back to an address this computer can reach.
 - **Dynamic:** a SOCKS proxy on this computer, with connections made from the server.
 
-Add them on the *Tunnels* page of the settings, or with *Add a tunnel...* in the SSH menu. The SSH menu lists each tunnel with its state: *Off*, *Connecting*, *Open*, *Retrying* or *Failed*. Choose one to start or stop it. *Stop All SSH Tunnels* in the command palette stops them all. A tunnel that drops is tried again after 2 seconds, then 4, 8 and so on up to once a minute. A banner says when one opens, drops or fails, and why.
+Add them in the *SSH Hosts and Tunnels* window, or with *Add a tunnel...* in the SSH menu. The SSH menu lists each tunnel with its state: *Off*, *Connecting*, *Open*, *Retrying* or *Failed*. Choose one to start or stop it. *Stop All SSH Tunnels* in the command palette stops them all. A tunnel that drops is tried again after 2 seconds, then 4, 8 and so on up to once a minute. A banner says when one opens, drops or fails, and why.
 
 A tunnel that needs a password, a key's passphrase or a decision about a new host key asks in a small box; see [Passwords for tunnels and files](#passwords-for-tunnels-and-files). A refused or cancelled login, or a host key that isn't accepted, stops the tunnel; other problems, such as a port in use or the server being unreachable, are retried.
 
@@ -262,9 +271,35 @@ Tunnels and the files sidebar run `ssh` without a terminal to type in. When `ssh
 
 Each new connection asks again: a tunnel that reconnects, or the sidebar for another host. A key loaded into the SSH agent avoids being asked at all.
 
+## Plugins
+
+Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Everything else comes from a plugin: a DLL in the `plugins` folder next to `Termi-nous.exe`, loaded when Termi-nous starts.
+
+| Plugin | File | What it adds |
+|---|---|---|
+| Git Bash | `gitbash.dll` | The Git Bash tab, and Git Bash as administrator |
+| Serial | `serial.dll` | The Serial tab, saved serial configurations and the Serial Ports window |
+| SSH | `ssh.dll` | The SSH tab, saved hosts and those in `~/.ssh/config`, tunnels and the remote files sidebar |
+| Telnet | `telnet.dll` | The Telnet tab, its client and the Telnet Hosts window |
+| TFTP Server | `tftp.dll` | The TFTP server and its window |
+
+**Settings > Plugins** lists them. Untick one to unload it at once, and tick it to load it again; Termi-nous remembers which are off. Unloading a plugin takes away its tab, menus, commands and windows. Sessions it runs itself, serial and telnet, are closed after asking; sessions it only started, such as Git Bash or SSH in a terminal, keep running. Unloading the SSH plugin stops its tunnels. The TFTP server won't unload while a transfer is under way.
+
+### Writing a plugin
+
+A plugin is a DLL that exports one function, `TnGetPlugin`, returning a table of what it offers. The plain C interface is in [include/TermiNousPlugin.h](include/TermiNousPlugin.h). Its comments say what each part does, and these are the main rules:
+
+- A plugin can add tabs (sections), profiles, submenu rows, commands with default shortcuts, a choice to make each time a profile opens (such as which serial port), marks at the end of the tab bar, modeless windows, a side panel beside the terminals, and sessions of its own that it reads and writes.
+- Termi-nous calls a plugin only on its window's thread. A plugin's own threads may write a session's output at any time, but anything else has to be handed to the window's thread first, such as with a message-only window of the plugin's own.
+- `Unload` must leave nothing running: no threads, windows, timers or callbacks. The DLL is freed when it returns.
+- Strings are UTF-8, and settings are read and written as JSON text, one top-level key of `settings.json` at a time.
+- Only Termi-nous starts shells as administrator, from where Windows or their installers put them. A plugin can ask for one of those, but can't run a program of its choice that way.
+
+[plugins/PluginKit.h](plugins/PluginKit.h) has C++ helpers for the common parts, and the plugins in `plugins` are examples. Each builds as its own project in `Termi-nous.sln` and its own target in CMake.
+
 ## Administrator shells
 
-Command Prompt, PowerShell (see [PowerShell versions](#powershell-versions) for which ones) and Git Bash can be opened as administrator from their submenus. They are marked **ADMIN** in the submenu and the pane's header. Windows asks for approval, depending on its User Account Control settings.
+Command Prompt, PowerShell (see [PowerShell versions](#powershell-versions) for which ones) and Git Bash (with its plugin) can be opened as administrator from their submenus. They are marked **ADMIN** in the submenu and the pane's header. Windows asks for approval, depending on its User Account Control settings.
 
 Termi-nous itself stays unelevated. It starts a hidden elevated copy of itself, which runs the shell and relays its input and output over private named pipes. Each end checks that the other is the process it expects. The elevated copy runs only those shells, from System32 or Program Files. Administrator sessions are never started by settings, and come back as ordinary ones after a restart.
 
@@ -290,17 +325,23 @@ Before relying on this, know that:
 | `src/Json`, `src/Utf.h` | JSON with comments, text encoding (portable) |
 | `src/Config` | Settings, profiles, shortcuts, finding shells |
 | `src/Workspace` | Tabs, sections, split panes, saving the workspace |
-| `src/Session` | Panes, and shells in a pseudoconsole; serial ports |
-| `src/Telnet` | Telnet protocol and sessions |
+| `src/Session`, `src/PacedWriter` | Panes, and shells in a pseudoconsole |
 | `src/Elevated` | Administrator shells and their helper |
-| `src/SerialPorts` | Finding serial ports |
 | `src/KeyHook` | Shortcuts that other programs hold |
 | `src/Renderer` | Drawing with Direct2D and DirectWrite |
 | `src/AppWindow`, `src/TabBar` | The terminal window; the tab bar, panel and hotkeys |
-| `src/SettingsDialog` | Settings |
+| `src/SettingsDialog`, `src/DialogKit.h` | Settings, and helpers for dialogs |
+| `src/Plugins`, `src/PluginHost` | Loading plugins, and what Termi-nous does for them |
+| `include/TermiNousPlugin.h` | The plugin interface |
+| `plugins/PluginKit.h` | C++ helpers for plugins |
+| `plugins/gitbash` | Git Bash |
+| `plugins/serial` | Serial ports: finding them, configurations, sessions and their window |
+| `plugins/ssh` | SSH hosts, tunnels, SFTP and the files sidebar |
+| `plugins/telnet` | Telnet protocol, sessions and hosts |
+| `plugins/tftp` | The TFTP server and its window |
 | `tests/core_tests.cpp` | Unit tests |
 
-The tests cover the emulator, settings, sections, shortcuts, the telnet protocol and the workspace. On Windows they also run real shells and telnet connections on the local machine. A test-only CMake build is meant to work on other systems:
+The tests cover the emulator, settings, sections, shortcuts, the workspace, and the plugins' workings: SSH hosts and tunnels, SFTP, telnet, serial configurations and TFTP. Each plugin's workings are also built as a static library for them. On Windows they also run real shells, telnet connections and a TFTP server on the local machine. A test-only CMake build is meant to work on other systems:
 
 ```sh
 cmake -B build -DTERMINOUS_TESTS_ONLY=ON
