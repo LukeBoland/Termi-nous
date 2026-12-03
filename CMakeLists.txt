@@ -21,6 +21,7 @@ add_library(terminous_core STATIC
     src/Terminal.cpp
     src/Config.cpp
     src/Session.cpp
+    src/PacedWriter.cpp
     src/Elevated.cpp
     src/Telnet.cpp
     src/Tunnels.cpp
@@ -35,6 +36,11 @@ if(MSVC)
 endif()
 
 # Each plugin's workings, as a static library, so that the tests can use them without loading the DLL.
+add_library(tn_serial STATIC plugins/serial/SerialConfig.cpp plugins/serial/SerialPorts.cpp plugins/serial/SerialSession.cpp)
+target_include_directories(tn_serial PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/serial)
+target_link_libraries(tn_serial PUBLIC terminous_core)
+terminous_warnings(tn_serial)
+
 add_library(tn_tftp STATIC plugins/tftp/Tftp.cpp)
 target_include_directories(tn_tftp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/tftp)
 target_link_libraries(tn_tftp PUBLIC terminous_core)
@@ -49,7 +55,6 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         src/KeyHook.cpp
         src/PluginHost.cpp
         src/Plugins.cpp
-        src/SerialPorts.cpp
         src/SettingsDialog.cpp
         src/TabBar.cpp
         src/Renderer.cpp
@@ -84,11 +89,13 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     terminous_plugin(plugin_tftp tftp plugins/tftp/TftpPlugin.cpp plugins/tftp/TftpWindow.cpp)
     target_link_libraries(plugin_tftp PRIVATE tn_tftp)
     terminous_plugin(plugin_gitbash gitbash plugins/gitbash/GitBashPlugin.cpp)
+    terminous_plugin(plugin_serial serial plugins/serial/SerialPlugin.cpp plugins/serial/SerialDialog.cpp)
+    target_link_libraries(plugin_serial PRIVATE tn_serial setupapi)
 endif()
 
 # Unit test suite.
 enable_testing()
 add_executable(core_tests tests/core_tests.cpp)
-target_link_libraries(core_tests PRIVATE terminous_core tn_tftp)
+target_link_libraries(core_tests PRIVATE terminous_core tn_tftp tn_serial)
 terminous_warnings(core_tests)
 add_test(NAME core_tests COMMAND core_tests)

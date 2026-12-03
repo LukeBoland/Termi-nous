@@ -222,126 +222,6 @@ private:
     std::atomic<int> exitCode_{0};
 };
 
-// Serial COM port session supporting configurable baud rate, data bits, parity, stop bits,
-// flow control, and transmit character/line delays.
-class SerialSession : public ISession {
-public:
-    SerialSession(const SerialSettings& settings, std::function<void(const char*, size_t)> onData,
-                  std::function<void(int)> onExit)
-        : cfg_(settings), onData_(std::move(onData)), onExit_(std::move(onExit)) {}
-
-    ~SerialSession() override { Terminate(); }
-
-    bool Start(int, int, std::string* errorOut) override {
-        if (cfg_.port.empty()) {
-            if (errorOut) *errorOut = "No port was chosen";
-            return false;
-        }
-        std::wstring dev = L"\\\\.\\" + Utf8ToWide(cfg_.port);
-        hComm_ = CreateFileW(dev.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-        if (hComm_ == INVALID_HANDLE_VALUE) {
-            if (errorOut) *errorOut = "Failed to open " + cfg_.port + ": " + WideToUtf8(LastErrorMessage());
-            return false;
-        }
-
-        DCB dcb{};
-        dcb.DCBlength = sizeof(dcb);
-        if (!GetCommState(hComm_, &dcb)) {
-            if (errorOut) *errorOut = "GetCommState failed on " + cfg_.port;
-            CloseHandle(hComm_);
-            hComm_ = INVALID_HANDLE_VALUE;
-            return false;
-        }
-        dcb.BaudRate = static_cast<DWORD>(cfg_.baudRate);
-        dcb.ByteSize = static_cast<BYTE>(std::clamp(cfg_.dataBits, 5, 8));
-        dcb.Parity = cfg_.parity == "odd" ? ODDPARITY
-                   : cfg_.parity == "even" ? EVENPARITY
-                   : cfg_.parity == "mark" ? MARKPARITY
-                   : cfg_.parity == "space" ? SPACEPARITY
-                                            : NOPARITY;
-        dcb.StopBits = cfg_.stopBits == "1.5" ? ONE5STOPBITS : cfg_.stopBits == "2" ? TWOSTOPBITS : ONESTOPBIT;
-
-        dcb.fOutxCtsFlow = (cfg_.flowControl == "rtscts");
-        dcb.fRtsControl = (cfg_.flowControl == "rtscts") ? RTS_CONTROL_HANDSHAKE : RTS_CONTROL_ENABLE;
-        dcb.fOutxDsrFlow = (cfg_.flowControl == "dtrdsr");
-        dcb.fDtrControl = (cfg_.flowControl == "dtrdsr") ? DTR_CONTROL_HANDSHAKE : DTR_CONTROL_ENABLE;
-        dcb.fOutX = dcb.fInX = (cfg_.flowControl == "xonxoff");
-
-        if (!SetCommState(hComm_, &dcb)) {
-            if (errorOut) *errorOut = "SetCommState failed on " + cfg_.port;
-            CloseHandle(hComm_);
-            hComm_ = INVALID_HANDLE_VALUE;
-            return false;
-        }
-
-        COMMTIMEOUTS to{};
-        to.ReadIntervalTimeout = 20;
-        to.ReadTotalTimeoutMultiplier = 0;
-        to.ReadTotalTimeoutConstant = 50;
-        to.WriteTotalTimeoutMultiplier = 10;
-        to.WriteTotalTimeoutConstant = 50;
-        SetCommTimeouts(hComm_, &to);
-
-        alive_ = true;
-        // Text is sent on its own thread, since writing can wait on flow control and the delays.
-        writer_.Start(
-            [this](const char* p, size_t n) {
-                DWORD written = 0;
-                return WriteFile(hComm_, p, static_cast<DWORD>(n), &written, nullptr) != FALSE;
-            },
-            cfg_.charDelayMs, cfg_.lineDelayMs);
-        std::string banner = "\x1b[36m[Connected to " + cfg_.port + " @ " + std::to_string(cfg_.baudRate) + " baud]\x1b[0m\r\n";
-        if (onData_) onData_(banner.data(), banner.size());
-        reader_ = std::thread([this]() { ReaderLoop(); });
-        return true;
-    }
-
-    void Write(const std::string& data) override {
-        if (!alive_ || hComm_ == INVALID_HANDLE_VALUE || data.empty()) return;
-        writer_.Write(data);
-        if (cfg_.localEcho && onData_) onData_(data.data(), data.size());
-    }
-
-    void Resize(int, int) override {}
-
-    void Terminate() override {
-        alive_ = false;
-        writer_.Stop([](std::thread& t) { CancelSynchronousIo(t.native_handle()); });
-        if (hComm_ != INVALID_HANDLE_VALUE) {
-            CancelIoEx(hComm_, nullptr);
-            CloseHandle(hComm_);
-            hComm_ = INVALID_HANDLE_VALUE;
-        }
-        if (reader_.joinable()) reader_.join();
-    }
-
-    bool IsAlive() const override { return alive_; }
-
-private:
-    void ReaderLoop() {
-        char buf[1024];
-        while (alive_) {
-            DWORD n = 0;
-            BOOL ok = ReadFile(hComm_, buf, sizeof(buf), &n, nullptr);
-            if (!ok) {
-                if (GetLastError() == ERROR_OPERATION_ABORTED) break;
-                break;
-            }
-            if (n > 0 && onData_) onData_(buf, n);
-        }
-        alive_ = false;
-        if (onExit_) onExit_(0);
-    }
-
-    SerialSettings cfg_;
-    std::function<void(const char*, size_t)> onData_;
-    std::function<void(int)> onExit_;
-    HANDLE hComm_ = INVALID_HANDLE_VALUE;
-    PacedWriter writer_;
-    std::thread reader_;
-    std::atomic<bool> alive_{false};
-};
-
 }  // namespace
 
 #endif  // _WIN32
@@ -352,68 +232,6 @@ PluginSessionFactory& PluginSessions() {
 }
 
 void SetPluginSessionFactory(PluginSessionFactory factory) { PluginSessions() = std::move(factory); }
-
-void PacedWriter::Start(Sink sink, int charDelayMs, int lineDelayMs) {
-    Stop();
-    sink_ = std::move(sink);
-    charDelayMs_ = std::max(0, charDelayMs);
-    lineDelayMs_ = std::max(0, lineDelayMs);
-    stopping_ = false;
-    running_ = true;
-    thread_ = std::thread([this] { Run(); });
-}
-
-void PacedWriter::Write(const std::string& data) {
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (stopping_ || !running_) return;
-        queue_ += data;
-    }
-    wake_.notify_all();
-}
-
-size_t PacedWriter::pending() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return queue_.size();
-}
-
-void PacedWriter::Run() {
-    std::unique_lock<std::mutex> lock(mutex_);
-    for (;;) {
-        wake_.wait(lock, [&] { return stopping_ || !queue_.empty(); });
-        if (stopping_) break;
-        std::string batch;
-        if (charDelayMs_ == 0 && lineDelayMs_ == 0) {
-            batch.swap(queue_);
-        } else {
-            batch = queue_.substr(0, 1);
-            queue_.erase(0, 1);
-        }
-        lock.unlock();
-        const bool sent = sink_(batch.data(), batch.size());
-        lock.lock();
-        if (!sent) break;
-        int pause = charDelayMs_;
-        if (batch.size() == 1 && (batch[0] == '\r' || batch[0] == '\n')) pause += lineDelayMs_;
-        if (pause > 0 && wake_.wait_for(lock, std::chrono::milliseconds(pause), [&] { return stopping_; })) break;
-    }
-    running_ = false;
-}
-
-void PacedWriter::Stop(const std::function<void(std::thread&)>& cancel) {
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        stopping_ = true;
-        queue_.clear();
-    }
-    wake_.notify_all();
-    if (!thread_.joinable()) return;
-    while (cancel && running_) {
-        cancel(thread_);
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    thread_.join();
-}
 
 #ifdef _WIN32
 std::unique_ptr<ISession> CreateLocalSession(const Profile& profile, std::function<void(const char*, size_t)> onData,
@@ -467,8 +285,6 @@ bool PaneSession::Start(HWND notifyHwnd, std::string* errorOut) {
         session_ = PluginSessions()(profile_, onData, onExit);
     } else if (profile_.type == ProfileType::Telnet) {
         session_ = CreateTelnetSession(profile_.telnetHost, profile_.telnetPort, onData, onExit);
-    } else if (profile_.type == ProfileType::Serial) {
-        session_ = std::make_unique<SerialSession>(profile_.serial, onData, onExit);
     } else {
         session_ = std::make_unique<ConPtySession>(profile_, onData, onExit);
     }
@@ -553,10 +369,6 @@ void PaneSession::SendInput(const std::string& data) {
         RecordInputCharForHistory(data);
     }
 
-    if (profile_.type == ProfileType::Serial && data == "\r") {
-        if (profile_.serial.newline == "crlf") { session_->Write("\r\n"); return; }
-        if (profile_.serial.newline == "lf") { session_->Write("\n"); return; }
-    }
     session_->Write(data);
 }
 

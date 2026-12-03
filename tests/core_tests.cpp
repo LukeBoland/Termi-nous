@@ -17,6 +17,7 @@
 #include "../src/Session.h"
 #include "../src/Sftp.h"
 #include "../src/SftpDrag.h"
+#include "../plugins/serial/SerialConfig.h"
 #include "../plugins/tftp/Tftp.h"
 #include "../src/Telnet.h"
 #include "../src/Terminal.h"
@@ -359,12 +360,12 @@ static void TestSections() {
     // The built-in sections are present, in order, with nothing installed or open.
     std::vector<std::unique_ptr<Tab>> tabs;
     auto none = BuildSections({}, tabs);
-    CHECK(none.size() == 6);
-    CHECK(none.size() == 6 && none[0].name == "PowerShell" && none[1].name == "Command Prompt" && none[2].name == "WSL" &&
-          none[3].name == "Serial" && none[4].name == "Telnet" && none[5].name == "SSH");
+    CHECK(none.size() == 5);
+    CHECK(none.size() == 5 && none[0].name == "PowerShell" && none[1].name == "Command Prompt" && none[2].name == "WSL" &&
+          none[3].name == "Telnet" && none[4].name == "SSH");
     // Plugins' come after, unless they are there already.
     auto more = BuildSections({}, tabs, {}, {}, {{"Git Bash", 0xF05032, "Not installed", {}, false}, {"WSL", 0, "", {}, false}});
-    CHECK(more.size() == 7 && more[6].name == "Git Bash" && more[6].emptyHint == "Not installed" && more[2].color != 0);
+    CHECK(more.size() == 6 && more[5].name == "Git Bash" && more[5].emptyHint == "Not installed" && more[2].color != 0);
 
     std::vector<Profile> profiles = {make("Python", "python.exe"), make("Windows PowerShell", "powershell.exe"),
                                      make("Command Prompt", "cmd.exe"), make("PowerShell 7", "pwsh.exe"),
@@ -373,10 +374,10 @@ static void TestSections() {
     tabs.push_back(std::make_unique<Tab>());
     tabs.back()->section = "Removed";
     auto s = BuildSections(profiles, tabs);
-    CHECK(s.size() == 8);
-    CHECK(s.size() == 8 && (s[0].profiles == std::vector<size_t>{1, 3}));
-    CHECK(s.size() == 8 && (s[1].profiles == std::vector<size_t>{2}));
-    CHECK(s.size() == 8 && s[6].name == "Python" && s[7].name == "Removed");
+    CHECK(s.size() == 7);
+    CHECK(s.size() == 7 && (s[0].profiles == std::vector<size_t>{1, 3}));
+    CHECK(s.size() == 7 && (s[1].profiles == std::vector<size_t>{2}));
+    CHECK(s.size() == 7 && s[5].name == "Python" && s[6].name == "Removed");
     // A plugin's profile names its section.
     Profile fromPlugin = make("SSH: Web", "ssh.exe web", "ssh");
     fromPlugin.section = "Remote";
@@ -398,7 +399,7 @@ static void TestHiddenSections() {
     CHECK(names({}, {"Git Bash", "Serial", "Telnet"}) == "PowerShell;Command Prompt;WSL;SSH;-Git Bash;");
     tabs.clear();
     const std::vector<std::string> all = {"PowerShell", "Command Prompt", "Git Bash", "WSL", "Serial", "Telnet", "SSH"};
-    CHECK(BuildSections({}, tabs, {}, all).size() == 6);  // hiding everything hides nothing
+    CHECK(BuildSections({}, tabs, {}, all).size() == 5);  // hiding everything hides nothing
     Json root;
     CHECK(Json::Parse(R"({"hiddenSections": ["SSH", "Serial"]})", root));
     CHECK((ParseSettings(root).hiddenSections == std::vector<std::string>{"SSH", "Serial"}));
@@ -565,9 +566,8 @@ static void TestTabNumbers() {
 static void TestSectionOrderAndSettingsEdits() {
     std::vector<std::unique_ptr<Tab>> tabs;
     auto s = BuildSections({}, tabs, {"Serial", "Unknown", "Command Prompt"});
-    CHECK(s.size() == 6);
-    CHECK(s.size() == 6 && s[0].name == "Serial" && s[1].name == "Command Prompt" && s[2].name == "PowerShell" &&
-          s[5].name == "SSH");
+    CHECK(s.size() == 5);
+    CHECK(s.size() == 5 && s[0].name == "Command Prompt" && s[1].name == "PowerShell" && s[4].name == "SSH");
 
     Json root;
     CHECK(Json::Parse(R"({"tabBarMonitor": "pointer", "sectionOrder": ["SSH", "WSL"]})", root));
@@ -1572,19 +1572,12 @@ static void TestHosts() {
     CHECK(ParseSettings(again).hosts == s.hosts);
 }
 
+
 static void TestSerialPresets() {
     SerialPreset p;
     p.name = "Switch console";
     p.serial.baudRate = 9600;
     CHECK(ValidateSerial(p).empty() && p.serial.port.empty());
-    Profile ask = ProfileForSerial(p);
-    CHECK(ask.askPort && ask.type == ProfileType::Serial && SectionNameFor(ask) == "Serial");
-    CHECK(ConnectionName(ask) == "Switch console");
-    ask.serial.port = "COM3";  // as chosen
-    CHECK(ConnectionName(ask) == "Switch console - COM3");
-    p.serial.port = "COM12";
-    Profile fixed = ProfileForSerial(p);
-    CHECK(!fixed.askPort && ConnectionName(fixed) == "Switch console" && fixed.serial.port == "COM12");
     CHECK(DescribeSerial(p.serial) == "9600 8N1");
     p.serial.dataBits = 7;
     p.serial.parity = "even";
@@ -1605,32 +1598,52 @@ static void TestSerialPresets() {
     CHECK(bad([](SerialPreset& b) { b.serial.flowControl = ""; }) && bad([](SerialPreset& b) { b.serial.newline = "x"; }));
     CHECK(bad([](SerialPreset& b) { b.serial.charDelayMs = -1; }) && bad([](SerialPreset& b) { b.serial.lineDelayMs = 99999; }));
 
+    // The plugin's list, then profiles written by hand as earlier versions allowed; the core leaves those alone.
     Json root;
     CHECK(Json::Parse(R"({"serialPorts": [
         {"name": "Console", "baudRate": 9600, "stopBits": 2, "parity": "Odd", "localEcho": true, "newline": "crlf"},
         {"name": "Fixed", "port": "COM7"},
         {"name": "Fixed"},
-        {"name": "Bad", "port": "..\\..\\file"}]})", root));
+        {"name": "Bad", "port": "..\\..\\file"}],
+        "profiles": [{"name": "Serial COM1", "type": "serial", "serial": {"port": "COM1", "baudRate": 115200}},
+                     {"name": "Python", "commandline": "python.exe"}]})", root));
+    std::vector<std::string> warnings;
+    const auto presets = LoadSerialPresets(root, &warnings);
+    CHECK(presets.size() == 3 && warnings.size() == 2);
+    CHECK(presets.size() == 3 && presets[0].name == "Console" && presets[0].serial.port.empty() &&
+          presets[0].serial.parity == "odd" && presets[0].serial.stopBits == "2" && presets[0].serial.newline == "crlf" &&
+          presets[0].serial.localEcho);
+    CHECK(presets.size() == 3 && presets[1].serial.port == "COM7" && presets[2].name == "Serial COM1" &&
+          presets[2].serial.port == "COM1");
     Settings s = ParseSettings(root);
-    CHECK(s.serialPorts.size() == 2 && s.warnings.size() == 2);
-    const Profile* console = s.FindProfile("Serial: Console");
-    CHECK(console && console->askPort && console->serial.parity == "odd" && console->serial.stopBits == "2" &&
-          console->serial.newline == "crlf" && console->serial.localEcho);
-    CHECK(s.FindProfile("Serial: Fixed") && s.FindProfile("Serial: Fixed")->serial.port == "COM7");
+    CHECK(s.FindProfile("Python") && !s.FindProfile("Serial COM1"));
     Json arr = Json::MakeArray(), again = Json::MakeObject();
-    for (const auto& preset : s.serialPorts) arr.push(SerialToJson(preset));
+    for (const auto& preset : presets) arr.push(SerialToJson(preset));
     again.set("serialPorts", arr);
-    CHECK(ParseSettings(again).serialPorts == s.serialPorts);
+    CHECK(LoadSerialPresets(again) == presets);
 
-    // A chosen port is saved with the workspace, and only then.
+    // A plugin profile that asks which port: named after it, and the port chosen kept with the workspace.
+    Profile ask;
+    ask.name = "Serial: Switch console";
+    ask.kind = "serial";
+    ask.section = "Serial";
+    ask.plugin = "serial";
+    ask.sessionName = "Switch console";
+    ask.chooseVariant = true;
+    CHECK(SectionNameFor(ask) == "Serial" && ConnectionName(ask) == "Switch console");
+    ask.variant = "COM3";
+    CHECK(ConnectionName(ask) == "Switch console - COM3");
     auto leafJson = [](const Profile& profile) {
         auto tab = std::make_unique<Tab>();
         tab->root = std::make_unique<SplitNode>();
         tab->root->pane = std::make_shared<PaneSession>(1, profile, 80, 24, 100, std::vector<Trigger>{}, "");
         std::vector<std::unique_ptr<Tab>> tabs;
         tabs.push_back(std::move(tab));
-        return SerializeWorkspace(tabs, 0)["tabs"].at(0)["tree"]["port"].asString();
+        return SerializeWorkspace(tabs, 0)["tabs"].at(0)["tree"]["variant"].asString();
     };
+    Profile fixed = ask;
+    fixed.variant.clear();
+    fixed.chooseVariant = false;
     CHECK(leafJson(ask) == "COM3" && leafJson(fixed).empty());
 }
 

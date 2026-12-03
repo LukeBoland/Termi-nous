@@ -11,7 +11,6 @@
 #include <sstream>
 
 #include "Elevated.h"
-#include "SerialPorts.h"
 #include "Utf.h"
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
@@ -434,7 +433,7 @@ std::shared_ptr<PaneSession> AppWindow::CreatePaneSession(const Profile& profile
 }
 
 void AppWindow::CreateNewTab(const Profile& profile, const std::string& contextTitle) {
-    if ((profile.askPort && profile.serial.port.empty()) || (profile.chooseVariant && profile.variant.empty())) {
+    if (profile.chooseVariant && profile.variant.empty()) {
         OpenPortMenu(profile);
         return;
     }
@@ -722,7 +721,6 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     }
     if (action == "settings") { OpenSettingsDialog(); return true; }
     if (action == "hosts") { OpenSettingsDialog(SettingsDialog::kHosts); return true; }
-    if (action == "serialPorts") { OpenSettingsDialog(SettingsDialog::kSerial); return true; }
     if (action == "tunnels") { OpenSettingsDialog(SettingsDialog::kTunnels); return true; }
     if (action == "toggleFileSidebar") { ToggleFileSidebar(); return true; }
     if (action == "stopTunnels") {
@@ -787,7 +785,6 @@ void AppWindow::RebuildOverlayItems() {
             {"New Windows PowerShell as Administrator", "newElevatedPowerShellTab"},
             {"Settings...", "settings"},
             {"SSH and Telnet Hosts...", "hosts"},
-            {"Serial Ports...", "serialPorts"},
             {"SSH Tunnels...", "tunnels"},
             {"Toggle Remote Files Sidebar (SFTP)", "toggleFileSidebar"},
             {"Stop All SSH Tunnels", "stopTunnels"},
@@ -879,7 +876,7 @@ void AppWindow::RebuildOverlayItems() {
         RefreshSections();
         if (renderState_.menuSection >= renderState_.sections.size()) return;
         const SessionSection& section = renderState_.sections[renderState_.menuSection];
-        if (choosingPort_ && !portProfile_.plugin.empty()) {
+        if (choosingPort_) {
             // A plugin profile's variants, such as the ports it can open.
             for (const auto& v : plugins_ ? plugins_->Variants(portProfile_.plugin, portProfile_.pluginProfile)
                                           : std::vector<PluginManager::MenuItem>{}) {
@@ -893,22 +890,6 @@ void AppWindow::RebuildOverlayItems() {
             if (renderState_.overlayItems.empty()) {
                 OverlayItem item;
                 item.label = "Nothing to choose from";
-                item.actionId = "hint";
-                renderState_.overlayItems.push_back(std::move(item));
-            }
-            return;
-        }
-        if (choosingPort_) {
-            for (const auto& port : EnumerateSerialPorts()) {
-                OverlayItem item;
-                item.label = "Open " + port.name + (port.description.empty() ? "" : " - " + port.description);
-                item.detail = port.name;
-                item.actionId = "openPort";
-                renderState_.overlayItems.push_back(std::move(item));
-            }
-            if (renderState_.overlayItems.empty()) {
-                OverlayItem item;
-                item.label = "No serial ports found on this computer";
                 item.actionId = "hint";
                 renderState_.overlayItems.push_back(std::move(item));
             }
@@ -933,15 +914,9 @@ void AppWindow::RebuildOverlayItems() {
         for (size_t pi : section.profiles) {
             OverlayItem item;
             item.label = "+ New " + settings_.profiles[pi].name +
-                         (settings_.profiles[pi].askPort || settings_.profiles[pi].chooseVariant ? "..." : "");
+                         (settings_.profiles[pi].chooseVariant ? "..." : "");
             item.actionId = "newProfileTab";
             item.indexPayload = static_cast<int>(pi);
-            renderState_.overlayItems.push_back(std::move(item));
-        }
-        if (section.name == "Serial") {
-            OverlayItem item;
-            item.label = "Add a serial port...";
-            item.actionId = "act:serialPorts";
             renderState_.overlayItems.push_back(std::move(item));
         }
         if (section.name == "SSH" && tunnels_) {
@@ -1058,13 +1033,12 @@ void AppWindow::ActivateOverlaySelection() {
         return;
     }
     CloseOverlay();
-    const bool opensDialog = chosen.actionId == "act:hosts" || chosen.actionId == "act:serialPorts" ||
+    const bool opensDialog = chosen.actionId == "act:hosts" ||
                              chosen.actionId == "act:tunnels" || chosen.actionId == "toggleTunnel" ||
                              chosen.actionId == "pluginItem" || chosen.actionId == "act:plugins";
     const bool asksPort = chosen.actionId == "newProfileTab" && chosen.indexPayload >= 0 &&
                           chosen.indexPayload < static_cast<int>(settings_.profiles.size()) &&
-                          (settings_.profiles[static_cast<size_t>(chosen.indexPayload)].askPort ||
-                           settings_.profiles[static_cast<size_t>(chosen.indexPayload)].chooseVariant);
+                          settings_.profiles[static_cast<size_t>(chosen.indexPayload)].chooseVariant;
     if (mode == OverlayMode::SectionMenu && !opensDialog && !asksPort) SummonPanel();
 
     if (chosen.actionId.rfind("act:", 0) == 0) {
@@ -1083,8 +1057,7 @@ void AppWindow::ActivateOverlaySelection() {
         if (chosen.indexPayload >= 0) ToggleTunnel(static_cast<size_t>(chosen.indexPayload));
     } else if (chosen.actionId == "openPort") {
         Profile profile = portProfile_;
-        if (profile.plugin.empty()) profile.serial.port = chosen.detail;
-        else profile.variant = chosen.detail;
+        profile.variant = chosen.detail;
         CreateNewTab(profile);
     } else if (chosen.actionId == "pluginItem") {
         const size_t split = chosen.detail.find('\n');
@@ -1587,8 +1560,8 @@ std::unique_ptr<SplitNode> AppWindow::DeserializeNode(const Json& j, PaneSession
     const Profile* prof = settings_.FindProfile(j["profile"].asString());
     if (!prof) prof = &settings_.DefaultProfile();
     Profile restored = *prof;
-    if (restored.askPort && IsPortName(j["port"].asString())) restored.serial.port = j["port"].asString();
-    if (restored.chooseVariant) restored.variant = j["variant"].asString();
+    // A saved "port" is what earlier versions kept for a serial session.
+    if (restored.chooseVariant) restored.variant = j["variant"].asString(j["port"].asString());
     auto pane = CreatePaneSession(restored, j["cwd"].asString());
     auto leaf = std::make_unique<SplitNode>();
     leaf->pane = pane;

@@ -624,7 +624,6 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
     current.autoHide = settings_.tabBarAutoHide;
     current.monitor = settings_.tabBarMonitor;
     current.hosts = settings_.hosts;
-    current.serialPorts = settings_.serialPorts;
     current.tunnels = settings_.tunnels;
     current.listPlugins = [this] {
         std::vector<DialogSettings::PluginRow> rows;
@@ -672,12 +671,6 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
             for (const auto& info : ShortcutList()) keys.set(info.action, "none");  // unless it has one
             for (const auto& [action, chord] : s.keybindings) keys.set(action, KeyChordToConfig(chord));
             changes.push_back({"keybindings", keys});
-        }
-        // Leave an unchanged list as it is in the file, including any entries that were skipped.
-        if (!(s.serialPorts == before.serialPorts)) {
-            Json ports = Json::MakeArray();
-            for (const auto& p : s.serialPorts) ports.push(SerialToJson(p));
-            changes.push_back({"serialPorts", ports});
         }
         if (!(s.hosts == before.hosts)) {
             Json hosts = Json::MakeArray();

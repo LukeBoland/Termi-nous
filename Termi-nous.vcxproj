@@ -80,7 +80,6 @@
     <ClCompile Include="src\Plugins.cpp" />
     <ClCompile Include="src\PluginHost.cpp" />
     <ClCompile Include="src\KeyHook.cpp" />
-    <ClCompile Include="src\SerialPorts.cpp" />
     <ClCompile Include="src\SettingsDialog.cpp" />
     <ClCompile Include="src\TabBar.cpp" />
     <ClCompile Include="src\Config.cpp" />
@@ -88,6 +87,7 @@
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="src\Renderer.cpp" />
     <ClCompile Include="src\Session.cpp" />
+    <ClCompile Include="src\PacedWriter.cpp" />
     <ClCompile Include="src\Elevated.cpp" />
     <ClCompile Include="src\Telnet.cpp" />
     <ClCompile Include="src\Tunnels.cpp" />
@@ -104,12 +104,12 @@
     <ClInclude Include="src\FileNames.h" />
     <ClInclude Include="include\TermiNousPlugin.h" />
     <ClInclude Include="src\KeyHook.h" />
-    <ClInclude Include="src\SerialPorts.h" />
     <ClInclude Include="src\SettingsDialog.h" />
     <ClInclude Include="src\Config.h" />
     <ClInclude Include="src\Json.h" />
     <ClInclude Include="src\Renderer.h" />
     <ClInclude Include="src\Session.h" />
+    <ClInclude Include="src\PacedWriter.h" />
     <ClInclude Include="src\Elevated.h" />
     <ClInclude Include="src\Telnet.h" />
     <ClInclude Include="src\Tunnels.h" />

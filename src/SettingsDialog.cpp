@@ -9,7 +9,6 @@
 #include <utility>
 
 #include "DialogKit.h"
-#include "SerialPorts.h"
 #include "Utf.h"
 
 // Themed controls.
@@ -28,9 +27,6 @@ enum : WORD {
     kIdHosts = 120, kIdAdd, kIdEdit, kIdRemove,
     kIdShortcuts = 200, kIdCapture, kIdClear, kIdDefault, kIdResetAll,
     kIdPlugins = 210, kIdPluginSettings, kIdPluginFolder, kIdPluginAbout,
-    kIdSerials = 130, kIdSerialAdd, kIdSerialEdit, kIdSerialRemove,
-    kIdPortName = 180, kIdBaud, kIdDataBits, kIdParity, kIdStopBits, kIdFlow, kIdNewline, kIdCharDelay, kIdLineDelay,
-    kIdEcho,
     kIdName = 140, kIdSsh, kIdTelnet, kIdHost, kIdPort, kIdUserLabel, kIdUser, kIdKeyLabel, kIdKey, kIdBrowse, kIdNote,
     kIdTunnels = 160, kIdTunnelAdd, kIdTunnelEdit, kIdTunnelRemove,
     kIdTunnelHost = 170, kIdLocal, kIdRemote, kIdDynamic, kIdListenLabel, kIdBind, kIdListenPort, kIdTargetLabel,
@@ -162,150 +158,6 @@ struct HostEditor {
             return;
         }
         host = h;
-        EndDialog(hwnd, IDOK);
-    }
-};
-
-constexpr const wchar_t* kAskPort = L"Ask each time";
-
-struct Choice {
-    const wchar_t* text;
-    const char* value;
-};
-constexpr Choice kDataBitsChoices[] = {{L"5", "5"}, {L"6", "6"}, {L"7", "7"}, {L"8", "8"}};
-constexpr Choice kParityChoices[] = {
-    {L"None", "none"}, {L"Odd", "odd"}, {L"Even", "even"}, {L"Mark", "mark"}, {L"Space", "space"}};
-constexpr Choice kStopBitsChoices[] = {{L"1", "1"}, {L"1.5", "1.5"}, {L"2", "2"}};
-constexpr Choice kFlowChoices[] = {
-    {L"None", "none"}, {L"XON/XOFF", "xonxoff"}, {L"RTS/CTS", "rtscts"}, {L"DTR/DSR", "dtrdsr"}};
-constexpr Choice kNewlineChoices[] = {{L"CR", "cr"}, {L"LF", "lf"}, {L"CR LF", "crlf"}};
-
-template <size_t N>
-void FillChoices(HWND hwnd, int id, const Choice (&choices)[N], const std::string& value) {
-    for (size_t i = 0; i < N; ++i) {
-        SendDlgItemMessageW(hwnd, id, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(choices[i].text));
-        if (value == choices[i].value) SendDlgItemMessageW(hwnd, id, CB_SETCURSEL, i, 0);
-    }
-}
-
-template <size_t N>
-std::string GetChoice(HWND hwnd, int id, const Choice (&choices)[N]) {
-    const LRESULT i = SendDlgItemMessageW(hwnd, id, CB_GETCURSEL, 0, 0);
-    return i >= 0 && i < static_cast<LRESULT>(N) ? choices[i].value : std::string();
-}
-
-// The modal dialog for one serial configuration.
-struct SerialEditor {
-    SerialPreset preset;
-    const std::vector<SerialPreset>* all = nullptr;
-    int index = -1;  // the configuration's position in `all`, or -1 when adding
-    HWND hwnd = nullptr;
-
-    bool Run(HWND owner) {
-        TemplateBuilder t(index < 0 ? L"Add Serial Port" : L"Edit Serial Port",
-                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 244, 178);
-        const DWORD list = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, edit = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWN | CBS_AUTOHSCROLL;
-        t.Add(kStatic, L"&Name:", kNoId, SS_LEFT, 10, 12, 50, 9);
-        t.Add(kEditBox, L"", kIdName, WS_TABSTOP | ES_AUTOHSCROLL, 64, 10, 170, 13, WS_EX_CLIENTEDGE);
-        t.Add(kStatic, L"&Port:", kNoId, SS_LEFT, 10, 30, 50, 9);
-        t.Add(kComboBox, L"", kIdPortName, edit, 64, 28, 170, 120);
-        t.Add(kStatic, L"&Speed (baud):", kNoId, SS_LEFT, 10, 50, 52, 9);
-        t.Add(kComboBox, L"", kIdBaud, edit, 64, 48, 56, 120);
-        t.Add(kStatic, L"&Data bits:", kNoId, SS_LEFT, 130, 50, 48, 9);
-        t.Add(kComboBox, L"", kIdDataBits, list, 180, 48, 54, 80);
-        t.Add(kStatic, L"P&arity:", kNoId, SS_LEFT, 10, 68, 50, 9);
-        t.Add(kComboBox, L"", kIdParity, list, 64, 66, 56, 80);
-        t.Add(kStatic, L"S&top bits:", kNoId, SS_LEFT, 130, 68, 48, 9);
-        t.Add(kComboBox, L"", kIdStopBits, list, 180, 66, 54, 80);
-        t.Add(kStatic, L"&Flow control:", kNoId, SS_LEFT, 10, 86, 52, 9);
-        t.Add(kComboBox, L"", kIdFlow, list, 64, 84, 56, 80);
-        t.Add(kStatic, L"&Enter sends:", kNoId, SS_LEFT, 130, 86, 48, 9);
-        t.Add(kComboBox, L"", kIdNewline, list, 180, 84, 54, 80);
-        t.Add(kStatic, L"Delay per &character:", kNoId, SS_LEFT, 10, 108, 70, 9);
-        t.Add(kEditBox, L"", kIdCharDelay, WS_TABSTOP | ES_NUMBER, 86, 106, 34, 13, WS_EX_CLIENTEDGE);
-        t.Add(kStatic, L"ms,  per &line:", kNoId, SS_LEFT, 126, 108, 50, 9);
-        t.Add(kEditBox, L"", kIdLineDelay, WS_TABSTOP | ES_NUMBER, 180, 106, 34, 13, WS_EX_CLIENTEDGE);
-        t.Add(kStatic, L"ms", kNoId, SS_LEFT, 218, 108, 16, 9);
-        t.Add(kButton, L"S&how what is typed (local echo)", kIdEcho, WS_TABSTOP | BS_AUTOCHECKBOX, 10, 128, 220, 11);
-        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 122, 155, 54, 15);
-        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 180, 155, 54, 15);
-        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
-                                       reinterpret_cast<LPARAM>(this)) == IDOK;
-    }
-
-    static INT_PTR CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-        if (msg == WM_INITDIALOG) {
-            SetWindowLongPtrW(hwnd, DWLP_USER, lParam);
-            reinterpret_cast<SerialEditor*>(lParam)->hwnd = hwnd;
-            reinterpret_cast<SerialEditor*>(lParam)->OnInit();
-            return TRUE;
-        }
-        auto* self = reinterpret_cast<SerialEditor*>(GetWindowLongPtrW(hwnd, DWLP_USER));
-        if (!self || msg != WM_COMMAND) return FALSE;
-        if (LOWORD(wParam) == IDOK) self->OnOk();
-        else if (LOWORD(wParam) == IDCANCEL) EndDialog(hwnd, IDCANCEL);
-        else return FALSE;
-        return TRUE;
-    }
-
-    void OnInit() {
-        CenterOnOwner(hwnd);
-        const SerialSettings& s = preset.serial;
-        SetText(hwnd, kIdName, preset.name);
-        auto addPort = [&](const std::wstring& text) {
-            SendDlgItemMessageW(hwnd, kIdPortName, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
-        };
-        addPort(kAskPort);
-        std::wstring current = s.port.empty() ? kAskPort : Utf8ToWide(s.port);
-        for (const auto& port : EnumerateSerialPorts()) {
-            const std::wstring text = Utf8ToWide(port.description.empty() ? port.name : port.name + " - " + port.description);
-            addPort(text);
-            if (port.name == s.port) current = text;
-        }
-        SetDlgItemTextW(hwnd, kIdPortName, current.c_str());
-        for (const wchar_t* baud : {L"300", L"1200", L"2400", L"4800", L"9600", L"19200", L"38400", L"57600", L"115200",
-                                    L"230400", L"460800", L"921600"})
-            SendDlgItemMessageW(hwnd, kIdBaud, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(baud));
-        SetText(hwnd, kIdBaud, std::to_string(s.baudRate));
-        FillChoices(hwnd, kIdDataBits, kDataBitsChoices, std::to_string(s.dataBits));
-        FillChoices(hwnd, kIdParity, kParityChoices, s.parity);
-        FillChoices(hwnd, kIdStopBits, kStopBitsChoices, s.stopBits);
-        FillChoices(hwnd, kIdFlow, kFlowChoices, s.flowControl);
-        FillChoices(hwnd, kIdNewline, kNewlineChoices, s.newline);
-        for (int id : {kIdCharDelay, kIdLineDelay}) SendDlgItemMessageW(hwnd, id, EM_LIMITTEXT, 5, 0);
-        SetText(hwnd, kIdCharDelay, std::to_string(s.charDelayMs));
-        SetText(hwnd, kIdLineDelay, std::to_string(s.lineDelayMs));
-        CheckDlgButton(hwnd, kIdEcho, s.localEcho ? BST_CHECKED : BST_UNCHECKED);
-    }
-
-    void OnOk() {
-        SerialPreset p;
-        SerialSettings& s = p.serial;
-        p.name = GetText(hwnd, kIdName);
-        s.port = GetText(hwnd, kIdPortName);
-        if (s.port == WideToUtf8(kAskPort)) s.port.clear();
-        else s.port = s.port.substr(0, s.port.find(' '));  // without the description
-        std::transform(s.port.begin(), s.port.end(), s.port.begin(),
-                       [](char c) { return static_cast<char>(std::toupper(static_cast<unsigned char>(c))); });
-        s.baudRate = std::atoi(GetText(hwnd, kIdBaud).c_str());
-        s.dataBits = std::atoi(GetChoice(hwnd, kIdDataBits, kDataBitsChoices).c_str());
-        s.parity = GetChoice(hwnd, kIdParity, kParityChoices);
-        s.stopBits = GetChoice(hwnd, kIdStopBits, kStopBitsChoices);
-        s.flowControl = GetChoice(hwnd, kIdFlow, kFlowChoices);
-        s.newline = GetChoice(hwnd, kIdNewline, kNewlineChoices);
-        s.charDelayMs = std::atoi(GetText(hwnd, kIdCharDelay).c_str());
-        s.lineDelayMs = std::atoi(GetText(hwnd, kIdLineDelay).c_str());
-        s.localEcho = IsDlgButtonChecked(hwnd, kIdEcho) == BST_CHECKED;
-        std::string error = ValidateSerial(p);
-        for (size_t i = 0; error.empty() && i < all->size(); ++i) {
-            if (static_cast<int>(i) != index && (*all)[i].name == p.name)
-                error = "There is already a serial port called \"" + p.name + "\".";
-        }
-        if (!error.empty()) {
-            MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
-            return;
-        }
-        preset = p;
         EndDialog(hwnd, IDOK);
     }
 };
@@ -681,11 +533,6 @@ INT_PTR SettingsDialog::OnMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
                 else if (n->code == NM_DBLCLK && SelectedRow(kIdTunnels) >= 0) EditTunnel(SelectedRow(kIdTunnels));
                 else if (n->code == LVN_KEYDOWN && reinterpret_cast<const NMLVKEYDOWN*>(lParam)->wVKey == VK_DELETE)
                     RemoveTunnel();
-            } else if (n->idFrom == kIdSerials) {
-                if (n->code == LVN_ITEMCHANGED) UpdateButtons();
-                else if (n->code == NM_DBLCLK && SelectedRow(kIdSerials) >= 0) EditSerial(SelectedRow(kIdSerials));
-                else if (n->code == LVN_KEYDOWN && reinterpret_cast<const NMLVKEYDOWN*>(lParam)->wVKey == VK_DELETE)
-                    RemoveSerial();
             }
             return FALSE;
         }
@@ -704,7 +551,7 @@ INT_PTR SettingsDialog::OnMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 
 void SettingsDialog::OnInit() {
     HWND tabs = GetDlgItem(hwnd_, kIdTabs);
-    const wchar_t* titles[] = {L"General", L"Hosts", L"Tunnels", L"Serial", L"Shortcuts", L"Plugins"};
+    const wchar_t* titles[] = {L"General", L"Hosts", L"Tunnels", L"Shortcuts", L"Plugins"};
     for (int i = 0; i < kPageCount; ++i) {
         TCITEMW item{};
         item.mask = TCIF_TEXT;
@@ -749,15 +596,6 @@ void SettingsDialog::OnInit() {
                 L"them from the SSH menu.",
                 kNoId, SS_LEFT, 8, 164, 254, 20);
 
-    TemplateBuilder serial(L"", pageStyle, 10, 24, 270, 194, WS_EX_CONTROLPARENT);
-    serial.Add(kStatic, L"Serial &ports:", kNoId, SS_LEFT, 8, 6, 180, 9);
-    serial.Add(WC_LISTVIEWW, L"", kIdSerials,
-               WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 17, 190, 150);
-    serial.Add(kButton, L"&Add...", kIdSerialAdd, WS_TABSTOP | BS_PUSHBUTTON, 206, 17, 56, 15);
-    serial.Add(kButton, L"&Edit...", kIdSerialEdit, WS_TABSTOP | BS_PUSHBUTTON, 206, 36, 56, 15);
-    serial.Add(kButton, L"&Remove", kIdSerialRemove, WS_TABSTOP | BS_PUSHBUTTON, 206, 55, 56, 15);
-    serial.Add(kStatic, L"Without a fixed port, you choose one each time you open a session.", kNoId, SS_LEFT, 8, 174, 250, 9);
-
     TemplateBuilder plugins(L"", pageStyle, 10, 24, 270, 194, WS_EX_CONTROLPARENT);
     plugins.Add(kStatic, L"P&lugins (ticked ones are loaded; a change takes effect at once):", kNoId, SS_LEFT, 8, 6, 254, 9);
     plugins.Add(WC_LISTVIEWW, L"", kIdPlugins,
@@ -776,7 +614,7 @@ void SettingsDialog::OnInit() {
     keys.Add(kButton, L"&Default", kIdDefault, WS_TABSTOP | BS_PUSHBUTTON, 220, 149, 42, 15);
     keys.Add(kButton, L"&Reset all to defaults", kIdResetAll, WS_TABSTOP | BS_PUSHBUTTON, 172, 170, 90, 15);
 
-    const DLGTEMPLATE* templates[] = {general.get(), hosts.get(), tunnels.get(), serial.get(), keys.get(), plugins.get()};
+    const DLGTEMPLATE* templates[] = {general.get(), hosts.get(), tunnels.get(), keys.get(), plugins.get()};
     for (int i = 0; i < kPageCount; ++i) {
         pages_[i] = CreateDialogIndirectParamW(GetModuleHandleW(nullptr), templates[i], hwnd_, DialogProc,
                                                reinterpret_cast<LPARAM>(this));
@@ -799,8 +637,6 @@ void SettingsDialog::OnInit() {
     FillHosts(0);
     SetColumns(Item(kIdTunnels), {{L"Name", 24}, {L"Through", 18}, {L"Forward", 58}});
     FillTunnels(0);
-    SetColumns(Item(kIdSerials), {{L"Name", 42}, {L"Port", 28}, {L"Settings", 30}});
-    FillSerial(0);
     SetColumns(Item(kIdShortcuts), {{L"Action", 60}, {L"Shortcut", 40}});
     shortcuts_ = {{kRowPanel, "Show or hide the terminal (in any program)"},
                   {kRowSettings, "Settings (in any program)"},
@@ -855,11 +691,6 @@ void SettingsDialog::OnCommand(WORD id, WORD code) {
             if (SelectedRow(kIdTunnels) >= 0) EditTunnel(SelectedRow(kIdTunnels));
             break;
         case kIdTunnelRemove: RemoveTunnel(); break;
-        case kIdSerialAdd: EditSerial(-1); break;
-        case kIdSerialEdit:
-            if (SelectedRow(kIdSerials) >= 0) EditSerial(SelectedRow(kIdSerials));
-            break;
-        case kIdSerialRemove: RemoveSerial(); break;
         case IDOK:
             values_.autoHide = IsDlgButtonChecked(pages_[kGeneral], kIdAutoHide) == BST_CHECKED;
             values_.monitor = IsDlgButtonChecked(pages_[kGeneral], kIdPointer)    ? BarMonitor::Pointer
@@ -1110,47 +941,8 @@ void SettingsDialog::FillHosts(int selected) {
     UpdateButtons();
 }
 
-void SettingsDialog::FillSerial(int selected) {
-    HWND list = Item(kIdSerials);
-    SendMessageW(list, WM_SETREDRAW, FALSE, 0);
-    SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
-    for (size_t i = 0; i < values_.serialPorts.size(); ++i) {
-        const SerialPreset& p = values_.serialPorts[i];
-        SetRow(list, static_cast<int>(i),
-               {Utf8ToWide(p.name), p.serial.port.empty() ? std::wstring(kAskPort) : Utf8ToWide(p.serial.port),
-                Utf8ToWide(DescribeSerial(p.serial))});
-    }
-    SelectRow(list, selected, static_cast<int>(values_.serialPorts.size()));
-    SendMessageW(list, WM_SETREDRAW, TRUE, 0);
-    InvalidateRect(list, nullptr, TRUE);
-    UpdateButtons();
-}
-
 int SettingsDialog::SelectedRow(int listId) const {
     return static_cast<int>(SendMessageW(Item(listId), LVM_GETNEXTITEM, static_cast<WPARAM>(-1), LVNI_SELECTED));
-}
-
-void SettingsDialog::EditSerial(int index) {
-    if (index >= static_cast<int>(values_.serialPorts.size())) return;
-    SerialEditor editor;
-    editor.all = &values_.serialPorts;
-    editor.index = index;
-    if (index >= 0) editor.preset = values_.serialPorts[static_cast<size_t>(index)];
-    if (!editor.Run(hwnd_) || !hwnd_) return;
-    if (index >= 0) {
-        values_.serialPorts[static_cast<size_t>(index)] = editor.preset;
-    } else {
-        values_.serialPorts.push_back(editor.preset);
-        index = static_cast<int>(values_.serialPorts.size()) - 1;
-    }
-    FillSerial(index);
-}
-
-void SettingsDialog::RemoveSerial() {
-    const int index = SelectedRow(kIdSerials);
-    if (index < 0 || index >= static_cast<int>(values_.serialPorts.size())) return;
-    values_.serialPorts.erase(values_.serialPorts.begin() + index);
-    FillSerial(index);
 }
 
 void SettingsDialog::EditHost(int index) {
@@ -1278,7 +1070,7 @@ void SettingsDialog::TogglePlugin(int row, bool load) {
 
 void SettingsDialog::UpdateButtons() {
     const int section = SelectedRow(kIdList);
-    const bool host = SelectedRow(kIdHosts) >= 0, serial = SelectedRow(kIdSerials) >= 0;
+    const bool host = SelectedRow(kIdHosts) >= 0;
     // A disabled button must not keep the keyboard focus.
     auto enable = [&](int id, int fallback, bool on) {
         HWND button = Item(id);
@@ -1301,8 +1093,6 @@ void SettingsDialog::UpdateButtons() {
     const bool tunnel = SelectedRow(kIdTunnels) >= 0;
     enable(kIdTunnelEdit, kIdTunnels, tunnel);
     enable(kIdTunnelRemove, kIdTunnels, tunnel);
-    enable(kIdSerialEdit, kIdSerials, serial);
-    enable(kIdSerialRemove, kIdSerials, serial);
     const bool shortcut = SelectedRow(kIdShortcuts) >= 0;
     enable(kIdClear, kIdShortcuts, shortcut);
     enable(kIdDefault, kIdShortcuts, shortcut);

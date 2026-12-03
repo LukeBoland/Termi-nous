@@ -84,8 +84,8 @@ Profile ProfileFromJson(const Json& j) {
     p.name = j["name"].asString("Unnamed");
     p.guid = j["guid"].asString(p.name);
     std::string type = Lower(j["type"].asString("local"));
-    p.type = type == "serial" ? ProfileType::Serial : type == "external" ? ProfileType::External : ProfileType::Local;
-    p.kind = j["kind"].asString(p.type == ProfileType::Serial ? "serial" : "local");
+    p.type = type == "external" ? ProfileType::External : ProfileType::Local;
+    p.kind = j["kind"].asString("local");
     p.commandLine = j["commandline"].asString();
     p.startingDirectory = j["startingDirectory"].asString();
     p.icon = j["icon"].asString();
@@ -99,23 +99,9 @@ Profile ProfileFromJson(const Json& j) {
     const Json& env = j["environment"];
     for (size_t i = 0; i < env.objectSize(); ++i) p.environment.emplace_back(env.keyAt(i), env.valueAt(i).asString());
     p.startupCommand = j["startupCommand"].asString();
-    p.commandHistory = j["commandHistory"].asBool(p.type == ProfileType::Serial);
+    p.commandHistory = j["commandHistory"].asBool(false);
     p.logging = j["logging"].asBool(false);
     p.hidden = j["hidden"].asBool(false);
-    const Json& s = j["serial"];
-    if (s.isObject()) {
-        p.serial.port = s["port"].asString(p.serial.port);
-        p.serial.baudRate = s["baudRate"].asInt(p.serial.baudRate);
-        p.serial.dataBits = s["dataBits"].asInt(p.serial.dataBits);
-        p.serial.parity = Lower(s["parity"].asString(p.serial.parity));
-        p.serial.stopBits = s["stopBits"].isNumber() ? (s["stopBits"].asNumber() == 1.5 ? "1.5" : std::to_string(s["stopBits"].asInt()))
-                                                     : s["stopBits"].asString(p.serial.stopBits);
-        p.serial.flowControl = Lower(s["flowControl"].asString(p.serial.flowControl));
-        p.serial.charDelayMs = s["charDelayMs"].asInt(0);
-        p.serial.lineDelayMs = s["lineDelayMs"].asInt(0);
-        p.serial.localEcho = s["localEcho"].asBool(false);
-        p.serial.newline = Lower(s["newline"].asString(p.serial.newline));
-    }
     return p;
 }
 
@@ -221,69 +207,6 @@ Profile ProfileForHost(const Host& h) {
         p.telnetPort = h.port;
     }
     return p;
-}
-
-bool IsPortName(const std::string& port) {
-    return !port.empty() && port.size() <= 32 && std::all_of(port.begin(), port.end(), [](char c) {
-        return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-';
-    });
-}
-
-std::string ValidateSerial(const SerialPreset& p) {
-    auto oneOf = [](const std::string& v, std::initializer_list<const char*> allowed) {
-        return std::any_of(allowed.begin(), allowed.end(), [&](const char* a) { return v == a; });
-    };
-    const SerialSettings& s = p.serial;
-    if (p.name.empty()) return "Enter a name.";
-    if (p.name.size() > 100 || std::any_of(p.name.begin(), p.name.end(),
-                                           [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7F; }))
-        return "The name is too long or has characters that can't be used.";
-    if (!s.port.empty() && !IsPortName(s.port)) return "The port must be a name such as COM3, or asked for each time.";
-    if (s.baudRate < 1 || s.baudRate > 20000000) return "Enter the speed in baud, such as 9600 or 115200.";
-    if (s.dataBits < 5 || s.dataBits > 8) return "There must be 5 to 8 data bits.";
-    if (!oneOf(s.parity, {"none", "odd", "even", "mark", "space"})) return "Unknown parity: " + s.parity;
-    if (!oneOf(s.stopBits, {"1", "1.5", "2"})) return "Unknown stop bits: " + s.stopBits;
-    if (!oneOf(s.flowControl, {"none", "xonxoff", "rtscts", "dtrdsr"})) return "Unknown flow control: " + s.flowControl;
-    if (!oneOf(s.newline, {"cr", "lf", "crlf"})) return "Unknown newline: " + s.newline;
-    if (s.charDelayMs < 0 || s.charDelayMs > 1000 || s.lineDelayMs < 0 || s.lineDelayMs > 10000)
-        return "The delays can be up to 1000 ms per character and 10000 ms per line.";
-    return {};
-}
-
-Json SerialToJson(const SerialPreset& p) {
-    const SerialSettings& s = p.serial;
-    Json j = Json::MakeObject();
-    j.set("name", p.name);
-    if (!s.port.empty()) j.set("port", s.port);
-    j.set("baudRate", s.baudRate);
-    j.set("dataBits", s.dataBits);
-    j.set("parity", s.parity);
-    j.set("stopBits", s.stopBits);
-    j.set("flowControl", s.flowControl);
-    j.set("charDelayMs", s.charDelayMs);
-    j.set("lineDelayMs", s.lineDelayMs);
-    j.set("localEcho", s.localEcho);
-    j.set("newline", s.newline);
-    return j;
-}
-
-Profile ProfileForSerial(const SerialPreset& preset) {
-    Profile p;
-    p.name = "Serial: " + preset.name;
-    p.guid = "serial:" + p.name;
-    p.type = ProfileType::Serial;
-    p.kind = "serial";
-    p.tabColor = 0x8E44AD;
-    p.hasTabColor = true;
-    p.colorScheme = "Campbell";
-    p.serial = preset.serial;
-    p.askPort = preset.serial.port.empty();
-    return p;
-}
-
-std::string DescribeSerial(const SerialSettings& s) {
-    const char parity = s.parity.empty() ? 'N' : static_cast<char>(std::toupper(static_cast<unsigned char>(s.parity[0])));
-    return std::to_string(s.baudRate) + " " + std::to_string(s.dataBits) + parity + s.stopBits;
 }
 
 std::string PwshFolderName(const std::string& folder) {
@@ -651,25 +574,7 @@ Json DefaultSettingsJson() {
     defaults.set("colorScheme", "Campbell");
     root.set("defaults", defaults);
 
-    Json profiles = Json::MakeArray();
-    Json serial = Json::MakeObject();
-    serial.set("name", "Serial COM1");
-    serial.set("type", "serial");
-    serial.set("icon", "\xE2\x8C\x81");
-    serial.set("tabColor", "#8E44AD");
-    Json ser = Json::MakeObject();
-    ser.set("port", "COM1");
-    ser.set("baudRate", 115200);
-    ser.set("dataBits", 8);
-    ser.set("parity", "none");
-    ser.set("stopBits", "1");
-    ser.set("flowControl", "none");
-    ser.set("charDelayMs", 0);
-    ser.set("lineDelayMs", 0);
-    ser.set("localEcho", false);
-    serial.set("serial", ser);
-    profiles.push(serial);
-    root.set("profiles", profiles);
+    root.set("profiles", Json::MakeArray());
 
     root.set("schemes", Json::MakeArray());
 
@@ -772,6 +677,8 @@ Settings ParseSettings(const Json& root) {
         Json effective = defaults.isObject() ? defaults : Json::MakeObject();
         for (auto it = chain.rbegin(); it != chain.rend(); ++it) effective = MergeJson(effective, **it);
         effective.set("name", raw["name"].asString("Unnamed"));
+        // Serial profiles written by hand are the Serial plugin's to offer.
+        if (Lower(effective["type"].asString()) == "serial") continue;
         s.profiles.push_back(ProfileFromJson(effective));
     }
 
@@ -867,34 +774,6 @@ Settings ParseSettings(const Json& root) {
     const Json& disabled = root["disabledPlugins"];
     for (size_t i = 0; disabled.isArray() && i < disabled.size(); ++i)
         if (disabled.at(i).isString()) s.disabledPlugins.push_back(disabled.at(i).asString());
-    const Json& serialPorts = root["serialPorts"];
-    for (size_t i = 0; serialPorts.isArray() && i < serialPorts.size(); ++i) {
-        const Json& j = serialPorts.at(i);
-        SerialPreset preset;
-        SerialSettings& ss = preset.serial;
-        preset.name = j["name"].asString();
-        ss.port = j["port"].asString();
-        ss.baudRate = j["baudRate"].asInt(ss.baudRate);
-        ss.dataBits = j["dataBits"].asInt(ss.dataBits);
-        ss.parity = Lower(j["parity"].asString(ss.parity));
-        ss.stopBits = j["stopBits"].isNumber() ? (j["stopBits"].asNumber() == 1.5 ? "1.5" : std::to_string(j["stopBits"].asInt()))
-                                               : j["stopBits"].asString(ss.stopBits);
-        ss.flowControl = Lower(j["flowControl"].asString(ss.flowControl));
-        ss.charDelayMs = j["charDelayMs"].asInt(ss.charDelayMs);
-        ss.lineDelayMs = j["lineDelayMs"].asInt(ss.lineDelayMs);
-        ss.localEcho = j["localEcho"].asBool(ss.localEcho);
-        ss.newline = Lower(j["newline"].asString(ss.newline));
-        std::string error = ValidateSerial(preset);
-        Profile p = ProfileForSerial(preset);
-        if (error.empty() && s.FindProfile(p.name)) error = "The name is used more than once.";
-        if (!error.empty()) {
-            s.warnings.push_back("Serial port " + preset.name + " was skipped: " + error);
-            continue;
-        }
-        if (root["defaults"]["colorScheme"].isString()) p.colorScheme = root["defaults"]["colorScheme"].asString();
-        s.serialPorts.push_back(preset);
-        s.profiles.push_back(p);
-    }
     std::map<KeyChord, std::string> seen;
     for (const auto& [action, chord] : s.keybindings) {
         auto it = seen.find(chord);

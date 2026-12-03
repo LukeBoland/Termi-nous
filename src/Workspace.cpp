@@ -32,7 +32,7 @@ std::string ProgramName(const std::string& commandLine) {
 
 std::string SectionNameFor(const Profile& profile) {
     if (!profile.section.empty()) return profile.section;  // a plugin's
-    if (profile.type == ProfileType::Serial || profile.kind == "serial") return "Serial";
+    if (profile.kind == "serial") return "Serial";
     if (profile.type == ProfileType::Telnet || profile.kind == "telnet") return "Telnet";
     if (profile.kind == "wsl") return "WSL";
     if (profile.kind == "ssh") return "SSH";
@@ -55,7 +55,6 @@ std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
     add("PowerShell", 0x2D7DD2, "PowerShell was not found");
     add("Command Prompt", 0x6C7A89, "Command Prompt was not found");
     add("WSL", 0xE95420, "No WSL distributions are installed");
-    add("Serial", 0x8E44AD, "No serial ports");
     add("Telnet", 0x0E7490, "No telnet hosts");
     add("SSH", 0xC0392B, "No SSH hosts");
     for (const SessionSection& s : extra)
@@ -130,7 +129,6 @@ std::string ConnectionName(const Profile& profile) {
     if (section != "SSH" && section != "Telnet" && section != "Serial") return {};
     const std::string prefix = section + ": ";
     std::string name = profile.name.rfind(prefix, 0) == 0 ? profile.name.substr(prefix.size()) : profile.name;
-    if (profile.askPort && !profile.serial.port.empty()) name += " - " + profile.serial.port;
     return name;
 }
 
@@ -258,7 +256,6 @@ Json SerializeNode(const SplitNode* node) {
         j.set("type", "pane");
         j.set("profile", node->pane->profile().name);
         j.set("cwd", node->pane->terminal().workingDirectory());
-        if (node->pane->profile().askPort) j.set("port", node->pane->profile().serial.port);
         if (!node->pane->profile().variant.empty()) j.set("variant", node->pane->profile().variant);
         return j;
     }
