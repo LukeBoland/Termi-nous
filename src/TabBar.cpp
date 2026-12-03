@@ -673,11 +673,8 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
             changes.push_back({"keybindings", keys});
         }
         if (!(s.hosts == before.hosts)) {
-            Json hosts = Json::MakeArray();
-            for (const auto& h : s.hosts) hosts.push(HostToJson(h));
-            changes.push_back({"hosts", hosts});
+            changes.push_back({"hosts", HostsToJson(s.hosts, ReadSettingsValue("hosts"))});
         }
-        // A host that a tunnel went through may have become a telnet host.
         for (const Tunnel& t : s.tunnels) {
             const std::string problem = ValidateTunnel(t, s.hosts);
             if (problem.empty()) continue;

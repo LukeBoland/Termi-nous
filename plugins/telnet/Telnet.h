@@ -5,9 +5,6 @@
 #include <memory>
 #include <string>
 
-#include "Config.h"
-#include "Session.h"
-
 namespace tn {
 
 // Separates terminal data from telnet commands, and answers the other side's option requests.
@@ -44,9 +41,29 @@ private:
 };
 
 #ifdef _WIN32
-std::unique_ptr<ISession> CreateTelnetSession(const std::string& host, int port,
-                                              std::function<void(const char*, size_t)> onData,
-                                              std::function<void(int)> onExit);
+struct TelnetConnection;
+
+// A connection to a telnet server, made and run on a thread of its own. `onData` and `onExit` are called on that
+// thread; neither is called once Close has returned. The thread holds a reference to the module it runs in, so a
+// plugin DLL stays loaded until a connection that was still looking up its host name has finished.
+class TelnetClient {
+public:
+    TelnetClient(const std::string& host, int port, std::function<void(const char*, size_t)> onData,
+                 std::function<void(int)> onExit);
+    ~TelnetClient();
+    TelnetClient(const TelnetClient&) = delete;
+    TelnetClient& operator=(const TelnetClient&) = delete;
+
+    bool Start(int cols, int rows);
+    void Write(const std::string& data);
+    void Resize(int cols, int rows);
+    void Close();
+    bool alive() const;
+    int exitCode() const;
+
+private:
+    std::shared_ptr<TelnetConnection> c_;
+};
 #endif
 
 }  // namespace tn

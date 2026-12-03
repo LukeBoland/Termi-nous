@@ -27,7 +27,7 @@ enum : WORD {
     kIdHosts = 120, kIdAdd, kIdEdit, kIdRemove,
     kIdShortcuts = 200, kIdCapture, kIdClear, kIdDefault, kIdResetAll,
     kIdPlugins = 210, kIdPluginSettings, kIdPluginFolder, kIdPluginAbout,
-    kIdName = 140, kIdSsh, kIdTelnet, kIdHost, kIdPort, kIdUserLabel, kIdUser, kIdKeyLabel, kIdKey, kIdBrowse, kIdNote,
+    kIdName = 140, kIdHost, kIdPort, kIdUserLabel, kIdUser, kIdKeyLabel, kIdKey, kIdBrowse, kIdNote,
     kIdTunnels = 160, kIdTunnelAdd, kIdTunnelEdit, kIdTunnelRemove,
     kIdTunnelHost = 170, kIdLocal, kIdRemote, kIdDynamic, kIdListenLabel, kIdBind, kIdListenPort, kIdTargetLabel,
     kIdTarget, kIdTargetPort,
@@ -53,24 +53,22 @@ struct HostEditor {
 
     bool Run(HWND owner) {
         TemplateBuilder t(index < 0 ? L"Add Host" : L"Edit Host",
-                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 232, 164);
+                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 232, 146);
         t.Add(kStatic, L"&Name:", kNoId, SS_LEFT, 10, 12, 48, 9);
         t.Add(kEditBox, L"", kIdName, WS_TABSTOP | ES_AUTOHSCROLL, 62, 10, 160, 13, WS_EX_CLIENTEDGE);
-        t.Add(kStatic, L"Type:", kNoId, SS_LEFT, 10, 30, 48, 9);
-        t.Add(kButton, L"&SSH", kIdSsh, WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON, 62, 29, 50, 11);
-        t.Add(kButton, L"&Telnet", kIdTelnet, BS_AUTORADIOBUTTON, 116, 29, 60, 11);
-        t.Add(kStatic, L"&Host:", kNoId, SS_LEFT | WS_GROUP, 10, 48, 48, 9);
-        t.Add(kEditBox, L"", kIdHost, WS_TABSTOP | ES_AUTOHSCROLL, 62, 46, 100, 13, WS_EX_CLIENTEDGE);
-        t.Add(kStatic, L"&Port:", kNoId, SS_LEFT, 170, 48, 20, 9);
-        t.Add(kEditBox, L"", kIdPort, WS_TABSTOP | ES_NUMBER, 192, 46, 30, 13, WS_EX_CLIENTEDGE);
-        t.Add(kStatic, L"&User:", kIdUserLabel, SS_LEFT, 10, 66, 48, 9);
-        t.Add(kEditBox, L"", kIdUser, WS_TABSTOP | ES_AUTOHSCROLL, 62, 64, 160, 13, WS_EX_CLIENTEDGE);
-        t.Add(kStatic, L"&Key file:", kIdKeyLabel, SS_LEFT, 10, 84, 48, 9);
-        t.Add(kEditBox, L"", kIdKey, WS_TABSTOP | ES_AUTOHSCROLL, 62, 82, 116, 13, WS_EX_CLIENTEDGE);
-        t.Add(kButton, L"&Browse...", kIdBrowse, WS_TABSTOP | BS_PUSHBUTTON, 182, 81, 40, 15);
-        t.Add(kStatic, L"", kIdNote, SS_LEFT, 10, 104, 212, 30);
-        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 141, 54, 15);
-        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 141, 54, 15);
+        t.Add(kStatic, L"&Host:", kNoId, SS_LEFT, 10, 30, 48, 9);
+        t.Add(kEditBox, L"", kIdHost, WS_TABSTOP | ES_AUTOHSCROLL, 62, 28, 100, 13, WS_EX_CLIENTEDGE);
+        t.Add(kStatic, L"&Port:", kNoId, SS_LEFT, 170, 30, 20, 9);
+        t.Add(kEditBox, L"", kIdPort, WS_TABSTOP | ES_NUMBER, 192, 28, 30, 13, WS_EX_CLIENTEDGE);
+        t.Add(kStatic, L"&User:", kIdUserLabel, SS_LEFT, 10, 48, 48, 9);
+        t.Add(kEditBox, L"", kIdUser, WS_TABSTOP | ES_AUTOHSCROLL, 62, 46, 160, 13, WS_EX_CLIENTEDGE);
+        t.Add(kStatic, L"&Key file:", kIdKeyLabel, SS_LEFT, 10, 66, 48, 9);
+        t.Add(kEditBox, L"", kIdKey, WS_TABSTOP | ES_AUTOHSCROLL, 62, 64, 116, 13, WS_EX_CLIENTEDGE);
+        t.Add(kButton, L"&Browse...", kIdBrowse, WS_TABSTOP | BS_PUSHBUTTON, 182, 63, 40, 15);
+        t.Add(kStatic, L"User and key file are optional. SSH asks for a password when it needs one; passwords are "
+                       L"not stored.", kIdNote, SS_LEFT, 10, 86, 212, 30);
+        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 123, 54, 15);
+        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 123, 54, 15);
         return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
@@ -85,8 +83,6 @@ struct HostEditor {
         auto* self = reinterpret_cast<HostEditor*>(GetWindowLongPtrW(hwnd, DWLP_USER));
         if (!self || msg != WM_COMMAND) return FALSE;
         switch (LOWORD(wParam)) {
-            case kIdSsh:
-            case kIdTelnet: self->OnProtocol(); return TRUE;
             case kIdBrowse: self->OnBrowse(); return TRUE;
             case IDOK: self->OnOk(); return TRUE;
             case IDCANCEL: EndDialog(hwnd, IDCANCEL); return TRUE;
@@ -102,26 +98,6 @@ struct HostEditor {
         SetText(hwnd, kIdPort, std::to_string(host.port));
         SetText(hwnd, kIdUser, host.user);
         SetText(hwnd, kIdKey, host.identityFile);
-        CheckRadioButton(hwnd, kIdSsh, kIdTelnet, host.protocol == HostProtocol::Ssh ? kIdSsh : kIdTelnet);
-        OnProtocol();
-    }
-
-    HostProtocol Protocol() const {
-        return IsDlgButtonChecked(hwnd, kIdTelnet) == BST_CHECKED ? HostProtocol::Telnet : HostProtocol::Ssh;
-    }
-
-    void OnProtocol() {
-        const bool ssh = Protocol() == HostProtocol::Ssh;
-        for (int id : {kIdUserLabel, kIdUser, kIdKeyLabel, kIdKey, kIdBrowse}) EnableWindow(GetDlgItem(hwnd, id), ssh);
-        SetDlgItemTextW(hwnd, kIdNote,
-                        ssh ? L"User and key file are optional. SSH asks for a password when it needs one; "
-                              L"passwords are not stored."
-                            : L"Telnet is not encrypted: anyone on the network path can read what you send, "
-                              L"including passwords.");
-        // Move between the usual ports, but leave one the user has chosen.
-        const std::string port = GetText(hwnd, kIdPort);
-        if (port.empty() || port == std::to_string(DefaultPort(ssh ? HostProtocol::Telnet : HostProtocol::Ssh)))
-            SetText(hwnd, kIdPort, std::to_string(DefaultPort(Protocol())));
     }
 
     void OnBrowse() {
@@ -139,19 +115,16 @@ struct HostEditor {
 
     void OnOk() {
         Host h;
-        h.protocol = Protocol();
         h.name = GetText(hwnd, kIdName);
         h.host = GetText(hwnd, kIdHost);
         h.port = std::atoi(GetText(hwnd, kIdPort).c_str());
-        if (h.protocol == HostProtocol::Ssh) {
-            h.user = GetText(hwnd, kIdUser);
-            h.identityFile = GetText(hwnd, kIdKey);
-        }
+        h.user = GetText(hwnd, kIdUser);
+        h.identityFile = GetText(hwnd, kIdKey);
         if (h.name.empty()) h.name = h.host;
         std::string error = h.host.empty() ? "Enter the host's name or IP address." : ValidateHost(h);
         for (size_t i = 0; error.empty() && i < all->size(); ++i) {
-            if (static_cast<int>(i) != index && (*all)[i].protocol == h.protocol && (*all)[i].name == h.name)
-                error = "There is already a host called \"" + h.name + "\" of this type.";
+            if (static_cast<int>(i) != index && (*all)[i].name == h.name)
+                error = "There is already a host called \"" + h.name + "\".";
         }
         if (!error.empty()) {
             MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
@@ -220,7 +193,6 @@ struct TunnelEditor {
         CenterOnOwner(hwnd);
         SetText(hwnd, kIdName, tunnel.name);
         for (const Host& h : *hosts) {
-            if (h.protocol != HostProtocol::Ssh) continue;
             const std::wstring name = Utf8ToWide(h.name);
             const LRESULT row =
                 SendDlgItemMessageW(hwnd, kIdTunnelHost, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
@@ -575,7 +547,7 @@ void SettingsDialog::OnInit() {
     general.Add(kButton, L"&The monitor Termi-nous is on now", kIdTerminal, BS_AUTORADIOBUTTON, 16, 173, 230, 11);
 
     TemplateBuilder hosts(L"", pageStyle, 10, 24, 270, 194, WS_EX_CONTROLPARENT);
-    hosts.Add(kStatic, L"SSH and telnet &hosts:", kNoId, SS_LEFT, 8, 6, 180, 9);
+    hosts.Add(kStatic, L"SSH &hosts:", kNoId, SS_LEFT, 8, 6, 180, 9);
     hosts.Add(WC_LISTVIEWW, L"", kIdHosts,
               WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 17, 190, 150);
     hosts.Add(kButton, L"&Add...", kIdAdd, WS_TABSTOP | BS_PUSHBUTTON, 206, 17, 56, 15);
@@ -633,7 +605,7 @@ void SettingsDialog::OnInit() {
     SendMessageW(Item(kIdPlugins), LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_CHECKBOXES, LVS_EX_CHECKBOXES);
     FillPlugins(0);
 
-    SetColumns(Item(kIdHosts), {{L"Name", 36}, {L"Type", 18}, {L"Address", 46}});
+    SetColumns(Item(kIdHosts), {{L"Name", 40}, {L"Address", 60}});
     FillHosts(0);
     SetColumns(Item(kIdTunnels), {{L"Name", 24}, {L"Through", 18}, {L"Forward", 58}});
     FillTunnels(0);
@@ -931,9 +903,8 @@ void SettingsDialog::FillHosts(int selected) {
     for (size_t i = 0; i < values_.hosts.size(); ++i) {
         const Host& h = values_.hosts[i];
         std::string address = (h.user.empty() ? "" : h.user + "@") + h.host;
-        if (h.port != DefaultPort(h.protocol)) address += " port " + std::to_string(h.port);
-        SetRow(list, static_cast<int>(i),
-               {Utf8ToWide(h.name), h.protocol == HostProtocol::Ssh ? L"SSH" : L"Telnet", Utf8ToWide(address)});
+        if (h.port != 22) address += " port " + std::to_string(h.port);
+        SetRow(list, static_cast<int>(i), {Utf8ToWide(h.name), Utf8ToWide(address)});
     }
     SelectRow(list, selected, static_cast<int>(values_.hosts.size()));
     SendMessageW(list, WM_SETREDRAW, TRUE, 0);
@@ -953,11 +924,10 @@ void SettingsDialog::EditHost(int index) {
     if (index >= 0) editor.host = values_.hosts[static_cast<size_t>(index)];
     if (!editor.Run(hwnd_) || !hwnd_) return;
     if (index >= 0) {
-        // Tunnels follow their host to its new name, and can't go through it once it isn't an SSH host.
+        // Tunnels follow their host to its new name.
         const Host& before = values_.hosts[static_cast<size_t>(index)];
-        if (before.protocol == HostProtocol::Ssh)
-            for (Tunnel& t : values_.tunnels)
-                if (t.host == before.name) t.host = editor.host.protocol == HostProtocol::Ssh ? editor.host.name : "";
+        for (Tunnel& t : values_.tunnels)
+            if (t.host == before.name) t.host = editor.host.name;
         values_.hosts[static_cast<size_t>(index)] = editor.host;
     } else {
         values_.hosts.push_back(editor.host);
@@ -973,7 +943,7 @@ void SettingsDialog::RemoveHost() {
     const Host& host = values_.hosts[static_cast<size_t>(index)];
     std::string users;
     for (const Tunnel& t : values_.tunnels)
-        if (host.protocol == HostProtocol::Ssh && t.host == host.name) users += "\n    " + t.name;
+        if (t.host == host.name) users += "\n    " + t.name;
     if (!users.empty()) {
         const std::string question =
             "These tunnels go through " + host.name + ":\n" + users + "\n\nRemove the host and these tunnels?";
@@ -1007,8 +977,7 @@ void SettingsDialog::FillTunnels(int selected) {
 
 void SettingsDialog::EditTunnel(int index) {
     if (index >= static_cast<int>(values_.tunnels.size())) return;
-    if (std::none_of(values_.hosts.begin(), values_.hosts.end(),
-                     [](const Host& h) { return h.protocol == HostProtocol::Ssh; })) {
+    if (values_.hosts.empty()) {
         MessageBoxW(hwnd_, L"Tunnels go through a saved SSH host. Add one on the Hosts page first.", L"Termi-nous",
                     MB_ICONINFORMATION);
         return;

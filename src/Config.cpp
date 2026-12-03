@@ -166,7 +166,6 @@ std::string ValidateHost(const Host& h) {
     if (h.host.size() > 255 || h.host[0] == '-' || has(h.host, notHost))
         return "The host must be a host name or IP address, without spaces or other punctuation.";
     if (h.port < 1 || h.port > 65535) return "The port must be between 1 and 65535.";
-    if (h.protocol != HostProtocol::Ssh) return {};
     if (!h.user.empty() && (h.user.size() > 100 || h.user[0] == '-' || has(h.user, notUser)))
         return "The user name has characters that can't be used.";
     if (!h.identityFile.empty() &&
@@ -176,10 +175,17 @@ std::string ValidateHost(const Host& h) {
     return {};
 }
 
+Json HostsToJson(const std::vector<Host>& hosts, const Json& before) {
+    Json list = Json::MakeArray();
+    for (const Host& h : hosts) list.push(HostToJson(h));
+    for (size_t i = 0; before.isArray() && i < before.size(); ++i)
+        if (before.at(i)["protocol"].asString("ssh") == "telnet") list.push(before.at(i));
+    return list;
+}
+
 Json HostToJson(const Host& h) {
     Json j = Json::MakeObject();
     j.set("name", h.name);
-    j.set("protocol", h.protocol == HostProtocol::Ssh ? "ssh" : "telnet");
     j.set("host", h.host);
     j.set("port", h.port);
     if (!h.user.empty()) j.set("user", h.user);
@@ -189,23 +195,16 @@ Json HostToJson(const Host& h) {
 
 Profile ProfileForHost(const Host& h) {
     Profile p;
-    const bool ssh = h.protocol == HostProtocol::Ssh;
-    p.name = (ssh ? "SSH: " : "Telnet: ") + h.name;
+    p.name = "SSH: " + h.name;
     p.guid = "host:" + p.name;
-    p.kind = ssh ? "ssh" : "telnet";
-    p.tabColor = ssh ? 0xC0392B : 0x0E7490;
+    p.kind = "ssh";
+    p.tabColor = 0xC0392B;
     p.hasTabColor = true;
     p.colorScheme = "Campbell";
-    if (ssh) {
-        p.commandLine = "ssh.exe -p " + std::to_string(h.port);
-        if (!h.user.empty()) p.commandLine += " -l " + h.user;
-        if (!h.identityFile.empty()) p.commandLine += " -i \"" + h.identityFile + "\"";
-        p.commandLine += " -- " + h.host;  // Nothing after this can be taken for an option.
-    } else {
-        p.type = ProfileType::Telnet;
-        p.telnetHost = h.host;
-        p.telnetPort = h.port;
-    }
+    p.commandLine = "ssh.exe -p " + std::to_string(h.port);
+    if (!h.user.empty()) p.commandLine += " -l " + h.user;
+    if (!h.identityFile.empty()) p.commandLine += " -i \"" + h.identityFile + "\"";
+    p.commandLine += " -- " + h.host;  // Nothing after this can be taken for an option.
     return p;
 }
 
@@ -245,7 +244,7 @@ const char* TunnelTypeName(TunnelType type) {
 
 const Host* FindTunnelHost(const Tunnel& t, const std::vector<Host>& hosts) {
     for (const Host& h : hosts)
-        if (h.protocol == HostProtocol::Ssh && h.name == t.host) return &h;
+        if (h.name == t.host) return &h;
     return nullptr;
 }
 
@@ -727,13 +726,13 @@ Settings ParseSettings(const Json& root) {
         const Json& j = hosts.at(i);
         Host h;
         const std::string protocol = j["protocol"].asString("ssh");
-        h.protocol = protocol == "telnet" ? HostProtocol::Telnet : HostProtocol::Ssh;
+        if (protocol == "telnet") continue;  // from before telnet was a plugin, which moves them to "telnetHosts"
         h.name = j["name"].asString(j["host"].asString());
         h.host = j["host"].asString();
-        h.port = j["port"].asInt(DefaultPort(h.protocol));
+        h.port = j["port"].asInt(22);
         h.user = j["user"].asString();
         h.identityFile = j["identityFile"].asString();
-        std::string error = protocol == "ssh" || protocol == "telnet" ? ValidateHost(h) : "Unknown protocol: " + protocol;
+        std::string error = protocol == "ssh" ? ValidateHost(h) : "Unknown protocol: " + protocol;
         Profile p = ProfileForHost(h);
         if (error.empty() && s.FindProfile(p.name)) error = "The name is used more than once.";
         if (!error.empty()) {
@@ -838,6 +837,15 @@ std::wstring SettingsDirectory() {
 }
 
 std::wstring SettingsPath() { return SettingsDirectory() + L"\\settings.json"; }
+
+Json ReadSettingsValue(const std::string& key) {
+    std::ifstream in(SettingsPath(), std::ios::binary);
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    Json root;
+    if (!Json::Parse(ss.str(), root) || !root.isObject()) return {};
+    return root[key];
+}
 
 namespace {
 

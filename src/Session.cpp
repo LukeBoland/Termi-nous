@@ -12,7 +12,6 @@
 #include <shlobj.h>
 
 #include "Elevated.h"
-#include "Telnet.h"
 #endif
 
 namespace tn {
@@ -283,8 +282,6 @@ bool PaneSession::Start(HWND notifyHwnd, std::string* errorOut) {
             return false;
         }
         session_ = PluginSessions()(profile_, onData, onExit);
-    } else if (profile_.type == ProfileType::Telnet) {
-        session_ = CreateTelnetSession(profile_.telnetHost, profile_.telnetPort, onData, onExit);
     } else {
         session_ = std::make_unique<ConPtySession>(profile_, onData, onExit);
     }

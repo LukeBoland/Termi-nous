@@ -8,7 +8,6 @@
 #include <ws2tcpip.h>
 #include <atomic>
 #include <mutex>
-#include <thread>
 #include <utility>
 #include "Utf.h"
 #pragma comment(lib, "ws2_32.lib")
@@ -337,80 +336,99 @@ void Run(std::shared_ptr<Connection> c) {
     if (!c->closed && c->onExit) c->onExit(code);
 }
 
-class TelnetSession : public ISession {
-public:
-    TelnetSession(const std::string& host, int port, std::function<void(const char*, size_t)> onData,
-                  std::function<void(int)> onExit)
-        : c_(std::make_shared<Connection>()) {
-        c_->host = host;
-        c_->port = port;
-        c_->onData = std::move(onData);
-        c_->onExit = std::move(onExit);
-    }
-    ~TelnetSession() override { Terminate(); }
-
-    bool Start(int cols, int rows, std::string*) override {
-        c_->codec = TelnetCodec(cols, rows);
-        std::thread(Run, c_).detach();
-        return true;
-    }
-
-    void Write(const std::string& data) override {
-        if (!c_->connected) return;
-        bool echo = false;
-        {
-            std::lock_guard<std::mutex> lock(c_->mutex);
-            c_->outgoing += c_->codec.Encode(data);
-            echo = !c_->codec.remoteEcho();
-        }
-        SetEvent(c_->wake.h);
-        if (echo) c_->Data(LocalEcho(data));
-    }
-
-    void Resize(int cols, int rows) override {
-        {
-            std::lock_guard<std::mutex> lock(c_->mutex);
-            c_->outgoing += c_->codec.Resize(cols, rows);
-        }
-        SetEvent(c_->wake.h);
-    }
-
-    void Terminate() override {
-        {
-            std::lock_guard<std::mutex> lock(c_->callbackMutex);
-            c_->closed = true;
-            c_->onData = nullptr;
-            c_->onExit = nullptr;
-        }
-        c_->alive = false;
-        SetEvent(c_->close.h);
-    }
-
-    bool IsAlive() const override { return c_->alive; }
-    int ExitCode() const override { return c_->exitCode; }
-
-private:
-    static std::string LocalEcho(const std::string& data) {
-        std::string out;
-        for (char ch : data) {
-            if (ch == '\r') out += "\r\n";
-            else if (ch == 0x7F || ch == 0x08) out += "\b \b";
-            else if (ch == 0x1B) break;  // keys such as arrows are not text
-            else if (static_cast<unsigned char>(ch) >= 0x20) out += ch;
-        }
-        return out;
-    }
-
-    std::shared_ptr<Connection> c_;
+// What the connection thread is given. Its module reference is released by FreeLibraryAndExitThread, after
+// everything else of the thread has been destroyed, so that the DLL can't be unloaded under it.
+struct ThreadStart {
+    std::shared_ptr<Connection> c;
+    HMODULE module = nullptr;
 };
+
+DWORD WINAPI ThreadMain(void* param) {
+    HMODULE module = nullptr;
+    {
+        std::unique_ptr<ThreadStart> start(static_cast<ThreadStart*>(param));
+        module = start->module;
+        Run(std::move(start->c));
+    }
+    if (module) FreeLibraryAndExitThread(module, 0);
+    return 0;
+}
+
+std::string LocalEcho(const std::string& data) {
+    std::string out;
+    for (char ch : data) {
+        if (ch == '\r') out += "\r\n";
+        else if (ch == 0x7F || ch == 0x08) out += "\b \b";
+        else if (ch == 0x1B) break;  // keys such as arrows are not text
+        else if (static_cast<unsigned char>(ch) >= 0x20) out += ch;
+    }
+    return out;
+}
 
 }  // namespace
 
-std::unique_ptr<ISession> CreateTelnetSession(const std::string& host, int port,
-                                              std::function<void(const char*, size_t)> onData,
-                                              std::function<void(int)> onExit) {
-    return std::make_unique<TelnetSession>(host, port, std::move(onData), std::move(onExit));
+struct TelnetConnection : Connection {};
+
+TelnetClient::TelnetClient(const std::string& host, int port, std::function<void(const char*, size_t)> onData,
+                           std::function<void(int)> onExit)
+    : c_(std::make_shared<TelnetConnection>()) {
+    c_->host = host;
+    c_->port = port;
+    c_->onData = std::move(onData);
+    c_->onExit = std::move(onExit);
 }
+
+TelnetClient::~TelnetClient() { Close(); }
+
+bool TelnetClient::Start(int cols, int rows) {
+    c_->codec = TelnetCodec(cols, rows);
+    auto* start = new ThreadStart{c_, nullptr};
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&ThreadMain), &start->module);
+    HANDLE thread = CreateThread(nullptr, 0, ThreadMain, start, 0, nullptr);
+    if (!thread) {
+        if (start->module) FreeLibrary(start->module);
+        delete start;
+        c_->alive = false;
+        c_->exitCode = 1;
+        return false;
+    }
+    CloseHandle(thread);
+    return true;
+}
+
+void TelnetClient::Write(const std::string& data) {
+    if (!c_->connected) return;
+    bool echo = false;
+    {
+        std::lock_guard<std::mutex> lock(c_->mutex);
+        c_->outgoing += c_->codec.Encode(data);
+        echo = !c_->codec.remoteEcho();
+    }
+    SetEvent(c_->wake.h);
+    if (echo) c_->Data(LocalEcho(data));
+}
+
+void TelnetClient::Resize(int cols, int rows) {
+    {
+        std::lock_guard<std::mutex> lock(c_->mutex);
+        c_->outgoing += c_->codec.Resize(cols, rows);
+    }
+    SetEvent(c_->wake.h);
+}
+
+void TelnetClient::Close() {
+    {
+        std::lock_guard<std::mutex> lock(c_->callbackMutex);
+        c_->closed = true;
+        c_->onData = nullptr;
+        c_->onExit = nullptr;
+    }
+    c_->alive = false;
+    SetEvent(c_->close.h);
+}
+
+bool TelnetClient::alive() const { return c_->alive; }
+int TelnetClient::exitCode() const { return c_->exitCode; }
 
 #endif  // _WIN32
 

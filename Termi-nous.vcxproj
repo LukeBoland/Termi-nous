@@ -89,7 +89,6 @@
     <ClCompile Include="src\Session.cpp" />
     <ClCompile Include="src\PacedWriter.cpp" />
     <ClCompile Include="src\Elevated.cpp" />
-    <ClCompile Include="src\Telnet.cpp" />
     <ClCompile Include="src\Tunnels.cpp" />
     <ClCompile Include="src\Sftp.cpp" />
     <ClCompile Include="src\SftpDrag.cpp" />
@@ -111,7 +110,6 @@
     <ClInclude Include="src\Session.h" />
     <ClInclude Include="src\PacedWriter.h" />
     <ClInclude Include="src\Elevated.h" />
-    <ClInclude Include="src\Telnet.h" />
     <ClInclude Include="src\Tunnels.h" />
     <ClInclude Include="src\Sftp.h" />
     <ClInclude Include="src\SftpDrag.h" />

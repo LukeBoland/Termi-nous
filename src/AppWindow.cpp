@@ -784,7 +784,7 @@ void AppWindow::RebuildOverlayItems() {
             {"New Command Prompt as Administrator", "newElevatedTab"},
             {"New Windows PowerShell as Administrator", "newElevatedPowerShellTab"},
             {"Settings...", "settings"},
-            {"SSH and Telnet Hosts...", "hosts"},
+            {"SSH Hosts...", "hosts"},
             {"SSH Tunnels...", "tunnels"},
             {"Toggle Remote Files Sidebar (SFTP)", "toggleFileSidebar"},
             {"Stop All SSH Tunnels", "stopTunnels"},
@@ -941,7 +941,7 @@ void AppWindow::RebuildOverlayItems() {
                 renderState_.overlayItems.push_back(std::move(item));
             }
         }
-        if (section.name == "SSH" || section.name == "Telnet") {
+        if (section.name == "SSH") {
             OverlayItem item;
             item.label = "Add a host...";
             item.actionId = "act:hosts";

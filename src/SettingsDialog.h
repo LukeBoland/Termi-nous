@@ -1,4 +1,4 @@
-// Modeless settings dialog: the tab bar (section order, auto-hide, monitor), the SSH and telnet hosts, SSH tunnels, the
+// Modeless settings dialog: the tab bar (section order, auto-hide, monitor), the SSH hosts, SSH tunnels, the
 // keyboard shortcuts, and the plugins.
 #pragma once
 

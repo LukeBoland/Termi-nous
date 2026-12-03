@@ -28,14 +28,8 @@ std::string Str(const char* s) { return s ? s : ""; }
 
 // Reads one top-level key of settings.json, as JSON text.
 std::string ReadSetting(const std::string& key) {
-    std::ifstream in(SettingsPath(), std::ios::binary);
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    Json root;
-    if (!Json::Parse(ss.str(), root) || !root.isObject()) return {};
-    const Json& value = root[key];
-    if (value.isNull()) return {};
-    return value.Dump(0);
+    const Json value = ReadSettingsValue(key);
+    return value.isNull() ? std::string() : value.Dump(0);
 }
 
 PluginManager* Self(void* host) { return static_cast<PluginManager*>(host); }
