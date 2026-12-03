@@ -7,23 +7,10 @@
 #include <string>
 #include <vector>
 
-#include "Config.h"
+#include "SshCommon.h"
+#include "SshConfig.h"
 
 namespace tn {
-
-// What a line of `ssh -v` output means for a tunnel.
-struct SshLogLine {
-    enum Kind {
-        Ignore,
-        Authenticated,  // logged in
-        Forwarding,     // the forward is listening
-        Error,          // a reason it stopped, worth trying again
-        Fatal,          // a reason it stopped that trying again won't fix
-    };
-    Kind kind = Ignore;
-    std::string message;  // for errors, as shown to the user
-};
-SshLogLine ClassifySshLine(const std::string& line);
 
 enum class TunnelState { Stopped, Connecting, Open, Retrying, Failed };
 const char* TunnelStateName(TunnelState state);  // as shown in the menu
@@ -32,14 +19,6 @@ const char* TunnelStateName(TunnelState state);  // as shown in the menu
 unsigned RetryDelayMs(int failures);
 
 #ifdef _WIN32
-
-// ssh without a terminal asks its questions (a password, a passphrase, whether to trust a new host key) through
-// another program, named in SSH_ASKPASS. Termi-nous is that program when started with TERMINOUS_ASKPASS set. Until
-// SetAskPassProgram is called, nothing is set up and ssh can't ask.
-void SetAskPassProgram(const std::wstring& path);
-// The environment for such an ssh: this process's own, plus what makes ssh ask through the askpass program, whose
-// window is titled after `purpose`. Empty to inherit the environment unchanged.
-std::wstring AskPassEnvironment(const std::string& purpose);
 
 class TunnelManager {
 public:

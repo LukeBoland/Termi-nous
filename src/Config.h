@@ -22,44 +22,6 @@ struct ColorScheme {
 
 enum class ProfileType { Local, External, Plugin };
 
-// An SSH host added in the settings dialog.
-struct Host {
-    std::string name;
-    std::string host;
-    int port = 22;
-    std::string user;          // optional
-    std::string identityFile;  // optional: private key
-
-    bool operator==(const Host& o) const {
-        return name == o.name && host == o.host && port == o.port && user == o.user &&
-               identityFile == o.identityFile;
-    }
-};
-
-// An SSH port forward that runs in the background through one of the saved SSH hosts.
-enum class TunnelType {
-    Local,    // -L: a port here leads to an address the server can reach
-    Remote,   // -R: a port on the server leads to an address this computer can reach
-    Dynamic,  // -D: a SOCKS proxy here, with connections made from the server
-};
-
-struct Tunnel {
-    std::string name;
-    std::string host;               // the name of a saved SSH host
-    TunnelType type = TunnelType::Local;
-    std::string bindAddress;        // what the listening end listens on; empty for its loopback address only
-    int listenPort = 0;
-    std::string targetHost = "localhost";  // where connections are passed to; not for Dynamic
-    int targetPort = 0;
-    bool autoStart = false;         // start when Termi-nous starts
-
-    bool operator==(const Tunnel& o) const {
-        return name == o.name && host == o.host && type == o.type && bindAddress == o.bindAddress &&
-               listenPort == o.listenPort && targetHost == o.targetHost && targetPort == o.targetPort &&
-               autoStart == o.autoStart;
-    }
-};
-
 // Shells that can run as administrator. What each one runs is fixed (see Elevated.cpp).
 enum class ElevatedShell { None, Cmd, PowerShell, Pwsh, GitBash, PwshPreview };
 
@@ -175,8 +137,6 @@ struct Settings {
     std::string editorCommand = "code -g \"{path}:{line}\"";
     std::string logDirectory;          // empty = %USERPROFILE%\Documents\Termi-nous Logs
 
-    std::vector<Host> hosts;           // each is also one of the profiles
-    std::vector<Tunnel> tunnels;
     std::vector<std::string> disabledPlugins;  // plugins not to load
     std::vector<Trigger> triggers;
     std::vector<QuickCommand> commands;
@@ -209,25 +169,6 @@ std::string StorePackageMajorVersion(const std::string& target);
 
 #ifdef _WIN32
 std::wstring SettingsDirectory();
-// Why a host can't be used, or nothing if it can. What it allows is what is safe to put on ssh's command line.
-std::string ValidateHost(const Host& host);
-Json HostToJson(const Host& host);
-// The "hosts" list for settings.json, keeping the telnet hosts of `before` (the list as it was) that the telnet plugin
-// hasn't moved to its own list yet.
-Json HostsToJson(const std::vector<Host>& hosts, const Json& before);
-Profile ProfileForHost(const Host& host);
-
-// The same for tunnels. A tunnel's host must be one of `hosts`, and an SSH one.
-const char* TunnelTypeName(TunnelType type);  // as in settings.json: local, remote, dynamic
-std::string ValidateTunnel(const Tunnel& tunnel, const std::vector<Host>& hosts);
-Json TunnelToJson(const Tunnel& tunnel);
-// Where connections go, such as "localhost:8080 → db:5432".
-std::string DescribeTunnel(const Tunnel& tunnel);
-// The ssh command that keeps the tunnel open, without a terminal. Anything it has to ask, such as a password, goes
-// through the askpass program (see AskPassEnvironment).
-std::string TunnelCommandLine(const Tunnel& tunnel, const Host& host);
-const Host* FindTunnelHost(const Tunnel& tunnel, const std::vector<Host>& hosts);
-
 // Returns JSONC `text` with one top-level key set, leaving comments and everything else as they were.
 std::string SetTopLevelJson(const std::string& text, const std::string& key, const Json& value);
 

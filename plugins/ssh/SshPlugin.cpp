@@ -1,0 +1,222 @@
+// The SSH plugin: saved SSH hosts and those in ~/.ssh/config, and tunnels (port forwards) kept open in the background.
+#include <algorithm>
+#include <cstdlib>
+#include <fstream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include <shlobj.h>
+
+#include "../PluginKit.h"
+#include "SshConfig.h"
+#include "SshDialog.h"
+#include "Tunnels.h"
+#include "Utf.h"
+
+namespace {
+
+using namespace tn;
+
+constexpr uint32_t kColor = 0xC0392B;
+constexpr UINT_PTR kTimerPoll = 1;
+
+SshSettings g_settings;
+std::vector<std::string> g_configHosts;  // from ~/.ssh/config
+std::unique_ptr<TunnelManager> g_tunnels;
+std::string g_states;  // the tunnels' states as last shown
+plugin::Mailbox g_mailbox;
+
+std::vector<std::string> ReadConfigHosts() {
+    PWSTR home = nullptr;
+    std::wstring path;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &home))) path = std::wstring(home) + L"\\.ssh\\config";
+    CoTaskMemFree(home);
+    std::ifstream in(path, std::ios::binary);
+    if (path.empty() || !in) return {};
+    std::ostringstream text;
+    text << in.rdbuf();
+    return SshConfigHosts(text.str());
+}
+
+void Reload(bool tell) {
+    std::vector<std::string> warnings;
+    g_settings = LoadSshSettings(plugin::Setting("hosts"), plugin::Setting("tunnels"), &warnings);
+    g_configHosts = ReadConfigHosts();
+    if (g_tunnels) g_tunnels->Configure(g_settings.tunnels, g_settings.hosts);
+    if (tell && !warnings.empty()) plugin::Banner(warnings.front(), 6000);
+}
+
+// Shows what the tunnels have to say, and updates the menu when one of them changes state.
+void Poll() {
+    if (!g_tunnels) return;
+    const std::vector<std::string> news = g_tunnels->Poll();
+    if (news.size() == 1) plugin::Banner(news.front(), 6000);
+    else if (news.size() > 1)
+        plugin::Banner(news.front() + " (" + std::to_string(news.size() - 1) + " more in the SSH menu)", 8000);
+    std::string states;
+    for (size_t i = 0; i < g_tunnels->size(); ++i) states += TunnelStateName(g_tunnels->state(i));
+    if (states != g_states) {
+        g_states = states;
+        plugin::Host()->ContributionsChanged(plugin::Host()->host, "ssh");
+    }
+}
+
+void EditSettings(HWND owner, SshDialogStart start) {
+    SshSettings edited = g_settings;
+    if (!EditSshSettings(owner, edited, start)) return;
+    Json tunnels = Json::MakeArray();
+    for (const Tunnel& t : edited.tunnels) tunnels.push(TunnelToJson(t));
+    std::string error;
+    if (!plugin::SaveSetting("hosts", HostsToJson(edited.hosts, plugin::Setting("hosts")), &error) ||
+        !plugin::SaveSetting("tunnels", tunnels, &error)) {
+        plugin::Banner("The SSH hosts and tunnels couldn't be saved: " + error, 6000);
+        return;
+    }
+    g_settings = edited;
+    if (g_tunnels) g_tunnels->Configure(g_settings.tunnels, g_settings.hosts);
+    plugin::Host()->ContributionsChanged(plugin::Host()->host, "ssh");
+}
+
+void ToggleTunnel(size_t i) {
+    if (!g_tunnels || i >= g_tunnels->size()) return;
+    const std::string name = g_tunnels->tunnel(i).name;
+    if (g_tunnels->running(i)) {
+        g_tunnels->Stop(i);
+        plugin::Banner("Tunnel " + name + " stopped", 4000);
+    } else {
+        g_tunnels->Start(i);
+        plugin::Banner(g_tunnels->state(i) == TunnelState::Failed
+                           ? "Tunnel " + name + " couldn't start. " + g_tunnels->message(i)
+                           : "Opening tunnel " + name + "...",
+                       5000);
+    }
+    Poll();
+}
+
+int Load(const TnHostApi* host, char* error, size_t errorSize) {
+    plugin::Host() = host;
+    SetAskPassProgram(host->ProgramPath(host->host));
+    if (!g_mailbox.Open(L"TermiNousSshPlugin", [](WPARAM, LPARAM) { Poll(); })) {
+        plugin::CopyOut("Its window couldn't be made.", error, errorSize);
+        plugin::Host() = nullptr;
+        return 0;
+    }
+    // Tunnels run in the background, whether or not their host has a tab open.
+    g_tunnels = std::make_unique<TunnelManager>([] { g_mailbox.Post(); });
+    Reload(true);
+    SetTimer(g_mailbox.hwnd(), kTimerPoll, 1000, [](HWND, UINT, UINT_PTR, DWORD) { Poll(); });
+    return 1;
+}
+
+void Unload() {
+    if (g_mailbox.hwnd()) KillTimer(g_mailbox.hwnd(), kTimerPoll);
+    g_tunnels.reset();  // ends their ssh processes, and the threads reading them
+    g_mailbox.Close();
+    g_settings = {};
+    g_configHosts.clear();
+    g_states.clear();
+    SetAskPassProgram(L"");
+    plugin::Host() = nullptr;
+}
+
+void Sections(void* context, void (*add)(void*, const TnSection*)) {
+    const TnSection s{"SSH", kColor, "No SSH hosts"};
+    add(context, &s);
+}
+
+void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
+    auto offer = [&](const std::string& id, const std::string& name, const std::string& commandLine,
+                     const char* icon) {
+        const std::string full = "SSH: " + name;
+        TnProfile p{};
+        p.id = id.c_str();
+        p.name = full.c_str();
+        p.section = "SSH";
+        p.kind = "ssh";
+        p.icon = icon;
+        p.color = kColor;
+        p.commandLine = commandLine.c_str();
+        p.sessionName = name.c_str();
+        add(context, &p);
+    };
+    for (const Host& h : g_settings.hosts) offer("host:" + h.name, h.name, HostCommandLine(h), nullptr);
+    for (const std::string& alias : g_configHosts) {
+        // A saved host of the same name is the one to use.
+        if (std::any_of(g_settings.hosts.begin(), g_settings.hosts.end(), [&](const Host& h) { return h.name == alias; }))
+            continue;
+        offer("config:" + alias, alias, "ssh.exe " + alias, "\xF0\x9F\x94\x90");
+    }
+}
+
+void SectionMenu(const char* section, void* context, void (*add)(void*, const TnMenuItem*)) {
+    if (std::string(section) != "SSH") return;
+    // Each tunnel, with how it is doing. Choosing one starts or stops it.
+    for (size_t i = 0; g_tunnels && i < g_tunnels->size(); ++i) {
+        const std::string id = "tunnel:" + std::to_string(i);
+        const std::string label = "Tunnel " + g_tunnels->tunnel(i).name + ": " + DescribeTunnel(g_tunnels->tunnel(i));
+        const TnMenuItem item{id.c_str(), label.c_str(), TunnelStateName(g_tunnels->state(i))};
+        add(context, &item);
+    }
+    const TnMenuItem host{"addHost", "Add a host...", nullptr};
+    add(context, &host);
+    const TnMenuItem tunnel{"addTunnel", "Add a tunnel...", nullptr};
+    add(context, &tunnel);
+}
+
+void MenuItemChosen(const char* id) {
+    const std::string item = id;
+    if (item == "addHost") EditSettings(plugin::MainWindow(), SshDialogStart::AddHost);
+    else if (item == "addTunnel") EditSettings(plugin::MainWindow(), SshDialogStart::AddTunnel);
+    else if (item.rfind("tunnel:", 0) == 0) ToggleTunnel(std::strtoul(item.c_str() + 7, nullptr, 10));
+}
+
+void Commands(void* context, void (*add)(void*, const TnCommand*)) {
+    const TnCommand settings{"hosts", "SSH Hosts and Tunnels...", nullptr};
+    add(context, &settings);
+    const TnCommand stop{"stopTunnels", "Stop All SSH Tunnels", nullptr};
+    add(context, &stop);
+}
+
+void RunCommand(const char* id) {
+    const std::string command = id;
+    if (command == "hosts") {
+        EditSettings(plugin::MainWindow(), SshDialogStart::List);
+    } else if (command == "stopTunnels" && g_tunnels) {
+        g_tunnels->StopAll();
+        plugin::Banner("Stopped all tunnels", 4000);
+        Poll();
+    }
+}
+
+void ShowSettings(void* owner) { EditSettings(static_cast<HWND>(owner), SshDialogStart::List); }
+
+void SettingsChanged() { Reload(true); }
+
+const TnPlugin kPlugin = {
+    TN_PLUGIN_API_VERSION,
+    "ssh",
+    "SSH",
+    "Sessions with saved SSH hosts and those in ~/.ssh/config, and tunnels (port forwards) that stay open in the "
+    "background.",
+    "1.0",
+    Load,
+    nullptr,
+    Unload,
+    Sections,
+    Profiles,
+    SectionMenu,
+    MenuItemChosen,
+    nullptr,
+    nullptr,
+    Commands,
+    RunCommand,
+    ShowSettings,
+    nullptr,
+    SettingsChanged,
+};
+
+}  // namespace
+
+extern "C" TN_PLUGIN_EXPORT const TnPlugin* TnGetPlugin(void) { return &kPlugin; }

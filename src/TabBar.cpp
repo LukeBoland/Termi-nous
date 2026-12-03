@@ -623,8 +623,6 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
     current.tabMods = settings_.tabSwitchMods;
     current.autoHide = settings_.tabBarAutoHide;
     current.monitor = settings_.tabBarMonitor;
-    current.hosts = settings_.hosts;
-    current.tunnels = settings_.tunnels;
     current.listPlugins = [this] {
         std::vector<DialogSettings::PluginRow> rows;
         if (!plugins_) return rows;
@@ -671,21 +669,6 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
             for (const auto& info : ShortcutList()) keys.set(info.action, "none");  // unless it has one
             for (const auto& [action, chord] : s.keybindings) keys.set(action, KeyChordToConfig(chord));
             changes.push_back({"keybindings", keys});
-        }
-        if (!(s.hosts == before.hosts)) {
-            changes.push_back({"hosts", HostsToJson(s.hosts, ReadSettingsValue("hosts"))});
-        }
-        for (const Tunnel& t : s.tunnels) {
-            const std::string problem = ValidateTunnel(t, s.hosts);
-            if (problem.empty()) continue;
-            MessageBoxW(dialog, Utf8ToWide("Tunnel " + t.name + " needs changing: " + problem).c_str(), L"Termi-nous",
-                        MB_ICONWARNING);
-            return false;
-        }
-        if (!(s.tunnels == before.tunnels)) {
-            Json tunnels = Json::MakeArray();
-            for (const auto& t : s.tunnels) tunnels.push(TunnelToJson(t));
-            changes.push_back({"tunnels", tunnels});
         }
         if (UpdateSettingsFile(changes, &error)) {
             ExecuteAction("reloadSettings");

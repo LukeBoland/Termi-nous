@@ -24,14 +24,9 @@ namespace {
 enum : WORD {
     kIdTabs = 90,
     kIdList = 100, kIdUp, kIdDown, kIdAutoHide, kIdFocused, kIdPointer, kIdTerminal,
-    kIdHosts = 120, kIdAdd, kIdEdit, kIdRemove,
     kIdShortcuts = 200, kIdCapture, kIdClear, kIdDefault, kIdResetAll,
     kIdPlugins = 210, kIdPluginSettings, kIdPluginFolder, kIdPluginAbout,
-    kIdName = 140, kIdHost, kIdPort, kIdUserLabel, kIdUser, kIdKeyLabel, kIdKey, kIdBrowse, kIdNote,
-    kIdTunnels = 160, kIdTunnelAdd, kIdTunnelEdit, kIdTunnelRemove,
-    kIdTunnelHost = 170, kIdLocal, kIdRemote, kIdDynamic, kIdListenLabel, kIdBind, kIdListenPort, kIdTargetLabel,
-    kIdTarget, kIdTargetPort,
-    kIdAutoStart = 190, kIdTargetPortLabel,
+    kIdName = 140, kIdNote,  // in the small boxes that ask for text
 };
 
 constexpr UINT kMsgPressed = WM_APP + 1;  // a shortcut was pressed in the capture box
@@ -43,227 +38,6 @@ constexpr const char* kRowSettings = "@settings";
 constexpr const char* kRowTabs = "@tabs";
 bool IsTabKey(const KeyChord& c) { return c.vk >= VK_F1 && c.vk <= VK_F12; }
 
-
-// The modal dialog for one host.
-struct HostEditor {
-    Host host;
-    const std::vector<Host>* all = nullptr;
-    int index = -1;  // the host's position in `all`, or -1 when adding
-    HWND hwnd = nullptr;
-
-    bool Run(HWND owner) {
-        TemplateBuilder t(index < 0 ? L"Add Host" : L"Edit Host",
-                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 232, 146);
-        t.Add(kStatic, L"&Name:", kNoId, SS_LEFT, 10, 12, 48, 9);
-        t.Add(kEditBox, L"", kIdName, WS_TABSTOP | ES_AUTOHSCROLL, 62, 10, 160, 13, WS_EX_CLIENTEDGE);
-        t.Add(kStatic, L"&Host:", kNoId, SS_LEFT, 10, 30, 48, 9);
-        t.Add(kEditBox, L"", kIdHost, WS_TABSTOP | ES_AUTOHSCROLL, 62, 28, 100, 13, WS_EX_CLIENTEDGE);
-        t.Add(kStatic, L"&Port:", kNoId, SS_LEFT, 170, 30, 20, 9);
-        t.Add(kEditBox, L"", kIdPort, WS_TABSTOP | ES_NUMBER, 192, 28, 30, 13, WS_EX_CLIENTEDGE);
-        t.Add(kStatic, L"&User:", kIdUserLabel, SS_LEFT, 10, 48, 48, 9);
-        t.Add(kEditBox, L"", kIdUser, WS_TABSTOP | ES_AUTOHSCROLL, 62, 46, 160, 13, WS_EX_CLIENTEDGE);
-        t.Add(kStatic, L"&Key file:", kIdKeyLabel, SS_LEFT, 10, 66, 48, 9);
-        t.Add(kEditBox, L"", kIdKey, WS_TABSTOP | ES_AUTOHSCROLL, 62, 64, 116, 13, WS_EX_CLIENTEDGE);
-        t.Add(kButton, L"&Browse...", kIdBrowse, WS_TABSTOP | BS_PUSHBUTTON, 182, 63, 40, 15);
-        t.Add(kStatic, L"User and key file are optional. SSH asks for a password when it needs one; passwords are "
-                       L"not stored.", kIdNote, SS_LEFT, 10, 86, 212, 30);
-        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 123, 54, 15);
-        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 123, 54, 15);
-        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
-                                       reinterpret_cast<LPARAM>(this)) == IDOK;
-    }
-
-    static INT_PTR CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-        if (msg == WM_INITDIALOG) {
-            SetWindowLongPtrW(hwnd, DWLP_USER, lParam);
-            reinterpret_cast<HostEditor*>(lParam)->hwnd = hwnd;
-            reinterpret_cast<HostEditor*>(lParam)->OnInit();
-            return TRUE;
-        }
-        auto* self = reinterpret_cast<HostEditor*>(GetWindowLongPtrW(hwnd, DWLP_USER));
-        if (!self || msg != WM_COMMAND) return FALSE;
-        switch (LOWORD(wParam)) {
-            case kIdBrowse: self->OnBrowse(); return TRUE;
-            case IDOK: self->OnOk(); return TRUE;
-            case IDCANCEL: EndDialog(hwnd, IDCANCEL); return TRUE;
-        }
-        return FALSE;
-    }
-
-    void OnInit() {
-        CenterOnOwner(hwnd);
-        SendDlgItemMessageW(hwnd, kIdPort, EM_LIMITTEXT, 5, 0);
-        SetText(hwnd, kIdName, host.name);
-        SetText(hwnd, kIdHost, host.host);
-        SetText(hwnd, kIdPort, std::to_string(host.port));
-        SetText(hwnd, kIdUser, host.user);
-        SetText(hwnd, kIdKey, host.identityFile);
-    }
-
-    void OnBrowse() {
-        std::wstring path(32768, L'\0');
-        OPENFILENAMEW ofn{};
-        ofn.lStructSize = sizeof(ofn);
-        ofn.hwndOwner = hwnd;
-        ofn.lpstrFilter = L"All files\0*.*\0";
-        ofn.lpstrFile = path.data();
-        ofn.nMaxFile = static_cast<DWORD>(path.size());
-        ofn.lpstrTitle = L"Choose a private key";
-        ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
-        if (GetOpenFileNameW(&ofn)) SetDlgItemTextW(hwnd, kIdKey, path.c_str());
-    }
-
-    void OnOk() {
-        Host h;
-        h.name = GetText(hwnd, kIdName);
-        h.host = GetText(hwnd, kIdHost);
-        h.port = std::atoi(GetText(hwnd, kIdPort).c_str());
-        h.user = GetText(hwnd, kIdUser);
-        h.identityFile = GetText(hwnd, kIdKey);
-        if (h.name.empty()) h.name = h.host;
-        std::string error = h.host.empty() ? "Enter the host's name or IP address." : ValidateHost(h);
-        for (size_t i = 0; error.empty() && i < all->size(); ++i) {
-            if (static_cast<int>(i) != index && (*all)[i].name == h.name)
-                error = "There is already a host called \"" + h.name + "\".";
-        }
-        if (!error.empty()) {
-            MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
-            return;
-        }
-        host = h;
-        EndDialog(hwnd, IDOK);
-    }
-};
-
-// The modal dialog for one tunnel.
-struct TunnelEditor {
-    Tunnel tunnel;
-    const std::vector<Tunnel>* all = nullptr;
-    const std::vector<Host>* hosts = nullptr;
-    int index = -1;  // the tunnel's position in `all`, or -1 when adding
-    HWND hwnd = nullptr;
-
-    bool Run(HWND owner) {
-        TemplateBuilder t(index < 0 ? L"Add Tunnel" : L"Edit Tunnel",
-                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 252, 190);
-        t.Add(kStatic, L"&Name:", kNoId, SS_LEFT, 10, 12, 58, 9);
-        t.Add(kEditBox, L"", kIdName, WS_TABSTOP | ES_AUTOHSCROLL, 72, 10, 170, 13, WS_EX_CLIENTEDGE);
-        t.Add(kStatic, L"&Through host:", kNoId, SS_LEFT, 10, 30, 58, 9);
-        t.Add(kComboBox, L"", kIdTunnelHost, WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, 72, 28, 170, 120);
-        t.Add(kStatic, L"Type:", kNoId, SS_LEFT, 10, 48, 58, 9);
-        t.Add(kButton, L"&Local", kIdLocal, WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON, 72, 47, 44, 11);
-        t.Add(kButton, L"&Remote", kIdRemote, BS_AUTORADIOBUTTON, 118, 47, 48, 11);
-        t.Add(kButton, L"&Dynamic (SOCKS)", kIdDynamic, BS_AUTORADIOBUTTON, 168, 47, 74, 11);
-        t.Add(kStatic, L"", kIdListenLabel, SS_LEFT | WS_GROUP, 10, 66, 60, 9);
-        t.Add(kEditBox, L"", kIdBind, WS_TABSTOP | ES_AUTOHSCROLL, 72, 64, 100, 13, WS_EX_CLIENTEDGE);
-        t.Add(kStatic, L"&Port:", kNoId, SS_LEFT, 178, 66, 20, 9);
-        t.Add(kEditBox, L"", kIdListenPort, WS_TABSTOP | ES_NUMBER, 200, 64, 42, 13, WS_EX_CLIENTEDGE);
-        t.Add(kStatic, L"&Connect to:", kIdTargetLabel, SS_LEFT, 10, 84, 60, 9);
-        t.Add(kEditBox, L"", kIdTarget, WS_TABSTOP | ES_AUTOHSCROLL, 72, 82, 100, 13, WS_EX_CLIENTEDGE);
-        t.Add(kStatic, L"P&ort:", kIdTargetPortLabel, SS_LEFT, 178, 84, 20, 9);
-        t.Add(kEditBox, L"", kIdTargetPort, WS_TABSTOP | ES_NUMBER, 200, 82, 42, 13, WS_EX_CLIENTEDGE);
-        t.Add(kButton, L"&Start when Termi-nous starts", kIdAutoStart, WS_TABSTOP | BS_AUTOCHECKBOX, 10, 102, 230, 11);
-        t.Add(kStatic, L"", kIdNote, SS_LEFT, 10, 120, 232, 44);
-        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 134, 168, 54, 15);
-        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 192, 168, 54, 15);
-        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
-                                       reinterpret_cast<LPARAM>(this)) == IDOK;
-    }
-
-    static INT_PTR CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-        if (msg == WM_INITDIALOG) {
-            SetWindowLongPtrW(hwnd, DWLP_USER, lParam);
-            reinterpret_cast<TunnelEditor*>(lParam)->hwnd = hwnd;
-            reinterpret_cast<TunnelEditor*>(lParam)->OnInit();
-            return TRUE;
-        }
-        auto* self = reinterpret_cast<TunnelEditor*>(GetWindowLongPtrW(hwnd, DWLP_USER));
-        if (!self || msg != WM_COMMAND) return FALSE;
-        switch (LOWORD(wParam)) {
-            case kIdLocal:
-            case kIdRemote:
-            case kIdDynamic: self->OnType(); return TRUE;
-            case IDOK: self->OnOk(); return TRUE;
-            case IDCANCEL: EndDialog(hwnd, IDCANCEL); return TRUE;
-        }
-        return FALSE;
-    }
-
-    void OnInit() {
-        CenterOnOwner(hwnd);
-        SetText(hwnd, kIdName, tunnel.name);
-        for (const Host& h : *hosts) {
-            const std::wstring name = Utf8ToWide(h.name);
-            const LRESULT row =
-                SendDlgItemMessageW(hwnd, kIdTunnelHost, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
-            if (h.name == tunnel.host || (tunnel.host.empty() && row == 0))
-                SendDlgItemMessageW(hwnd, kIdTunnelHost, CB_SETCURSEL, static_cast<WPARAM>(row), 0);
-        }
-        for (int id : {kIdListenPort, kIdTargetPort}) SendDlgItemMessageW(hwnd, id, EM_LIMITTEXT, 5, 0);
-        SetText(hwnd, kIdBind, tunnel.bindAddress);
-        if (tunnel.listenPort) SetText(hwnd, kIdListenPort, std::to_string(tunnel.listenPort));
-        SetText(hwnd, kIdTarget, tunnel.targetHost);
-        if (tunnel.targetPort) SetText(hwnd, kIdTargetPort, std::to_string(tunnel.targetPort));
-        CheckDlgButton(hwnd, kIdAutoStart, tunnel.autoStart ? BST_CHECKED : BST_UNCHECKED);
-        CheckRadioButton(hwnd, kIdLocal, kIdDynamic,
-                         tunnel.type == TunnelType::Remote    ? kIdRemote
-                         : tunnel.type == TunnelType::Dynamic ? kIdDynamic
-                                                              : kIdLocal);
-        OnType();
-    }
-
-    TunnelType Type() const {
-        if (IsDlgButtonChecked(hwnd, kIdRemote) == BST_CHECKED) return TunnelType::Remote;
-        if (IsDlgButtonChecked(hwnd, kIdDynamic) == BST_CHECKED) return TunnelType::Dynamic;
-        return TunnelType::Local;
-    }
-
-    void OnType() {
-        const TunnelType type = Type();
-        for (int id : {kIdTargetLabel, kIdTarget, kIdTargetPortLabel, kIdTargetPort})
-            EnableWindow(GetDlgItem(hwnd, id), type != TunnelType::Dynamic);
-        SetDlgItemTextW(hwnd, kIdListenLabel, type == TunnelType::Remote ? L"L&isten on server:" : L"L&isten here on:");
-        SetDlgItemTextW(
-            hwnd, kIdNote,
-            type == TunnelType::Local
-                ? L"Connections to the port here are carried to the destination, which is reached from the server. "
-                  L"Leave the address empty to accept connections from this computer only."
-            : type == TunnelType::Remote
-                ? L"Connections to the port on the server are carried back to the destination, which is reached "
-                  L"from this computer. Leave the address empty for the server's own connections only; others need "
-                  L"GatewayPorts in the server's settings."
-                : L"A SOCKS proxy here: programs set to use it make their connections from the server. Leave the "
-                  L"address empty to accept connections from this computer only.");
-    }
-
-    void OnOk() {
-        Tunnel t;
-        t.name = GetText(hwnd, kIdName);
-        t.host = GetText(hwnd, kIdTunnelHost);
-        t.type = Type();
-        t.bindAddress = GetText(hwnd, kIdBind);
-        if (t.bindAddress == "localhost") t.bindAddress.clear();
-        t.listenPort = std::atoi(GetText(hwnd, kIdListenPort).c_str());
-        if (t.type != TunnelType::Dynamic) {
-            t.targetHost = GetText(hwnd, kIdTarget);
-            t.targetPort = std::atoi(GetText(hwnd, kIdTargetPort).c_str());
-        } else {
-            t.targetPort = 0;
-        }
-        t.autoStart = IsDlgButtonChecked(hwnd, kIdAutoStart) == BST_CHECKED;
-        std::string error = ValidateTunnel(t, *hosts);
-        for (size_t i = 0; error.empty() && i < all->size(); ++i) {
-            if (static_cast<int>(i) != index && (*all)[i].name == t.name)
-                error = "There is already a tunnel called \"" + t.name + "\".";
-        }
-        if (!error.empty()) {
-            MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
-            return;
-        }
-        tunnel = t;
-        EndDialog(hwnd, IDOK);
-    }
-};
 
 // A small modal box that asks for one line of text.
 struct TextPrompt {
@@ -488,11 +262,6 @@ INT_PTR SettingsDialog::OnMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
             } else if (n->idFrom == kIdShortcuts) {
                 if (n->code == LVN_ITEMCHANGED && !filling_) UpdateButtons();
                 else if (n->code == NM_DBLCLK && SelectedRow(kIdShortcuts) >= 0) SetFocus(Item(kIdCapture));
-            } else if (n->idFrom == kIdHosts) {
-                if (n->code == LVN_ITEMCHANGED) UpdateButtons();
-                else if (n->code == NM_DBLCLK && SelectedRow(kIdHosts) >= 0) EditHost(SelectedRow(kIdHosts));
-                else if (n->code == LVN_KEYDOWN && reinterpret_cast<const NMLVKEYDOWN*>(lParam)->wVKey == VK_DELETE)
-                    RemoveHost();
             } else if (n->idFrom == kIdPlugins && n->code == LVN_ITEMCHANGED && !filling_) {
                 // A tick loads it; taking it away unloads it.
                 const auto* v = reinterpret_cast<const NMLISTVIEW*>(lParam);
@@ -500,11 +269,6 @@ INT_PTR SettingsDialog::OnMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
                 if (now && before && now != before)
                     PostMessageW(hwnd_, kMsgTogglePlugin, static_cast<WPARAM>(v->iItem), now == INDEXTOSTATEIMAGEMASK(2));
                 UpdateButtons();
-            } else if (n->idFrom == kIdTunnels) {
-                if (n->code == LVN_ITEMCHANGED) UpdateButtons();
-                else if (n->code == NM_DBLCLK && SelectedRow(kIdTunnels) >= 0) EditTunnel(SelectedRow(kIdTunnels));
-                else if (n->code == LVN_KEYDOWN && reinterpret_cast<const NMLVKEYDOWN*>(lParam)->wVKey == VK_DELETE)
-                    RemoveTunnel();
             }
             return FALSE;
         }
@@ -523,7 +287,7 @@ INT_PTR SettingsDialog::OnMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 
 void SettingsDialog::OnInit() {
     HWND tabs = GetDlgItem(hwnd_, kIdTabs);
-    const wchar_t* titles[] = {L"General", L"Hosts", L"Tunnels", L"Shortcuts", L"Plugins"};
+    const wchar_t* titles[] = {L"General", L"Shortcuts", L"Plugins"};
     for (int i = 0; i < kPageCount; ++i) {
         TCITEMW item{};
         item.mask = TCIF_TEXT;
@@ -546,28 +310,6 @@ void SettingsDialog::OnInit() {
     general.Add(kButton, L"The monitor with the mouse &pointer", kIdPointer, BS_AUTORADIOBUTTON, 16, 159, 230, 11);
     general.Add(kButton, L"&The monitor Termi-nous is on now", kIdTerminal, BS_AUTORADIOBUTTON, 16, 173, 230, 11);
 
-    TemplateBuilder hosts(L"", pageStyle, 10, 24, 270, 194, WS_EX_CONTROLPARENT);
-    hosts.Add(kStatic, L"SSH &hosts:", kNoId, SS_LEFT, 8, 6, 180, 9);
-    hosts.Add(WC_LISTVIEWW, L"", kIdHosts,
-              WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 17, 190, 150);
-    hosts.Add(kButton, L"&Add...", kIdAdd, WS_TABSTOP | BS_PUSHBUTTON, 206, 17, 56, 15);
-    hosts.Add(kButton, L"&Edit...", kIdEdit, WS_TABSTOP | BS_PUSHBUTTON, 206, 36, 56, 15);
-    hosts.Add(kButton, L"&Remove", kIdRemove, WS_TABSTOP | BS_PUSHBUTTON, 206, 55, 56, 15);
-    hosts.Add(kStatic, L"Hosts in ~/.ssh/config are listed under SSH automatically.", kNoId, SS_LEFT, 8, 174, 250, 9);
-
-    TemplateBuilder tunnels(L"", pageStyle, 10, 24, 270, 194, WS_EX_CONTROLPARENT);
-    tunnels.Add(kStatic, L"SSH &tunnels (port forwards):", kNoId, SS_LEFT, 8, 6, 180, 9);
-    tunnels.Add(WC_LISTVIEWW, L"", kIdTunnels,
-                WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 17, 190,
-                142);
-    tunnels.Add(kButton, L"&Add...", kIdTunnelAdd, WS_TABSTOP | BS_PUSHBUTTON, 206, 17, 56, 15);
-    tunnels.Add(kButton, L"&Edit...", kIdTunnelEdit, WS_TABSTOP | BS_PUSHBUTTON, 206, 36, 56, 15);
-    tunnels.Add(kButton, L"&Remove", kIdTunnelRemove, WS_TABSTOP | BS_PUSHBUTTON, 206, 55, 56, 15);
-    tunnels.Add(kStatic,
-                L"Tunnels go through a saved SSH host and log in with its key or the SSH agent. Start and stop "
-                L"them from the SSH menu.",
-                kNoId, SS_LEFT, 8, 164, 254, 20);
-
     TemplateBuilder plugins(L"", pageStyle, 10, 24, 270, 194, WS_EX_CONTROLPARENT);
     plugins.Add(kStatic, L"P&lugins (ticked ones are loaded; a change takes effect at once):", kNoId, SS_LEFT, 8, 6, 254, 9);
     plugins.Add(WC_LISTVIEWW, L"", kIdPlugins,
@@ -586,7 +328,7 @@ void SettingsDialog::OnInit() {
     keys.Add(kButton, L"&Default", kIdDefault, WS_TABSTOP | BS_PUSHBUTTON, 220, 149, 42, 15);
     keys.Add(kButton, L"&Reset all to defaults", kIdResetAll, WS_TABSTOP | BS_PUSHBUTTON, 172, 170, 90, 15);
 
-    const DLGTEMPLATE* templates[] = {general.get(), hosts.get(), tunnels.get(), keys.get(), plugins.get()};
+    const DLGTEMPLATE* templates[] = {general.get(), keys.get(), plugins.get()};
     for (int i = 0; i < kPageCount; ++i) {
         pages_[i] = CreateDialogIndirectParamW(GetModuleHandleW(nullptr), templates[i], hwnd_, DialogProc,
                                                reinterpret_cast<LPARAM>(this));
@@ -605,10 +347,6 @@ void SettingsDialog::OnInit() {
     SendMessageW(Item(kIdPlugins), LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_CHECKBOXES, LVS_EX_CHECKBOXES);
     FillPlugins(0);
 
-    SetColumns(Item(kIdHosts), {{L"Name", 40}, {L"Address", 60}});
-    FillHosts(0);
-    SetColumns(Item(kIdTunnels), {{L"Name", 24}, {L"Through", 18}, {L"Forward", 58}});
-    FillTunnels(0);
     SetColumns(Item(kIdShortcuts), {{L"Action", 60}, {L"Shortcut", 40}});
     shortcuts_ = {{kRowPanel, "Show or hide the terminal (in any program)"},
                   {kRowSettings, "Settings (in any program)"},
@@ -644,11 +382,6 @@ void SettingsDialog::OnCommand(WORD id, WORD code) {
         case kIdResetAll: ResetShortcuts(); break;
         case kIdUp: MoveSection(-1); break;
         case kIdDown: MoveSection(1); break;
-        case kIdAdd: EditHost(-1); break;
-        case kIdEdit:
-            if (SelectedRow(kIdHosts) >= 0) EditHost(SelectedRow(kIdHosts));
-            break;
-        case kIdRemove: RemoveHost(); break;
         case kIdPluginSettings: {
             const int row = SelectedRow(kIdPlugins);
             if (row >= 0 && row < static_cast<int>(pluginRows_.size()) && values_.showPluginSettings)
@@ -658,11 +391,6 @@ void SettingsDialog::OnCommand(WORD id, WORD code) {
         case kIdPluginFolder:
             if (values_.openPluginsFolder) values_.openPluginsFolder();
             break;
-        case kIdTunnelAdd: EditTunnel(-1); break;
-        case kIdTunnelEdit:
-            if (SelectedRow(kIdTunnels) >= 0) EditTunnel(SelectedRow(kIdTunnels));
-            break;
-        case kIdTunnelRemove: RemoveTunnel(); break;
         case IDOK:
             values_.autoHide = IsDlgButtonChecked(pages_[kGeneral], kIdAutoHide) == BST_CHECKED;
             values_.monitor = IsDlgButtonChecked(pages_[kGeneral], kIdPointer)    ? BarMonitor::Pointer
@@ -896,112 +624,8 @@ void SettingsDialog::MoveSection(int delta) {
     FillOrder(to);
 }
 
-void SettingsDialog::FillHosts(int selected) {
-    HWND list = Item(kIdHosts);
-    SendMessageW(list, WM_SETREDRAW, FALSE, 0);
-    SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
-    for (size_t i = 0; i < values_.hosts.size(); ++i) {
-        const Host& h = values_.hosts[i];
-        std::string address = (h.user.empty() ? "" : h.user + "@") + h.host;
-        if (h.port != 22) address += " port " + std::to_string(h.port);
-        SetRow(list, static_cast<int>(i), {Utf8ToWide(h.name), Utf8ToWide(address)});
-    }
-    SelectRow(list, selected, static_cast<int>(values_.hosts.size()));
-    SendMessageW(list, WM_SETREDRAW, TRUE, 0);
-    InvalidateRect(list, nullptr, TRUE);
-    UpdateButtons();
-}
-
 int SettingsDialog::SelectedRow(int listId) const {
     return static_cast<int>(SendMessageW(Item(listId), LVM_GETNEXTITEM, static_cast<WPARAM>(-1), LVNI_SELECTED));
-}
-
-void SettingsDialog::EditHost(int index) {
-    if (index >= static_cast<int>(values_.hosts.size())) return;
-    HostEditor editor;
-    editor.all = &values_.hosts;
-    editor.index = index;
-    if (index >= 0) editor.host = values_.hosts[static_cast<size_t>(index)];
-    if (!editor.Run(hwnd_) || !hwnd_) return;
-    if (index >= 0) {
-        // Tunnels follow their host to its new name.
-        const Host& before = values_.hosts[static_cast<size_t>(index)];
-        for (Tunnel& t : values_.tunnels)
-            if (t.host == before.name) t.host = editor.host.name;
-        values_.hosts[static_cast<size_t>(index)] = editor.host;
-    } else {
-        values_.hosts.push_back(editor.host);
-        index = static_cast<int>(values_.hosts.size()) - 1;
-    }
-    FillHosts(index);
-    FillTunnels(SelectedRow(kIdTunnels));
-}
-
-void SettingsDialog::RemoveHost() {
-    const int index = SelectedRow(kIdHosts);
-    if (index < 0 || index >= static_cast<int>(values_.hosts.size())) return;
-    const Host& host = values_.hosts[static_cast<size_t>(index)];
-    std::string users;
-    for (const Tunnel& t : values_.tunnels)
-        if (t.host == host.name) users += "\n    " + t.name;
-    if (!users.empty()) {
-        const std::string question =
-            "These tunnels go through " + host.name + ":\n" + users + "\n\nRemove the host and these tunnels?";
-        if (MessageBoxW(hwnd_, Utf8ToWide(question).c_str(), L"Termi-nous", MB_ICONQUESTION | MB_YESNO) != IDYES)
-            return;
-        const std::string name = host.name;
-        values_.tunnels.erase(std::remove_if(values_.tunnels.begin(), values_.tunnels.end(),
-                                             [&](const Tunnel& t) { return t.host == name; }),
-                              values_.tunnels.end());
-        FillTunnels(0);
-    }
-    values_.hosts.erase(values_.hosts.begin() + index);
-    FillHosts(index);
-}
-
-void SettingsDialog::FillTunnels(int selected) {
-    HWND list = Item(kIdTunnels);
-    SendMessageW(list, WM_SETREDRAW, FALSE, 0);
-    SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
-    for (size_t i = 0; i < values_.tunnels.size(); ++i) {
-        const Tunnel& t = values_.tunnels[i];
-        SetRow(list, static_cast<int>(i),
-               {Utf8ToWide(t.name), t.host.empty() ? std::wstring(L"(choose a host)") : Utf8ToWide(t.host),
-                Utf8ToWide(DescribeTunnel(t))});
-    }
-    SelectRow(list, selected, static_cast<int>(values_.tunnels.size()));
-    SendMessageW(list, WM_SETREDRAW, TRUE, 0);
-    InvalidateRect(list, nullptr, TRUE);
-    UpdateButtons();
-}
-
-void SettingsDialog::EditTunnel(int index) {
-    if (index >= static_cast<int>(values_.tunnels.size())) return;
-    if (values_.hosts.empty()) {
-        MessageBoxW(hwnd_, L"Tunnels go through a saved SSH host. Add one on the Hosts page first.", L"Termi-nous",
-                    MB_ICONINFORMATION);
-        return;
-    }
-    TunnelEditor editor;
-    editor.all = &values_.tunnels;
-    editor.hosts = &values_.hosts;
-    editor.index = index;
-    if (index >= 0) editor.tunnel = values_.tunnels[static_cast<size_t>(index)];
-    if (!editor.Run(hwnd_) || !hwnd_) return;
-    if (index >= 0) {
-        values_.tunnels[static_cast<size_t>(index)] = editor.tunnel;
-    } else {
-        values_.tunnels.push_back(editor.tunnel);
-        index = static_cast<int>(values_.tunnels.size()) - 1;
-    }
-    FillTunnels(index);
-}
-
-void SettingsDialog::RemoveTunnel() {
-    const int index = SelectedRow(kIdTunnels);
-    if (index < 0 || index >= static_cast<int>(values_.tunnels.size())) return;
-    values_.tunnels.erase(values_.tunnels.begin() + index);
-    FillTunnels(index);
 }
 
 void SettingsDialog::FillPlugins(int selected) {
@@ -1039,7 +663,6 @@ void SettingsDialog::TogglePlugin(int row, bool load) {
 
 void SettingsDialog::UpdateButtons() {
     const int section = SelectedRow(kIdList);
-    const bool host = SelectedRow(kIdHosts) >= 0;
     // A disabled button must not keep the keyboard focus.
     auto enable = [&](int id, int fallback, bool on) {
         HWND button = Item(id);
@@ -1048,8 +671,6 @@ void SettingsDialog::UpdateButtons() {
     };
     enable(kIdUp, kIdList, section > 0);
     enable(kIdDown, kIdList, section >= 0 && section + 1 < static_cast<int>(values_.order.size()));
-    enable(kIdEdit, kIdHosts, host);
-    enable(kIdRemove, kIdHosts, host);
     // The plugin chosen: what it is, and whether it has settings to open.
     const int pluginRow = SelectedRow(kIdPlugins);
     const DialogSettings::PluginRow* plugin =
@@ -1059,9 +680,6 @@ void SettingsDialog::UpdateButtons() {
     if (plugin) about = plugin->description + (plugin->problem.empty() ? "" : "\n\n" + plugin->problem);
     else if (pluginRows_.empty()) about = "No plugins were found. They go in the \"plugins\" folder next to Termi-nous.exe.";
     SetText(pages_[kPlugins], kIdPluginAbout, about);
-    const bool tunnel = SelectedRow(kIdTunnels) >= 0;
-    enable(kIdTunnelEdit, kIdTunnels, tunnel);
-    enable(kIdTunnelRemove, kIdTunnels, tunnel);
     const bool shortcut = SelectedRow(kIdShortcuts) >= 0;
     enable(kIdClear, kIdShortcuts, shortcut);
     enable(kIdDefault, kIdShortcuts, shortcut);

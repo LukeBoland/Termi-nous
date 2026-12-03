@@ -13,7 +13,6 @@
 #include "Renderer.h"
 #include "Plugins.h"
 #include "SettingsDialog.h"
-#include "Tunnels.h"
 #include "Win32Common.h"
 #include "Workspace.h"
 
@@ -123,7 +122,6 @@ private:
     void ShowStatusBanner(const std::string& msg, UINT durationMs = 3500);
     void ShowToastNotification(const std::string& title, const std::string& body);
     void HandleFileDrop(HDROP hDrop);
-    void PollTunnels();
     // Plugins (Plugins.cpp does the loading).
     std::vector<SessionSection> PluginSections() const;
     void ApplyPluginContributions();  // profiles, sections and shortcuts from the loaded plugins
@@ -156,15 +154,12 @@ private:
     void UploadFiles(RemoteBrowser& b, std::vector<std::filesystem::path> items);  // files and folders
     void ConfirmUpload(RemoteBrowser& b, std::vector<std::filesystem::path> items, int files, uint64_t bytes);
     void RunSidebarJob(RemoteBrowser& b, const std::string& doing, SftpConnection::Job job, bool refresh);
-    void ToggleTunnel(size_t index);
 
     HWND hwnd_ = nullptr;
     Settings settings_;
     Renderer renderer_;
     KeyHook keyHook_;
     SettingsDialog settingsDialog_;
-    std::unique_ptr<TunnelManager> tunnels_;
-    std::string tunnelStates_;  // as last shown
     bool fileSidebar_ = false;
     std::unique_ptr<PluginManager> plugins_;
     std::vector<Profile> baseProfiles_;  // from settings and discovery, before plugins add theirs

@@ -1,0 +1,223 @@
+#include "SshConfig.h"
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <sstream>
+
+namespace tn {
+
+std::string ValidateHost(const Host& h) {
+    auto has = [](const std::string& s, auto bad) { return std::any_of(s.begin(), s.end(), bad); };
+    auto control = [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7F; };
+    auto notHost = [](char c) {
+        return !std::isalnum(static_cast<unsigned char>(c)) && std::string(".-_:%").find(c) == std::string::npos;
+    };
+    auto notUser = [](char c) {
+        return !std::isalnum(static_cast<unsigned char>(c)) && std::string(".-_@\\+$").find(c) == std::string::npos;
+    };
+    if (h.name.empty()) return "Enter a name.";
+    if (h.name.size() > 100 || has(h.name, control)) return "The name is too long or has characters that can't be used.";
+    if (h.host.empty()) return "Enter the host's name or IP address.";
+    if (h.host.size() > 255 || h.host[0] == '-' || has(h.host, notHost))
+        return "The host must be a host name or IP address, without spaces or other punctuation.";
+    if (h.port < 1 || h.port > 65535) return "The port must be between 1 and 65535.";
+    if (!h.user.empty() && (h.user.size() > 100 || h.user[0] == '-' || has(h.user, notUser)))
+        return "The user name has characters that can't be used.";
+    if (!h.identityFile.empty() &&
+        (h.identityFile.size() > 1000 || h.identityFile[0] == '-' || h.identityFile.back() == '\\' ||
+         has(h.identityFile, control) || h.identityFile.find('"') != std::string::npos))
+        return "The key file's path has characters that can't be used.";
+    return {};
+}
+
+Json HostsToJson(const std::vector<Host>& hosts, const Json& before) {
+    Json list = Json::MakeArray();
+    for (const Host& h : hosts) list.push(HostToJson(h));
+    for (size_t i = 0; before.isArray() && i < before.size(); ++i)
+        if (before.at(i)["protocol"].asString("ssh") == "telnet") list.push(before.at(i));
+    return list;
+}
+
+Json HostToJson(const Host& h) {
+    Json j = Json::MakeObject();
+    j.set("name", h.name);
+    j.set("host", h.host);
+    j.set("port", h.port);
+    if (!h.user.empty()) j.set("user", h.user);
+    if (!h.identityFile.empty()) j.set("identityFile", h.identityFile);
+    return j;
+}
+
+std::string HostCommandLine(const Host& h) {
+    std::string cmd = "ssh.exe -p " + std::to_string(h.port);
+    if (!h.user.empty()) cmd += " -l " + h.user;
+    if (!h.identityFile.empty()) cmd += " -i \"" + h.identityFile + "\"";
+    return cmd + " -- " + h.host;  // Nothing after this can be taken for an option.
+}
+
+SshSettings LoadSshSettings(const Json& hosts, const Json& tunnels, std::vector<std::string>* warnings) {
+    SshSettings s;
+    auto warn = [&](const std::string& text) {
+        if (warnings) warnings->push_back(text);
+    };
+    for (size_t i = 0; hosts.isArray() && i < hosts.size(); ++i) {
+        const Json& j = hosts.at(i);
+        const std::string protocol = j["protocol"].asString("ssh");
+        if (protocol == "telnet") continue;  // from before telnet was a plugin, which moves them to "telnetHosts"
+        Host h;
+        h.name = j["name"].asString(j["host"].asString());
+        h.host = j["host"].asString();
+        h.port = j["port"].asInt(22);
+        h.user = j["user"].asString();
+        h.identityFile = j["identityFile"].asString();
+        std::string error = protocol == "ssh" ? ValidateHost(h) : "Unknown protocol: " + protocol;
+        if (error.empty() && std::any_of(s.hosts.begin(), s.hosts.end(), [&](const Host& o) { return o.name == h.name; }))
+            error = "The name is used more than once.";
+        if (!error.empty()) {
+            warn("Host " + h.name + " was skipped: " + error);
+            continue;
+        }
+        s.hosts.push_back(h);
+    }
+    for (size_t i = 0; tunnels.isArray() && i < tunnels.size(); ++i) {
+        const Json& j = tunnels.at(i);
+        Tunnel t;
+        t.name = j["name"].asString();
+        t.host = j["host"].asString();
+        const std::string type = j["type"].asString("local");
+        t.type = type == "remote" ? TunnelType::Remote : type == "dynamic" ? TunnelType::Dynamic : TunnelType::Local;
+        t.bindAddress = j["bindAddress"].asString();
+        t.listenPort = j["listenPort"].asInt(0);
+        t.targetHost = j["targetHost"].asString(t.targetHost);
+        t.targetPort = j["targetPort"].asInt(0);
+        t.autoStart = j["autoStart"].asBool(false);
+        std::string error = type == "local" || type == "remote" || type == "dynamic" ? ValidateTunnel(t, s.hosts)
+                                                                                     : "Unknown type: " + type;
+        for (const Tunnel& other : s.tunnels)
+            if (error.empty() && other.name == t.name) error = "The name is used more than once.";
+        if (!error.empty()) {
+            warn("Tunnel " + t.name + " was skipped: " + error);
+            continue;
+        }
+        if (t.type == TunnelType::Dynamic) {
+            t.targetHost = "localhost";
+            t.targetPort = 0;
+        }
+        s.tunnels.push_back(t);
+    }
+    return s;
+}
+
+std::vector<std::string> SshConfigHosts(const std::string& text) {
+    std::vector<std::string> out;
+    std::istringstream in(text);
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream ls(line);
+        std::string key;
+        ls >> key;
+        std::transform(key.begin(), key.end(), key.begin(),
+                       [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
+        if (key != "host") continue;
+        std::string host;
+        while (ls >> host) {
+            if (host.find_first_of("*?!") != std::string::npos) continue;  // patterns, not hosts
+            if (std::find(out.begin(), out.end(), host) == out.end()) out.push_back(host);
+        }
+    }
+    return out;
+}
+
+const char* TunnelTypeName(TunnelType type) {
+    switch (type) {
+        case TunnelType::Remote: return "remote";
+        case TunnelType::Dynamic: return "dynamic";
+        default: return "local";
+    }
+}
+
+const Host* FindTunnelHost(const Tunnel& t, const std::vector<Host>& hosts) {
+    for (const Host& h : hosts)
+        if (h.name == t.host) return &h;
+    return nullptr;
+}
+
+namespace {
+
+// A host name or IP address that is safe on ssh's command line, as for hosts.
+bool IsAddress(const std::string& s) {
+    return !s.empty() && s.size() <= 255 && s[0] != '-' && std::all_of(s.begin(), s.end(), [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || std::string(".-_:%").find(c) != std::string::npos;
+    });
+}
+
+// IPv6 addresses go in brackets, so that their colons aren't taken for the ones between the parts of a forward.
+std::string ForwardAddress(const std::string& address) {
+    return address.find(':') == std::string::npos ? address : "[" + address + "]";
+}
+
+}  // namespace
+
+std::string ValidateTunnel(const Tunnel& t, const std::vector<Host>& hosts) {
+    if (t.name.empty()) return "Enter a name.";
+    if (t.name.size() > 100 || std::any_of(t.name.begin(), t.name.end(),
+                                           [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7F; }))
+        return "The name is too long or has characters that can't be used.";
+    if (t.host.empty()) return "Choose the SSH host that the tunnel goes through.";
+    if (!FindTunnelHost(t, hosts)) return "There is no saved SSH host called \"" + t.host + "\".";
+    if (t.listenPort < 1 || t.listenPort > 65535) return "The port to listen on must be between 1 and 65535.";
+    if (!t.bindAddress.empty() && t.bindAddress != "*" && !IsAddress(t.bindAddress))
+        return "The address to listen on must be a host name or IP address, or * for all of them.";
+    if (t.type == TunnelType::Dynamic) return {};
+    if (!IsAddress(t.targetHost))
+        return "The destination must be a host name or IP address, without spaces or other punctuation.";
+    if (t.targetPort < 1 || t.targetPort > 65535) return "The destination port must be between 1 and 65535.";
+    return {};
+}
+
+Json TunnelToJson(const Tunnel& t) {
+    Json j = Json::MakeObject();
+    j.set("name", t.name);
+    j.set("host", t.host);
+    j.set("type", TunnelTypeName(t.type));
+    if (!t.bindAddress.empty()) j.set("bindAddress", t.bindAddress);
+    j.set("listenPort", t.listenPort);
+    if (t.type != TunnelType::Dynamic) {
+        j.set("targetHost", t.targetHost);
+        j.set("targetPort", t.targetPort);
+    }
+    j.set("autoStart", t.autoStart);
+    return j;
+}
+
+std::string DescribeTunnel(const Tunnel& t) {
+    const std::string listen =
+        (t.bindAddress.empty() ? std::string("localhost") : t.bindAddress == "*" ? std::string("all addresses")
+                                                                                   : t.bindAddress) +
+        ":" + std::to_string(t.listenPort);
+    const std::string arrow = " \xE2\x86\x92 ";
+    switch (t.type) {
+        case TunnelType::Remote:
+            return "server's " + listen + arrow + t.targetHost + ":" + std::to_string(t.targetPort) + " here";
+        case TunnelType::Dynamic: return "SOCKS proxy on " + listen;
+        default: return listen + arrow + t.targetHost + ":" + std::to_string(t.targetPort);
+    }
+}
+
+std::string TunnelCommandLine(const Tunnel& t, const Host& h) {
+    // -N: no command; -T: no terminal; -v: the log that shows how the tunnel is doing.
+    std::string cmd =
+        "ssh.exe -N -T -v -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 "
+        "-o ServerAliveCountMax=3 -o ConnectTimeout=20 -p " +
+        std::to_string(h.port);
+    if (!h.user.empty()) cmd += " -l " + h.user;
+    if (!h.identityFile.empty()) cmd += " -i \"" + h.identityFile + "\"";
+    std::string spec = t.bindAddress.empty() ? "" : ForwardAddress(t.bindAddress) + ":";
+    spec += std::to_string(t.listenPort);
+    if (t.type != TunnelType::Dynamic) spec += ":" + ForwardAddress(t.targetHost) + ":" + std::to_string(t.targetPort);
+    cmd += t.type == TunnelType::Local ? " -L " : t.type == TunnelType::Remote ? " -R " : " -D ";
+    return cmd + spec + " -- " + h.host;
+}
+
+}  // namespace tn

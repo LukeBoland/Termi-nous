@@ -1,7 +1,7 @@
 #include "AppWindow.h"
 #include "Elevated.h"
 #include "SettingsDialog.h"
-#include "Tunnels.h"
+#include "SshCommon.h"
 #include <objbase.h>
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {

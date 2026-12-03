@@ -89,7 +89,7 @@
     <ClCompile Include="src\Session.cpp" />
     <ClCompile Include="src\PacedWriter.cpp" />
     <ClCompile Include="src\Elevated.cpp" />
-    <ClCompile Include="src\Tunnels.cpp" />
+    <ClCompile Include="src\SshCommon.cpp" />
     <ClCompile Include="src\Sftp.cpp" />
     <ClCompile Include="src\SftpDrag.cpp" />
     <ClCompile Include="src\Terminal.cpp" />
@@ -110,7 +110,7 @@
     <ClInclude Include="src\Session.h" />
     <ClInclude Include="src\PacedWriter.h" />
     <ClInclude Include="src\Elevated.h" />
-    <ClInclude Include="src\Tunnels.h" />
+    <ClInclude Include="src\SshCommon.h" />
     <ClInclude Include="src\Sftp.h" />
     <ClInclude Include="src\SftpDrag.h" />
     <ClInclude Include="src\Terminal.h" />

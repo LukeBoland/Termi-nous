@@ -6,7 +6,7 @@
 #include <map>
 #include <system_error>
 
-#include "Tunnels.h"  // ClassifySshLine, for ssh's error messages
+#include "SshCommon.h"  // ClassifySshLine, for ssh's error messages
 
 #ifdef _WIN32
 #include <condition_variable>

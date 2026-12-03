@@ -53,7 +53,6 @@ std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
     add("PowerShell", 0x2D7DD2, "PowerShell was not found");
     add("Command Prompt", 0x6C7A89, "Command Prompt was not found");
     add("WSL", 0xE95420, "No WSL distributions are installed");
-    add("SSH", 0xC0392B, "No SSH hosts");
     for (const SessionSection& s : extra)
         if (std::none_of(out.begin(), out.end(), [&](const SessionSection& o) { return o.name == s.name; })) out.push_back(s);
     auto sectionFor = [&](const std::string& name, uint32_t color) -> SessionSection& {

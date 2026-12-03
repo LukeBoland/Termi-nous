@@ -23,7 +23,7 @@ add_library(terminous_core STATIC
     src/Session.cpp
     src/PacedWriter.cpp
     src/Elevated.cpp
-    src/Tunnels.cpp
+    src/SshCommon.cpp
     src/Sftp.cpp
     src/SftpDrag.cpp
     src/Workspace.cpp
@@ -39,6 +39,11 @@ add_library(tn_serial STATIC plugins/serial/SerialConfig.cpp plugins/serial/Seri
 target_include_directories(tn_serial PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/serial)
 target_link_libraries(tn_serial PUBLIC terminous_core)
 terminous_warnings(tn_serial)
+
+add_library(tn_ssh STATIC plugins/ssh/SshConfig.cpp plugins/ssh/Tunnels.cpp)
+target_include_directories(tn_ssh PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/ssh)
+target_link_libraries(tn_ssh PUBLIC terminous_core)
+terminous_warnings(tn_ssh)
 
 add_library(tn_telnet STATIC plugins/telnet/Telnet.cpp plugins/telnet/TelnetHosts.cpp)
 target_include_directories(tn_telnet PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/telnet)
@@ -97,11 +102,13 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     target_link_libraries(plugin_serial PRIVATE tn_serial setupapi)
     terminous_plugin(plugin_telnet telnet plugins/telnet/TelnetPlugin.cpp plugins/telnet/TelnetDialog.cpp)
     target_link_libraries(plugin_telnet PRIVATE tn_telnet)
+    terminous_plugin(plugin_ssh ssh plugins/ssh/SshPlugin.cpp plugins/ssh/SshDialog.cpp)
+    target_link_libraries(plugin_ssh PRIVATE tn_ssh)
 endif()
 
 # Unit test suite.
 enable_testing()
 add_executable(core_tests tests/core_tests.cpp)
-target_link_libraries(core_tests PRIVATE terminous_core tn_tftp tn_serial tn_telnet)
+target_link_libraries(core_tests PRIVATE terminous_core tn_tftp tn_serial tn_telnet tn_ssh)
 terminous_warnings(core_tests)
 add_test(NAME core_tests COMMAND core_tests)

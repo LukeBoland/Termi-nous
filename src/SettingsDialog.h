@@ -1,5 +1,5 @@
-// Modeless settings dialog: the tab bar (section order, auto-hide, monitor), the SSH hosts, SSH tunnels, the
-// keyboard shortcuts, and the plugins.
+// Modeless settings dialog: the tab bar (section order, auto-hide, monitor), the keyboard shortcuts, and the
+// plugins.
 #pragma once
 
 #include <functional>
@@ -16,8 +16,6 @@ struct DialogSettings {
     std::vector<std::string> order;  // section names, first to last
     bool autoHide = true;
     BarMonitor monitor = BarMonitor::Focused;
-    std::vector<Host> hosts;
-    std::vector<Tunnel> tunnels;
     std::vector<std::string> hidden;  // section names
     std::map<std::string, KeyChord> keybindings;
     KeyChord globalHotkey, settingsHotkey;
@@ -44,7 +42,7 @@ bool AskForText(HWND owner, const std::wstring& title, const std::wstring& promp
 
 class SettingsDialog {
 public:
-    enum Page { kGeneral, kHosts, kTunnels, kShortcuts, kPlugins, kPageCount };
+    enum Page { kGeneral, kShortcuts, kPlugins, kPageCount };
 
     ~SettingsDialog() { Close(); }
 
@@ -76,13 +74,7 @@ private:
     void PutShortcut(const std::string& action, const KeyChord& chord);
     void AssignShortcut(int row, KeyChord chord);
     void ResetShortcuts();
-    void FillHosts(int selected);
     int SelectedRow(int listId) const;  // or -1
-    void EditHost(int index);  // -1 adds one
-    void RemoveHost();
-    void FillTunnels(int selected);
-    void EditTunnel(int index);  // -1 adds one
-    void RemoveTunnel();
     void UpdateButtons();
     void FillPlugins(int selected);
     void TogglePlugin(int row, bool load);

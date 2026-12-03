@@ -22,7 +22,8 @@
 #include "../plugins/telnet/Telnet.h"
 #include "../plugins/telnet/TelnetHosts.h"
 #include "../src/Terminal.h"
-#include "../src/Tunnels.h"
+#include "../plugins/ssh/SshConfig.h"
+#include "../plugins/ssh/Tunnels.h"
 #include "../src/Utf.h"
 #include "../src/Workspace.h"
 
@@ -360,11 +361,10 @@ static void TestSections() {
     // The built-in sections are present, in order, with nothing installed or open.
     std::vector<std::unique_ptr<Tab>> tabs;
     auto none = BuildSections({}, tabs);
-    CHECK(none.size() == 4 && none[0].name == "PowerShell" && none[1].name == "Command Prompt" && none[2].name == "WSL" &&
-          none[3].name == "SSH");
+    CHECK(none.size() == 3 && none[0].name == "PowerShell" && none[1].name == "Command Prompt" && none[2].name == "WSL");
     // Plugins' come after, unless they are there already.
     auto more = BuildSections({}, tabs, {}, {}, {{"Git Bash", 0xF05032, "Not installed", {}, false}, {"WSL", 0, "", {}, false}});
-    CHECK(more.size() == 5 && more[4].name == "Git Bash" && more[4].emptyHint == "Not installed" && more[2].color != 0);
+    CHECK(more.size() == 4 && more[3].name == "Git Bash" && more[3].emptyHint == "Not installed" && more[2].color != 0);
 
     std::vector<Profile> profiles = {make("Python", "python.exe"), make("Windows PowerShell", "powershell.exe"),
                                      make("Command Prompt", "cmd.exe"), make("PowerShell 7", "pwsh.exe"),
@@ -373,9 +373,9 @@ static void TestSections() {
     tabs.push_back(std::make_unique<Tab>());
     tabs.back()->section = "Removed";
     auto s = BuildSections(profiles, tabs);
-    CHECK(s.size() == 6 && (s[0].profiles == std::vector<size_t>{1, 3}));
-    CHECK(s.size() == 6 && (s[1].profiles == std::vector<size_t>{2}));
-    CHECK(s.size() == 6 && s[4].name == "Python" && s[5].name == "Removed");
+    CHECK(s.size() == 5 && (s[0].profiles == std::vector<size_t>{1, 3}));
+    CHECK(s.size() == 5 && (s[1].profiles == std::vector<size_t>{2}));
+    CHECK(s.size() == 5 && s[3].name == "Python" && s[4].name == "Removed");
     // A plugin's profile names its section.
     Profile fromPlugin = make("SSH: Web", "ssh.exe web", "ssh");
     fromPlugin.section = "Remote";
@@ -389,15 +389,15 @@ static void TestHiddenSections() {
         for (const auto& section : BuildSections({}, tabs, order, hidden)) s += (section.hidden ? "-" : "") + section.name + ";";
         return s;
     };
-    CHECK(names({}, {"Git Bash", "Serial", "Telnet", "Nonsense"}) == "PowerShell;Command Prompt;WSL;SSH;");
-    CHECK(names({"SSH", "WSL"}, {"PowerShell", "Serial"}) == "SSH;WSL;Command Prompt;");
+    CHECK(names({}, {"Git Bash", "Serial", "Telnet", "Nonsense"}) == "PowerShell;Command Prompt;WSL;");
+    CHECK(names({"WSL"}, {"PowerShell", "Serial"}) == "WSL;Command Prompt;");
     // One with open sessions can still be reached, after the others, so that their keys don't change.
     tabs.push_back(std::make_unique<Tab>());
     tabs.back()->section = "Git Bash";
-    CHECK(names({}, {"Git Bash", "Serial", "Telnet"}) == "PowerShell;Command Prompt;WSL;SSH;-Git Bash;");
+    CHECK(names({}, {"Git Bash", "Serial", "Telnet"}) == "PowerShell;Command Prompt;WSL;-Git Bash;");
     tabs.clear();
     const std::vector<std::string> all = {"PowerShell", "Command Prompt", "Git Bash", "WSL", "Serial", "Telnet", "SSH"};
-    CHECK(BuildSections({}, tabs, {}, all).size() == 4);  // hiding everything hides nothing
+    CHECK(BuildSections({}, tabs, {}, all).size() == 3);  // hiding everything hides nothing
     Json root;
     CHECK(Json::Parse(R"({"hiddenSections": ["SSH", "Serial"]})", root));
     CHECK((ParseSettings(root).hiddenSections == std::vector<std::string>{"SSH", "Serial"}));
@@ -533,17 +533,17 @@ static void TestTabNumbers() {
     tabs.clear();
     enum class Via { Ssh, Telnet };
     auto openHost = [&](Via via, const char* name) {
-        Host h;
-        h.name = name;
-        h.host = "10.0.0.1";
-        Profile p = ProfileForHost(h);
-        if (via == Via::Telnet) {  // as the telnet plugin makes it
-            p = Profile();
-            p.name = std::string("Telnet: ") + name;
+        // As the plugins make them.
+        Profile p;
+        p.name = std::string(via == Via::Ssh ? "SSH: " : "Telnet: ") + name;
+        p.plugin = via == Via::Ssh ? "ssh" : "telnet";
+        p.section = via == Via::Ssh ? "SSH" : "Telnet";
+        p.sessionName = name;
+        if (via == Via::Ssh) {
+            p.kind = "ssh";
+            p.commandLine = std::string("ssh.exe -p 22 -- ") + name;
+        } else {
             p.type = ProfileType::Plugin;
-            p.plugin = "telnet";
-            p.section = "Telnet";
-            p.sessionName = name;
         }
         panes.push_back(std::make_shared<PaneSession>(panes.size() + 1, p, 80, 24, 100, std::vector<Trigger>{}, ""));
         panes.back()->terminal().Feed("\x1b]0;user@box: ~\x07");
@@ -572,7 +572,7 @@ static void TestTabNumbers() {
 static void TestSectionOrderAndSettingsEdits() {
     std::vector<std::unique_ptr<Tab>> tabs;
     auto s = BuildSections({}, tabs, {"Serial", "Unknown", "Command Prompt"});
-    CHECK(s.size() == 4 && s[0].name == "Command Prompt" && s[1].name == "PowerShell" && s[3].name == "SSH");
+    CHECK(s.size() == 3 && s[0].name == "Command Prompt" && s[1].name == "PowerShell" && s[2].name == "WSL");
 
     Json root;
     CHECK(Json::Parse(R"({"tabBarMonitor": "pointer", "sectionOrder": ["SSH", "WSL"]})", root));
@@ -1486,17 +1486,16 @@ static void TestTunnels() {
         {"name": "Db", "host": "Web", "listenPort": 1, "targetPort": 1},
         {"name": "Telnet", "host": "Sw", "listenPort": 1, "targetPort": 1},
         {"name": "Odd", "host": "Web", "type": "sideways", "listenPort": 1, "targetPort": 1}]})", root));
-    Settings s = ParseSettings(root);
-    CHECK(s.tunnels.size() == 3 && s.warnings.size() == 3);
+    std::vector<std::string> warnings;
+    SshSettings s = LoadSshSettings(root["hosts"], root["tunnels"], &warnings);
+    CHECK(s.tunnels.size() == 3 && warnings.size() == 3);
     CHECK(s.tunnels[0].autoStart && s.tunnels[0].type == TunnelType::Local && s.tunnels[0].targetPort == 5432);
     CHECK(s.tunnels[1].type == TunnelType::Dynamic && !s.tunnels[1].autoStart);
     CHECK(s.tunnels[2].type == TunnelType::Remote && s.tunnels[2].targetHost == "localhost");
-    Json arr = Json::MakeArray(), again = Json::MakeObject(), hostArr = Json::MakeArray();
+    Json arr = Json::MakeArray(), hostArr = Json::MakeArray();
     for (const auto& tunnel : s.tunnels) arr.push(TunnelToJson(tunnel));
     for (const auto& host : s.hosts) hostArr.push(HostToJson(host));
-    again.set("hosts", hostArr);
-    again.set("tunnels", arr);
-    CHECK(ParseSettings(again).tunnels == s.tunnels);
+    CHECK(LoadSshSettings(hostArr, arr, nullptr).tunnels == s.tunnels);
 
     // What ssh -v says, from OpenSSH for Windows 9.5.
     auto kind = [](const char* line) { return ClassifySshLine(line).kind; };
@@ -1530,14 +1529,12 @@ static void TestHosts() {
     h.name = "Web server";
     h.host = "web.example.com";
     CHECK(ValidateHost(h).empty());
-    CHECK(ProfileForHost(h).commandLine == "ssh.exe -p 22 -- web.example.com");
+    CHECK(HostCommandLine(h) == "ssh.exe -p 22 -- web.example.com");
     h.user = "CORP\\me";
     h.identityFile = "C:/Users/me/my keys/id";
     h.port = 2222;
     CHECK(ValidateHost(h).empty());
-    Profile p = ProfileForHost(h);
-    CHECK(p.commandLine == "ssh.exe -p 2222 -l CORP\\me -i \"C:/Users/me/my keys/id\" -- web.example.com");
-    CHECK(p.name == "SSH: Web server" && SectionNameFor(p) == "SSH");
+    CHECK(HostCommandLine(h) == "ssh.exe -p 2222 -l CORP\\me -i \"C:/Users/me/my keys/id\" -- web.example.com");
 
     auto bad = [&](auto change) {
         Host b = h;
@@ -1559,17 +1556,23 @@ static void TestHosts() {
         {"name": "Web", "host": "other"},
         {"name": "Evil", "host": "-oProxyCommand=calc"},
         {"name": "Odd", "protocol": "gopher", "host": "x"}]})", root));
-    Settings s = ParseSettings(root);
-    CHECK(s.hosts.size() == 1 && s.warnings.size() == 3 && !s.FindProfile("Telnet: Switch"));
+    std::vector<std::string> warnings;
+    SshSettings s = LoadSshSettings(root["hosts"], Json(), &warnings);
+    CHECK(s.hosts.size() == 1 && warnings.size() == 3);
+    CHECK(s.hosts.size() == 1 && s.hosts[0].name == "Web" && s.hosts[0].port == 2200 && s.hosts[0].user == "me");
     const Json kept = HostsToJson(s.hosts, root["hosts"]);
     CHECK(kept.size() == 2 && kept.at(0)["name"].asString() == "Web" && kept.at(1)["name"].asString() == "Switch" &&
           kept.at(1)["protocol"].asString() == "telnet");
-    CHECK(s.FindProfile("SSH: Web") && s.FindProfile("SSH: Web")->commandLine == "ssh.exe -p 2200 -l me -- web");
 
-    Json arr = Json::MakeArray(), again = Json::MakeObject();
+    Json arr = Json::MakeArray();
     for (const auto& host : s.hosts) arr.push(HostToJson(host));
-    again.set("hosts", arr);
-    CHECK(ParseSettings(again).hosts == s.hosts);
+    CHECK(LoadSshSettings(arr, Json(), nullptr).hosts == s.hosts);
+    // The core leaves them all to the plugin.
+    CHECK(ParseSettings(root).warnings.empty());
+
+    // ~/.ssh/config: the hosts it names, without patterns.
+    const auto aliases = SshConfigHosts("Host web db\n  HostName 10.0.0.1\n\nhost *.corp !x jump\nHost web\nMatch all\n");
+    CHECK((aliases == std::vector<std::string>{"web", "db", "jump"}));
 }
 
 
