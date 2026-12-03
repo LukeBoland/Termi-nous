@@ -6,7 +6,7 @@
 #include <cwctype>
 #include <iterator>
 
-#include "Sftp.h"  // WindowsFileName
+#include "FileNames.h"
 
 #ifdef _WIN32
 #include <winsock2.h>

@@ -482,9 +482,10 @@ void AppWindow::OnBarMouseDown(float x, float y, bool rightButton) {
         }
         if (renderState_.menuRect.contains(x, y)) return;
     }
-    if (renderState_.tftpRunning && renderState_.tftpRect.contains(x, y)) {
+    for (const auto& mark : renderState_.barMarks) {
+        if (!mark.rect.contains(x, y)) continue;
         if (menuOpen) CancelSectionMenu();
-        OpenTftpWindow();
+        if (plugins_) plugins_->BarMarkClicked(mark.pluginId, mark.id);
         return;
     }
     for (const auto& hit : renderState_.sectionHits) {
@@ -536,7 +537,7 @@ void AppWindow::OpenPortMenu(const Profile& profile) {
     CloseOverlay();
     RefreshSections();
     for (size_t i = 0; i < renderState_.sections.size(); ++i) {
-        if (renderState_.sections[i].name != "Serial" || !OpenSectionMenu(i)) continue;
+        if (renderState_.sections[i].name != SectionNameFor(profile) || !OpenSectionMenu(i)) continue;
         portProfile_ = profile;
         choosingPort_ = true;
         renderState_.menuHits.clear();
@@ -625,6 +626,27 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
     current.hosts = settings_.hosts;
     current.serialPorts = settings_.serialPorts;
     current.tunnels = settings_.tunnels;
+    current.listPlugins = [this] {
+        std::vector<DialogSettings::PluginRow> rows;
+        if (!plugins_) return rows;
+        for (const auto& e : plugins_->plugins())
+            rows.push_back({e.id, e.name, e.description, e.version, e.problem, e.loaded, e.hasSettings});
+        return rows;
+    };
+    current.setPluginLoaded = [this](const std::string& id, bool load, std::string& error) {
+        return SetPluginLoaded(id, load, error);
+    };
+    current.showPluginSettings = [this](const std::string& id, HWND owner) {
+        if (plugins_) plugins_->ShowSettings(id, owner);
+    };
+    current.openPluginsFolder = [] {
+        std::wstring self(32768, L'\0');
+        self.resize(GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size())));
+        const std::filesystem::path folder = std::filesystem::path(self).parent_path() / L"plugins";
+        std::error_code ec;
+        std::filesystem::create_directories(folder, ec);
+        ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    };
 
     // While a new shortcut is being pressed, the ones in use must not act on it.
     auto capturing = [this](bool on) { on ? ReleaseHotkeys() : ApplyHotkeys(); };

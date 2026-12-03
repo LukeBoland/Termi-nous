@@ -97,7 +97,8 @@ void NumberTabs(const std::vector<std::unique_ptr<Tab>>& tabs);
 std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
                                           const std::vector<std::unique_ptr<Tab>>& tabs,
                                           const std::vector<std::string>& order = {},
-                                          const std::vector<std::string>& hidden = {});
+                                          const std::vector<std::string>& hidden = {},
+                                          const std::vector<SessionSection>& extra = {});  // from plugins, after the built-in ones
 
 // Collect all leaf panes in pre-order.
 void CollectPanes(SplitNode* node, std::vector<PaneSession*>& out);

@@ -1,0 +1,117 @@
+// Loading and unloading plugin DLLs, and gathering what they add: sections, profiles, menu rows, commands, tab bar
+// marks, a side panel and sessions of their own. See include/TermiNousPlugin.h.
+#pragma once
+
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "../include/TermiNousPlugin.h"
+#include "Config.h"
+#include "Session.h"
+#include "Win32Common.h"
+
+namespace tn {
+
+// What the plugins need from the program around them; AppWindow provides it.
+class PluginHost {
+public:
+    virtual ~PluginHost() = default;
+    virtual HWND MainWindow() = 0;
+    virtual HMONITOR ActiveMonitorForPlugins() = 0;
+    virtual std::string Theme() = 0;
+    virtual void ShowBanner(const std::string& text, int milliseconds) = 0;
+    virtual void PluginContributionsChanged() = 0;  // sections, profiles, menus or commands
+    virtual void PluginMarksChanged() = 0;          // tab bar marks or the side panel
+    // The active session, as plugins see it; false if there is none.
+    struct ActiveSession {
+        std::string pluginId, profileId, profileName, kind, commandLine, workingDirectory, title;
+    };
+    virtual bool ActiveSessionForPlugins(ActiveSession& out) = 0;
+    virtual void OpenPluginProfile(const std::string& pluginId, const std::string& profileId, const std::string& variant) = 0;
+};
+
+class PluginManager {
+public:
+    struct Entry {
+        std::string id, name, description, version;
+        std::wstring path;
+        bool loaded = false;
+        bool hasSettings = false;
+        std::string problem;  // why it couldn't be loaded
+    };
+    struct Section {
+        std::string pluginId, name, emptyHint;
+        uint32_t color = 0;
+    };
+    struct MenuItem {
+        std::string pluginId, id, label, badge;
+    };
+    struct Command {
+        std::string pluginId, id, label, shortcut;
+        std::string action() const { return pluginId + "." + id; }
+    };
+    struct BarMark {
+        std::string pluginId, id, label;
+        uint32_t color = 0;
+    };
+    struct SidePanel {
+        std::string pluginId;
+        HWND hwnd = nullptr;
+        int width = 0;
+    };
+
+    explicit PluginManager(PluginHost& host);
+    ~PluginManager();  // unloads them all
+
+    // Finds the plugins in `folder` and loads those that aren't in `disabled`.
+    void LoadFolder(const std::filesystem::path& folder, const std::set<std::string>& disabled);
+    bool Load(const std::string& id, std::string& error);
+    // Whether it may be unloaded now; `why` says why not.
+    bool CanUnload(const std::string& id, std::string& why) const;
+    // Asks the plugin first; `why` says why not. The caller closes the plugin's own sessions beforehand.
+    bool Unload(const std::string& id, std::string& why);
+    void UnloadAll();
+    const std::vector<Entry>& plugins() const { return entries_; }
+    const Entry* Find(const std::string& id) const;
+
+    // What the loaded plugins add.
+    std::vector<Section> Sections() const;
+    std::vector<Profile> Profiles() const;
+    std::vector<MenuItem> SectionMenu(const std::string& section) const;
+    std::vector<MenuItem> Variants(const std::string& pluginId, const std::string& profileId) const;
+    std::vector<Command> Commands() const;
+    void MenuItemChosen(const std::string& pluginId, const std::string& itemId);
+    bool RunCommand(const std::string& action);  // "plugin.command"
+    void ShowSettings(const std::string& pluginId, HWND owner);
+    void BarMarkClicked(const std::string& pluginId, const std::string& markId);
+    void SettingsChanged();
+
+    const std::vector<BarMark>& marks() const { return marks_; }
+    const SidePanel& sidePanel() const { return sidePanel_; }
+    const std::set<HWND>& dialogs() const { return dialogs_; }
+
+    // A session of a TN_PROFILE_PLUGIN_SESSION profile, for PaneSession.
+    std::unique_ptr<ISession> CreateSession(const Profile& profile, std::function<void(const char*, size_t)> onData,
+                                            std::function<void(int)> onExit);
+
+private:
+    struct Module;
+    Module* LoadedModule(const std::string& id) const;
+    static TnHostApi MakeApi(PluginManager* self);
+    void Forget(const std::string& id);  // its marks, panel and dialogs
+
+    PluginHost& host_;
+    std::vector<Entry> entries_;
+    std::map<std::string, std::unique_ptr<Module>> modules_;  // loaded ones
+    TnHostApi api_{};
+    std::vector<BarMark> marks_;
+    SidePanel sidePanel_;
+    std::set<HWND> dialogs_;
+};
+
+}  // namespace tn

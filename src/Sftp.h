@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Config.h"
+#include "FileNames.h"
 
 namespace tn {
 
@@ -152,9 +153,6 @@ private:
     bool broken_ = false;  // the connection can't be used any more
 };
 
-// A remote name as a Windows file name: characters Windows doesn't allow become "_", and so do trailing dots and
-// spaces, which it drops. Reserved names such as "con" get a "_" in front.
-std::string WindowsFileName(const std::string& name);
 // Joins a remote folder and a name with "/".
 std::string SftpJoin(const std::string& folder, const std::string& name);
 // The folder a remote path is in: "/home/me" for "/home/me/file", "/" for "/home".

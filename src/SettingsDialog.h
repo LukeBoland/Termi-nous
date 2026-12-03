@@ -24,6 +24,16 @@ struct DialogSettings {
     KeyChord globalHotkey, settingsHotkey;
     bool tabKeys = true;  // F1 to F12 with tabMods open the sections
     uint8_t tabMods = 0;
+
+    // The plugins, and what to do with them; they act at once rather than on Save.
+    struct PluginRow {
+        std::string id, name, description, version, problem;
+        bool loaded = false, hasSettings = false;
+    };
+    std::function<std::vector<PluginRow>()> listPlugins;
+    std::function<bool(const std::string& id, bool load, std::string& error)> setPluginLoaded;
+    std::function<void(const std::string& id, HWND owner)> showPluginSettings;
+    std::function<void()> openPluginsFolder;
 };
 
 // Runs Termi-nous as ssh's askpass program: shows what ssh asks (a password, a passphrase, whether to trust a host
@@ -35,7 +45,7 @@ bool AskForText(HWND owner, const std::wstring& title, const std::wstring& promp
 
 class SettingsDialog {
 public:
-    enum Page { kGeneral, kHosts, kTunnels, kSerial, kShortcuts, kPageCount };
+    enum Page { kGeneral, kHosts, kTunnels, kSerial, kShortcuts, kPlugins, kPageCount };
 
     ~SettingsDialog() { Close(); }
 
@@ -78,12 +88,15 @@ private:
     void EditTunnel(int index);  // -1 adds one
     void RemoveTunnel();
     void UpdateButtons();
+    void FillPlugins(int selected);
+    void TogglePlugin(int row, bool load);
 
     HWND hwnd_ = nullptr;
     HWND pages_[kPageCount] = {};
     HMONITOR monitor_ = nullptr;
     int firstPage_ = kGeneral;
     DialogSettings values_;
+    std::vector<DialogSettings::PluginRow> pluginRows_;  // behind the Plugins page's rows
     std::vector<std::pair<std::string, std::string>> shortcuts_;  // rows of the Shortcuts page: action and label
     KeyChord pressed_;
     bool capturing_ = false;

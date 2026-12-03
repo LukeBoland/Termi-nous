@@ -39,8 +39,6 @@ constexpr UINT WM_APP_HOTKEY = WM_APP + 4;
 constexpr UINT WM_APP_TUNNEL = WM_APP + 5;
 // Posted by SFTP worker threads when a job has finished.
 constexpr UINT WM_APP_SFTP = WM_APP + 6;
-// Posted by the TFTP server when a transfer starts, moves on or ends.
-constexpr UINT WM_APP_TFTP = WM_APP + 7;
 
 constexpr UINT_PTR kTimerTabBar = 1;
 constexpr UINT_PTR kTimerCursorBlink = 2;

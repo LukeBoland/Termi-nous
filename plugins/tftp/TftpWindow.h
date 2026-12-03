@@ -22,6 +22,9 @@ public:
     // Shows what the server is doing now.
     void Refresh();
 
+    // Told when the window opens (true) and goes (false).
+    std::function<void(HWND, bool)> onOpenClose;
+
     // The firewall rule that lets devices reach the server, by name, so that it is only ever added once.
     static constexpr const wchar_t* kFirewallRule = L"Termi-nous TFTP server";
 

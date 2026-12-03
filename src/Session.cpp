@@ -346,6 +346,13 @@ private:
 
 #endif  // _WIN32
 
+PluginSessionFactory& PluginSessions() {
+    static PluginSessionFactory factory;
+    return factory;
+}
+
+void SetPluginSessionFactory(PluginSessionFactory factory) { PluginSessions() = std::move(factory); }
+
 void PacedWriter::Start(Sink sink, int charDelayMs, int lineDelayMs) {
     Stop();
     sink_ = std::move(sink);
@@ -450,6 +457,14 @@ bool PaneSession::Start(HWND notifyHwnd, std::string* errorOut) {
 
     if (profile_.elevated != ElevatedShell::None) {
         session_ = CreateElevatedSession(profile_.elevated, notifyHwnd, onData, onExit);
+    } else if (profile_.type == ProfileType::Plugin) {
+        if (!PluginSessions()) {
+            if (errorOut) *errorOut = "Its plugin isn't loaded.";
+            term_.Feed("\x1b[1;31m[Its plugin isn't loaded.]\x1b[0m\r\n");
+            exited_ = true;
+            return false;
+        }
+        session_ = PluginSessions()(profile_, onData, onExit);
     } else if (profile_.type == ProfileType::Telnet) {
         session_ = CreateTelnetSession(profile_.telnetHost, profile_.telnetPort, onData, onExit);
     } else if (profile_.type == ProfileType::Serial) {

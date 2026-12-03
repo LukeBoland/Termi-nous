@@ -1,0 +1,180 @@
+/* The Termi-nous plugin API.
+ *
+ * A plugin is a DLL in the "plugins" folder next to Termi-nous.exe that exports
+ *
+ *     const TnPlugin* TnGetPlugin(void);
+ *
+ * Termi-nous loads every plugin it finds there (unless the user has turned it off), and can load and unload them while
+ * it runs. A plugin adds things to Termi-nous by answering its questions (what sections, profiles, menu items and
+ * commands it has) and does things through the TnHostApi it is given when it loads.
+ *
+ * The rules:
+ *   - Strings are UTF-8 and end in a NUL. A pointer passed in a call is only good until that call returns.
+ *   - Lists are handed over one item at a time through an `add` callback, so neither side frees the other's memory.
+ *   - Termi-nous calls a plugin only on its window thread, and a plugin may call TnHostApi only on that thread,
+ *     except for TnSessionIo, which is for any thread.
+ *   - Unload must leave nothing of the plugin running: no threads, windows, timers or callbacks. After it returns, the
+ *     DLL is unloaded.
+ *   - Everything optional may be NULL.
+ */
+#ifndef TERMINOUS_PLUGIN_H
+#define TERMINOUS_PLUGIN_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define TN_PLUGIN_API_VERSION 1
+
+#ifdef _WIN32
+#define TN_PLUGIN_EXPORT __declspec(dllexport)
+#else
+#define TN_PLUGIN_EXPORT
+#endif
+
+/* A tab of the tab bar, holding one kind of session. */
+typedef struct TnSection {
+    const char* name;       /* shown, and the key; profiles name it */
+    uint32_t color;         /* 0xRRGGBB */
+    const char* emptyHint;  /* shown in its menu when nothing can be started from it */
+} TnSection;
+
+/* Profile flags. */
+#define TN_PROFILE_PLUGIN_SESSION 0x1  /* the plugin runs the session (OpenSession), rather than a command line */
+#define TN_PROFILE_CHOOSE_VARIANT 0x2  /* starting one first offers the plugin's Variants, such as serial ports */
+
+/* Shells Termi-nous itself can run as administrator, for TnProfile.elevated. */
+#define TN_ELEVATED_NONE 0
+#define TN_ELEVATED_GIT_BASH 4
+
+/* Something the user can start a session of. */
+typedef struct TnProfile {
+    const char* id;           /* unique within the plugin, and kept: restored sessions name it */
+    const char* name;         /* shown, such as "SSH: Web" */
+    const char* section;      /* the TnSection it belongs to */
+    const char* kind;         /* "ssh", "telnet", "serial", "local"...: the colour of its sessions' header */
+    const char* icon;         /* short text or an emoji */
+    uint32_t color;           /* 0xRRGGBB */
+    const char* commandLine;  /* run in a pseudoconsole, unless TN_PROFILE_PLUGIN_SESSION */
+    const char* sessionName;  /* what its sessions are called, numbered when alike; NULL for the shell's own title */
+    uint32_t flags;
+    int elevated;             /* TN_ELEVATED_*: also offered as administrator */
+} TnProfile;
+
+/* A row in a section's menu, or a variant to choose. */
+typedef struct TnMenuItem {
+    const char* id;     /* passed back when chosen */
+    const char* label;
+    const char* badge;  /* short text at the right, or NULL */
+} TnMenuItem;
+
+/* A command for the command palette, and perhaps a shortcut. */
+typedef struct TnCommand {
+    const char* id;
+    const char* label;
+    const char* shortcut;  /* such as "ctrl+shift+l", or NULL; the user's keybindings can change it */
+} TnCommand;
+
+/* How a plugin's own session reports, from any thread. */
+typedef struct TnSessionIo {
+    void* context;
+    void (*Output)(void* context, const char* data, size_t size);  /* text for the terminal */
+    void (*Exited)(void* context, int code);                         /* once, when it has ended by itself */
+} TnSessionIo;
+
+/* A session the plugin runs: filled in by OpenSession. */
+typedef struct TnSession {
+    void* self;
+    void (*Write)(void* self, const char* data, size_t size);  /* what is typed */
+    void (*Resize)(void* self, int cols, int rows);
+    void (*Close)(void* self);  /* ends and frees it; it calls TnSessionIo no more once this returns */
+} TnSession;
+
+/* The session the user is in, for GetActiveSession. */
+typedef struct TnActiveSession {
+    const char* pluginId;          /* the plugin its profile came from, or "" */
+    const char* profileId;         /* its id in that plugin, or "" */
+    const char* profileName;
+    const char* kind;
+    const char* commandLine;
+    const char* workingDirectory;  /* as the shell last said (OSC 7), or "" */
+    const char* title;             /* as the shell last set it */
+} TnActiveSession;
+
+/* What Termi-nous offers plugins. Every function takes `host` first. */
+typedef struct TnHostApi {
+    uint32_t apiVersion;
+    void* host;
+
+    void* (*MainWindow)(void* host);     /* the terminal's HWND, to own dialogs */
+    void* (*ActiveMonitor)(void* host);  /* HMONITOR to open windows on */
+    const char* (*Theme)(void* host);    /* "dark", "light" or "highContrast" */
+    const wchar_t* (*ProgramPath)(void* host);  /* Termi-nous.exe, such as for SSH_ASKPASS */
+    void (*ShowBanner)(void* host, const char* text, int milliseconds);
+
+    /* Top-level keys of settings.json, as JSON text. GetSetting returns the size needed with the NUL, or 0 if the key
+     * isn't there. SetSetting keeps comments and everything else; it returns 0 with a reason if it can't. */
+    size_t (*GetSetting)(void* host, const char* key, char* buffer, size_t size);
+    int (*SetSetting)(void* host, const char* key, const char* json, char* error, size_t errorSize);
+
+    /* Ask again for this plugin's sections, profiles, menus and commands. */
+    void (*ContributionsChanged)(void* host, const char* pluginId);
+    /* A mark at the end of the tab bar, such as a server that is running; clicking it calls BarMarkClicked. */
+    void (*SetBarMark)(void* host, const char* pluginId, const char* markId, const char* label, uint32_t color, int shown);
+    /* A modeless dialog of the plugin's, so that Tab and Enter work in it. */
+    void (*AddDialog)(void* host, void* hwnd);
+    void (*RemoveDialog)(void* host, void* hwnd);
+    /* The session the user is in: calls `got` and returns 1, or returns 0 if there is none. */
+    int (*GetActiveSession)(void* host, void* context, void (*got)(void* context, const TnActiveSession* session));
+    /* A child window of MainWindow, kept along the right of the terminals, `width` device-independent pixels wide;
+     * 0 takes it away. One plugin at a time. */
+    void (*SetSidePanel)(void* host, const char* pluginId, void* hwnd, int width);
+    /* Starts a session of one of the plugin's profiles, with a variant if it has them. */
+    void (*OpenProfile)(void* host, const char* pluginId, const char* profileId, const char* variant);
+} TnHostApi;
+
+/* A plugin: what TnGetPlugin returns. It must stay valid while the DLL is loaded. */
+typedef struct TnPlugin {
+    uint32_t apiVersion;      /* TN_PLUGIN_API_VERSION */
+    const char* id;           /* such as "ssh": short, lower case, unique */
+    const char* name;         /* such as "SSH" */
+    const char* description;  /* a sentence */
+    const char* version;
+
+    /* Starts it: 1, or 0 with why. */
+    int (*Load)(const TnHostApi* host, char* error, size_t errorSize);
+    /* Whether it can stop now: 1, or 0 with why (such as a transfer running). */
+    int (*CanUnload)(char* why, size_t whySize);
+    /* Stops everything it started. */
+    void (*Unload)(void);
+
+    void (*Sections)(void* context, void (*add)(void* context, const TnSection* section));
+    void (*Profiles)(void* context, void (*add)(void* context, const TnProfile* profile));
+    /* Rows after the sessions and profiles in a section's menu (its own or another's), and what choosing one does. */
+    void (*SectionMenu)(const char* section, void* context, void (*add)(void* context, const TnMenuItem* item));
+    void (*MenuItemChosen)(const char* itemId);
+    /* The choices for a TN_PROFILE_CHOOSE_VARIANT profile; the id of the one chosen becomes the variant. */
+    void (*Variants)(const char* profileId, void* context, void (*add)(void* context, const TnMenuItem* item));
+    /* Starts a TN_PROFILE_PLUGIN_SESSION session: 1 with `session` filled in, or 0 with why. */
+    int (*OpenSession)(const char* profileId, const char* variant, int cols, int rows, const TnSessionIo* io,
+                       TnSession* session, char* error, size_t errorSize);
+
+    void (*Commands)(void* context, void (*add)(void* context, const TnCommand* command));
+    void (*RunCommand)(const char* commandId);
+    /* Its settings, in a window of its own, owned by `owner`. NULL if it has none. */
+    void (*ShowSettings)(void* owner);
+    void (*BarMarkClicked)(const char* markId);
+    /* settings.json has been read again. */
+    void (*SettingsChanged)(void);
+} TnPlugin;
+
+typedef const TnPlugin* (*TnGetPluginFunction)(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* TERMINOUS_PLUGIN_H */

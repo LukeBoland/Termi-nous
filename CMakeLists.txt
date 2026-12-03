@@ -7,6 +7,14 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(TERMINOUS_TESTS_ONLY "Build only portable core unit tests" OFF)
 
+function(terminous_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /utf-8 /permissive-)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra)
+    endif()
+endfunction()
+
 # Portable core library (VT emulator, JSONC parser, Config, Workspace layout).
 add_library(terminous_core STATIC
     src/Json.cpp
@@ -18,17 +26,19 @@ add_library(terminous_core STATIC
     src/Tunnels.cpp
     src/Sftp.cpp
     src/SftpDrag.cpp
-    src/Tftp.cpp
     src/Workspace.cpp
 )
 target_include_directories(terminous_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-
+terminous_warnings(terminous_core)
 if(MSVC)
-    target_compile_options(terminous_core PRIVATE /W4 /utf-8 /permissive-)
     target_compile_definitions(terminous_core PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
-else()
-    target_compile_options(terminous_core PRIVATE -Wall -Wextra)
 endif()
+
+# Each plugin's workings, as a static library, so that the tests can use them without loading the DLL.
+add_library(tn_tftp STATIC plugins/tftp/Tftp.cpp)
+target_include_directories(tn_tftp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/tftp)
+target_link_libraries(tn_tftp PUBLIC terminous_core)
+terminous_warnings(tn_tftp)
 
 # Native Win32 + Direct2D/DirectWrite GUI executable (Windows only).
 if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
@@ -36,8 +46,9 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         src/main.cpp
         src/AppWindow.cpp
         src/FileSidebar.cpp
-        src/TftpWindow.cpp
         src/KeyHook.cpp
+        src/PluginHost.cpp
+        src/Plugins.cpp
         src/SerialPorts.cpp
         src/SettingsDialog.cpp
         src/TabBar.cpp
@@ -58,16 +69,25 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         user32
         gdi32
     )
-    if(MSVC)
-        target_compile_options(Termi-nous PRIVATE /W4 /utf-8 /permissive-)
-    endif()
+    terminous_warnings(Termi-nous)
+
+    # Plugins: DLLs in the "plugins" folder next to the program, built with it.
+    function(terminous_plugin target output)
+        add_library(${target} SHARED ${ARGN})
+        target_link_libraries(${target} PRIVATE terminous_core comctl32 comdlg32 shell32 ole32 user32 gdi32)
+        set_target_properties(${target} PROPERTIES OUTPUT_NAME ${output}
+                              RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/plugins)
+        terminous_warnings(${target})
+        add_dependencies(Termi-nous ${target})
+    endfunction()
+
+    terminous_plugin(plugin_tftp tftp plugins/tftp/TftpPlugin.cpp plugins/tftp/TftpWindow.cpp)
+    target_link_libraries(plugin_tftp PRIVATE tn_tftp)
 endif()
 
 # Unit test suite.
 enable_testing()
 add_executable(core_tests tests/core_tests.cpp)
-target_link_libraries(core_tests PRIVATE terminous_core)
-if(MSVC)
-    target_compile_options(core_tests PRIVATE /W4 /utf-8 /permissive-)
-endif()
+target_link_libraries(core_tests PRIVATE terminous_core tn_tftp)
+terminous_warnings(core_tests)
 add_test(NAME core_tests COMMAND core_tests)

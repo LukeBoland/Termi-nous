@@ -27,6 +27,7 @@ enum : WORD {
     kIdList = 100, kIdUp, kIdDown, kIdAutoHide, kIdFocused, kIdPointer, kIdTerminal,
     kIdHosts = 120, kIdAdd, kIdEdit, kIdRemove,
     kIdShortcuts = 200, kIdCapture, kIdClear, kIdDefault, kIdResetAll,
+    kIdPlugins = 210, kIdPluginSettings, kIdPluginFolder, kIdPluginAbout,
     kIdSerials = 130, kIdSerialAdd, kIdSerialEdit, kIdSerialRemove,
     kIdPortName = 180, kIdBaud, kIdDataBits, kIdParity, kIdStopBits, kIdFlow, kIdNewline, kIdCharDelay, kIdLineDelay,
     kIdEcho,
@@ -38,6 +39,7 @@ enum : WORD {
 };
 
 constexpr UINT kMsgPressed = WM_APP + 1;  // a shortcut was pressed in the capture box
+constexpr UINT kMsgTogglePlugin = WM_APP + 2;  // wParam: the row; lParam: whether to load it
 
 // Rows of the Shortcuts page that aren't actions in the terminal window.
 constexpr const char* kRowPanel = "@panel";
@@ -641,6 +643,9 @@ INT_PTR SettingsDialog::OnMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
         case WM_COMMAND:
             OnCommand(LOWORD(wParam), HIWORD(wParam));
             return TRUE;
+        case kMsgTogglePlugin:
+            TogglePlugin(static_cast<int>(wParam), lParam != 0);
+            return TRUE;
         case kMsgPressed:
             AssignShortcut(SelectedRow(kIdShortcuts), pressed_);
             return TRUE;
@@ -664,6 +669,13 @@ INT_PTR SettingsDialog::OnMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
                 else if (n->code == NM_DBLCLK && SelectedRow(kIdHosts) >= 0) EditHost(SelectedRow(kIdHosts));
                 else if (n->code == LVN_KEYDOWN && reinterpret_cast<const NMLVKEYDOWN*>(lParam)->wVKey == VK_DELETE)
                     RemoveHost();
+            } else if (n->idFrom == kIdPlugins && n->code == LVN_ITEMCHANGED && !filling_) {
+                // A tick loads it; taking it away unloads it.
+                const auto* v = reinterpret_cast<const NMLISTVIEW*>(lParam);
+                const UINT before = v->uOldState & LVIS_STATEIMAGEMASK, now = v->uNewState & LVIS_STATEIMAGEMASK;
+                if (now && before && now != before)
+                    PostMessageW(hwnd_, kMsgTogglePlugin, static_cast<WPARAM>(v->iItem), now == INDEXTOSTATEIMAGEMASK(2));
+                UpdateButtons();
             } else if (n->idFrom == kIdTunnels) {
                 if (n->code == LVN_ITEMCHANGED) UpdateButtons();
                 else if (n->code == NM_DBLCLK && SelectedRow(kIdTunnels) >= 0) EditTunnel(SelectedRow(kIdTunnels));
@@ -692,7 +704,7 @@ INT_PTR SettingsDialog::OnMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 
 void SettingsDialog::OnInit() {
     HWND tabs = GetDlgItem(hwnd_, kIdTabs);
-    const wchar_t* titles[] = {L"General", L"Hosts", L"Tunnels", L"Serial", L"Shortcuts"};
+    const wchar_t* titles[] = {L"General", L"Hosts", L"Tunnels", L"Serial", L"Shortcuts", L"Plugins"};
     for (int i = 0; i < kPageCount; ++i) {
         TCITEMW item{};
         item.mask = TCIF_TEXT;
@@ -746,6 +758,14 @@ void SettingsDialog::OnInit() {
     serial.Add(kButton, L"&Remove", kIdSerialRemove, WS_TABSTOP | BS_PUSHBUTTON, 206, 55, 56, 15);
     serial.Add(kStatic, L"Without a fixed port, you choose one each time you open a session.", kNoId, SS_LEFT, 8, 174, 250, 9);
 
+    TemplateBuilder plugins(L"", pageStyle, 10, 24, 270, 194, WS_EX_CONTROLPARENT);
+    plugins.Add(kStatic, L"P&lugins (ticked ones are loaded; a change takes effect at once):", kNoId, SS_LEFT, 8, 6, 254, 9);
+    plugins.Add(WC_LISTVIEWW, L"", kIdPlugins,
+                WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 17, 190, 118);
+    plugins.Add(kButton, L"&Settings...", kIdPluginSettings, WS_TABSTOP | BS_PUSHBUTTON, 206, 17, 56, 15);
+    plugins.Add(kButton, L"Open &folder", kIdPluginFolder, WS_TABSTOP | BS_PUSHBUTTON, 206, 36, 56, 15);
+    plugins.Add(kStatic, L"", kIdPluginAbout, SS_LEFT | SS_NOPREFIX, 8, 141, 254, 48);
+
     TemplateBuilder keys(L"", pageStyle, 10, 24, 270, 194, WS_EX_CONTROLPARENT);
     keys.Add(kStatic, L"&Shortcuts:", kNoId, SS_LEFT, 8, 6, 180, 9);
     keys.Add(WC_LISTVIEWW, L"", kIdShortcuts,
@@ -756,7 +776,7 @@ void SettingsDialog::OnInit() {
     keys.Add(kButton, L"&Default", kIdDefault, WS_TABSTOP | BS_PUSHBUTTON, 220, 149, 42, 15);
     keys.Add(kButton, L"&Reset all to defaults", kIdResetAll, WS_TABSTOP | BS_PUSHBUTTON, 172, 170, 90, 15);
 
-    const DLGTEMPLATE* templates[] = {general.get(), hosts.get(), tunnels.get(), serial.get(), keys.get()};
+    const DLGTEMPLATE* templates[] = {general.get(), hosts.get(), tunnels.get(), serial.get(), keys.get(), plugins.get()};
     for (int i = 0; i < kPageCount; ++i) {
         pages_[i] = CreateDialogIndirectParamW(GetModuleHandleW(nullptr), templates[i], hwnd_, DialogProc,
                                                reinterpret_cast<LPARAM>(this));
@@ -771,6 +791,9 @@ void SettingsDialog::OnInit() {
     SetColumns(Item(kIdList), {{L"", 100}});
     SendMessageW(Item(kIdList), LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_CHECKBOXES, LVS_EX_CHECKBOXES);
     FillOrder(0);
+    SetColumns(Item(kIdPlugins), {{L"Plugin", 46}, {L"Version", 18}, {L"State", 36}});
+    SendMessageW(Item(kIdPlugins), LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_CHECKBOXES, LVS_EX_CHECKBOXES);
+    FillPlugins(0);
 
     SetColumns(Item(kIdHosts), {{L"Name", 36}, {L"Type", 18}, {L"Address", 46}});
     FillHosts(0);
@@ -818,6 +841,15 @@ void SettingsDialog::OnCommand(WORD id, WORD code) {
             if (SelectedRow(kIdHosts) >= 0) EditHost(SelectedRow(kIdHosts));
             break;
         case kIdRemove: RemoveHost(); break;
+        case kIdPluginSettings: {
+            const int row = SelectedRow(kIdPlugins);
+            if (row >= 0 && row < static_cast<int>(pluginRows_.size()) && values_.showPluginSettings)
+                values_.showPluginSettings(pluginRows_[static_cast<size_t>(row)].id, hwnd_);
+            break;
+        }
+        case kIdPluginFolder:
+            if (values_.openPluginsFolder) values_.openPluginsFolder();
+            break;
         case kIdTunnelAdd: EditTunnel(-1); break;
         case kIdTunnelEdit:
             if (SelectedRow(kIdTunnels) >= 0) EditTunnel(SelectedRow(kIdTunnels));
@@ -1211,6 +1243,39 @@ void SettingsDialog::RemoveTunnel() {
     FillTunnels(index);
 }
 
+void SettingsDialog::FillPlugins(int selected) {
+    HWND list = Item(kIdPlugins);
+    pluginRows_ = values_.listPlugins ? values_.listPlugins() : std::vector<DialogSettings::PluginRow>{};
+    filling_ = true;
+    SendMessageW(list, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+    for (size_t i = 0; i < pluginRows_.size(); ++i) {
+        const auto& p = pluginRows_[i];
+        const std::wstring state = p.loaded ? L"Loaded" : p.problem.empty() ? L"Not loaded" : L"Couldn't load";
+        SetRow(list, static_cast<int>(i), {Utf8ToWide(p.name), Utf8ToWide(p.version), state});
+        LVITEMW item{};
+        item.stateMask = LVIS_STATEIMAGEMASK;
+        item.state = INDEXTOSTATEIMAGEMASK(p.loaded ? 2 : 1);
+        SendMessageW(list, LVM_SETITEMSTATE, i, reinterpret_cast<LPARAM>(&item));
+    }
+    SelectRow(list, selected, static_cast<int>(pluginRows_.size()));
+    SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(list, nullptr, TRUE);
+    filling_ = false;
+    UpdateButtons();
+}
+
+void SettingsDialog::TogglePlugin(int row, bool load) {
+    if (row < 0 || row >= static_cast<int>(pluginRows_.size()) || !values_.setPluginLoaded) return;
+    std::string error;
+    const auto& p = pluginRows_[static_cast<size_t>(row)];
+    if (!values_.setPluginLoaded(p.id, load, error) && !error.empty() && error != "Kept loaded.") {
+        const std::wstring message = Utf8ToWide((load ? "Couldn't load " : "Couldn't unload ") + p.name + ". " + error);
+        MessageBoxW(hwnd_, message.c_str(), L"Termi-nous", MB_ICONWARNING);
+    }
+    FillPlugins(row);  // shows how it really is now
+}
+
 void SettingsDialog::UpdateButtons() {
     const int section = SelectedRow(kIdList);
     const bool host = SelectedRow(kIdHosts) >= 0, serial = SelectedRow(kIdSerials) >= 0;
@@ -1224,6 +1289,15 @@ void SettingsDialog::UpdateButtons() {
     enable(kIdDown, kIdList, section >= 0 && section + 1 < static_cast<int>(values_.order.size()));
     enable(kIdEdit, kIdHosts, host);
     enable(kIdRemove, kIdHosts, host);
+    // The plugin chosen: what it is, and whether it has settings to open.
+    const int pluginRow = SelectedRow(kIdPlugins);
+    const DialogSettings::PluginRow* plugin =
+        pluginRow >= 0 && pluginRow < static_cast<int>(pluginRows_.size()) ? &pluginRows_[static_cast<size_t>(pluginRow)] : nullptr;
+    enable(kIdPluginSettings, kIdPlugins, plugin && plugin->loaded && plugin->hasSettings);
+    std::string about;
+    if (plugin) about = plugin->description + (plugin->problem.empty() ? "" : "\n\n" + plugin->problem);
+    else if (pluginRows_.empty()) about = "No plugins were found. They go in the \"plugins\" folder next to Termi-nous.exe.";
+    SetText(pages_[kPlugins], kIdPluginAbout, about);
     const bool tunnel = SelectedRow(kIdTunnels) >= 0;
     enable(kIdTunnelEdit, kIdTunnels, tunnel);
     enable(kIdTunnelRemove, kIdTunnels, tunnel);

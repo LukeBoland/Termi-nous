@@ -1,0 +1,424 @@
+#include "Plugins.h"
+
+#include <algorithm>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+
+#include "Json.h"
+#include "Utf.h"
+
+namespace tn {
+
+struct PluginManager::Module {
+    HMODULE library = nullptr;
+    const TnPlugin* plugin = nullptr;
+};
+
+namespace {
+
+void CopyOut(const std::string& text, char* buffer, size_t size) {
+    if (!buffer || size == 0) return;
+    const size_t n = std::min(text.size(), size - 1);
+    std::memcpy(buffer, text.data(), n);
+    buffer[n] = '\0';
+}
+
+std::string Str(const char* s) { return s ? s : ""; }
+
+// Reads one top-level key of settings.json, as JSON text.
+std::string ReadSetting(const std::string& key) {
+    std::ifstream in(SettingsPath(), std::ios::binary);
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    Json root;
+    if (!Json::Parse(ss.str(), root) || !root.isObject()) return {};
+    const Json& value = root[key];
+    if (value.isNull()) return {};
+    return value.Dump(0);
+}
+
+PluginManager* Self(void* host) { return static_cast<PluginManager*>(host); }
+
+// A plugin's session, as PaneSession expects one.
+class PluginSession : public ISession {
+public:
+    PluginSession(const TnPlugin* plugin, const Profile& profile, std::function<void(const char*, size_t)> onData,
+                  std::function<void(int)> onExit)
+        : plugin_(plugin), profile_(profile), onData_(std::move(onData)), onExit_(std::move(onExit)) {}
+    ~PluginSession() override { Terminate(); }
+
+    bool Start(int cols, int rows, std::string* errorOut) override {
+        if (!plugin_ || !plugin_->OpenSession) {
+            if (errorOut) *errorOut = "The plugin can't start sessions.";
+            return false;
+        }
+        io_.context = this;
+        io_.Output = [](void* self, const char* data, size_t size) {
+            static_cast<PluginSession*>(self)->onData_(data, size);
+        };
+        io_.Exited = [](void* self, int code) {
+            auto* s = static_cast<PluginSession*>(self);
+            s->alive_ = false;
+            s->exitCode_ = code;
+            s->onExit_(code);
+        };
+        char error[512] = {};
+        if (!plugin_->OpenSession(profile_.pluginProfile.c_str(), profile_.variant.c_str(), cols, rows, &io_, &session_,
+                                  error, sizeof(error))) {
+            if (errorOut) *errorOut = error[0] ? error : "The plugin couldn't start it.";
+            return false;
+        }
+        alive_ = true;
+        open_ = true;
+        return true;
+    }
+    void Write(const std::string& data) override {
+        if (open_ && session_.Write) session_.Write(session_.self, data.data(), data.size());
+    }
+    void Resize(int cols, int rows) override {
+        if (open_ && session_.Resize) session_.Resize(session_.self, cols, rows);
+    }
+    void Terminate() override {
+        if (!open_) return;
+        open_ = false;
+        alive_ = false;
+        if (session_.Close) session_.Close(session_.self);
+    }
+    bool IsAlive() const override { return alive_; }
+    int ExitCode() const override { return exitCode_; }
+
+private:
+    const TnPlugin* plugin_;
+    Profile profile_;
+    std::function<void(const char*, size_t)> onData_;
+    std::function<void(int)> onExit_;
+    TnSessionIo io_{};
+    TnSession session_{};
+    bool open_ = false;
+    std::atomic<bool> alive_{false};
+    std::atomic<int> exitCode_{0};
+};
+
+}  // namespace
+
+TnHostApi PluginManager::MakeApi(PluginManager* self) {
+    TnHostApi api{};
+    api.apiVersion = TN_PLUGIN_API_VERSION;
+    api.host = self;
+    api.MainWindow = [](void* h) -> void* { return Self(h)->host_.MainWindow(); };
+    api.ActiveMonitor = [](void* h) -> void* { return Self(h)->host_.ActiveMonitorForPlugins(); };
+    api.Theme = [](void* h) -> const char* {
+        static thread_local std::string theme;
+        theme = Self(h)->host_.Theme();
+        return theme.c_str();
+    };
+    api.ProgramPath = [](void*) -> const wchar_t* {
+        static std::wstring path = [] {
+            std::wstring p(32768, L'\0');
+            p.resize(GetModuleFileNameW(nullptr, p.data(), static_cast<DWORD>(p.size())));
+            return p;
+        }();
+        return path.c_str();
+    };
+    api.ShowBanner = [](void* h, const char* text, int ms) { Self(h)->host_.ShowBanner(Str(text), ms > 0 ? ms : 4000); };
+    api.GetSetting = [](void*, const char* key, char* buffer, size_t size) -> size_t {
+        const std::string json = ReadSetting(Str(key));
+        if (json.empty()) return 0;
+        CopyOut(json, buffer, size);
+        return json.size() + 1;
+    };
+    api.SetSetting = [](void*, const char* key, const char* json, char* error, size_t errorSize) -> int {
+        Json value;
+        std::string parseError;
+        if (!Json::Parse(Str(json), value, &parseError)) {
+            CopyOut("Not JSON: " + parseError, error, errorSize);
+            return 0;
+        }
+        std::string problem;
+        if (!UpdateSettingsFile({{Str(key), value}}, &problem)) {
+            CopyOut(problem, error, errorSize);
+            return 0;
+        }
+        return 1;
+    };
+    api.ContributionsChanged = [](void* h, const char*) { Self(h)->host_.PluginContributionsChanged(); };
+    api.SetBarMark = [](void* h, const char* pluginId, const char* markId, const char* label, uint32_t color, int shown) {
+        PluginManager& m = *Self(h);
+        auto& marks = m.marks_;
+        marks.erase(std::remove_if(marks.begin(), marks.end(),
+                                   [&](const BarMark& b) { return b.pluginId == Str(pluginId) && b.id == Str(markId); }),
+                    marks.end());
+        if (shown) marks.push_back({Str(pluginId), Str(markId), Str(label), color});
+        m.host_.PluginMarksChanged();
+    };
+    api.AddDialog = [](void* h, void* hwnd) { Self(h)->dialogs_.insert(static_cast<HWND>(hwnd)); };
+    api.RemoveDialog = [](void* h, void* hwnd) { Self(h)->dialogs_.erase(static_cast<HWND>(hwnd)); };
+    api.GetActiveSession = [](void* h, void* context, void (*got)(void*, const TnActiveSession*)) -> int {
+        PluginHost::ActiveSession s;
+        if (!got || !Self(h)->host_.ActiveSessionForPlugins(s)) return 0;
+        TnActiveSession out{s.pluginId.c_str(), s.profileId.c_str(),       s.profileName.c_str(), s.kind.c_str(),
+                            s.commandLine.c_str(), s.workingDirectory.c_str(), s.title.c_str()};
+        got(context, &out);
+        return 1;
+    };
+    api.SetSidePanel = [](void* h, const char* pluginId, void* hwnd, int width) {
+        PluginManager& m = *Self(h);
+        if (width > 0 && hwnd) m.sidePanel_ = {Str(pluginId), static_cast<HWND>(hwnd), width};
+        else if (m.sidePanel_.pluginId == Str(pluginId)) m.sidePanel_ = {};
+        m.host_.PluginMarksChanged();
+    };
+    api.OpenProfile = [](void* h, const char* pluginId, const char* profileId, const char* variant) {
+        Self(h)->host_.OpenPluginProfile(Str(pluginId), Str(profileId), Str(variant));
+    };
+    return api;
+}
+
+PluginManager::PluginManager(PluginHost& host) : host_(host) { api_ = MakeApi(this); }
+
+PluginManager::~PluginManager() { UnloadAll(); }
+
+void PluginManager::LoadFolder(const std::filesystem::path& folder, const std::set<std::string>& disabled) {
+    std::error_code ec;
+    std::vector<std::filesystem::path> dlls;
+    for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        std::wstring ext = it->path().extension().wstring();
+        std::transform(ext.begin(), ext.end(), ext.begin(), ::towlower);
+        if (it->is_regular_file(ec) && ext == L".dll") dlls.push_back(it->path());
+    }
+    std::sort(dlls.begin(), dlls.end());
+    for (const auto& path : dlls) {
+        // Read what it is; keep it loaded only if it is wanted.
+        HMODULE library = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+        if (!library) continue;
+        auto get = reinterpret_cast<TnGetPluginFunction>(GetProcAddress(library, "TnGetPlugin"));
+        const TnPlugin* plugin = get ? get() : nullptr;
+        if (!plugin || !plugin->id || std::any_of(entries_.begin(), entries_.end(), [&](const Entry& e) { return e.id == plugin->id; })) {
+            FreeLibrary(library);
+            continue;
+        }
+        Entry e;
+        e.id = plugin->id;
+        e.name = plugin->name ? plugin->name : plugin->id;
+        e.description = Str(plugin->description);
+        e.version = Str(plugin->version);
+        e.path = path.wstring();
+        e.hasSettings = plugin->ShowSettings != nullptr;
+        if (plugin->apiVersion != TN_PLUGIN_API_VERSION) e.problem = "It was made for another version of Termi-nous.";
+        FreeLibrary(library);
+        entries_.push_back(e);
+    }
+    for (const Entry& e : std::vector<Entry>(entries_)) {
+        if (disabled.count(e.id) || !e.problem.empty()) continue;
+        std::string error;
+        Load(e.id, error);
+    }
+}
+
+const PluginManager::Entry* PluginManager::Find(const std::string& id) const {
+    for (const Entry& e : entries_)
+        if (e.id == id) return &e;
+    return nullptr;
+}
+
+PluginManager::Module* PluginManager::LoadedModule(const std::string& id) const {
+    auto it = modules_.find(id);
+    return it == modules_.end() ? nullptr : it->second.get();
+}
+
+bool PluginManager::Load(const std::string& id, std::string& error) {
+    auto entry = std::find_if(entries_.begin(), entries_.end(), [&](const Entry& e) { return e.id == id; });
+    if (entry == entries_.end()) {
+        error = "There is no plugin called " + id + ".";
+        return false;
+    }
+    if (entry->loaded) return true;
+    HMODULE library = LoadLibraryExW(entry->path.c_str(), nullptr,
+                                     LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    auto get = library ? reinterpret_cast<TnGetPluginFunction>(GetProcAddress(library, "TnGetPlugin")) : nullptr;
+    const TnPlugin* plugin = get ? get() : nullptr;
+    if (!plugin || plugin->apiVersion != TN_PLUGIN_API_VERSION) {
+        if (library) FreeLibrary(library);
+        error = entry->problem = plugin ? "It was made for another version of Termi-nous." : "It isn't a Termi-nous plugin.";
+        return false;
+    }
+    char problem[512] = {};
+    if (plugin->Load && !plugin->Load(&api_, problem, sizeof(problem))) {
+        Forget(id);
+        FreeLibrary(library);
+        error = entry->problem = problem[0] ? problem : "It couldn't start.";
+        return false;
+    }
+    auto module = std::make_unique<Module>();
+    module->library = library;
+    module->plugin = plugin;
+    modules_[id] = std::move(module);
+    entry->loaded = true;
+    entry->problem.clear();
+    host_.PluginContributionsChanged();
+    return true;
+}
+
+bool PluginManager::CanUnload(const std::string& id, std::string& why) const {
+    Module* m = LoadedModule(id);
+    if (!m || !m->plugin->CanUnload) return true;
+    char reason[512] = {};
+    if (m->plugin->CanUnload(reason, sizeof(reason))) return true;
+    why = reason[0] ? reason : "It is busy.";
+    return false;
+}
+
+bool PluginManager::Unload(const std::string& id, std::string& why) {
+    Module* m = LoadedModule(id);
+    if (!m) return true;
+    char reason[512] = {};
+    if (m->plugin->CanUnload && !m->plugin->CanUnload(reason, sizeof(reason))) {
+        why = reason[0] ? reason : "It is busy.";
+        return false;
+    }
+    if (m->plugin->Unload) m->plugin->Unload();
+    Forget(id);
+    FreeLibrary(m->library);
+    modules_.erase(id);
+    for (Entry& e : entries_)
+        if (e.id == id) e.loaded = false;
+    host_.PluginContributionsChanged();
+    host_.PluginMarksChanged();
+    return true;
+}
+
+void PluginManager::UnloadAll() {
+    for (auto& [id, m] : modules_) {
+        if (m->plugin->Unload) m->plugin->Unload();
+        FreeLibrary(m->library);
+    }
+    modules_.clear();
+    marks_.clear();
+    sidePanel_ = {};
+    dialogs_.clear();
+    for (Entry& e : entries_) e.loaded = false;
+}
+
+void PluginManager::Forget(const std::string& id) {
+    marks_.erase(std::remove_if(marks_.begin(), marks_.end(), [&](const BarMark& b) { return b.pluginId == id; }),
+                 marks_.end());
+    if (sidePanel_.pluginId == id) sidePanel_ = {};
+}
+
+std::vector<PluginManager::Section> PluginManager::Sections() const {
+    std::vector<Section> out;
+    for (const auto& [id, m] : modules_) {
+        if (!m->plugin->Sections) continue;
+        struct Ctx { std::vector<Section>* out; const std::string* id; } ctx{&out, &id};
+        m->plugin->Sections(&ctx, [](void* c, const TnSection* s) {
+            auto* x = static_cast<Ctx*>(c);
+            if (s && s->name) x->out->push_back({*x->id, s->name, Str(s->emptyHint), s->color});
+        });
+    }
+    return out;
+}
+
+std::vector<Profile> PluginManager::Profiles() const {
+    std::vector<Profile> out;
+    for (const auto& [id, m] : modules_) {
+        if (!m->plugin->Profiles) continue;
+        struct Ctx { std::vector<Profile>* out; const std::string* id; } ctx{&out, &id};
+        m->plugin->Profiles(&ctx, [](void* c, const TnProfile* t) {
+            auto* x = static_cast<Ctx*>(c);
+            if (!t || !t->id || !t->name) return;
+            Profile p;
+            p.name = t->name;
+            p.guid = "plugin:" + *x->id + ":" + t->id;
+            p.plugin = *x->id;
+            p.pluginProfile = t->id;
+            p.section = Str(t->section);
+            p.kind = t->kind ? t->kind : "local";
+            p.icon = Str(t->icon);
+            p.tabColor = t->color;
+            p.hasTabColor = true;
+            p.colorScheme = "Campbell";
+            p.commandLine = Str(t->commandLine);
+            p.sessionName = Str(t->sessionName);
+            p.chooseVariant = (t->flags & TN_PROFILE_CHOOSE_VARIANT) != 0;
+            if (t->flags & TN_PROFILE_PLUGIN_SESSION) p.type = ProfileType::Plugin;
+            p.elevatable = static_cast<ElevatedShell>(t->elevated);
+            p.dynamic = true;
+            x->out->push_back(std::move(p));
+        });
+    }
+    return out;
+}
+
+std::vector<PluginManager::MenuItem> PluginManager::SectionMenu(const std::string& section) const {
+    std::vector<MenuItem> out;
+    for (const auto& [id, m] : modules_) {
+        if (!m->plugin->SectionMenu) continue;
+        struct Ctx { std::vector<MenuItem>* out; const std::string* id; } ctx{&out, &id};
+        m->plugin->SectionMenu(section.c_str(), &ctx, [](void* c, const TnMenuItem* i) {
+            auto* x = static_cast<Ctx*>(c);
+            if (i && i->id && i->label) x->out->push_back({*x->id, i->id, i->label, Str(i->badge)});
+        });
+    }
+    return out;
+}
+
+std::vector<PluginManager::MenuItem> PluginManager::Variants(const std::string& pluginId,
+                                                             const std::string& profileId) const {
+    std::vector<MenuItem> out;
+    Module* m = LoadedModule(pluginId);
+    if (!m || !m->plugin->Variants) return out;
+    struct Ctx { std::vector<MenuItem>* out; const std::string* id; } ctx{&out, &pluginId};
+    m->plugin->Variants(profileId.c_str(), &ctx, [](void* c, const TnMenuItem* i) {
+        auto* x = static_cast<Ctx*>(c);
+        if (i && i->id && i->label) x->out->push_back({*x->id, i->id, i->label, Str(i->badge)});
+    });
+    return out;
+}
+
+std::vector<PluginManager::Command> PluginManager::Commands() const {
+    std::vector<Command> out;
+    for (const auto& [id, m] : modules_) {
+        if (!m->plugin->Commands) continue;
+        struct Ctx { std::vector<Command>* out; const std::string* id; } ctx{&out, &id};
+        m->plugin->Commands(&ctx, [](void* c, const TnCommand* k) {
+            auto* x = static_cast<Ctx*>(c);
+            if (k && k->id && k->label) x->out->push_back({*x->id, k->id, k->label, Str(k->shortcut)});
+        });
+    }
+    return out;
+}
+
+void PluginManager::MenuItemChosen(const std::string& pluginId, const std::string& itemId) {
+    if (Module* m = LoadedModule(pluginId); m && m->plugin->MenuItemChosen) m->plugin->MenuItemChosen(itemId.c_str());
+}
+
+bool PluginManager::RunCommand(const std::string& action) {
+    const size_t dot = action.find('.');
+    if (dot == std::string::npos) return false;
+    Module* m = LoadedModule(action.substr(0, dot));
+    if (!m || !m->plugin->RunCommand) return false;
+    m->plugin->RunCommand(action.substr(dot + 1).c_str());
+    return true;
+}
+
+void PluginManager::ShowSettings(const std::string& pluginId, HWND owner) {
+    if (Module* m = LoadedModule(pluginId); m && m->plugin->ShowSettings) m->plugin->ShowSettings(owner);
+}
+
+void PluginManager::BarMarkClicked(const std::string& pluginId, const std::string& markId) {
+    if (Module* m = LoadedModule(pluginId); m && m->plugin->BarMarkClicked) m->plugin->BarMarkClicked(markId.c_str());
+}
+
+void PluginManager::SettingsChanged() {
+    for (const auto& [id, m] : modules_)
+        if (m->plugin->SettingsChanged) m->plugin->SettingsChanged();
+}
+
+std::unique_ptr<ISession> PluginManager::CreateSession(const Profile& profile,
+                                                       std::function<void(const char*, size_t)> onData,
+                                                       std::function<void(int)> onExit) {
+    Module* m = LoadedModule(profile.plugin);
+    return std::make_unique<PluginSession>(m ? m->plugin : nullptr, profile, std::move(onData), std::move(onExit));
+}
+
+}  // namespace tn

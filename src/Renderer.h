@@ -101,10 +101,17 @@ struct RenderState {
 
     std::string statusBanner;
 
-    bool tftpRunning = false;  // shown at the end of the tab bar, so that it isn't left on unnoticed
-    RectF tftpRect{};          // populated by LayoutBar
+    // Marks at the end of the tab bar, from plugins, such as a server that is running. LayoutBar sets their rects.
+    struct BarMark {
+        std::string pluginId, id;
+        std::wstring label;
+        uint32_t color = 0;
+        RectF rect;
+    };
+    std::vector<BarMark> barMarks;
 
     float sidebarWidth = 0.0f;  // 0 when the sidebar isn't shown
+    float reservedRight = 0.0f;  // for a plugin's side panel, a window of its own
     SidebarView sidebar;
     std::vector<SidebarHit> sidebarHits;  // populated by Render()
     int sidebarVisibleRows = 0;

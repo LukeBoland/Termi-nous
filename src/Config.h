@@ -20,7 +20,7 @@ struct ColorScheme {
     uint32_t palette[16] = {};
 };
 
-enum class ProfileType { Local, Serial, Telnet, External };
+enum class ProfileType { Local, Serial, Telnet, External, Plugin };
 
 enum class HostProtocol { Ssh, Telnet };
 inline int DefaultPort(HostProtocol p) { return p == HostProtocol::Ssh ? 22 : 23; }
@@ -120,6 +120,16 @@ struct Profile {
     bool askPort = false;              // serial: choose the port when opening a session
     std::string telnetHost;
     int telnetPort = 23;
+
+    // From a plugin: which, and its id there; the section it goes in; what its sessions are called; the variant chosen
+    // (such as a serial port) when it offers several; and a shell it can also run as administrator.
+    std::string plugin;
+    std::string pluginProfile;
+    std::string section;
+    std::string sessionName;
+    std::string variant;
+    bool chooseVariant = false;
+    ElevatedShell elevatable = ElevatedShell::None;
 };
 
 struct Trigger {
@@ -204,14 +214,7 @@ struct Settings {
     std::vector<Host> hosts;           // each is also one of the profiles
     std::vector<SerialPreset> serialPorts;  // likewise
     std::vector<Tunnel> tunnels;
-    // The TFTP server: the folder to serve (empty for %USERPROFILE%\TFTP), where to listen, and what devices may do.
-    struct {
-        std::string folder;
-        std::string address = "0.0.0.0";
-        int port = 69;
-        bool allowUploads = true;
-        bool allowOverwrite = false;
-    } tftp;
+    std::vector<std::string> disabledPlugins;  // plugins not to load
     std::vector<Trigger> triggers;
     std::vector<QuickCommand> commands;
     std::map<std::string, KeyChord> keybindings;  // action -> chord

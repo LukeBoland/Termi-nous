@@ -865,17 +865,9 @@ Settings ParseSettings(const Json& root) {
         }
         s.tunnels.push_back(t);
     }
-    if (const Json& tftp = root["tftp"]; tftp.isObject()) {
-        s.tftp.folder = tftp["folder"].asString();
-        s.tftp.address = tftp["address"].asString(s.tftp.address);
-        s.tftp.port = tftp["port"].asInt(s.tftp.port);
-        s.tftp.allowUploads = tftp["allowUploads"].asBool(s.tftp.allowUploads);
-        s.tftp.allowOverwrite = tftp["allowOverwrite"].asBool(s.tftp.allowOverwrite);
-        if (s.tftp.port < 1 || s.tftp.port > 65535) {
-            s.warnings.push_back("The TFTP port must be between 1 and 65535; 69 is used.");
-            s.tftp.port = 69;
-        }
-    }
+    const Json& disabled = root["disabledPlugins"];
+    for (size_t i = 0; disabled.isArray() && i < disabled.size(); ++i)
+        if (disabled.at(i).isString()) s.disabledPlugins.push_back(disabled.at(i).asString());
     const Json& serialPorts = root["serialPorts"];
     for (size_t i = 0; serialPorts.isArray() && i < serialPorts.size(); ++i) {
         const Json& j = serialPorts.at(i);

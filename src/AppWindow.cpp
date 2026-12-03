@@ -123,6 +123,24 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow) {
     tunnels_->Configure(settings_.tunnels, settings_.hosts);
     SetTimer(hwnd_, kTimerTunnels, 1000, nullptr);
 
+    // Plugins, from the folder next to the program, before the sessions that may need their profiles come back.
+    baseProfiles_ = settings_.profiles;
+    baseKeybindings_ = settings_.keybindings;
+    plugins_ = std::make_unique<PluginManager>(*this);
+    SetPluginSessionFactory([this](const Profile& profile, std::function<void(const char*, size_t)> onData,
+                                   std::function<void(int)> onExit) {
+        return plugins_->CreateSession(profile, std::move(onData), std::move(onExit));
+    });
+    {
+        std::wstring self(32768, L'\0');
+        self.resize(GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size())));
+        const std::set<std::string> disabled(settings_.disabledPlugins.begin(), settings_.disabledPlugins.end());
+        applyingPlugins_ = true;  // once, after they have all loaded
+        plugins_->LoadFolder(std::filesystem::path(self).parent_path() / L"plugins", disabled);
+        applyingPlugins_ = false;
+        ApplyPluginContributions();
+    }
+
     if (!settings_. restoreSession || !RestoreWorkspaceState()) {
         CreateNewTab(settings_.DefaultProfile());
     }
@@ -142,7 +160,15 @@ int AppWindow::MessageLoop() {
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0)) {
         if (settingsDialog_.hwnd() && IsDialogMessageW(settingsDialog_.hwnd(), &msg)) continue;
-        if (tftpWindow_.hwnd() && IsDialogMessageW(tftpWindow_.hwnd(), &msg)) continue;
+        if (plugins_) {
+            bool handled = false;
+            for (HWND dialog : plugins_->dialogs())
+                if (IsDialogMessageW(dialog, &msg)) {
+                    handled = true;
+                    break;
+                }
+            if (handled) continue;
+        }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
@@ -203,6 +229,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             UINT w = LOWORD(lParam), h = HIWORD(lParam);
             renderer_.Resize(w, h);
             ResizeAllPanesToLayout();
+            LayoutSidePanel();
             InvalidateRect(hwnd_, nullptr, FALSE);
             return 0;
         }
@@ -350,10 +377,6 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             PollFileSidebar();
             return 0;
 
-        case WM_APP_TFTP:
-            PollTftp();
-            return 0;
-
         case WM_LBUTTONDBLCLK: {
             const float x = static_cast<float>(GET_X_LPARAM(lParam)) / renderer_.dpiScale();
             const float y = static_cast<float>(GET_Y_LPARAM(lParam)) / renderer_.dpiScale();
@@ -378,10 +401,11 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             KillTimer(hwnd_, kTimerTunnels);
             tunnels_.reset();  // ends their ssh processes
             browsers_.clear();  // and the sidebar's
-            tftpWindow_.Close();
-            tftp_.reset();  // stops serving
             if (bar_) DestroyWindow(bar_);
             tabs_.clear();
+            // After the sessions, some of which are plugins' own.
+            plugins_.reset();
+            SetPluginSessionFactory(nullptr);
             PostQuitMessage(0);
             return 0;
     }
@@ -411,7 +435,7 @@ std::shared_ptr<PaneSession> AppWindow::CreatePaneSession(const Profile& profile
 }
 
 void AppWindow::CreateNewTab(const Profile& profile, const std::string& contextTitle) {
-    if (profile.askPort && profile.serial.port.empty()) {
+    if ((profile.askPort && profile.serial.port.empty()) || (profile.chooseVariant && profile.variant.empty())) {
         OpenPortMenu(profile);
         return;
     }
@@ -540,7 +564,7 @@ void AppWindow::ResizeAllPanesToLayout() {
     float w = static_cast<float>(rc.right - rc.left) / scale;
     float h = static_cast<float>(rc.bottom - rc.top) / scale;
     UpdateFileSidebar();
-    RectF area{0.0f, 0.0f, std::max(100.0f, w - renderState_.sidebarWidth), std::max(60.0f, h)};
+    RectF area{0.0f, 0.0f, std::max(100.0f, w - renderState_.sidebarWidth - renderState_.reservedRight), std::max(60.0f, h)};
 
     if (Tab* tab = ActiveTab()) {
         std::vector<PaneLayout> layouts;
@@ -674,6 +698,12 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     }
     if (action == "reloadSettings") {
         settings_ = LoadSettings();
+        baseProfiles_ = settings_.profiles;
+        baseKeybindings_ = settings_.keybindings;
+        if (plugins_) {
+            plugins_->SettingsChanged();
+            ApplyPluginContributions();
+        }
         if (tunnels_) tunnels_->Configure(settings_.tunnels, settings_.hosts);
         ApplyWindowBackdrop();
         ResizeAllPanesToLayout();
@@ -688,14 +718,6 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "serialPorts") { OpenSettingsDialog(SettingsDialog::kSerial); return true; }
     if (action == "tunnels") { OpenSettingsDialog(SettingsDialog::kTunnels); return true; }
     if (action == "toggleFileSidebar") { ToggleFileSidebar(); return true; }
-    if (action == "tftpServer") { OpenTftpWindow(); return true; }
-    if (action == "stopTftp") {
-        if (tftp_ && tftp_->running()) {
-            tftp_->Stop();
-            ShowStatusBanner("Stopped the TFTP server");
-        }
-        return true;
-    }
     if (action == "stopTunnels") {
         if (tunnels_) tunnels_->StopAll();
         ShowStatusBanner("Stopped all tunnels");
@@ -703,6 +725,8 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     }
     if (action == "togglePanel") { TogglePanel(); return true; }
     if (action == "exit") { PostMessageW(hwnd_, WM_CLOSE, 0, 0); return true; }
+    if (action == "plugins") { OpenSettingsDialog(SettingsDialog::kPlugins); return true; }
+    if (plugins_ && plugins_->RunCommand(action)) return true;  // "plugin.command"
     if (action == "newElevatedTab") { CreateElevatedTab(ElevatedShell::Cmd); return true; }
     if (action == "newElevatedPowerShellTab") { CreateElevatedTab(ElevatedShell::PowerShell); return true; }
     if (action == "newElevatedGitBashTab") { CreateElevatedTab(ElevatedShell::GitBash); return true; }
@@ -761,8 +785,6 @@ void AppWindow::RebuildOverlayItems() {
             {"Serial Ports...", "serialPorts"},
             {"SSH Tunnels...", "tunnels"},
             {"Toggle Remote Files Sidebar (SFTP)", "toggleFileSidebar"},
-            {"TFTP Server...", "tftpServer"},
-            {"Stop TFTP Server", "stopTftp"},
             {"Stop All SSH Tunnels", "stopTunnels"},
             {"Open settings.json in Editor", "openSettings"},
             {"Reload settings.json", "reloadSettings"},
@@ -778,6 +800,24 @@ void AppWindow::RebuildOverlayItems() {
             auto it = settings_.keybindings.find(a.action);
             if (it != settings_.keybindings.end()) item.badge = KeyChordToString(it->second);
             renderState_.overlayItems.push_back(std::move(item));
+        }
+        // Plugins' commands.
+        if (plugins_) {
+            for (const auto& c : plugins_->Commands()) {
+                if (!ContainsCaseInsensitive(c.label, q)) continue;
+                OverlayItem item;
+                item.label = c.label;
+                item.actionId = "act:" + c.action();
+                auto it = settings_.keybindings.find(c.action());
+                if (it != settings_.keybindings.end()) item.badge = KeyChordToString(it->second);
+                renderState_.overlayItems.push_back(std::move(item));
+            }
+            if (ContainsCaseInsensitive("Plugins...", q)) {
+                OverlayItem item;
+                item.label = "Plugins...";
+                item.actionId = "act:plugins";
+                renderState_.overlayItems.push_back(std::move(item));
+            }
         }
         // Quick commands from settings.json.
         for (size_t i = 0; i < settings_.commands.size(); ++i) {
@@ -834,6 +874,25 @@ void AppWindow::RebuildOverlayItems() {
         RefreshSections();
         if (renderState_.menuSection >= renderState_.sections.size()) return;
         const SessionSection& section = renderState_.sections[renderState_.menuSection];
+        if (choosingPort_ && !portProfile_.plugin.empty()) {
+            // A plugin profile's variants, such as the ports it can open.
+            for (const auto& v : plugins_ ? plugins_->Variants(portProfile_.plugin, portProfile_.pluginProfile)
+                                          : std::vector<PluginManager::MenuItem>{}) {
+                OverlayItem item;
+                item.label = v.label;
+                item.badge = v.badge;
+                item.detail = v.id;
+                item.actionId = "openPort";
+                renderState_.overlayItems.push_back(std::move(item));
+            }
+            if (renderState_.overlayItems.empty()) {
+                OverlayItem item;
+                item.label = "Nothing to choose from";
+                item.actionId = "hint";
+                renderState_.overlayItems.push_back(std::move(item));
+            }
+            return;
+        }
         if (choosingPort_) {
             for (const auto& port : EnumerateSerialPorts()) {
                 OverlayItem item;
@@ -868,7 +927,8 @@ void AppWindow::RebuildOverlayItems() {
         }
         for (size_t pi : section.profiles) {
             OverlayItem item;
-            item.label = "+ New " + settings_.profiles[pi].name + (settings_.profiles[pi].askPort ? "..." : "");
+            item.label = "+ New " + settings_.profiles[pi].name +
+                         (settings_.profiles[pi].askPort || settings_.profiles[pi].chooseVariant ? "..." : "");
             item.actionId = "newProfileTab";
             item.indexPayload = static_cast<int>(pi);
             renderState_.overlayItems.push_back(std::move(item));
@@ -887,6 +947,17 @@ void AppWindow::RebuildOverlayItems() {
                 item.badge = TunnelStateName(tunnels_->state(i));
                 item.actionId = "toggleTunnel";
                 item.indexPayload = static_cast<int>(i);
+                renderState_.overlayItems.push_back(std::move(item));
+            }
+        }
+        // Plugins' own rows, such as their tunnels or "Add a host...".
+        if (plugins_) {
+            for (const auto& m : plugins_->SectionMenu(section.name)) {
+                OverlayItem item;
+                item.label = m.label;
+                item.badge = m.badge;
+                item.detail = m.pluginId + "\n" + m.id;
+                item.actionId = "pluginItem";
                 renderState_.overlayItems.push_back(std::move(item));
             }
         }
@@ -974,10 +1045,12 @@ void AppWindow::ActivateOverlaySelection() {
     }
     CloseOverlay();
     const bool opensDialog = chosen.actionId == "act:hosts" || chosen.actionId == "act:serialPorts" ||
-                             chosen.actionId == "act:tunnels" || chosen.actionId == "toggleTunnel";
+                             chosen.actionId == "act:tunnels" || chosen.actionId == "toggleTunnel" ||
+                             chosen.actionId == "pluginItem" || chosen.actionId == "act:plugins";
     const bool asksPort = chosen.actionId == "newProfileTab" && chosen.indexPayload >= 0 &&
                           chosen.indexPayload < static_cast<int>(settings_.profiles.size()) &&
-                          settings_.profiles[static_cast<size_t>(chosen.indexPayload)].askPort;
+                          (settings_.profiles[static_cast<size_t>(chosen.indexPayload)].askPort ||
+                           settings_.profiles[static_cast<size_t>(chosen.indexPayload)].chooseVariant);
     if (mode == OverlayMode::SectionMenu && !opensDialog && !asksPort) SummonPanel();
 
     if (chosen.actionId.rfind("act:", 0) == 0) {
@@ -996,8 +1069,13 @@ void AppWindow::ActivateOverlaySelection() {
         if (chosen.indexPayload >= 0) ToggleTunnel(static_cast<size_t>(chosen.indexPayload));
     } else if (chosen.actionId == "openPort") {
         Profile profile = portProfile_;
-        profile.serial.port = chosen.detail;
+        if (profile.plugin.empty()) profile.serial.port = chosen.detail;
+        else profile.variant = chosen.detail;
         CreateNewTab(profile);
+    } else if (chosen.actionId == "pluginItem") {
+        const size_t split = chosen.detail.find('\n');
+        if (plugins_ && split != std::string::npos)
+            plugins_->MenuItemChosen(chosen.detail.substr(0, split), chosen.detail.substr(split + 1));
     } else if (chosen.actionId == "newElevatedTab") {
         CreateElevatedTab(static_cast<ElevatedShell>(chosen.indexPayload));
     } else if (chosen.actionId == "newProfileTab") {
@@ -1496,6 +1574,7 @@ std::unique_ptr<SplitNode> AppWindow::DeserializeNode(const Json& j, PaneSession
     if (!prof) prof = &settings_.DefaultProfile();
     Profile restored = *prof;
     if (restored.askPort && IsPortName(j["port"].asString())) restored.serial.port = j["port"].asString();
+    if (restored.chooseVariant) restored.variant = j["variant"].asString();
     auto pane = CreatePaneSession(restored, j["cwd"].asString());
     auto leaf = std::make_unique<SplitNode>();
     leaf->pane = pane;
@@ -1588,54 +1667,6 @@ void AppWindow::PollTunnels() {
             RebuildOverlayItems();
             InvalidateBar();
         }
-    }
-}
-
-void AppWindow::OpenTftpWindow() {
-    if (!tftp_) tftp_ = std::make_unique<TftpServer>([hwnd = hwnd_] { PostMessageW(hwnd, WM_APP_TFTP, 0, 0); });
-    TftpSettings initial;
-    initial.folder = Utf8ToWide(settings_.tftp.folder);
-    initial.address = settings_.tftp.address;
-    initial.port = settings_.tftp.port;
-    initial.allowUploads = settings_.tftp.allowUploads;
-    initial.allowOverwrite = settings_.tftp.allowOverwrite;
-    // Kept when the server starts with them, so that the next time begins the same way.
-    auto save = [this](const TftpSettings& s) {
-        settings_.tftp.folder = WideToUtf8(s.folder);
-        settings_.tftp.address = s.address;
-        settings_.tftp.port = s.port;
-        settings_.tftp.allowUploads = s.allowUploads;
-        settings_.tftp.allowOverwrite = s.allowOverwrite;
-        Json j = Json::MakeObject();
-        j.set("folder", settings_.tftp.folder);
-        j.set("address", s.address);
-        j.set("port", s.port);
-        j.set("allowUploads", s.allowUploads);
-        j.set("allowOverwrite", s.allowOverwrite);
-        std::string error;
-        if (!UpdateSettingsFile({{"tftp", j}}, &error)) ShowStatusBanner("The TFTP settings couldn't be saved: " + error, 5000);
-    };
-    tftpWindow_.Show(IsPanelFocused() && barMonitor_ ? barMonitor_ : ActiveMonitor(), *tftp_, initial, save);
-}
-
-void AppWindow::PollTftp() {
-    const bool running = tftp_ && tftp_->running();
-    if (running != renderState_.tftpRunning) {
-        renderState_.tftpRunning = running;
-        InvalidateBar();
-    }
-    tftpWindow_.Refresh();
-    if (!tftp_) return;
-    // Say when a transfer ends, unless the window is there showing it.
-    const bool watching = tftpWindow_.hwnd() && IsWindowVisible(tftpWindow_.hwnd()) && !IsIconic(tftpWindow_.hwnd());
-    for (const TftpTransfer& t : tftp_->Transfers()) {
-        if (t.state == TftpTransfer::Running || tftpTold_[t.id]) continue;
-        tftpTold_[t.id] = true;
-        if (watching) continue;
-        const std::string what = t.upload ? "received " + t.file + " from " + t.peer : "sent " + t.file + " to " + t.peer;
-        ShowStatusBanner(t.state == TftpTransfer::Done ? "TFTP: " + what
-                                                       : "TFTP: " + t.file + " for " + t.peer + " failed. " + t.message,
-                         6000);
     }
 }
 

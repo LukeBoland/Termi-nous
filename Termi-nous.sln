@@ -4,6 +4,10 @@ VisualStudioVersion = 18.0.0.0
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Termi-nous", "Termi-nous.vcxproj", "{7B4E62D8-9E2A-4D1F-A8D5-3C1E8B92410A}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "plugins", "plugins", "{5E0D4A2B-1C3F-4B6A-8E9D-0F1A2B3C4D50}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "tftp", "plugins\tftp\tftp.vcxproj", "{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F01}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -14,8 +18,15 @@ Global
 		{7B4E62D8-9E2A-4D1F-A8D5-3C1E8B92410A}.Debug|x64.Build.0 = Debug|x64
 		{7B4E62D8-9E2A-4D1F-A8D5-3C1E8B92410A}.Release|x64.ActiveCfg = Release|x64
 		{7B4E62D8-9E2A-4D1F-A8D5-3C1E8B92410A}.Release|x64.Build.0 = Release|x64
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F01}.Debug|x64.ActiveCfg = Debug|x64
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F01}.Debug|x64.Build.0 = Debug|x64
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F01}.Release|x64.ActiveCfg = Release|x64
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F01}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F01} = {5E0D4A2B-1C3F-4B6A-8E9D-0F1A2B3C4D50}
 	EndGlobalSection
 EndGlobal

@@ -11,19 +11,18 @@
 #include "FileSidebar.h"
 #include "KeyHook.h"
 #include "Renderer.h"
+#include "Plugins.h"
 #include "SettingsDialog.h"
-#include "Tftp.h"
-#include "TftpWindow.h"
 #include "Tunnels.h"
 #include "Win32Common.h"
 #include "Workspace.h"
 
 namespace tn {
 
-class AppWindow {
+class AppWindow : public PluginHost {
 public:
     AppWindow() = default;
-    ~AppWindow();
+    ~AppWindow() override;
 
     bool Create(HINSTANCE hInstance, int nCmdShow);
     int MessageLoop();
@@ -119,14 +118,25 @@ private:
     void RefreshSections() {
         NumberTabs(tabs_);
         renderState_.sections =
-            BuildSections(settings_.profiles, tabs_, settings_.sectionOrder, settings_.hiddenSections);
+            BuildSections(settings_.profiles, tabs_, settings_.sectionOrder, settings_.hiddenSections, PluginSections());
     }
     void ShowStatusBanner(const std::string& msg, UINT durationMs = 3500);
     void ShowToastNotification(const std::string& title, const std::string& body);
     void HandleFileDrop(HDROP hDrop);
     void PollTunnels();
-    void OpenTftpWindow();
-    void PollTftp();
+    // Plugins (Plugins.cpp does the loading).
+    std::vector<SessionSection> PluginSections() const;
+    void ApplyPluginContributions();  // profiles, sections and shortcuts from the loaded plugins
+    bool SetPluginLoaded(const std::string& id, bool loaded, std::string& error);
+    void LayoutSidePanel();
+    HWND MainWindow() override { return hwnd_; }
+    HMONITOR ActiveMonitorForPlugins() override;
+    std::string Theme() override { return settings_.theme; }
+    void ShowBanner(const std::string& text, int milliseconds) override { ShowStatusBanner(text, static_cast<UINT>(milliseconds)); }
+    void PluginContributionsChanged() override;
+    void PluginMarksChanged() override;
+    bool ActiveSessionForPlugins(ActiveSession& out) override;
+    void OpenPluginProfile(const std::string& pluginId, const std::string& profileId, const std::string& variant) override;
 
     // The remote files sidebar (FileSidebar.cpp).
     void ToggleFileSidebar();
@@ -155,9 +165,10 @@ private:
     std::unique_ptr<TunnelManager> tunnels_;
     std::string tunnelStates_;  // as last shown
     bool fileSidebar_ = false;
-    std::unique_ptr<TftpServer> tftp_;  // made when first wanted
-    TftpWindow tftpWindow_;
-    std::map<uint64_t, bool> tftpTold_;  // transfers whose end has been shown
+    std::unique_ptr<PluginManager> plugins_;
+    std::vector<Profile> baseProfiles_;  // from settings and discovery, before plugins add theirs
+    bool applyingPlugins_ = false;
+    std::map<std::string, KeyChord> baseKeybindings_;  // from settings, before plugins add their defaults
     std::map<std::string, std::unique_ptr<RemoteBrowser>> browsers_;  // by SFTP command line
     ULONGLONG browsersPruned_ = 0;
     RenderState renderState_;
@@ -167,7 +178,7 @@ private:
     uint64_t nextPaneId_ = 1;
     uint64_t nextTabId_ = 1;
     uint64_t useCounter_ = 0;
-    Profile portProfile_;        // serial profile that the section menu is choosing a port for
+    Profile portProfile_;        // profile that the section menu is choosing a serial port or plugin variant for
     bool choosingPort_ = false;
 
     HWND bar_ = nullptr;

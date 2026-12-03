@@ -133,6 +133,7 @@ INT_PTR CALLBACK TftpWindow::Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
         SetWindowLongPtrW(hwnd, DWLP_USER, lParam);
         auto* self = reinterpret_cast<TftpWindow*>(lParam);
         self->hwnd_ = hwnd;
+        if (self->onOpenClose) self->onOpenClose(hwnd, true);
         self->OnInit();
         return TRUE;
     }
@@ -141,7 +142,12 @@ INT_PTR CALLBACK TftpWindow::Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
     switch (msg) {
         case WM_COMMAND: self->OnCommand(LOWORD(wParam), HIWORD(wParam)); return TRUE;
         case WM_CLOSE: self->Close(); return TRUE;  // the server carries on
-        case WM_NCDESTROY: self->hwnd_ = nullptr; return FALSE;
+        case WM_NCDESTROY: {
+            const HWND gone = self->hwnd_;
+            self->hwnd_ = nullptr;
+            if (self->onOpenClose) self->onOpenClose(gone, false);
+            return FALSE;
+        }
     }
     return FALSE;
 }

@@ -1,0 +1,104 @@
+// C++ conveniences for writing a Termi-nous plugin on top of include/TermiNousPlugin.h. Header only; each plugin DLL
+// gets its own copy of what it keeps.
+#pragma once
+
+#include "../include/TermiNousPlugin.h"
+#include "Json.h"
+#include "Win32Common.h"
+
+#include <string>
+
+namespace tn::plugin {
+
+// The host's API, as given to Load. Null while the plugin isn't loaded.
+inline const TnHostApi*& Host() {
+    static const TnHostApi* host = nullptr;
+    return host;
+}
+
+// The plugin DLL itself, for registering window classes.
+inline HINSTANCE Module() {
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&Host), &self);
+    return self;
+}
+
+inline HWND MainWindow() { return Host() ? static_cast<HWND>(Host()->MainWindow(Host()->host)) : nullptr; }
+inline HMONITOR ActiveMonitor() { return Host() ? static_cast<HMONITOR>(Host()->ActiveMonitor(Host()->host)) : nullptr; }
+
+inline void Banner(const std::string& text, int milliseconds = 5000) {
+    if (Host()) Host()->ShowBanner(Host()->host, text.c_str(), milliseconds);
+}
+
+// A top-level key of settings.json; null if it isn't there.
+inline Json Setting(const char* key) {
+    Json value;
+    if (!Host()) return value;
+    const size_t size = Host()->GetSetting(Host()->host, key, nullptr, 0);
+    if (size == 0) return value;
+    std::string text(size, '\0');
+    Host()->GetSetting(Host()->host, key, text.data(), text.size());
+    text.resize(size - 1);
+    Json::Parse(text, value);
+    return value;
+}
+
+inline bool SaveSetting(const char* key, const Json& value, std::string* error = nullptr) {
+    if (!Host()) return false;
+    char problem[512] = {};
+    const std::string text = value.Dump(0);
+    if (Host()->SetSetting(Host()->host, key, text.c_str(), problem, sizeof(problem))) return true;
+    if (error) *error = problem;
+    return false;
+}
+
+inline void CopyOut(const std::string& text, char* buffer, size_t size) {
+    if (!buffer || size == 0) return;
+    const size_t n = text.size() < size - 1 ? text.size() : size - 1;
+    for (size_t i = 0; i < n; ++i) buffer[i] = text[i];
+    buffer[n] = '\0';
+}
+
+// A message-only window of the plugin's own, so that its threads can hand work to the window thread. `handler` runs
+// on the window thread for each Post.
+class Mailbox {
+public:
+    using Handler = void (*)(WPARAM, LPARAM);
+    bool Open(const wchar_t* className, Handler handler) {
+        handler_ = handler;
+        className_ = className;
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = [](HWND hwnd, UINT msg, WPARAM w, LPARAM l) -> LRESULT {
+            auto* self = reinterpret_cast<Mailbox*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+            if (msg == WM_APP && self && self->handler_) {
+                self->handler_(w, l);
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, w, l);
+        };
+        wc.hInstance = Module();
+        wc.lpszClassName = className;
+        RegisterClassW(&wc);
+        hwnd_ = CreateWindowExW(0, className, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, Module(), nullptr);
+        if (hwnd_) SetWindowLongPtrW(hwnd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+        return hwnd_ != nullptr;
+    }
+    void Close() {
+        if (hwnd_) DestroyWindow(hwnd_);
+        hwnd_ = nullptr;
+        // Messages still queued for it are dropped with it.
+        if (className_) UnregisterClassW(className_, Module());
+    }
+    void Post(WPARAM w = 0, LPARAM l = 0) const {
+        if (hwnd_) PostMessageW(hwnd_, WM_APP, w, l);
+    }
+    HWND hwnd() const { return hwnd_; }
+
+private:
+    HWND hwnd_ = nullptr;
+    Handler handler_ = nullptr;
+    const wchar_t* className_ = nullptr;
+};
+
+}  // namespace tn::plugin

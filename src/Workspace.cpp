@@ -31,6 +31,7 @@ std::string ProgramName(const std::string& commandLine) {
 }  // namespace
 
 std::string SectionNameFor(const Profile& profile) {
+    if (!profile.section.empty()) return profile.section;  // a plugin's
     if (profile.type == ProfileType::Serial || profile.kind == "serial") return "Serial";
     if (profile.type == ProfileType::Telnet || profile.kind == "telnet") return "Telnet";
     if (profile.kind == "wsl") return "WSL";
@@ -47,7 +48,8 @@ std::string SectionNameFor(const Profile& profile) {
 std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
                                           const std::vector<std::unique_ptr<Tab>>& tabs,
                                           const std::vector<std::string>& order,
-                                          const std::vector<std::string>& hidden) {
+                                          const std::vector<std::string>& hidden,
+                                          const std::vector<SessionSection>& extra) {
     std::vector<SessionSection> out;
     auto add = [&](const char* name, uint32_t color, const char* hint) { out.push_back({name, color, hint, {}, false}); };
     add("PowerShell", 0x2D7DD2, "PowerShell was not found");
@@ -57,6 +59,8 @@ std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
     add("Serial", 0x8E44AD, "No serial ports");
     add("Telnet", 0x0E7490, "No telnet hosts");
     add("SSH", 0xC0392B, "No SSH hosts");
+    for (const SessionSection& s : extra)
+        if (std::none_of(out.begin(), out.end(), [&](const SessionSection& o) { return o.name == s.name; })) out.push_back(s);
     auto sectionFor = [&](const std::string& name, uint32_t color) -> SessionSection& {
         for (auto& s : out)
             if (s.name == name) return s;
@@ -122,6 +126,8 @@ std::string ConnectionName(const Profile& profile) {
     if (section == "WSL") return WslDistroName(profile);
     // PowerShell's own title is just its path, which doesn't tell the versions apart.
     if (section == "PowerShell") return profile.name;
+    if (!profile.sessionName.empty())
+        return profile.variant.empty() ? profile.sessionName : profile.sessionName + " - " + profile.variant;
     if (section != "SSH" && section != "Telnet" && section != "Serial") return {};
     const std::string prefix = section + ": ";
     std::string name = profile.name.rfind(prefix, 0) == 0 ? profile.name.substr(prefix.size()) : profile.name;
@@ -254,6 +260,7 @@ Json SerializeNode(const SplitNode* node) {
         j.set("profile", node->pane->profile().name);
         j.set("cwd", node->pane->terminal().workingDirectory());
         if (node->pane->profile().askPort) j.set("port", node->pane->profile().serial.port);
+        if (!node->pane->profile().variant.empty()) j.set("variant", node->pane->profile().variant);
         return j;
     }
     j.set("type", "split");

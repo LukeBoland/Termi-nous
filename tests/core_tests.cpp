@@ -17,7 +17,7 @@
 #include "../src/Session.h"
 #include "../src/Sftp.h"
 #include "../src/SftpDrag.h"
-#include "../src/Tftp.h"
+#include "../plugins/tftp/Tftp.h"
 #include "../src/Telnet.h"
 #include "../src/Terminal.h"
 #include "../src/Tunnels.h"

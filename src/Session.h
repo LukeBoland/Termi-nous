@@ -38,6 +38,11 @@ public:
     virtual bool IsElevated() const { return false; }  // confirmed to be running with administrator rights
 };
 
+// Makes the sessions of plugins' own profiles (ProfileType::Plugin). Set by whatever loads plugins.
+using PluginSessionFactory = std::function<std::unique_ptr<ISession>(
+    const Profile& profile, std::function<void(const char*, size_t)> onData, std::function<void(int)> onExit)>;
+void SetPluginSessionFactory(PluginSessionFactory factory);
+
 #ifdef _WIN32
 // A shell in a pseudoconsole of this process.
 std::unique_ptr<ISession> CreateLocalSession(const Profile& profile, std::function<void(const char*, size_t)> onData,
