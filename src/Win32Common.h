@@ -35,8 +35,6 @@ constexpr UINT WM_APP_SESSION_EXIT = WM_APP + 2;
 constexpr UINT WM_APP_TRAY = WM_APP + 3;
 // Posted by KeyHook with the hotkey id in wParam, like WM_HOTKEY.
 constexpr UINT WM_APP_HOTKEY = WM_APP + 4;
-// Posted by SFTP worker threads when a job has finished.
-constexpr UINT WM_APP_SFTP = WM_APP + 6;
 
 constexpr UINT_PTR kTimerTabBar = 1;
 constexpr UINT_PTR kTimerCursorBlink = 2;

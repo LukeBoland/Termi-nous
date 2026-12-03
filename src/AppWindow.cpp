@@ -101,7 +101,7 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow) {
 
     // Borderless and topmost, attached below the tab bar. WS_THICKFRAME makes its edges resizable.
     DWORD exStyle = WS_EX_ACCEPTFILES | WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
-    HWND hwnd = CreateWindowExW(exStyle, wc.lpszClassName, L"Termi-nous", WS_POPUP | WS_THICKFRAME, 0, 0, 1280, 800,
+    HWND hwnd = CreateWindowExW(exStyle, wc.lpszClassName, L"Termi-nous", WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN, 0, 0, 1280, 800,
                                 nullptr, nullptr, hInstance, this);
     if (!hwnd) return false;
 
@@ -233,8 +233,6 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             PAINTSTRUCT ps{};
             BeginPaint(hwnd_, &ps);
             renderState_.activeTab = activeTab_;
-            // The sidebar comes and goes with the active session, and the panes make room for it.
-            if (UpdateFileSidebar()) ResizeAllPanesToLayout();
             renderer_.Render(renderState_);
             EndPaint(hwnd_, &ps);
             return 0;
@@ -247,8 +245,6 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                 TickPanel();
             } else if (wParam == kTimerCursorBlink) {
                 InvalidateBar();  // Also keeps the bar's session counts and activity dots current.
-                // The sidebar follows the terminal's folder, and shows how transfers are going.
-                if (fileSidebar_) InvalidateRect(hwnd_, nullptr, FALSE);
                 if (settings_.cursorBlink) {
                     renderState_.cursorBlinkOn = !renderState_.cursorBlinkOn;
                     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -342,10 +338,14 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_MOUSEWHEEL: {
             int delta = GET_WHEEL_DELTA_WPARAM(wParam);
             POINT at{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};  // on the screen
+            // Over a plugin's side panel, the wheel is the panel's.
+            if (plugins_ && plugins_->sidePanel().hwnd) {
+                RECT panel{};
+                GetWindowRect(plugins_->sidePanel().hwnd, &panel);
+                if (IsWindowVisible(plugins_->sidePanel().hwnd) && PtInRect(&panel, at))
+                    return SendMessageW(plugins_->sidePanel().hwnd, msg, wParam, lParam);
+            }
             ScreenToClient(hwnd_, &at);
-            if (OnSidebarWheel(static_cast<float>(at.x) / renderer_.dpiScale(),
-                               static_cast<float>(at.y) / renderer_.dpiScale(), delta))
-                return 0;
             if (CurrentModifiers() & kModCtrl) {
                 renderState_.fontZoomDelta = std::clamp(renderState_.fontZoomDelta + (delta > 0 ? 1.0 : -1.0), -6.0, 24.0);
                 ResizeAllPanesToLayout();
@@ -360,15 +360,11 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             HandleFileDrop(reinterpret_cast<HDROP>(wParam));
             return 0;
 
-        case WM_APP_SFTP:
-            PollFileSidebar();
-            return 0;
-
         case WM_LBUTTONDBLCLK: {
             const float x = static_cast<float>(GET_X_LPARAM(lParam)) / renderer_.dpiScale();
             const float y = static_cast<float>(GET_Y_LPARAM(lParam)) / renderer_.dpiScale();
             SetFocus(hwnd_);
-            if (!OnSidebarMouseDown(x, y, false, true)) OnMouseDown(x, y, false);
+            OnMouseDown(x, y, false);
             return 0;
         }
 
@@ -385,7 +381,6 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_DESTROY:
             keyHook_.Stop();
             settingsDialog_.Close();
-            browsers_.clear();  // ends the sidebar's ssh processes
             if (bar_) DestroyWindow(bar_);
             tabs_.clear();
             // After the sessions, some of which are plugins' own.
@@ -556,8 +551,7 @@ void AppWindow::ResizeAllPanesToLayout() {
     float scale = renderer_.dpiScale();
     float w = static_cast<float>(rc.right - rc.left) / scale;
     float h = static_cast<float>(rc.bottom - rc.top) / scale;
-    UpdateFileSidebar();
-    RectF area{0.0f, 0.0f, std::max(100.0f, w - renderState_.sidebarWidth - renderState_.reservedRight), std::max(60.0f, h)};
+    RectF area{0.0f, 0.0f, std::max(100.0f, w - renderState_.reservedRight), std::max(60.0f, h)};
 
     if (Tab* tab = ActiveTab()) {
         std::vector<PaneLayout> layouts;
@@ -706,7 +700,6 @@ bool AppWindow::ExecuteAction(const std::string& action) {
         return true;
     }
     if (action == "settings") { OpenSettingsDialog(); return true; }
-    if (action == "toggleFileSidebar") { ToggleFileSidebar(); return true; }
     if (action == "togglePanel") { TogglePanel(); return true; }
     if (action == "exit") { PostMessageW(hwnd_, WM_CLOSE, 0, 0); return true; }
     if (action == "plugins") { OpenSettingsDialog(SettingsDialog::kPlugins); return true; }
@@ -763,7 +756,6 @@ void AppWindow::RebuildOverlayItems() {
             {"New Command Prompt as Administrator", "newElevatedTab"},
             {"New Windows PowerShell as Administrator", "newElevatedPowerShellTab"},
             {"Settings...", "settings"},
-            {"Toggle Remote Files Sidebar (SFTP)", "toggleFileSidebar"},
             {"Open settings.json in Editor", "openSettings"},
             {"Reload settings.json", "reloadSettings"},
             {"Close Active Pane", "closePane"},
@@ -1326,8 +1318,6 @@ void AppWindow::OnMouseDown(float x, float y, bool rightButton) {
         CloseOverlay();
         return;
     }
-    if (OnSidebarMouseDown(x, y, rightButton, false)) return;
-
     // Split divider drag hit-testing.
     for (const auto& div : renderState_.dividerHits) {
         RectF expanded{div.barRect.left - 3.0f, div.barRect.top - 3.0f, div.barRect.right + 3.0f,
@@ -1638,7 +1628,6 @@ void AppWindow::ShowToastNotification(const std::string& title, const std::strin
 }
 
 void AppWindow::HandleFileDrop(HDROP hDrop) {
-    if (OnSidebarDrop(hDrop)) return;  // uploaded
     PaneSession* p = ActivePane();
     UINT count = DragQueryFileW(hDrop, 0xFFFFFFFF, nullptr, 0);
     std::string combined;

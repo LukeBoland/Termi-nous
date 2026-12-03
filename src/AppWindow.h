@@ -8,7 +8,6 @@
 #include <vector>
 
 #include "Config.h"
-#include "FileSidebar.h"
 #include "KeyHook.h"
 #include "Renderer.h"
 #include "Plugins.h"
@@ -137,36 +136,15 @@ private:
     void OpenPluginProfile(const std::string& pluginId, const std::string& profileId, const std::string& variant) override;
     void OpenPluginProfileElevated(const std::string& pluginId, const std::string& profileId) override;
 
-    // The remote files sidebar (FileSidebar.cpp).
-    void ToggleFileSidebar();
-    RemoteBrowser* ActiveBrowser(bool create);
-    bool UpdateFileSidebar();  // true if its width changed
-    void PollFileSidebar();
-    void BrowseTo(RemoteBrowser& b, const std::string& path);
-    bool InSidebar(float x) const;
-    bool OnSidebarMouseDown(float x, float y, bool rightButton, bool doubleClick);
-    bool OnSidebarWheel(float x, float y, int delta);
-    bool OnSidebarDrop(HDROP drop);
-    void OpenSidebarRow(RemoteBrowser& b, int row);
-    void ShowSidebarMenu(RemoteBrowser& b, int row);
-    void StartSidebarDrag(RemoteBrowser& b, int row);
-    void DownloadEntry(RemoteBrowser& b, const SftpEntry& e, const std::filesystem::path& to);
-    void UploadFiles(RemoteBrowser& b, std::vector<std::filesystem::path> items);  // files and folders
-    void ConfirmUpload(RemoteBrowser& b, std::vector<std::filesystem::path> items, int files, uint64_t bytes);
-    void RunSidebarJob(RemoteBrowser& b, const std::string& doing, SftpConnection::Job job, bool refresh);
-
     HWND hwnd_ = nullptr;
     Settings settings_;
     Renderer renderer_;
     KeyHook keyHook_;
     SettingsDialog settingsDialog_;
-    bool fileSidebar_ = false;
     std::unique_ptr<PluginManager> plugins_;
     std::vector<Profile> baseProfiles_;  // from settings and discovery, before plugins add theirs
     bool applyingPlugins_ = false;
     std::map<std::string, KeyChord> baseKeybindings_;  // from settings, before plugins add their defaults
-    std::map<std::string, std::unique_ptr<RemoteBrowser>> browsers_;  // by SFTP command line
-    ULONGLONG browsersPruned_ = 0;
     RenderState renderState_;
 
     std::vector<std::unique_ptr<Tab>> tabs_;

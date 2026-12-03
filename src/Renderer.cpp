@@ -230,7 +230,7 @@ void Renderer::Render(RenderState& state) {
 
     rt_->SetTransform(D2D1::Matrix3x2F::Translation(0.0f, -state.paneShift));
 
-    RectF workArea{0.0f, 0.0f, width - state.sidebarWidth - state.reservedRight, height};
+    RectF workArea{0.0f, 0.0f, width - state.reservedRight, height};
     state.paneLayouts.clear();
     state.dividerHits.clear();
 
@@ -252,8 +252,6 @@ void Renderer::Render(RenderState& state) {
         }
     }
 
-    state.sidebarHits.clear();
-    if (state.sidebarWidth > 0.0f) DrawFileSidebar(state, width, height);
 
     // Section menus belong to the tab bar's window.
     if (state.overlay != OverlayMode::None && state.overlay != OverlayMode::SectionMenu) {
@@ -841,82 +839,6 @@ void Renderer::DrawOverlay(const RenderState& state, float width, float height) 
         }
     }
     (void)height;
-}
-
-// The remote files sidebar, along the right of the terminal: the host and its buttons, the folder, its contents, and
-// what is happening at the bottom.
-void Renderer::DrawFileSidebar(RenderState& state, float width, float height) {
-    if (!uiFormat_ || !trimmedFormat_ || !rightFormat_ || !iconFormat_) return;
-    const SidebarView& v = state.sidebar;
-    const bool light = state.settings && state.settings->theme == "light";
-    const uint32_t bg = light ? 0xF3F4F6 : 0x181B22, text = light ? 0x1F2937 : 0xD6DAE1,
-                   dim = light ? 0x6B7280 : 0x8A93A3, line = light ? 0xD1D5DB : 0x262B36, select = light ? 0xCFE0FC : 0x24406E;
-    const float left = width - state.sidebarWidth;
-    auto fill = [&](float l, float t, float r, float b, uint32_t color) {
-        brush_->SetColor(RgbToD2D(color));
-        rt_->FillRectangle(D2D1::RectF(l, t, r, b), brush_.Get());
-    };
-    auto write = [&](const std::wstring& s, IDWriteTextFormat* format, float l, float t, float r, float b, uint32_t color) {
-        brush_->SetColor(RgbToD2D(color));
-        rt_->DrawText(s.c_str(), static_cast<UINT32>(s.size()), format, D2D1::RectF(l, t, r, b), brush_.Get(),
-                      D2D1_DRAW_TEXT_OPTIONS_CLIP);
-    };
-    fill(left, 0.0f, width, height, bg);
-    fill(left, 0.0f, left + 1.0f, height, line);
-
-    // The host, and the buttons: up a folder, refresh, upload, close.
-    constexpr float kHeader = 30.0f, kPath = 22.0f, kFooter = 28.0f, kButton = 26.0f;
-    const struct { const char* action; const wchar_t* glyph; } buttons[] = {
-        {"close", L"\xE711"}, {"upload", L"\xE898"}, {"refresh", L"\xE72C"}, {"up", L"\xE74A"}};
-    float x = width - 4.0f;
-    for (const auto& b : buttons) {
-        const RectF r{x - kButton, 2.0f, x, kHeader - 2.0f};
-        write(b.glyph, iconFormat_.Get(), r.left, r.top, r.right, r.bottom, text);
-        state.sidebarHits.push_back({b.action, -1, r});
-        x -= kButton;
-    }
-    write(v.title, trimmedFormat_.Get(), left + 10.0f, 0.0f, x - 4.0f, kHeader, text);
-    write(v.folder, trimmedFormat_.Get(), left + 10.0f, kHeader, width - 8.0f, kHeader + kPath, dim);
-    fill(left + 1.0f, kHeader + kPath, width, kHeader + kPath + 1.0f, line);
-
-    // The list.
-    const float top = kHeader + kPath + 2.0f, bottom = height - kFooter;
-    const int visible = std::max(0, static_cast<int>((bottom - top) / kSidebarRowHeight));
-    state.sidebarVisibleRows = visible;
-    for (int i = 0; i < visible; ++i) {
-        const int row = v.firstRow + i;
-        if (row < 0 || row >= static_cast<int>(v.rows.size())) break;
-        const SidebarRow& r = v.rows[static_cast<size_t>(row)];
-        const float y = top + static_cast<float>(i) * kSidebarRowHeight;
-        if (row == v.selected) fill(left + 1.0f, y, width, y + kSidebarRowHeight, select);
-        write(r.folder ? L"\xF12B" : L"\xE7C3", iconFormat_.Get(), left + 6.0f, y, left + 26.0f, y + kSidebarRowHeight,
-              r.folder ? 0xE0B341 : dim);
-        const float sizeWidth = r.detail.empty() ? 0.0f : 64.0f;
-        write(r.name, trimmedFormat_.Get(), left + 30.0f, y, width - 10.0f - sizeWidth, y + kSidebarRowHeight, text);
-        if (sizeWidth > 0.0f) write(r.detail, rightFormat_.Get(), width - 10.0f - sizeWidth, y, width - 10.0f, y + kSidebarRowHeight, dim);
-        state.sidebarHits.push_back({"row", row, RectF{left + 1.0f, y, width, y + kSidebarRowHeight}});
-    }
-    // A scroll position marker, when there is more than fits.
-    if (static_cast<int>(v.rows.size()) > visible && visible > 0) {
-        const float span = bottom - top, frac = static_cast<float>(visible) / static_cast<float>(v.rows.size());
-        const float start = top + span * static_cast<float>(v.firstRow) / static_cast<float>(v.rows.size());
-        fill(width - 4.0f, start, width - 1.0f, start + std::max(12.0f, span * frac), line);
-    }
-
-    // What is happening.
-    fill(left + 1.0f, bottom, width, bottom + 1.0f, line);
-    float footerRight = width - 8.0f;
-    if (v.progress >= 0.0f) {
-        const RectF cancel{width - kButton - 4.0f, bottom + 1.0f, width - 4.0f, height};
-        write(L"\xE711", iconFormat_.Get(), cancel.left, cancel.top, cancel.right, cancel.bottom, text);
-        state.sidebarHits.push_back({"cancel", -1, cancel});
-        footerRight = cancel.left - 4.0f;
-        fill(left + 10.0f, height - 5.0f, footerRight, height - 3.0f, line);
-        fill(left + 10.0f, height - 5.0f, left + 10.0f + (footerRight - left - 10.0f) * std::min(1.0f, v.progress),
-             height - 3.0f, 0x38BDF8);
-    }
-    write(v.footer, trimmedFormat_.Get(), left + 10.0f, bottom + 1.0f, footerRight, height - 4.0f,
-          v.error ? 0xF87171 : dim);
 }
 
 void Renderer::DrawStatusBanner(const std::string& msg, float width, float height) {

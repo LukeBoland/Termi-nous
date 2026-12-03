@@ -55,31 +55,6 @@ struct MenuItemHitRect {
     RectF closeRect;  // empty unless the item is an open session
 };
 
-// The remote files sidebar, as AppWindow wants it drawn.
-struct SidebarRow {
-    std::wstring name;
-    std::wstring detail;  // size, for files
-    bool folder = false;
-};
-
-struct SidebarView {
-    std::wstring title;   // the host
-    std::wstring folder;  // the remote folder shown
-    std::vector<SidebarRow> rows;  // the first is ".." unless the folder is "/"
-    int selected = -1;
-    int firstRow = 0;     // scrolled to
-    std::wstring footer;  // what is happening, or what went wrong
-    bool error = false;
-    float progress = -1.0f;  // 0 to 1 while a transfer runs
-};
-
-// A clickable part of the sidebar: one of its buttons, or a row of its list.
-struct SidebarHit {
-    std::string action;  // "up", "refresh", "upload", "close", "row", "cancel"
-    int row = -1;
-    RectF rect;
-};
-
 struct RenderState {
     const Settings* settings = nullptr;
     const std::vector<std::unique_ptr<Tab>>* tabs = nullptr;
@@ -110,11 +85,7 @@ struct RenderState {
     };
     std::vector<BarMark> barMarks;
 
-    float sidebarWidth = 0.0f;  // 0 when the sidebar isn't shown
     float reservedRight = 0.0f;  // for a plugin's side panel, a window of its own
-    SidebarView sidebar;
-    std::vector<SidebarHit> sidebarHits;  // populated by Render()
-    int sidebarVisibleRows = 0;
 
     // Populated by LayoutBar(), in tab bar coordinates.
     std::vector<BarItem> barItems;
@@ -153,7 +124,6 @@ public:
     static constexpr float kTabBarHeight = 36.0f;
     static constexpr float kPaneHeaderHeight = 24.0f;
     static constexpr float kPaneGap = 4.0f;
-    static constexpr float kSidebarRowHeight = 22.0f;
 
     // Compute terminal content rect inside a pane's outer bounds.
     RectF PaneContentRect(const RectF& paneBounds, float padding) const;
@@ -174,7 +144,6 @@ private:
     void DrawUnderline(uint16_t attrs, float left, float right, float baseline);
     void DrawOverlay(const RenderState& state, float width, float height);
     void DrawStatusBanner(const std::string& msg, float width, float height);
-    void DrawFileSidebar(RenderState& state, float width, float height);
 
     HWND hwnd_ = nullptr;
     ComPtr<ID2D1Factory> d2dFactory_;

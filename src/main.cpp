@@ -1,7 +1,6 @@
 #include "AppWindow.h"
 #include "Elevated.h"
 #include "SettingsDialog.h"
-#include "SshCommon.h"
 #include <objbase.h>
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
@@ -11,7 +10,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         if (argc >= 2 && wcscmp(argv[1], L"--elevated-host") == 0) {
             return argc == 5 ? tn::RunElevatedHost(argv[2], argv[3], wcstoul(argv[4], nullptr, 10)) : 2;
         }
-        // Started by ssh, for a tunnel or the files sidebar, to ask for a password.
+        // Started by ssh, for the SSH plugin's tunnels or files sidebar, to ask for a password.
         if (GetEnvironmentVariableW(L"TERMINOUS_ASKPASS", nullptr, 0) > 0) {
             const std::wstring prompt = argc >= 2 ? argv[1] : L"";
             LocalFree(argv);
@@ -19,13 +18,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         }
         LocalFree(argv);
     }
-    {
-        // ssh without a terminal asks for passwords through this program.
-        std::wstring self(32768, L'\0');
-        self.resize(GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size())));
-        tn::SetAskPassProgram(self);
-    }
-    OleInitialize(nullptr);  // COM, and dragging files out of the sidebar
+    OleInitialize(nullptr);  // COM, and dragging files out of plugins' windows
 
     int exitCode = 0;
     {

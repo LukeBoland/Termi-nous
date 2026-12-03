@@ -10,6 +10,7 @@
 #include <shlobj.h>
 
 #include "../PluginKit.h"
+#include "FilesPanel.h"
 #include "SshConfig.h"
 #include "SshDialog.h"
 #include "Tunnels.h"
@@ -20,7 +21,8 @@ namespace {
 using namespace tn;
 
 constexpr uint32_t kColor = 0xC0392B;
-constexpr UINT_PTR kTimerPoll = 1;
+constexpr UINT_PTR kTimerPoll = 1, kTimerFiles = 2;
+constexpr WPARAM kWakeTunnels = 0, kWakeFiles = 1;
 
 SshSettings g_settings;
 std::vector<std::string> g_configHosts;  // from ~/.ssh/config
@@ -98,20 +100,29 @@ void ToggleTunnel(size_t i) {
 int Load(const TnHostApi* host, char* error, size_t errorSize) {
     plugin::Host() = host;
     SetAskPassProgram(host->ProgramPath(host->host));
-    if (!g_mailbox.Open(L"TermiNousSshPlugin", [](WPARAM, LPARAM) { Poll(); })) {
+    if (!g_mailbox.Open(L"TermiNousSshPlugin", [](WPARAM what, LPARAM) { what == kWakeFiles ? files::Poll() : Poll(); }) ||
+        !files::Open([] { g_mailbox.Post(kWakeFiles); })) {
+        files::Close();
+        g_mailbox.Close();
         plugin::CopyOut("Its window couldn't be made.", error, errorSize);
         plugin::Host() = nullptr;
         return 0;
     }
     // Tunnels run in the background, whether or not their host has a tab open.
-    g_tunnels = std::make_unique<TunnelManager>([] { g_mailbox.Post(); });
+    g_tunnels = std::make_unique<TunnelManager>([] { g_mailbox.Post(kWakeTunnels); });
     Reload(true);
     SetTimer(g_mailbox.hwnd(), kTimerPoll, 1000, [](HWND, UINT, UINT_PTR, DWORD) { Poll(); });
+    // The files sidebar follows the session in use, and the folder its shell is in.
+    SetTimer(g_mailbox.hwnd(), kTimerFiles, 200, [](HWND, UINT, UINT_PTR, DWORD) { files::Tick(); });
     return 1;
 }
 
 void Unload() {
-    if (g_mailbox.hwnd()) KillTimer(g_mailbox.hwnd(), kTimerPoll);
+    if (g_mailbox.hwnd()) {
+        KillTimer(g_mailbox.hwnd(), kTimerPoll);
+        KillTimer(g_mailbox.hwnd(), kTimerFiles);
+    }
+    files::Close();  // ends the sidebar's connections
     g_tunnels.reset();  // ends their ssh processes, and the threads reading them
     g_mailbox.Close();
     g_settings = {};
@@ -177,11 +188,15 @@ void Commands(void* context, void (*add)(void*, const TnCommand*)) {
     add(context, &settings);
     const TnCommand stop{"stopTunnels", "Stop All SSH Tunnels", nullptr};
     add(context, &stop);
+    const TnCommand files{"toggleFileSidebar", "Toggle Remote Files Sidebar (SFTP)", "ctrl+shift+l"};
+    add(context, &files);
 }
 
 void RunCommand(const char* id) {
     const std::string command = id;
-    if (command == "hosts") {
+    if (command == "toggleFileSidebar") {
+        files::Toggle();
+    } else if (command == "hosts") {
         EditSettings(plugin::MainWindow(), SshDialogStart::List);
     } else if (command == "stopTunnels" && g_tunnels) {
         g_tunnels->StopAll();
@@ -198,8 +213,8 @@ const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "ssh",
     "SSH",
-    "Sessions with saved SSH hosts and those in ~/.ssh/config, and tunnels (port forwards) that stay open in the "
-    "background.",
+    "Sessions with saved SSH hosts and those in ~/.ssh/config, tunnels (port forwards) that stay open in the "
+    "background, and a sidebar with the files on the host of the SSH session in use.",
     "1.0",
     Load,
     nullptr,

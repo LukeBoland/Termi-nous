@@ -29,7 +29,7 @@
   <Import Project="..\Plugin.props" />
   <ItemDefinitionGroup>
     <Link>
-      <AdditionalDependencies>comdlg32.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>comdlg32.lib;shell32.lib;ole32.lib;d2d1.lib;dwrite.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -37,14 +37,20 @@
     <ClCompile Include="SshConfig.cpp" />
     <ClCompile Include="SshDialog.cpp" />
     <ClCompile Include="Tunnels.cpp" />
+    <ClCompile Include="FilesPanel.cpp" />
+    <ClCompile Include="Sftp.cpp" />
+    <ClCompile Include="SftpDrag.cpp" />
+    <ClCompile Include="SshCommon.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
-    <ClCompile Include="..\..\src\SshCommon.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="SshConfig.h" />
     <ClInclude Include="SshDialog.h" />
     <ClInclude Include="Tunnels.h" />
-    <ClInclude Include="..\..\src\SshCommon.h" />
+    <ClInclude Include="FilesPanel.h" />
+    <ClInclude Include="Sftp.h" />
+    <ClInclude Include="SftpDrag.h" />
+    <ClInclude Include="SshCommon.h" />
     <ClInclude Include="..\PluginKit.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

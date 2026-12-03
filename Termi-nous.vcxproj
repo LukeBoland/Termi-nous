@@ -76,7 +76,6 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\AppWindow.cpp" />
-    <ClCompile Include="src\FileSidebar.cpp" />
     <ClCompile Include="src\Plugins.cpp" />
     <ClCompile Include="src\PluginHost.cpp" />
     <ClCompile Include="src\KeyHook.cpp" />
@@ -89,15 +88,11 @@
     <ClCompile Include="src\Session.cpp" />
     <ClCompile Include="src\PacedWriter.cpp" />
     <ClCompile Include="src\Elevated.cpp" />
-    <ClCompile Include="src\SshCommon.cpp" />
-    <ClCompile Include="src\Sftp.cpp" />
-    <ClCompile Include="src\SftpDrag.cpp" />
     <ClCompile Include="src\Terminal.cpp" />
     <ClCompile Include="src\Workspace.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\AppWindow.h" />
-    <ClInclude Include="src\FileSidebar.h" />
     <ClInclude Include="src\DialogKit.h" />
     <ClInclude Include="src\Plugins.h" />
     <ClInclude Include="src\FileNames.h" />
@@ -110,9 +105,6 @@
     <ClInclude Include="src\Session.h" />
     <ClInclude Include="src\PacedWriter.h" />
     <ClInclude Include="src\Elevated.h" />
-    <ClInclude Include="src\SshCommon.h" />
-    <ClInclude Include="src\Sftp.h" />
-    <ClInclude Include="src\SftpDrag.h" />
     <ClInclude Include="src\Terminal.h" />
     <ClInclude Include="src\Utf.h" />
     <ClInclude Include="src\Win32Common.h" />
