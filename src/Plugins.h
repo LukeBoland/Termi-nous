@@ -33,6 +33,7 @@ public:
     };
     virtual bool ActiveSessionForPlugins(ActiveSession& out) = 0;
     virtual void OpenPluginProfile(const std::string& pluginId, const std::string& profileId, const std::string& variant) = 0;
+    virtual void OpenPluginProfileElevated(const std::string& pluginId, const std::string& profileId) = 0;
 };
 
 class PluginManager {

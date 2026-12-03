@@ -54,7 +54,6 @@ std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
     auto add = [&](const char* name, uint32_t color, const char* hint) { out.push_back({name, color, hint, {}, false}); };
     add("PowerShell", 0x2D7DD2, "PowerShell was not found");
     add("Command Prompt", 0x6C7A89, "Command Prompt was not found");
-    add("Git Bash", 0xF05032, "Git for Windows is not installed");
     add("WSL", 0xE95420, "No WSL distributions are installed");
     add("Serial", 0x8E44AD, "No serial ports");
     add("Telnet", 0x0E7490, "No telnet hosts");

@@ -13,7 +13,26 @@ std::vector<SessionSection> AppWindow::PluginSections() const {
     std::vector<SessionSection> out;
     if (!plugins_) return out;
     for (const auto& s : plugins_->Sections()) out.push_back({s.name, s.color, s.emptyHint, {}, false});
+    // The usual ones in their usual order, then any others by name; the user's own order comes on top of this.
+    static const char* kUsual[] = {"Git Bash", "Serial", "Telnet", "SSH"};
+    auto rank = [](const SessionSection& s) {
+        for (size_t i = 0; i < std::size(kUsual); ++i)
+            if (s.name == kUsual[i]) return i;
+        return std::size(kUsual);
+    };
+    std::stable_sort(out.begin(), out.end(), [&](const SessionSection& a, const SessionSection& b) {
+        return rank(a) != rank(b) ? rank(a) < rank(b) : a.name < b.name;
+    });
     return out;
+}
+
+void AppWindow::OpenPluginProfileElevated(const std::string& pluginId, const std::string& profileId) {
+    for (const Profile& p : settings_.profiles) {
+        if (p.plugin != pluginId || p.pluginProfile != profileId || p.elevatable == ElevatedShell::None) continue;
+        SummonPanel();
+        CreateElevatedTab(p.elevatable);
+        return;
+    }
 }
 
 void AppWindow::ApplyPluginContributions() {

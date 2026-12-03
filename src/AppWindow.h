@@ -137,6 +137,7 @@ private:
     void PluginMarksChanged() override;
     bool ActiveSessionForPlugins(ActiveSession& out) override;
     void OpenPluginProfile(const std::string& pluginId, const std::string& profileId, const std::string& variant) override;
+    void OpenPluginProfileElevated(const std::string& pluginId, const std::string& profileId) override;
 
     // The remote files sidebar (FileSidebar.cpp).
     void ToggleFileSidebar();

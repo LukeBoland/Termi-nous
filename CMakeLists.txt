@@ -83,6 +83,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
 
     terminous_plugin(plugin_tftp tftp plugins/tftp/TftpPlugin.cpp plugins/tftp/TftpWindow.cpp)
     target_link_libraries(plugin_tftp PRIVATE tn_tftp)
+    terminous_plugin(plugin_gitbash gitbash plugins/gitbash/GitBashPlugin.cpp)
 endif()
 
 # Unit test suite.

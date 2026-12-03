@@ -359,9 +359,12 @@ static void TestSections() {
     // The built-in sections are present, in order, with nothing installed or open.
     std::vector<std::unique_ptr<Tab>> tabs;
     auto none = BuildSections({}, tabs);
-    CHECK(none.size() == 7);
-    CHECK(none[0].name == "PowerShell" && none[1].name == "Command Prompt" && none[4].name == "Serial" &&
-          none[5].name == "Telnet" && none[6].name == "SSH");
+    CHECK(none.size() == 6);
+    CHECK(none.size() == 6 && none[0].name == "PowerShell" && none[1].name == "Command Prompt" && none[2].name == "WSL" &&
+          none[3].name == "Serial" && none[4].name == "Telnet" && none[5].name == "SSH");
+    // Plugins' come after, unless they are there already.
+    auto more = BuildSections({}, tabs, {}, {}, {{"Git Bash", 0xF05032, "Not installed", {}, false}, {"WSL", 0, "", {}, false}});
+    CHECK(more.size() == 7 && more[6].name == "Git Bash" && more[6].emptyHint == "Not installed" && more[2].color != 0);
 
     std::vector<Profile> profiles = {make("Python", "python.exe"), make("Windows PowerShell", "powershell.exe"),
                                      make("Command Prompt", "cmd.exe"), make("PowerShell 7", "pwsh.exe"),
@@ -370,10 +373,14 @@ static void TestSections() {
     tabs.push_back(std::make_unique<Tab>());
     tabs.back()->section = "Removed";
     auto s = BuildSections(profiles, tabs);
-    CHECK(s.size() == 9);
-    CHECK((s[0].profiles == std::vector<size_t>{1, 3}));
-    CHECK((s[1].profiles == std::vector<size_t>{2}));
-    CHECK(s[7].name == "Python" && s[8].name == "Removed");
+    CHECK(s.size() == 8);
+    CHECK(s.size() == 8 && (s[0].profiles == std::vector<size_t>{1, 3}));
+    CHECK(s.size() == 8 && (s[1].profiles == std::vector<size_t>{2}));
+    CHECK(s.size() == 8 && s[6].name == "Python" && s[7].name == "Removed");
+    // A plugin's profile names its section.
+    Profile fromPlugin = make("SSH: Web", "ssh.exe web", "ssh");
+    fromPlugin.section = "Remote";
+    CHECK(SectionNameFor(fromPlugin) == "Remote");
 }
 
 static void TestHiddenSections() {
@@ -384,14 +391,14 @@ static void TestHiddenSections() {
         return s;
     };
     CHECK(names({}, {"Git Bash", "Serial", "Telnet", "Nonsense"}) == "PowerShell;Command Prompt;WSL;SSH;");
-    CHECK(names({"SSH", "WSL"}, {"PowerShell", "Serial"}) == "SSH;WSL;Command Prompt;Git Bash;Telnet;");
+    CHECK(names({"SSH", "WSL"}, {"PowerShell", "Serial"}) == "SSH;WSL;Command Prompt;Telnet;");
     // One with open sessions can still be reached, after the others, so that their keys don't change.
     tabs.push_back(std::make_unique<Tab>());
     tabs.back()->section = "Git Bash";
     CHECK(names({}, {"Git Bash", "Serial", "Telnet"}) == "PowerShell;Command Prompt;WSL;SSH;-Git Bash;");
     tabs.clear();
     const std::vector<std::string> all = {"PowerShell", "Command Prompt", "Git Bash", "WSL", "Serial", "Telnet", "SSH"};
-    CHECK(BuildSections({}, tabs, {}, all).size() == 7);  // hiding everything hides nothing
+    CHECK(BuildSections({}, tabs, {}, all).size() == 6);  // hiding everything hides nothing
     Json root;
     CHECK(Json::Parse(R"({"hiddenSections": ["SSH", "Serial"]})", root));
     CHECK((ParseSettings(root).hiddenSections == std::vector<std::string>{"SSH", "Serial"}));
@@ -558,8 +565,9 @@ static void TestTabNumbers() {
 static void TestSectionOrderAndSettingsEdits() {
     std::vector<std::unique_ptr<Tab>> tabs;
     auto s = BuildSections({}, tabs, {"Serial", "Unknown", "Command Prompt"});
-    CHECK(s.size() == 7);
-    CHECK(s[0].name == "Serial" && s[1].name == "Command Prompt" && s[2].name == "PowerShell" && s[6].name == "SSH");
+    CHECK(s.size() == 6);
+    CHECK(s.size() == 6 && s[0].name == "Serial" && s[1].name == "Command Prompt" && s[2].name == "PowerShell" &&
+          s[5].name == "SSH");
 
     Json root;
     CHECK(Json::Parse(R"({"tabBarMonitor": "pointer", "sectionOrder": ["SSH", "WSL"]})", root));

@@ -64,7 +64,6 @@ constexpr ElevatedChoice kElevatedChoices[] = {
     {ElevatedShell::PowerShell, "PowerShell", "Windows PowerShell", "powershell.exe"},
     {ElevatedShell::Pwsh, "PowerShell", "PowerShell 7", "pwsh.exe"},
     {ElevatedShell::PwshPreview, "PowerShell", "PowerShell 7 Preview", "pwsh.exe"},
-    {ElevatedShell::GitBash, "Git Bash", "Git Bash", "bash.exe"},
 };
 
 uint8_t CurrentModifiers() {
@@ -457,17 +456,25 @@ void AppWindow::CreateElevatedTab(ElevatedShell shell) {
     const ElevatedChoice* choice = nullptr;
     for (const auto& c : kElevatedChoices)
         if (c.shell == shell) choice = &c;
-    if (!choice) return;
+    // Or a plugin's profile that says it can run as administrator, such as Git Bash.
+    const Profile* fromPlugin = nullptr;
+    for (const Profile& p : settings_.profiles)
+        if (!choice && p.elevatable == shell) fromPlugin = &p;
+    if (!choice && !fromPlugin) return;
+    const std::string name = choice ? choice->profile : fromPlugin->name;
     if (!IsElevatedShellAvailable(shell)) {
-        ShowStatusBanner(std::string(choice->profile) + " is not installed", 5000);
+        ShowStatusBanner(name + " is not installed where it can run as administrator", 5000);
         return;
     }
     Profile profile;
-    if (const Profile* p = settings_.FindProfile(choice->profile)) profile = *p;  // just for its appearance
-    profile.name = choice->profile;
+    if (const Profile* p = settings_.FindProfile(name)) profile = *p;  // just for its appearance
+    profile.name = name;
     profile.type = ProfileType::Local;
     profile.kind = "local";
-    profile.commandLine = choice->program;  // what runs elevated is fixed; this only decides the section
+    // What runs elevated is fixed by Elevated.cpp; this only decides the section.
+    profile.commandLine = choice ? choice->program : "";
+    profile.section = choice ? "" : fromPlugin->section;
+    profile.plugin.clear();
     profile.startupCommand.clear();
     profile.elevated = shell;
     CreateNewTab(profile);
@@ -729,7 +736,6 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (plugins_ && plugins_->RunCommand(action)) return true;  // "plugin.command"
     if (action == "newElevatedTab") { CreateElevatedTab(ElevatedShell::Cmd); return true; }
     if (action == "newElevatedPowerShellTab") { CreateElevatedTab(ElevatedShell::PowerShell); return true; }
-    if (action == "newElevatedGitBashTab") { CreateElevatedTab(ElevatedShell::GitBash); return true; }
     return false;
 }
 
@@ -779,7 +785,6 @@ void AppWindow::RebuildOverlayItems() {
             {"Toggle Fullscreen", "toggleFullscreen"},
             {"New Command Prompt as Administrator", "newElevatedTab"},
             {"New Windows PowerShell as Administrator", "newElevatedPowerShellTab"},
-            {"New Git Bash as Administrator", "newElevatedGitBashTab"},
             {"Settings...", "settings"},
             {"SSH and Telnet Hosts...", "hosts"},
             {"Serial Ports...", "serialPorts"},
@@ -979,6 +984,15 @@ void AppWindow::RebuildOverlayItems() {
             item.label = std::string("+ New ") + choice.profile + " (Administrator)";
             item.actionId = "newElevatedTab";
             item.indexPayload = static_cast<int>(choice.shell);
+            renderState_.overlayItems.push_back(std::move(item));
+        }
+        for (size_t pi : section.profiles) {
+            const Profile& p = settings_.profiles[pi];
+            if (p.elevatable == ElevatedShell::None || !IsElevatedShellAvailable(p.elevatable)) continue;
+            OverlayItem item;
+            item.label = "+ New " + p.name + " (Administrator)";
+            item.actionId = "newElevatedTab";
+            item.indexPayload = static_cast<int>(p.elevatable);
             renderState_.overlayItems.push_back(std::move(item));
         }
         if (renderState_.overlayItems.empty()) {

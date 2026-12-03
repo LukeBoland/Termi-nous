@@ -134,6 +134,9 @@ typedef struct TnHostApi {
     void (*SetSidePanel)(void* host, const char* pluginId, void* hwnd, int width);
     /* Starts a session of one of the plugin's profiles, with a variant if it has them. */
     void (*OpenProfile)(void* host, const char* pluginId, const char* profileId, const char* variant);
+    /* Starts one of the plugin's profiles as administrator, if its `elevated` names a shell Termi-nous can run so.
+     * What runs is fixed by Termi-nous, from where Windows or the shell's installer put it, not by the plugin. */
+    void (*OpenProfileElevated)(void* host, const char* pluginId, const char* profileId);
 } TnHostApi;
 
 /* A plugin: what TnGetPlugin returns. It must stay valid while the DLL is loaded. */

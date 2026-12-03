@@ -38,7 +38,6 @@ const ShortcutInfo kShortcuts[] = {
     {"newDefaultTab", "ctrl+shift+n", "New session of the default shell"},
     {"newElevatedTab", "ctrl+shift+a", "New Command Prompt as administrator"},
     {"newElevatedPowerShellTab", "ctrl+shift+s", "New Windows PowerShell as administrator"},
-    {"newElevatedGitBashTab", "ctrl+shift+g", "New Git Bash as administrator"},
     {"nextTab", "ctrl+tab", "Next session"},
     {"prevTab", "ctrl+shift+tab", "Previous session"},
     {"renameTab", "ctrl+shift+r", "Rename session"},
@@ -1074,10 +1073,6 @@ std::vector<Profile> DiscoverProfiles() {
     DiscoverPwsh(out);
 
     out.push_back(MakeLocal("Command Prompt", "cmd.exe", "C:\\", "local", 0x6C7A89));
-
-    std::wstring gitBash = ExpandEnv(L"%ProgramFiles%\\Git\\bin\\bash.exe");
-    if (FileExists(gitBash))
-        out.push_back(MakeLocal("Git Bash", WideToUtf8(L"\"" + gitBash + L"\" --login -i"), "git", "local", 0xF05032));
 
     // WSL distributions from the registry.
     HKEY lxss;

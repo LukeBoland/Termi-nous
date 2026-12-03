@@ -171,6 +171,9 @@ TnHostApi PluginManager::MakeApi(PluginManager* self) {
     api.OpenProfile = [](void* h, const char* pluginId, const char* profileId, const char* variant) {
         Self(h)->host_.OpenPluginProfile(Str(pluginId), Str(profileId), Str(variant));
     };
+    api.OpenProfileElevated = [](void* h, const char* pluginId, const char* profileId) {
+        Self(h)->host_.OpenPluginProfileElevated(Str(pluginId), Str(profileId));
+    };
     return api;
 }
 
