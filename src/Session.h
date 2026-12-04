@@ -100,6 +100,7 @@ public:
 
     bool isAlive() const { return session_ && session_->IsAlive(); }
     bool isElevated() const { return session_ && session_->IsElevated(); }
+    void SetCellSize(float width, float height) { term_.SetCellSize(width, height); }
     void* embeddedWindow() const { return session_ ? session_->EmbeddedWindow() : nullptr; }
     bool hasExited() const { return exited_; }
     int exitCode() const { return exitCode_; }

@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cwctype>
 
+#include "Images.h"
 #include "Utf.h"
 
 namespace tn {
@@ -48,6 +49,90 @@ Cell Terminal::BlankCell() const {
     Cell c;
     c.bg = pen_.bg;  // erase uses current background (BCE)
     return c;
+}
+
+void Terminal::SetCellSize(float width, float height) {
+    if (width > 0 && height > 0) {
+        cellWidth_ = width;
+        cellHeight_ = height;
+    }
+}
+
+void Terminal::PruneImages() {
+    const int64_t first = firstLine();
+    images_.erase(std::remove_if(images_.begin(), images_.end(),
+                                 [&](const ImagePlacement& p) { return p.line + p.rows <= first; }),
+                  images_.end());
+    // At most this much of them kept: the oldest go first.
+    constexpr size_t kMaxBytes = 256u << 20;
+    size_t bytes = 0;
+    for (auto it = images_.rbegin(); it != images_.rend(); ++it) {
+        bytes += it->image->file.size() + it->image->pixels.size() * 4;
+        if (bytes > kMaxBytes) {
+            images_.erase(images_.begin(), it.base());
+            break;
+        }
+    }
+}
+
+void Terminal::DropImagesAt(int64_t line, int col) {
+    images_.erase(std::remove_if(images_.begin(), images_.end(),
+                                 [&](const ImagePlacement& p) {
+                                     return p.alt == usingAlt_ && line >= p.line && line < p.line + p.rows &&
+                                            col >= p.col && col < p.col + p.cols;
+                                 }),
+                  images_.end());
+}
+
+// The image goes at the cursor, over blank cells, and the cursor goes to the start of the line under it.
+void Terminal::ShowImage(std::shared_ptr<InlineImage> image, float width, float height) {
+    static uint64_t nextId = 1;
+    image->id = nextId++;
+    ImagePlacement p;
+    p.image = image;
+    p.width = width;
+    p.height = height;
+    p.cols = std::clamp(static_cast<int>(std::ceil(width / cellWidth_)), 1, cols_ - cx_);
+    p.rows = std::max(1, static_cast<int>(std::ceil(height / cellHeight_)));
+    p.col = cx_;
+    p.alt = usingAlt_;
+    pendingWrap_ = false;
+    for (int r = 0; r < p.rows; ++r) {
+        if (r == 0) p.line = AbsCursorLine();
+        Line& l = screen_[static_cast<size_t>(cy_)];
+        for (int c = p.col; c < p.col + p.cols && c < cols_; ++c) l.cells[static_cast<size_t>(c)] = BlankCell();
+        LineFeed();
+    }
+    // Lines scrolled into the scrollback keep their numbers, so the image moves up with them.
+    cx_ = 0;
+    images_.push_back(std::move(p));
+    PruneImages();
+    Touch();
+}
+
+void Terminal::DcsDispatch() {
+    // Sixel: DCS P1 ; P2 ; P3 q data. P2 = 1 leaves what isn't drawn clear.
+    const std::string& d = dcsBuffer_;
+    size_t q = 0;
+    while (q < d.size() && ((d[q] >= '0' && d[q] <= '9') || d[q] == ';')) ++q;
+    if (q < d.size() && d[q] == 'q') {
+        int params[3] = {0, 0, 0};
+        int k = 0;
+        for (size_t i = 0; i < q && k < 3; ++i) {
+            if (d[i] == ';') ++k;
+            else params[k] = params[k] * 10 + (d[i] - '0');
+        }
+        auto image = std::make_shared<InlineImage>();
+        int w = 0, h = 0;
+        if (DecodeSixel(d.substr(q + 1), params[1] == 1, 0x000000, image->pixels, w, h)) {
+            image->pixelWidth = w;
+            image->pixelHeight = h;
+            float dw = 0, dh = 0;
+            FitImage(w, h, "auto", "auto", true, cols_, rows_, cellWidth_, cellHeight_, dw, dh);
+            ShowImage(image, dw, dh);
+        }
+    }
+    dcsBuffer_.clear();
 }
 
 const std::string& Terminal::LinkTarget(uint16_t id) const {
@@ -100,6 +185,7 @@ void Terminal::Reset() {
     keyFlags_.clear();
     altKeyFlags_.clear();
     progressState_ = progressValue_ = 0;
+    images_.clear();
     state_ = State::Ground;
     tabStops_.assign(static_cast<size_t>(cols_), false);
     for (int i = 0; i < cols_; i += 8) tabStops_[static_cast<size_t>(i)] = true;
@@ -181,7 +267,12 @@ void Terminal::ProcessCodepoint(char32_t c) {
                 return;
             }
             if (c == ']') { state_ = State::Osc; oscBuffer_.clear(); return; }
-            if (c == 'P' || c == 'X' || c == '^' || c == '_') { state_ = State::Dcs; return; }
+            if (c == 'P' || c == 'X' || c == '^' || c == '_') {
+                state_ = State::Dcs;
+                dcsBuffer_.clear();
+                if (c != 'P') dcsBuffer_ = "\x01";  // not a DCS: kept from being taken for one
+                return;
+            }
             if (c == '(' || c == ')' || c == '*' || c == '+') {
                 intermediates_ = static_cast<char>(c);
                 state_ = State::Charset;
@@ -239,7 +330,9 @@ void Terminal::ProcessCodepoint(char32_t c) {
             if (c == 0x07) { OscDispatch(); state_ = State::Ground; return; }
             if (c == 0x1B) { state_ = State::OscEscape; return; }
             if (c == 0x9C) { OscDispatch(); state_ = State::Ground; return; }
-            if (oscBuffer_.size() < 65536) AppendUtf8(oscBuffer_, c);
+            // Images (OSC 1337 File=) are long; anything else is cut short.
+            if (oscBuffer_.size() < 65536 || (oscBuffer_.size() < (32u << 20) && oscBuffer_.rfind("1337;", 0) == 0))
+                AppendUtf8(oscBuffer_, c);
             return;
 
         case State::OscEscape:
@@ -251,11 +344,17 @@ void Terminal::ProcessCodepoint(char32_t c) {
 
         case State::Dcs:
             if (c == 0x1B) { state_ = State::DcsEscape; return; }
-            if (c == 0x07 || c == 0x9C) { state_ = State::Ground; }
+            if (c == 0x07 || c == 0x9C) { DcsDispatch(); state_ = State::Ground; return; }
+            if (c < 0x80 && dcsBuffer_.size() < (32u << 20)) dcsBuffer_.push_back(static_cast<char>(c));
             return;
 
         case State::DcsEscape:
-            state_ = (c == '\\') ? State::Ground : State::Dcs;
+            if (c == '\\') {
+                DcsDispatch();
+                state_ = State::Ground;
+            } else {
+                state_ = State::Dcs;
+            }
             return;
     }
 }
@@ -285,6 +384,7 @@ void Terminal::Print(char32_t c) {
     }
 
     if (insertMode_) InsertChars(w);
+    if (!images_.empty()) DropImagesAt(AbsCursorLine(), cx_);
 
     Line& line = screen_[static_cast<size_t>(cy_)];
     // Overwriting half of a wide char: clear its partner.
@@ -369,6 +469,7 @@ void Terminal::ScrollUp(int top, int bottom, int n) {
             if (scrollback_.size() > maxScrollback_) {
                 scrollback_.pop_front();
                 ++dropped_;
+                if (!images_.empty()) PruneImages();
             }
         }
         screen_.erase(screen_.begin() + top);
@@ -602,6 +703,9 @@ void Terminal::SwitchAltScreen(bool on, bool saveCursor) {
         std::swap(screen_, altScreen_);
         usingAlt_ = false;
         if (saveCursor) RestoreCursor();
+        // The alternate screen's images go with it.
+        images_.erase(std::remove_if(images_.begin(), images_.end(), [](const ImagePlacement& p) { return p.alt; }),
+                      images_.end());
     }
     pendingWrap_ = false;
     ClampCursor();
@@ -617,9 +721,14 @@ void Terminal::EraseInDisplay(int mode) {
         for (int y = 0; y < cy_; ++y) screen_[static_cast<size_t>(y)] = BlankLine();
     } else if (mode == 2) {
         for (auto& l : screen_) l = BlankLine();
+        const int64_t top = screenTop();
+        images_.erase(std::remove_if(images_.begin(), images_.end(),
+                                     [&](const ImagePlacement& p) { return p.alt == usingAlt_ && p.line + p.rows > top; }),
+                      images_.end());
     } else if (mode == 3) {
         dropped_ += static_cast<int64_t>(scrollback_.size());
         scrollback_.clear();
+        PruneImages();
     }
 }
 
@@ -767,6 +876,19 @@ void Terminal::OscDispatch() {
                 pen_.link = 0;  // too many to remember
             }
         }
+    } else if (cmd == "1337" && arg.rfind("File=", 0) == 0) {
+        ITermFile file;
+        int w = 0, h = 0;
+        if (ParseITermFile(arg, file) && file.args["inline"] == "1" && ImageFileSize(file.data, w, h)) {
+            auto image = std::make_shared<InlineImage>();
+            image->pixelWidth = w;
+            image->pixelHeight = h;
+            image->file = std::move(file.data);
+            float dw = 0, dh = 0;
+            FitImage(w, h, file.args["width"], file.args["height"], file.args["preserveAspectRatio"] != "0", cols_, rows_,
+                     cellWidth_, cellHeight_, dw, dh);
+            ShowImage(image, dw, dh);
+        }
     } else if (cmd == "777") {
         // OSC 777 ; notify ; title ; body
         if (arg.rfind("notify;", 0) == 0) {
@@ -832,7 +954,11 @@ void Terminal::Resize(int cols, int rows) {
         for (int i = 0; i < pushable; ++i) {
             if (!usingAlt_) {
                 scrollback_.push_back(std::move(screen_.front()));
-                if (scrollback_.size() > maxScrollback_) { scrollback_.pop_front(); ++dropped_; }
+                if (scrollback_.size() > maxScrollback_) {
+                    scrollback_.pop_front();
+                    ++dropped_;
+                    if (!images_.empty()) PruneImages();
+                }
             }
             screen_.erase(screen_.begin());
         }

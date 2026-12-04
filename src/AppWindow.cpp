@@ -586,6 +586,7 @@ void AppWindow::ResizeAllPanesToLayout() {
             RectF content = renderer_.PaneContentRect(pl.bounds, static_cast<float>(settings_.padding));
             int cols = std::max(10, static_cast<int>(std::floor(content.width() / renderer_.cellWidth())));
             int rows = std::max(2, static_cast<int>(std::floor(content.height() / renderer_.cellHeight())));
+            pl.pane->SetCellSize(renderer_.cellWidth(), renderer_.cellHeight());  // what images are measured against
             pl.pane->Resize(cols, rows);
         }
     }

@@ -68,6 +68,7 @@ Also tried in the running program on Windows 11. What hasn't been tried yet is l
 | Containers | In the running program with Docker installed but not running: the menu says so. Untested with a container running |
 | DOSBox | DOSBox Staging 0.83.1 in the running program: found where winget installs it; a saved game's folder (with a space in its name) mounted as `C:` and its command run (DOS wrote the file it was told to); its window in the pane, the pane's size, inside the terminal's window on monitor 1 and nowhere else; popped out and put back; hidden with its tab and shown again; closing the tab closing it; `exitAfter` ending the session. With a stand-in (`tests/fake_dosbox.cpp`) and `"embed": false`: Enter bringing its window forward. Unit tests for the command line and settings |
 | Terminal features for agents | Unit tests for each. In the running program: an OSC 8 link of a refused kind (`ms-settings:`) refused on `Ctrl`+click; an OSC 777 notification from a background tab marking it (*Bell*); focus reports reaching bash in WSL through ConPTY (`ESC [ O` on leaving the pane, `ESC [ I` on coming back); progress at 60% and then an error, on the pane's header and its tab; with the Kitty keyboard protocol on, Shift+Enter, Ctrl+Enter and Esc reaching bash in WSL as `CSI 13;2u`, `CSI 13;5u` and `CSI 27u` |
+| Inline images | In the running program: a PNG through OSC 1337 from WSL, 60 cells wide, with the text going on below it; Sixel over telnet (three coloured bands); privacy mode hiding the PNG. Sixel from WSL doesn't arrive: Windows' pseudoconsole doesn't pass it on. Unit tests for base64, image sizes, iTerm2 arguments, sizing, Sixel decoding and where images go |
 | One copy at a time | Starting it again while it runs: the new copy exits at once, and the running one shows its terminal again |
 | Session Finished notification | Windows receives it. Not seen on screen by a test |
 | PowerShell 7 from Program Files, light and high contrast themes, backdrops, drag and drop | Untested |
@@ -81,7 +82,7 @@ None known. Fixed most recently: SSH tunnels being taken for dropped as soon as 
 - [x] **Phase 2**: SSH tunnels, SFTP, the remote files sidebar with folders and dragging out, and passwords without a terminal.
 - [ ] **Phase 3: AI assistant**: chat and prompt translation with local or cloud models, secret redaction and per-session permission.
 - [ ] **Phase 4: remote desktops and serial transfers**: RDP and VNC in tabs; hex view and X/Y/ZMODEM for serial sessions.
-- [ ] **Phase 5: graphics and structured output**: Sixel, Kitty and iTerm2 images; an inspector for JSON, YAML and CSV.
+- [ ] **Phase 5: graphics and structured output**: Sixel and iTerm2 images are done ([Images.cpp](src/Images.cpp)); still to do are the Kitty graphics protocol and an inspector for JSON, YAML and CSV.
 
 In the specification but not yet in a phase:
 

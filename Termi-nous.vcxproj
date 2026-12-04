@@ -51,7 +51,7 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>d2d1.lib;dwrite.lib;dwmapi.lib;uxtheme.lib;shlwapi.lib;shell32.lib;comdlg32.lib;ole32.lib;advapi32.lib;user32.lib;gdi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>d2d1.lib;dwrite.lib;windowscodecs.lib;dwmapi.lib;uxtheme.lib;shlwapi.lib;shell32.lib;comdlg32.lib;ole32.lib;advapi32.lib;user32.lib;gdi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -71,7 +71,7 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>d2d1.lib;dwrite.lib;dwmapi.lib;uxtheme.lib;shlwapi.lib;shell32.lib;comdlg32.lib;ole32.lib;advapi32.lib;user32.lib;gdi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>d2d1.lib;dwrite.lib;windowscodecs.lib;dwmapi.lib;uxtheme.lib;shlwapi.lib;shell32.lib;comdlg32.lib;ole32.lib;advapi32.lib;user32.lib;gdi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -89,6 +89,7 @@
     <ClCompile Include="src\PacedWriter.cpp" />
     <ClCompile Include="src\SyncGate.cpp" />
     <ClCompile Include="src\KittyKeys.cpp" />
+    <ClCompile Include="src\Images.cpp" />
     <ClCompile Include="src\Elevated.cpp" />
     <ClCompile Include="src\Terminal.cpp" />
     <ClCompile Include="src\Workspace.cpp" />
@@ -108,6 +109,7 @@
     <ClInclude Include="src\PacedWriter.h" />
     <ClInclude Include="src\SyncGate.h" />
     <ClInclude Include="src\KittyKeys.h" />
+    <ClInclude Include="src\Images.h" />
     <ClInclude Include="src\Elevated.h" />
     <ClInclude Include="src\Terminal.h" />
     <ClInclude Include="src\Utf.h" />

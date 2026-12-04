@@ -5,6 +5,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -72,6 +73,25 @@ struct SearchMatch {
 
 int CharWidth(char32_t cp);
 
+// An image shown in the terminal (OSC 1337 File=, or Sixel): either the file as it came, for the renderer to decode,
+// or pixels already decoded (0xAARRGGBB).
+struct InlineImage {
+    uint64_t id = 0;  // unique, for caching what is drawn
+    int pixelWidth = 0, pixelHeight = 0;
+    std::string file;
+    std::vector<uint32_t> pixels;
+};
+
+// Where one is: its top-left cell, and its size in device-independent pixels and in cells.
+struct ImagePlacement {
+    std::shared_ptr<const InlineImage> image;
+    int64_t line = 0;  // absolute
+    int col = 0;
+    float width = 0, height = 0;
+    int cols = 0, rows = 0;
+    bool alt = false;  // on the alternate screen
+};
+
 class Terminal {
 public:
     Terminal(int cols, int rows, size_t maxScrollback = 10000);
@@ -108,6 +128,10 @@ public:
     int keyboardFlags() const { return (usingAlt_ ? altKeyFlags_ : keyFlags_).empty() ? 0 : (usingAlt_ ? altKeyFlags_ : keyFlags_).back(); }
     // Where an OSC 8 hyperlink leads, by the id in Cell::link; "" for none.
     const std::string& LinkTarget(uint16_t id) const;
+    // Images shown, on either screen (ImagePlacement::alt says which), and the size of a cell they are measured
+    // against, which the renderer sets.
+    const std::vector<ImagePlacement>& images() const { return images_; }
+    void SetCellSize(float width, float height);
     // OSC 9;4 progress: state 0 none, 1 normal, 2 error, 3 indeterminate, 4 paused; value 0 to 100.
     int progressState() const { return progressState_; }
     int progressValue() const { return progressValue_; }
@@ -191,6 +215,13 @@ private:
     std::vector<std::string> links_{std::string()};  // OSC 8 targets; 0 is none
     std::map<std::string, uint16_t> linkIds_;
     int progressState_ = 0, progressValue_ = 0;
+    std::string dcsBuffer_;
+    std::vector<ImagePlacement> images_;
+    float cellWidth_ = 8.0f, cellHeight_ = 16.0f;
+    void DcsDispatch();
+    void ShowImage(std::shared_ptr<InlineImage> image, float width, float height);
+    void PruneImages();               // those whose lines have gone, or that take too much memory
+    void DropImagesAt(int64_t line, int col);  // text printed over one removes it
     int ModeStatus(int mode, bool priv) const;  // for DECRQM: 1 set, 2 reset, 0 unknown
     char32_t lastPrinted_ = U' ';
 

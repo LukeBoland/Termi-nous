@@ -169,8 +169,74 @@ bool Renderer::EnsureDeviceResources() {
 }
 
 void Renderer::DiscardDeviceResources() {
+    imageCache_.clear();  // bitmaps belong to the render target
     brush_.Reset();
     rt_.Reset();
+}
+
+// The image as a bitmap for this render target, made once: from its pixels, or decoded from its file by WIC.
+ID2D1Bitmap* Renderer::ImageBitmap(const InlineImage& image) {
+    CachedImage& c = imageCache_[image.id];
+    c.lastFrame = frame_;
+    if (c.bitmap || c.failed) return c.bitmap.Get();
+    c.failed = true;  // until it works
+    const D2D1_BITMAP_PROPERTIES props =
+        D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    if (!image.pixels.empty()) {
+        // 0xAARRGGBB in memory is B, G, R, A: premultiplied as Direct2D wants it.
+        std::vector<uint32_t> premultiplied(image.pixels.size());
+        for (size_t i = 0; i < image.pixels.size(); ++i) {
+            const uint32_t v = image.pixels[i], a = v >> 24;
+            if (a == 255 || a == 0) {
+                premultiplied[i] = a ? v : 0;
+            } else {
+                auto ch = [&](int shift) { return (((v >> shift) & 0xFF) * a / 255) << shift; };
+                premultiplied[i] = (a << 24) | ch(16) | ch(8) | ch(0);
+            }
+        }
+        if (FAILED(rt_->CreateBitmap(D2D1::SizeU(static_cast<UINT32>(image.pixelWidth), static_cast<UINT32>(image.pixelHeight)),
+                                     premultiplied.data(), static_cast<UINT32>(image.pixelWidth) * 4, props,
+                                     c.bitmap.GetAddressOf())))
+            return nullptr;
+    } else {
+        if (!wic_ && FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                             IID_PPV_ARGS(wic_.GetAddressOf()))))
+            return nullptr;
+        ComPtr<IWICStream> stream;
+        ComPtr<IWICBitmapDecoder> decoder;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        ComPtr<IWICFormatConverter> converter;
+        if (FAILED(wic_->CreateStream(stream.GetAddressOf())) ||
+            FAILED(stream->InitializeFromMemory(reinterpret_cast<BYTE*>(const_cast<char*>(image.file.data())),
+                                                static_cast<DWORD>(image.file.size()))) ||
+            FAILED(wic_->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, decoder.GetAddressOf())) ||
+            FAILED(decoder->GetFrame(0, frame.GetAddressOf())) || FAILED(wic_->CreateFormatConverter(converter.GetAddressOf())) ||
+            FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0,
+                                         WICBitmapPaletteTypeCustom)) ||
+            FAILED(rt_->CreateBitmapFromWicBitmap(converter.Get(), nullptr, c.bitmap.GetAddressOf())))
+            return nullptr;
+    }
+    c.failed = false;
+    return c.bitmap.Get();
+}
+
+void Renderer::DrawImages(const Terminal& term, int64_t viewTop, const RectF& content, bool privacy) {
+    for (const ImagePlacement& p : term.images()) {
+        if (p.alt != term.altScreen()) continue;
+        const int64_t row = p.line - viewTop;
+        if (row + p.rows <= 0 || row >= term.rows()) continue;
+        const float left = content.left + static_cast<float>(p.col) * cellWidth_;
+        const float top = content.top + static_cast<float>(row) * cellHeight_;
+        const D2D1_RECT_F where = D2D1::RectF(left, top, left + p.width, top + p.height);
+        if (privacy) {
+            // It could show anything: only where it is.
+            brush_->SetColor(RgbToD2D(0x3A4252));
+            rt_->FillRectangle(where, brush_.Get());
+            continue;
+        }
+        if (ID2D1Bitmap* bitmap = ImageBitmap(*p.image))
+            rt_->DrawBitmap(bitmap, where, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    }
 }
 
 bool Renderer::SetDpi(float dpi) {
@@ -216,6 +282,10 @@ RectF Renderer::PaneContentRect(const RectF& paneBounds, float padding) const {
 
 void Renderer::Render(RenderState& state) {
     if (!EnsureDeviceResources() || !state.settings || !state.tabs) return;
+    // Bitmaps of images no longer drawn are let go after a while.
+    if (++frame_ % 300 == 0)
+        for (auto it = imageCache_.begin(); it != imageCache_.end();)
+            it = frame_ - it->second.lastFrame > 600 ? imageCache_.erase(it) : std::next(it);
 
     D2D1_SIZE_F sz = rt_->GetSize();
     float width = sz.width;
@@ -799,6 +869,8 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
             }
         }
     }
+
+    DrawImages(term, viewTop, content, state.privacyMode);
 
     // Cursor (drawn when at bottom of scrollback and cursor is visible).
     if (pane->scrollOffset() == 0 && term.cursorVisible() && (!isActive || state.cursorBlinkOn)) {

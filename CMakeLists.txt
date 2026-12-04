@@ -24,6 +24,7 @@ add_library(terminous_core STATIC
     src/PacedWriter.cpp
     src/SyncGate.cpp
     src/KittyKeys.cpp
+    src/Images.cpp
     src/Elevated.cpp
     src/Workspace.cpp
 )
@@ -106,6 +107,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         shell32
         comctl32
         comdlg32
+        windowscodecs
         ole32
         advapi32
         user32

@@ -3,11 +3,14 @@
 #pragma once
 
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "Config.h"
 #include "Win32Common.h"
 #include "Workspace.h"
+
+#include <wincodec.h>
 
 namespace tn {
 
@@ -155,6 +158,17 @@ private:
     void DrawUnderline(uint16_t attrs, float left, float right, float baseline);
     // A thin progress bar from left to right at y, for OSC 9;4's state and value.
     void DrawProgress(int state, int value, float left, float right, float y, float height);
+    // Images shown in a pane (OSC 1337, Sixel) over their cells; in privacy mode, only where they are.
+    void DrawImages(const Terminal& term, int64_t viewTop, const RectF& content, bool privacy);
+    ID2D1Bitmap* ImageBitmap(const InlineImage& image);
+    struct CachedImage {
+        ComPtr<ID2D1Bitmap> bitmap;
+        uint64_t lastFrame = 0;
+        bool failed = false;  // couldn't be decoded: not tried again
+    };
+    std::unordered_map<uint64_t, CachedImage> imageCache_;
+    ComPtr<IWICImagingFactory> wic_;
+    uint64_t frame_ = 0;
     void DrawOverlay(const RenderState& state, float width, float height);
     void DrawStatusBanner(const std::string& msg, float width, float height);
 

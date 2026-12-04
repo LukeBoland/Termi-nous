@@ -23,6 +23,7 @@
 #include "../plugins/telnet/TelnetHosts.h"
 #include "../src/Terminal.h"
 #include "../src/KittyKeys.h"
+#include "../src/Images.h"
 #include "../src/SyncGate.h"
 #include "../plugins/ssh/SshConfig.h"
 #include "../plugins/ssh/Tunnels.h"
@@ -1797,6 +1798,70 @@ static void TestAgentTerminalFeatures() {
           ProgressRank(3) > ProgressRank(0));
 }
 
+// Inline images: iTerm2's OSC 1337 File= and Sixel.
+static void TestInlineImages() {
+    const std::string png1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    std::string file;
+    CHECK(Base64Decode(png1x1, file) && file.size() == 70);
+    int w = 0, h = 0;
+    CHECK(ImageFileSize(file, w, h) && w == 1 && h == 1);
+    CHECK(ImageFileSize(std::string("GIF89a\x20\x00\x10\x00", 10), w, h) && w == 32 && h == 16);
+    CHECK(!ImageFileSize("not an image", w, h) && !Base64Decode("ab$c", file));
+    // A big PNG header: 300 x 120.
+    std::string bigPng = std::string("\x89PNG\r\n\x1a\n", 8) + std::string("\0\0\0\x0dIHDR", 8) +
+                         std::string("\0\0\x01\x2c\0\0\0\x78", 8);
+    CHECK(ImageFileSize(bigPng, w, h) && w == 300 && h == 120);
+
+    ITermFile f;
+    CHECK(ParseITermFile("1337;File=name=eC5wbmc=;width=10;inline=1:" + png1x1, f));
+    CHECK(f.args["inline"] == "1" && f.args["width"] == "10" && f.data.size() == 70);
+    CHECK(!ParseITermFile("1337;SetMark", f));
+
+    // Sizes: as the image is, in cells, in pixels, as a share, and never wider than the terminal.
+    float dw = 0, dh = 0;
+    FitImage(300, 120, "auto", "auto", true, 80, 24, 8.0f, 16.0f, dw, dh);
+    CHECK(dw == 300.0f && dh == 120.0f);
+    FitImage(300, 120, "10", "auto", true, 80, 24, 8.0f, 16.0f, dw, dh);
+    CHECK(dw == 80.0f && dh == 32.0f);
+    FitImage(300, 120, "auto", "60px", true, 80, 24, 8.0f, 16.0f, dw, dh);
+    CHECK(dw == 150.0f && dh == 60.0f);
+    FitImage(300, 120, "50%", "auto", true, 80, 24, 8.0f, 16.0f, dw, dh);
+    CHECK(dw == 320.0f && dh == 128.0f);
+    FitImage(3000, 1200, "auto", "auto", true, 80, 24, 8.0f, 16.0f, dw, dh);
+    CHECK(dw == 640.0f && dh == 256.0f);
+
+    // Sixel: colour 1 defined as red, then a band of two full columns, repeated, and another band.
+    std::vector<uint32_t> px;
+    CHECK(DecodeSixel("#1;2;100;0;0#1~~-!3~", true, 0, px, w, h));
+    CHECK(w == 3 && h == 12 && px.size() == 36);
+    CHECK(px.size() == 36 && px[0] == 0xFFFF0000u && px[1] == 0xFFFF0000u && px[2] == 0u);  // the third is clear
+    CHECK(px.size() == 36 && px[6 * 3 + 2] == 0xFFFF0000u);
+    CHECK(DecodeSixel("\"1;1;4;6#2@", false, 0x102030, px, w, h) && w == 4 && h == 6);  // declared size, background
+    CHECK(px.size() == 24 && px[0] == 0xFFCC2121u && px[1] == 0xFF102030u);  // the VT340's colour 2, and background
+    CHECK(!DecodeSixel("", false, 0, px, w, h));
+
+    // In the terminal: placed at the cursor, which goes to the line under it.
+    Terminal t(20, 10);
+    t.SetCellSize(8.0f, 16.0f);
+    t.Feed("ab\x1b]1337;File=inline=1;width=3;height=2:" + png1x1 + "\x07");
+    CHECK(t.images().size() == 1);
+    CHECK(t.images().size() == 1 && t.images()[0].col == 2 && t.images()[0].cols == 3 && t.images()[0].rows == 2 &&
+          t.images()[0].line == t.screenTop());
+    CHECK(t.cursorY() == 2 && t.cursorX() == 0);
+    // Not inline: a download, not shown.
+    t.Feed("\x1b]1337;File=inline=0:" + png1x1 + "\x07");
+    CHECK(t.images().size() == 1);
+    // Sixel, through DCS.
+    t.Feed("\x1bPq#1;2;0;0;100#1~~~~~~~~-~~~~~~~~\x1b\\");
+    CHECK(t.images().size() == 2 && t.images()[1].image->pixelWidth == 8 && t.images()[1].image->pixelHeight == 12);
+    CHECK(t.images().size() == 2 && t.images()[1].cols == 1 && t.images()[1].rows == 1);
+    // Text printed over one removes it; clearing the screen removes the rest.
+    t.Feed("\x1b[1;4HX");
+    CHECK(t.images().size() == 1);
+    t.Feed("\x1b[2J");
+    CHECK(t.images().empty());
+}
+
 // Keys the Kitty keyboard protocol's way.
 static void TestKittyKeys() {
     // Not asked for: as usual.
@@ -2219,6 +2284,7 @@ int main() {
     TestAgentTerminalFeatures();
     TestSyncGate();
     TestKittyKeys();
+    TestInlineImages();
 #ifdef _WIN32
     TestEverythingLive();
 #endif
