@@ -163,8 +163,8 @@ struct Running {
 std::set<Running*> g_running;
 std::map<UINT_PTR, Running*> g_embedTimers;
 
-// Its main window: at the top, owned by no other, and either SDL's (which every DOSBox uses), sized, even while it
-// is still hidden, or else any visible one.
+// Its main window: at the top, owned by no other, and either SDL's (SDL_app, or SDLParent in DOSBox-X), sized, even
+// while it is still hidden, or else any visible one.
 HWND MainWindowOf(DWORD pid) {
     struct Find {
         DWORD pid;
@@ -180,7 +180,8 @@ HWND MainWindowOf(DWORD pid) {
             GetClassNameW(w, cls, 64);
             RECT r{};
             GetWindowRect(w, &r);
-            if (wcscmp(cls, L"SDL_app") == 0 && r.right - r.left >= 50 && !f->sdl) f->sdl = w;
+            if ((wcscmp(cls, L"SDL_app") == 0 || wcscmp(cls, L"SDLParent") == 0) && r.right - r.left >= 50 && !f->sdl)
+                f->sdl = w;
             if (IsWindowVisible(w) && !f->visible) f->visible = w;
             return TRUE;
         },
@@ -276,8 +277,56 @@ int Start(const Emulator& emulator, const std::string& folder, const std::string
         return 0;
     }
     std::wstring cmd = L"\"" + emulator.exe + L"\" ";
+    // No console window beside it (the original DOSBox then writes stdout.txt and stderr.txt where it starts, so it
+    // starts in a folder of its own rather than the game's), and no DOSBox-X asking for a folder on its first run.
+    std::wstring startIn = Utf8ToWide(folder);
     if (emulator.id == "staging") cmd += L"--noconsole ";
-    cmd += Utf8ToWide(DosBoxArguments(folder, conf, mounts, commands, exitAfter));
+    if (emulator.id == "x") cmd += L"-nopromptfolder -set \"sdl output=opengl\" ";
+    if (emulator.id == "dosbox") {
+        cmd += L"-noconsole ";
+        wchar_t temp[MAX_PATH + 1] = {};
+        if (GetTempPathW(MAX_PATH + 1, temp)) {
+            startIn = std::wstring(temp) + L"Termi-nous DOSBox";
+            CreateDirectoryW(startIn.c_str(), nullptr);
+        }
+    }
+    // The original DOSBox draws its screen at its own size in the corner of a bigger window, so in a pane it is told
+    // to draw through OpenGL at about the pane's size. Naming any settings file means it reads only those, so its own
+    // comes first, then the game's (in DosBoxArguments), then this, which changes only how it draws.
+    std::wstring fitArgs;
+    if (emulator.id == "dosbox" && g_embed && startIn != Utf8ToWide(folder)) {
+        RECT client{};
+        GetClientRect(plugin::MainWindow(), &client);
+        const long w = std::max(320L, client.right - 12), h = std::max(200L, client.bottom - 36);
+        const std::wstring fit = startIn + L"\\fit.conf";
+        const std::string text = "[sdl]\r\noutput=opengl\r\nwindowresolution=" + std::to_string(w) + "x" +
+                                 std::to_string(h) + "\r\n[render]\r\naspect=false\r\n";
+        HANDLE f = CreateFileW(fit.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (f != INVALID_HANDLE_VALUE) {
+            DWORD written = 0;
+            WriteFile(f, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+            CloseHandle(f);
+            const std::wstring own = Expand(L"%LOCALAPPDATA%\\DOSBox\\dosbox-0.74-3.conf");
+            if (IsFile(own)) cmd += L"-conf \"" + own + L"\" ";
+            fitArgs = L" -conf \"" + fit + L"\"";
+        }
+    }
+    cmd += Utf8ToWide(DosBoxArguments(folder, conf, mounts, commands, exitAfter)) + fitArgs;
+    // DOSBox and DOSBox-X (SDL 1.2) don't start hidden; this puts their window over Termi-nous's until it is in the
+    // pane, rather than on whichever monitor SDL picks.
+    std::wstring environment;
+    {
+        RECT r{};
+        GetWindowRect(plugin::MainWindow(), &r);
+        const std::wstring pos = L"SDL_VIDEO_WINDOW_POS=" + std::to_wstring(r.left + 40) + L"," + std::to_wstring(r.top + 40);
+        if (LPWCH block = GetEnvironmentStringsW()) {
+            for (const wchar_t* v = block; *v; v += wcslen(v) + 1)
+                if (_wcsnicmp(v, L"SDL_VIDEO_WINDOW_POS=", 21) != 0) environment.append(v).push_back(L'\0');
+            FreeEnvironmentStringsW(block);
+        }
+        environment.append(pos).push_back(L'\0');
+        environment.push_back(L'\0');
+    }
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     if (g_embed) {
@@ -286,8 +335,8 @@ int Start(const Emulator& emulator, const std::string& folder, const std::string
         si.wShowWindow = SW_HIDE;
     }
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr,
-                        Utf8ToWide(folder).c_str(), &si, &pi)) {
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+                        environment.data(), startIn.c_str(), &si, &pi)) {
         plugin::CopyOut(emulator.name + " couldn't be started.", error, errorSize);
         return 0;
     }

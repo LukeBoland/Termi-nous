@@ -68,18 +68,29 @@ void AppWindow::EmbeddedWindowsChanged() {
     LayoutEmbedded();
 }
 
+namespace {
+
+constexpr LONG_PTR kFrameStyles = WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+constexpr LONG_PTR kFrameExStyles =
+    WS_EX_APPWINDOW | WS_EX_WINDOWEDGE | WS_EX_DLGMODALFRAME | WS_EX_CLIENTEDGE | WS_EX_TOPMOST;
+
+// A child without a frame of its own, clipped to the terminal's window and moved with it. False if it already was.
+bool MakeFramelessChild(HWND window) {
+    const LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE), exStyle = GetWindowLongPtrW(window, GWL_EXSTYLE);
+    const LONG_PTR newStyle = (style & ~kFrameStyles) | WS_CHILD | WS_CLIPSIBLINGS, newEx = exStyle & ~kFrameExStyles;
+    if (newStyle == style && newEx == exStyle) return false;
+    SetWindowLongPtrW(window, GWL_STYLE, newStyle);
+    SetWindowLongPtrW(window, GWL_EXSTYLE, newEx);
+    return true;
+}
+
+}  // namespace
+
 void AppWindow::Adopt(HWND window, Embedded& e) {
     DebugLog("adopt " + Hex(window));
     e.style = GetWindowLongPtrW(window, GWL_STYLE);
     e.exStyle = GetWindowLongPtrW(window, GWL_EXSTYLE);
-    // A child without a frame of its own, clipped to this window and moved with it.
-    SetWindowLongPtrW(window, GWL_STYLE,
-                      (e.style & ~static_cast<LONG_PTR>(WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX |
-                                                         WS_MAXIMIZEBOX)) |
-                          WS_CHILD | WS_CLIPSIBLINGS);
-    SetWindowLongPtrW(window, GWL_EXSTYLE,
-                      e.exStyle & ~static_cast<LONG_PTR>(WS_EX_APPWINDOW | WS_EX_WINDOWEDGE | WS_EX_DLGMODALFRAME |
-                                                         WS_EX_CLIENTEDGE | WS_EX_TOPMOST));
+    MakeFramelessChild(window);
     SetParent(window, hwnd_);
     e.adopted = true;
     e.shown = false;
@@ -151,10 +162,17 @@ void AppWindow::LayoutEmbedded() {
             continue;
         }
         const RECT& r = it->second;
-        if (!e.shown || !EqualRect(&r, &e.placed)) {
+        // Some programs (DOSBox-X when it changes its screen mode) give their window its frame and size back.
+        const bool reframed = MakeFramelessChild(window);
+        RECT now{};
+        GetWindowRect(window, &now);
+        MapWindowPoints(nullptr, hwnd_, reinterpret_cast<POINT*>(&now), 2);
+        if (reframed) DebugLog("frame taken away again " + Hex(window));
+        if (!e.shown || reframed || !EqualRect(&r, &e.placed) || !EqualRect(&r, &now)) {
             DebugLog("place " + Hex(window) + " " + std::to_string(r.left) + "," + std::to_string(r.top) + "," +
                      std::to_string(r.right) + "," + std::to_string(r.bottom) + " parent=" + Hex(GetParent(window)));
-            SetWindowPos(window, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            SetWindowPos(window, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                         SWP_NOACTIVATE | SWP_SHOWWINDOW | (reframed ? SWP_FRAMECHANGED : 0));
         }
         e.placed = r;
         e.shown = true;
