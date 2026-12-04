@@ -26,6 +26,25 @@ std::vector<SessionSection> AppWindow::PluginSections() const {
     return out;
 }
 
+bool AppWindow::TypeIntoActiveSession(const std::string& text, bool pressEnter) {
+    PaneSession* pane = ActivePane();
+    if (!pane) return false;
+    std::string bytes = pane->terminal().bracketedPaste() ? "\x1b[200~" + text + "\x1b[201~" : text;
+    if (pressEnter) bytes += "\r";
+    pane->SendInput(bytes);  // only the pane in use, even while typing into all panes
+    SummonPanel();
+    SetForegroundWindow(hwnd_);
+    SetFocus(hwnd_);
+    return true;
+}
+
+void AppWindow::OpenShellIn(const std::string& folder) {
+    Profile profile = settings_.DefaultProfile();
+    profile.startingDirectory = folder;
+    SummonPanel();
+    CreateNewTab(profile);
+}
+
 void AppWindow::OpenPluginProfileElevated(const std::string& pluginId, const std::string& profileId) {
     for (const Profile& p : settings_.profiles) {
         if (p.plugin != pluginId || p.pluginProfile != profileId || p.elevatable == ElevatedShell::None) continue;

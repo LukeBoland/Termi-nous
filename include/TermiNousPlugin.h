@@ -139,6 +139,11 @@ typedef struct TnHostApi {
     /* Starts one of the plugin's profiles as administrator, if its `elevated` names a shell Termi-nous can run so.
      * What runs is fixed by Termi-nous, from where Windows or the shell's installer put it, not by the plugin. */
     void (*OpenProfileElevated)(void* host, const char* pluginId, const char* profileId);
+    /* Types `text` into the session in use, as a paste (bracketed, if the program there asked for that), then Enter if
+     * `pressEnter`, and brings the terminal forward. Returns 0 if there is no session. */
+    int (*TypeIntoActiveSession)(void* host, const char* text, int pressEnter);
+    /* Starts a session of the default shell in `folder`. */
+    void (*OpenShellIn)(void* host, const char* folder);
 } TnHostApi;
 
 /* A plugin: what TnGetPlugin returns. It must stay valid while the DLL is loaded. */

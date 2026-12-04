@@ -135,6 +135,8 @@ private:
     bool ActiveSessionForPlugins(ActiveSession& out) override;
     void OpenPluginProfile(const std::string& pluginId, const std::string& profileId, const std::string& variant) override;
     void OpenPluginProfileElevated(const std::string& pluginId, const std::string& profileId) override;
+    bool TypeIntoActiveSession(const std::string& text, bool pressEnter) override;
+    void OpenShellIn(const std::string& folder) override;
 
     HWND hwnd_ = nullptr;
     Settings settings_;

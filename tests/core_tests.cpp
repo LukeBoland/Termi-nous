@@ -26,6 +26,8 @@
 #include "../plugins/ssh/Tunnels.h"
 #include "../plugins/agents/Agents.h"
 #include "../plugins/containers/Containers.h"
+#include "../plugins/everything/EverythingIpc.h"
+#include "../plugins/everything/ShellPaths.h"
 #include "../src/Utf.h"
 #include "../src/Workspace.h"
 
@@ -1699,6 +1701,48 @@ static void TestContainers() {
           "\"C:\\Docker\\docker.exe\" exec -it web sh -c \"if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi\"");
 }
 
+static void TestShellPaths() {
+    using namespace tn::everything;
+    CHECK(ShellOf("wsl", "wsl.exe -d Ubuntu --cd ~") == ShellKind::Wsl);
+    CHECK(ShellOf("local", "\"C:\\Program Files\\Git\\bin\\bash.exe\" --login -i") == ShellKind::GitBash);
+    CHECK(ShellOf("local", "powershell.exe") == ShellKind::PowerShell && ShellOf("local", "pwsh.exe -NoLogo") == ShellKind::PowerShell);
+    CHECK(ShellOf("local", "cmd.exe") == ShellKind::Cmd && ShellOf("local", "") == ShellKind::PowerShell);
+    CHECK(ShellOf("ssh", "ssh.exe web") == ShellKind::Other);
+
+    CHECK(PathForShell("C:\\work\\a.txt", ShellKind::Wsl) == "/mnt/c/work/a.txt");
+    CHECK(PathForShell("D:\\My Files\\it's.txt", ShellKind::Wsl) == "'/mnt/d/My Files/it'\\''s.txt'");
+    CHECK(PathForShell("C:\\", ShellKind::Wsl) == "/mnt/c/");
+    CHECK(PathForShell("C:\\work", ShellKind::GitBash) == "/c/work");
+    CHECK(PathForShell("C:\\work\\a.txt", ShellKind::PowerShell) == "C:\\work\\a.txt");
+    CHECK(PathForShell("C:\\My Files\\it's", ShellKind::PowerShell) == "'C:\\My Files\\it''s'");
+    CHECK(PathForShell("C:\\work\\a.txt", ShellKind::Cmd) == "C:\\work\\a.txt");
+    CHECK(PathForShell("C:\\A & B\\x", ShellKind::Cmd) == "\"C:\\A & B\\x\"");
+    CHECK(PathForShell("\\\\server\\share\\x", ShellKind::Wsl) == "//server/share/x");
+    CHECK(CdCommand("D:\\src", ShellKind::Cmd) == "cd /d D:\\src");
+    CHECK(CdCommand("D:\\my src", ShellKind::Wsl) == "cd '/mnt/d/my src'");
+    CHECK(CdCommand("D:\\src", ShellKind::PowerShell) == "cd D:\\src");
+}
+
+#ifdef _WIN32
+// Against Everything itself, when TN_EVERYTHING_TEST is set and it is running.
+static void TestEverythingLive() {
+    if (GetEnvironmentVariableW(L"TN_EVERYTHING_TEST", nullptr, 0) == 0) return;
+    using namespace tn::everything;
+    CHECK(EverythingRunning());
+    std::vector<Hit> hits;
+    std::wstring error;
+    CHECK(EverythingSearch(L"core_tests.cpp", 50, hits, error));
+    bool found = false;
+    for (const Hit& h : hits)
+        if (h.name == L"core_tests.cpp" && !h.isFolder && h.folder.find(L"Termi-nous") != std::wstring::npos) found = true;
+    CHECK(found);
+    CHECK(EverythingSearch(L"folder:Termi-nous", 50, hits, error) && !hits.empty() && hits[0].isFolder);
+    const size_t folders = hits.size();
+    CHECK(EverythingSearch(L"tn-no-such-file-anywhere-7f3a", 10, hits, error) && hits.empty());
+    std::printf("Everything: %zu folders named Termi-nous\n", folders);
+}
+#endif
+
 static void TestTelnetHosts() {
     Json own, shared;
     CHECK(Json::Parse(R"([{"name": "Lab", "host": "10.0.0.9", "port": 2323}, {"name": "Bad", "host": "-x"}])", own));
@@ -1978,6 +2022,10 @@ int main() {
     TestTelnetHosts();
     TestAgents();
     TestContainers();
+    TestShellPaths();
+#ifdef _WIN32
+    TestEverythingLive();
+#endif
     TestTelnetCodec();
     TestWorkspaceSplitsAndNavigation();
 #ifdef _WIN32

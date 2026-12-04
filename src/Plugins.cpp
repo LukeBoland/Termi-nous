@@ -168,6 +168,10 @@ TnHostApi PluginManager::MakeApi(PluginManager* self) {
     api.OpenProfileElevated = [](void* h, const char* pluginId, const char* profileId) {
         Self(h)->host_.OpenPluginProfileElevated(Str(pluginId), Str(profileId));
     };
+    api.TypeIntoActiveSession = [](void* h, const char* text, int pressEnter) -> int {
+        return Self(h)->host_.TypeIntoActiveSession(Str(text), pressEnter != 0) ? 1 : 0;
+    };
+    api.OpenShellIn = [](void* h, const char* folder) { Self(h)->host_.OpenShellIn(Str(folder)); };
     return api;
 }
 
