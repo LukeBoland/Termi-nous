@@ -72,6 +72,7 @@ const ShortcutInfo kShortcuts[] = {
     {"fontSmaller", "ctrl+-", "Smaller text"},
     {"fontReset", "ctrl+0", "Normal text size"},
     {"toggleTabBar", "ctrl+shift+space", "Turn auto-hide on or off"},
+    {"togglePinMonitor", "ctrl+shift+k", "Pin the panel to its monitor, or let it follow"},
     {"toggleFullscreen", "alt+enter", "Full screen"},
     {"toggleFocusMode", "ctrl+shift+enter", "Focus mode (hide the tabs)"},
     {"togglePrivacyMode", "ctrl+shift+m", "Privacy mode"},

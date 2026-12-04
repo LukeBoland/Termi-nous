@@ -85,6 +85,16 @@ struct RenderState {
     };
     std::vector<BarMark> barMarks;
 
+    // Switches at the very end of the tab bar, for how the panel behaves. Choosing one runs its action. LayoutBar
+    // picks the label that fits and sets the rect.
+    struct BarSwitch {
+        std::string action;
+        std::wstring label, shortLabel, shown;
+        bool on = false;
+        RectF rect;
+    };
+    std::vector<BarSwitch> barSwitches;
+
     float reservedRight = 0.0f;  // for a plugin's side panel, a window of its own
 
     // Populated by LayoutBar(), in tab bar coordinates.

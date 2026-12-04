@@ -264,6 +264,10 @@ void AppWindow::PlaceBar(int panelWidth, int stripHeight, int hidden) {
         barLaidOutWidth_ = minWidth;
         renderState_.activeTab = activeTab_;
         RefreshSections();
+        renderState_.barSwitches = {
+            {"togglePinMonitor", L"Pin to this monitor", L"Pin", L"", settings_.tabBarMonitor == BarMonitor::Terminal, {}},
+            {"toggleTabBar", L"Stay open and on top", L"Stay open", L"", !settings_.tabBarAutoHide, {}},
+        };
         barRenderer_.LayoutBar(renderState_, minWidth, static_cast<float>(m.right - m.left) / scale,
                                static_cast<float>(m.bottom - m.top) / scale);
         InvalidateRect(bar_, nullptr, FALSE);
@@ -486,6 +490,13 @@ void AppWindow::OnBarMouseDown(float x, float y, bool rightButton) {
         if (!mark.rect.contains(x, y)) continue;
         if (menuOpen) CancelSectionMenu();
         if (plugins_) plugins_->BarMarkClicked(mark.pluginId, mark.id);
+        return;
+    }
+    for (const auto& s : renderState_.barSwitches) {
+        if (!s.rect.contains(x, y)) continue;
+        if (menuOpen) CancelSectionMenu();
+        const std::string action = s.action;  // the switches are laid out again
+        ExecuteAction(action);
         return;
     }
     for (const auto& hit : renderState_.sectionHits) {

@@ -158,6 +158,7 @@ private:
     HWND bar_ = nullptr;
     Renderer barRenderer_;
     HMONITOR barMonitor_ = nullptr;
+    BarMonitor unpinnedMonitor_ = BarMonitor::Focused;  // which monitor to follow once unpinned
     RECT barMonitorRect_{};
     bool barDirty_ = true;          // the bar needs laying out again
     float barLaidOutWidth_ = 0.0f;

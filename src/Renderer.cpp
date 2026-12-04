@@ -334,6 +334,15 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
         longTotal += markW.back() + kGap;
         shortTotal += markW.back() + kGap;
     }
+    // Then the switches: a track and a label, short ("Pin") when the full ones don't fit.
+    constexpr float kTrack = 26.0f, kSwitchPad = 14.0f;
+    std::vector<float> switchLongW, switchShortW;
+    for (const auto& s : state.barSwitches) {
+        switchLongW.push_back(kTrack + kSwitchPad + MeasureText(s.label, uiSmallFormat_.Get()));
+        switchShortW.push_back(kTrack + kSwitchPad + MeasureText(s.shortLabel, uiSmallFormat_.Get()));
+        longTotal += switchLongW.back() + kGap;
+        shortTotal += switchShortW.back() + kGap;
+    }
 
     // Use full shortcuts ("Ctrl+Alt+F1") if they all fit, otherwise just "F1", and finally squeeze the tabs.
     const bool useLong = longTotal <= maxWidth;
@@ -355,6 +364,13 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
     for (size_t i = 0; i < state.barMarks.size(); ++i) {
         state.barMarks[i].rect = RectF{x, 9.0f, x + markW[i] * squeeze, kTabBarHeight - 5.0f};
         x += (markW[i] + kGap) * squeeze;
+    }
+    for (size_t i = 0; i < state.barSwitches.size(); ++i) {
+        auto& s = state.barSwitches[i];
+        s.shown = useLong ? s.label : s.shortLabel;
+        const float w = (useLong ? switchLongW[i] : switchShortW[i]) * squeeze;
+        s.rect = RectF{x, 6.0f, x + w, kTabBarHeight - 2.0f};
+        x += w + kGap * squeeze;
     }
 
     if (state.overlay != OverlayMode::SectionMenu) return;
@@ -403,6 +419,20 @@ void Renderer::DrawTabBar(const RenderState& state) {
         rt_->DrawText(mark.label.c_str(), static_cast<UINT32>(mark.label.size()), uiSmallFormat_.Get(),
                       D2D1::RectF(r.left + 19.0f, r.top + 3.0f, r.right, r.bottom), brush_.Get(),
                       D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
+    // Switches: a pill-shaped track with its knob to the right and lit when on, then the label.
+    for (const auto& s : state.barSwitches) {
+        const RectF& r = s.rect;
+        if (r.right <= r.left) continue;
+        const float mid = (r.top + r.bottom) / 2.0f, left = r.left + 4.0f;
+        const D2D1_RECT_F track = D2D1::RectF(left, mid - 7.0f, left + 26.0f, mid + 7.0f);
+        brush_->SetColor(RgbToD2D(s.on ? 0x3B82F6 : (lightUi ? 0xB8BFCA : 0x3A4252)));
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(track, 7.0f, 7.0f), brush_.Get());
+        brush_->SetColor(RgbToD2D(0xFFFFFF, s.on ? 1.0f : 0.85f));
+        rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(s.on ? left + 19.0f : left + 7.0f, mid), 5.0f, 5.0f), brush_.Get());
+        brush_->SetColor(RgbToD2D(lightUi ? 0x333333 : 0xC8D0DC, s.on ? 1.0f : 0.8f));
+        rt_->DrawText(s.shown.c_str(), static_cast<UINT32>(s.shown.size()), uiSmallFormat_.Get(),
+                      D2D1::RectF(left + 32.0f, mid - 8.0f, r.right, mid + 9.0f), brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
     for (size_t i = 0; i < state.barItems.size(); ++i) {
         const BarItem& it = state.barItems[i];

@@ -625,6 +625,25 @@ bool AppWindow::ExecuteAction(const std::string& action) {
         settings_.tabBarAutoHide = !settings_.tabBarAutoHide;
         std::string error;
         if (!UpdateSettingsFile({{"tabBarAutoHide", settings_.tabBarAutoHide}}, &error)) ShowStatusBanner(error, 5000);
+        else ShowStatusBanner(settings_.tabBarAutoHide ? "The panel slides away when not in use" : "The panel stays open and on top");
+        InvalidateBar();
+        return true;
+    }
+    if (action == "togglePinMonitor") {
+        // Pinned, the panel stays on the monitor it is on now; unpinned, it follows as it did before.
+        if (settings_.tabBarMonitor == BarMonitor::Terminal) {
+            settings_.tabBarMonitor = unpinnedMonitor_;
+        } else {
+            unpinnedMonitor_ = settings_.tabBarMonitor;
+            settings_.tabBarMonitor = BarMonitor::Terminal;
+            if (!barMonitor_) barMonitor_ = ActiveMonitor();
+        }
+        const bool pinned = settings_.tabBarMonitor == BarMonitor::Terminal;
+        std::string error;
+        if (!UpdateSettingsFile({{"tabBarMonitor", BarMonitorName(settings_.tabBarMonitor)}}, &error))
+            ShowStatusBanner(error, 5000);
+        else ShowStatusBanner(pinned ? "The panel stays on this monitor" : "The panel follows the monitor in use");
+        InvalidateBar();
         return true;
     }
     if (action == "toggleFullscreen") { ToggleFullscreen(); return true; }
@@ -750,6 +769,7 @@ void AppWindow::RebuildOverlayItems() {
             {"Export Active Session Output to File...", "exportSession"},
             {"Export All Sessions Output to File...", "exportAllSessions"},
             {"Toggle Auto-Hide Tab Bar", "toggleTabBar"},
+            {"Toggle Pin Panel to This Monitor", "togglePinMonitor"},
             {"Toggle Distraction-Free Focus Mode", "toggleFocusMode"},
             {"Toggle Privacy / Screen-Share Mode", "togglePrivacyMode"},
             {"Toggle Fullscreen", "toggleFullscreen"},

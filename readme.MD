@@ -78,6 +78,13 @@ Start `Termi-nous.exe` and the panel slides down.
 
 With auto-hide on, the panel also slides down when the pointer rests at the top edge of the screen above the tabs. It slides up when you switch to another program. With auto-hide off it stays on top, and `Ctrl+Alt+~` hides just the terminal.
 
+Two switches at the end of the tab bar change how the panel behaves, and are saved straight away:
+
+- **Pin to this monitor** keeps the panel on the monitor it is on now, instead of following the focused window or the pointer. Turning it off goes back to following as before.
+- **Stay open and on top** turns auto-hide off, so the panel stays in view.
+
+When the bar is short of room they shorten to *Pin* and *Stay open*.
+
 Drag the sides, the bottom edge or the bottom corners of the panel to resize it.
 
 Windows may put the notification area icon behind the `^` arrow. Drag it onto the taskbar to keep it in view.
@@ -124,6 +131,7 @@ All of these can be changed under **Settings > Shortcuts**, or in `keybindings`.
 | `Ctrl+Shift+Up` / `Down` | Previous / next command's output (needs shell integration) |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Larger / smaller / normal text |
 | `Ctrl+Shift+Space` | Turn auto-hide on or off |
+| `Ctrl+Shift+K` | Pin the panel to its monitor, or let it follow |
 | `Alt+Enter` | Full screen |
 | `Ctrl+Shift+Enter` | Focus mode (hide the tabs) |
 | `Ctrl+Shift+M` | Privacy mode (mask IP addresses and secrets) |
