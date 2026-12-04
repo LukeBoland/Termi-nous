@@ -325,6 +325,11 @@ int Start(const Emulator& emulator, const std::string& folder, const std::string
             FreeEnvironmentStringsW(block);
         }
         environment.append(pos).push_back(L'\0');
+        // The original DOSBox's SDL 1.2 reads the keyboard through DirectInput, which a window inside another never
+        // gets; its windib driver reads it from the window's own messages, so it takes keys in the pane.
+        wchar_t driver[64] = L"";
+        if (emulator.id == "dosbox" && GetEnvironmentVariableW(L"SDL_VIDEODRIVER", driver, 64) == 0)
+            environment.append(L"SDL_VIDEODRIVER=windib").push_back(L'\0');
         environment.push_back(L'\0');
     }
     STARTUPINFOW si{};

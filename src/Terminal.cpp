@@ -841,6 +841,17 @@ void Terminal::EraseInDisplay(int mode) {
     } else if (mode == 2) {
         for (auto& l : screen_) l = BlankLine();
         const int64_t top = screenTop();
+        // Commands whose lines were on the screen are gone with them (cls, clear), and one that reached into it ends
+        // where the screen began.
+        if (!usingAlt_) {
+            marks_.erase(std::remove_if(marks_.begin(), marks_.end(), [&](const CommandMark& m) { return m.promptLine >= top; }),
+                         marks_.end());
+            for (CommandMark& m : marks_) {
+                if (m.commandLine >= top) m.commandLine = -1;
+                if (m.outputLine >= top) m.outputLine = -1;
+                if (m.endLine > top || (m.endLine < 0 && m.promptLine < top)) m.endLine = top;
+            }
+        }
         images_.erase(std::remove_if(images_.begin(), images_.end(),
                                      [&](const ImagePlacement& p) { return p.alt == usingAlt_ && p.line + p.rows > top; }),
                       images_.end());
@@ -1049,7 +1060,7 @@ void Terminal::OscDispatch() {
             case 'B': if (!marks_.empty()) marks_.back().commandLine = line; break;
             case 'C': if (!marks_.empty()) marks_.back().outputLine = line; break;
             case 'D':
-                if (!marks_.empty()) {
+                if (!marks_.empty() && marks_.back().endLine < 0) {  // only a command still open
                     marks_.back().endLine = line;
                     if (arg.size() > 2) marks_.back().exitCode = std::atoi(arg.c_str() + 2);
                 }

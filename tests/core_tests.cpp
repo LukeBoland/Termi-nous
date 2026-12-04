@@ -2276,6 +2276,11 @@ static void TestFolds() {
     t.Feed("\x1b]133;A\x07$ \x1b]133;B\x07ls\r\none\r\ntwo\r\nthree\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07");
     CHECK(t.commandMarks().size() == 2 && t.commandMarks()[0].commandLine == 0 && t.commandMarks()[0].outputLine == 1 &&
           t.commandMarks()[0].endLine == 4 && t.commandMarks()[0].exitCode == 0);
+    // Clearing the screen (cls; 1..3) takes the marks on it with it: nothing is left to fold wrongly, and the D that
+    // follows doesn't move an earlier command's end.
+    t.Feed("cls; x\r\n\x1b[2J\x1b[H1\r\n2\r\n3\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ");
+    CHECK(t.commandMarks().size() == 1 && t.commandMarks()[0].promptLine >= t.screenTop());
+    CHECK(t.commandMarks().size() == 1 && t.commandMarks()[0].commandLine < 0 && t.commandMarks()[0].endLine < 0);
 
     // Shell integration: PowerShell's prompt wrapped, Command Prompt's PROMPT, and nothing for anything else.
     Profile p;
