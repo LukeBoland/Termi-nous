@@ -9,6 +9,8 @@
 #include <string>
 #include <thread>
 
+#include <shobjidl.h>
+
 namespace tn::plugin {
 
 // The host's API, as given to Load. Null while the plugin isn't loaded.
@@ -106,6 +108,28 @@ inline bool RunAndRead(const std::wstring& commandLine, unsigned long timeoutMs,
     CloseHandle(readEnd);
     CloseHandle(pi.hProcess);
     return finished;
+}
+
+// Asks for a folder with Windows' own picker. False if cancelled.
+inline bool PickFolder(HWND owner, const wchar_t* title, std::wstring& out) {
+    IFileOpenDialog* dialog = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) return false;
+    bool chosen = false;
+    FILEOPENDIALOGOPTIONS options = 0;
+    dialog->GetOptions(&options);
+    dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+    dialog->SetTitle(title);
+    IShellItem* item = nullptr;
+    PWSTR path = nullptr;
+    if (SUCCEEDED(dialog->Show(owner)) && SUCCEEDED(dialog->GetResult(&item)) &&
+        SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+        out = path;
+        chosen = true;
+    }
+    CoTaskMemFree(path);
+    if (item) item->Release();
+    dialog->Release();
+    return chosen;
 }
 
 // A job object whose processes end when it is closed.

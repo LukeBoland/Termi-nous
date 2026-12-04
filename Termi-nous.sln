@@ -24,6 +24,8 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "everything", "plugins\every
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "vault", "plugins\vault\vault.vcxproj", "{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F09}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "dosbox", "plugins\dosbox\dosbox.vcxproj", "{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0A}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -70,6 +72,10 @@ Global
 		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F09}.Debug|x64.Build.0 = Debug|x64
 		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F09}.Release|x64.ActiveCfg = Release|x64
 		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F09}.Release|x64.Build.0 = Release|x64
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0A}.Debug|x64.ActiveCfg = Debug|x64
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0A}.Debug|x64.Build.0 = Debug|x64
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0A}.Release|x64.ActiveCfg = Release|x64
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0A}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -84,5 +90,6 @@ Global
 		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F07} = {5E0D4A2B-1C3F-4B6A-8E9D-0F1A2B3C4D50}
 		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F08} = {5E0D4A2B-1C3F-4B6A-8E9D-0F1A2B3C4D50}
 		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F09} = {5E0D4A2B-1C3F-4B6A-8E9D-0F1A2B3C4D50}
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0A} = {5E0D4A2B-1C3F-4B6A-8E9D-0F1A2B3C4D50}
 	EndGlobalSection
 EndGlobal

@@ -35,6 +35,7 @@
   <ItemGroup>
     <ClCompile Include="AgentsPlugin.cpp" />
     <ClCompile Include="Agents.cpp" />
+    <ClCompile Include="..\FolderKit.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
   </ItemGroup>
   <ItemGroup>

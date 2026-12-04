@@ -18,11 +18,13 @@ Live tests run on monitor 1 (`\\.\DISPLAY1`) only, until testing on the other mo
 - [ ] **A real network device for the TFTP server**, across a network rather than loopback.
 - [ ] **SSH password logins** (not keys), in a tab and through the askpass box for tunnels and the files sidebar. Needs a test server that checks passwords.
 - [ ] **PowerShell 7 installed under Program Files** (only the Microsoft Store one is installed).
+- [ ] **A real DOSBox, DOSBox-X and DOSBox Staging**: each found where its installer puts it (and through Windows' list of installed programs), a folder mounted as `C:` and a game's commands run, a configuration file, CD images and folders as CD-ROM drives, `exitAfter`, and closing it from its tab. Tested only with a stand-in, as none is installed.
 
 ## Can be done here
 
 - [ ] **AI Agents:** starting an agent in each kind of folder offered (the session's folder, a recent one, home, *Choose a folder...*), the session's name ("GitHub Copilot CLI - folder"), and the folder being remembered. Starting the VS Code Copilot shim may download the Copilot CLI, so this needs a go-ahead or another agent.
 - [ ] **AI Agents:** a WSL session's folder offered through `\\wsl.localhost`, and a Windows agent starting there.
+- [ ] **DOSBox:** an emulator started with the folder chosen from its menu (the session's folder, a recent one, *Choose a folder...*), and the folder remembered; *Add a game...* and the game it saves; the plugin unloaded while DOSBox runs.
 - [ ] **Everything Search:** *New session there*, *Open*, *Show in folder* and *Copy path*; inserting paths into WSL, Git Bash and PowerShell sessions (only unit-tested); Up and Down from the search box; *Start Everything* when it isn't running.
 - [ ] **Password Managers:** *Password and Enter* and *Type user name*; the refusal while typing goes to all panes; a credential typed into a session that has the in-app command history on (unit-tested only).
 - [ ] **The plugins added since the plugin tests** (AI Agents, Containers, Everything Search, Password Managers) unloaded and loaded again from the Plugins page while running, including AI Agents refusing to unload while it looks in WSL.

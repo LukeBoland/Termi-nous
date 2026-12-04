@@ -12,6 +12,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - [Settings](#settings)
 - [AI agents](#ai-agents)
 - [Password managers](#password-managers)
+- [DOSBox](#dosbox)
 - [Plugins](#plugins)
 - [Administrator shells](#administrator-shells)
 - [Limitations](#limitations)
@@ -26,6 +27,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - **AI agents** (plugin): Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, Aider, OpenCode, Hermes and OpenClaw, installed in Windows or in WSL, each started in the folder you choose. See [AI agents](#ai-agents).
 - **File search** (plugin): `Ctrl+Shift+J` finds files and folders by name across all drives with [Everything](https://www.voidtools.com/), then puts the path in the terminal (translated for WSL and Git Bash, and quoted as the shell needs), changes to the folder, opens a new session there, opens the file, or shows it in Explorer. Everything must be running; the window offers to start it.
 - **Passwords** (plugin): `Ctrl+Shift+U` types a password or user name from a password manager into the session in use, such as at a login or `sudo` prompt. See [Password managers](#password-managers).
+- **DOSBox** (plugin): DOSBox, DOSBox-X and DOSBox Staging from a DOSBox tab, with a folder of your choice, or a saved game's, as `C:`. See [DOSBox](#dosbox).
 - **Containers** (plugin): a shell in any running Docker or Podman container, from the Containers tab. It uses bash if the container has it, and sh if not. The list is fetched again when you open the tab's menu; if the engine isn't running, the menu says so.
 - **SSH and telnet hosts** (plugins) saved by name. Hosts in `~/.ssh/config` are listed too. The telnet client is built in.
 - **SSH tunnels** (SSH plugin): local, remote and SOCKS port forwards through a saved SSH host. They run in the background, can start with Termi-nous, and reconnect when the connection drops.
@@ -305,6 +307,29 @@ Press `Ctrl+Shift+U` at a password prompt, find the entry, and choose *Type pass
 
 Choosing an entry is the approval for that one use. The password is typed into that session alone: not into other panes (it refuses while typing goes to all of them), not into the command history, not onto the clipboard, and never shown or saved. Buffers that held it are wiped. A program that shows what you type, such as a serial session with local echo, shows it as it would show your typing.
 
+## DOSBox
+
+The *DOSBox* tab offers each of DOSBox Staging, DOSBox-X and DOSBox that is installed. Starting one asks which folder to mount as `C:`: the folder of the session you are in, a recent one, or *Choose a folder...*. *Add a game...* saves a game: its folder, a name, and the DOS commands to start it with, such as `KEEN1`; it is then started from the tab in one step.
+
+DOSBox runs in its own window for now, tied to its tab: the pane says what is running, `Enter` in it brings DOSBox to the front, closing the tab closes DOSBox, and the session ends when DOSBox does. Closing Termi-nous closes it too.
+
+Games can also be written in `settings.json`, with a configuration file, more drives (a folder, a folder as a CD-ROM, or a CD image), and a DOSBox of their own. A DOSBox that isn't found where installers put it can be named under `emulators`:
+
+```jsonc
+"dosbox": {
+  "emulators": [{ "id": "portable", "name": "Portable DOSBox", "path": "D:\\Tools\\dosbox\\dosbox.exe" }],
+  "games": [{
+    "name": "Doom",
+    "folder": "D:\\DOS\\DOOM",
+    "conf": "D:\\DOS\\doom.conf",        // optional
+    "emulator": "staging",                // staging, x, dosbox or an id from "emulators"; the first found if left out
+    "mounts": [{ "drive": "D", "path": "D:\\ISO\\doom.iso", "type": "iso" }],  // dir, cdrom or iso
+    "commands": ["DOOM"],
+    "exitAfter": true                     // close DOSBox when the commands end
+  }]
+}
+```
+
 ## Plugins
 
 Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Everything else comes from a plugin: a DLL in the `plugins` folder next to `Termi-nous.exe`, loaded when Termi-nous starts.
@@ -312,6 +337,7 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 | Plugin | File | What it adds |
 |---|---|---|
 | AI Agents | `agents.dll` | The AI Agents tab: AI coding agents installed in Windows or WSL, each started in a folder you choose |
+| DOSBox | `dosbox.dll` | The DOSBox tab: DOSBox, DOSBox-X and DOSBox Staging, with a folder or a saved game as C: |
 | Containers | `containers.dll` | The Containers tab: a shell in each running Docker or Podman container |
 | Everything Search | `everything.dll` | Finding files by name with Everything, for their paths in the terminal |
 | Git Bash | `gitbash.dll` | The Git Bash tab, and Git Bash as administrator |
@@ -374,6 +400,9 @@ Before relying on this, know that:
 | `plugins/PluginKit.h` | C++ helpers for plugins |
 | `plugins/agents` | AI agents: finding them, natively and in WSL, and choosing a folder |
 | `plugins/containers` | Docker and Podman containers |
+| `plugins/dosbox` | DOSBox: finding it, games, and its command line |
+| `plugins/FolderKit` | Folders for plugins: a terminal's folder as a Windows one, and recent folders |
+| `tests/fake_dosbox.cpp` | A stand-in for DOSBox, for testing the plugin where DOSBox isn't installed |
 | `plugins/everything` | Searching with Everything, and paths as each shell wants them |
 | `plugins/gitbash` | Git Bash |
 | `plugins/vault` | Password managers: Credential Manager, 1Password and Bitwarden |

@@ -216,24 +216,10 @@ void ScanFinished() {
 
 // Asks for a project folder. False if cancelled.
 bool PickFolder(std::string& out) {
-    IFileOpenDialog* dialog = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) return false;
-    bool chosen = false;
-    FILEOPENDIALOGOPTIONS options = 0;
-    dialog->GetOptions(&options);
-    dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-    dialog->SetTitle(L"Start the agent in");
-    IShellItem* item = nullptr;
-    PWSTR path = nullptr;
-    if (SUCCEEDED(dialog->Show(plugin::MainWindow())) && SUCCEEDED(dialog->GetResult(&item)) &&
-        SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
-        out = WideToUtf8(path);
-        chosen = true;
-    }
-    CoTaskMemFree(path);
-    if (item) item->Release();
-    dialog->Release();
-    return chosen;
+    std::wstring folder;
+    if (!plugin::PickFolder(plugin::MainWindow(), L"Start the agent in", folder)) return false;
+    out = WideToUtf8(folder);
+    return true;
 }
 
 // The folder of the session in use, if an agent can start there.

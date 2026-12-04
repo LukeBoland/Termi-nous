@@ -43,9 +43,13 @@ target_include_directories(tn_ssh PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/ssh
 target_link_libraries(tn_ssh PUBLIC terminous_core)
 terminous_warnings(tn_ssh)
 
+add_library(tn_folders STATIC plugins/FolderKit.cpp)
+target_link_libraries(tn_folders PUBLIC terminous_core)
+terminous_warnings(tn_folders)
+
 add_library(tn_agents STATIC plugins/agents/Agents.cpp)
 target_include_directories(tn_agents PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/agents)
-target_link_libraries(tn_agents PUBLIC terminous_core)
+target_link_libraries(tn_agents PUBLIC tn_folders)
 terminous_warnings(tn_agents)
 
 add_library(tn_containers STATIC plugins/containers/Containers.cpp)
@@ -62,6 +66,11 @@ add_library(tn_vault STATIC plugins/vault/VaultParse.cpp)
 target_include_directories(tn_vault PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/vault)
 target_link_libraries(tn_vault PUBLIC terminous_core)
 terminous_warnings(tn_vault)
+
+add_library(tn_dosbox STATIC plugins/dosbox/DosBox.cpp)
+target_include_directories(tn_dosbox PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/dosbox)
+target_link_libraries(tn_dosbox PUBLIC tn_folders)
+terminous_warnings(tn_dosbox)
 
 add_library(tn_telnet STATIC plugins/telnet/Telnet.cpp plugins/telnet/TelnetHosts.cpp)
 target_include_directories(tn_telnet PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/telnet)
@@ -129,11 +138,18 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     target_link_libraries(plugin_everything PRIVATE tn_everything)
     terminous_plugin(plugin_vault vault plugins/vault/VaultPlugin.cpp)
     target_link_libraries(plugin_vault PRIVATE tn_vault advapi32)
+    # A stand-in for DOSBox, for the DOSBox plugin's live test.
+    add_executable(fake_dosbox WIN32 tests/fake_dosbox.cpp)
+    target_link_libraries(fake_dosbox PRIVATE shell32 user32)
+    target_compile_definitions(fake_dosbox PRIVATE UNICODE _UNICODE)
+    terminous_warnings(fake_dosbox)
+    terminous_plugin(plugin_dosbox dosbox plugins/dosbox/DosBoxPlugin.cpp)
+    target_link_libraries(plugin_dosbox PRIVATE tn_dosbox advapi32)
 endif()
 
 # Unit test suite.
 enable_testing()
 add_executable(core_tests tests/core_tests.cpp)
-target_link_libraries(core_tests PRIVATE terminous_core tn_tftp tn_serial tn_telnet tn_ssh tn_agents tn_containers tn_everything tn_vault)
+target_link_libraries(core_tests PRIVATE terminous_core tn_tftp tn_serial tn_telnet tn_ssh tn_agents tn_containers tn_everything tn_vault tn_dosbox)
 terminous_warnings(core_tests)
 add_test(NAME core_tests COMMAND core_tests)

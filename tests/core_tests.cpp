@@ -29,6 +29,7 @@
 #include "../plugins/everything/EverythingIpc.h"
 #include "../plugins/everything/ShellPaths.h"
 #include "../plugins/vault/VaultParse.h"
+#include "../plugins/dosbox/DosBox.h"
 #include "../src/Utf.h"
 #include "../src/Workspace.h"
 
@@ -1734,6 +1735,47 @@ static void TestVaultParsing() {
     CHECK(s.empty());
 }
 
+static void TestDosBox() {
+    using namespace tn::dosbox;
+    // Arguments as Windows programs read them back.
+    CHECK(QuoteArgument("-c") == "-c" && QuoteArgument("") == "\"\"");
+    CHECK(QuoteArgument("mount c \"D:\\My Games\"") == "\"mount c \\\"D:\\My Games\\\"\"");
+    CHECK(QuoteArgument("C:\\a b\\") == "\"C:\\a b\\\\\"");
+    // DOSBox's command line: C: mounted, then other drives, then the commands.
+    CHECK(DosBoxArguments("D:\\dos\\keen", "", {}, {}, false) == "-c \"mount c \\\"D:\\dos\\keen\\\"\" -c c:");
+    CHECK(DosBoxArguments("D:\\dos", "D:\\dos\\game.conf", {{'E', "D:\\cd.iso", "iso"}, {'F', "D:\\cd", "cdrom"}},
+                          {"CD GAME", "SETUP"}, true) ==
+          "-conf D:\\dos\\game.conf -c \"mount c \\\"D:\\dos\\\"\" -c \"imgmount E \\\"D:\\cd.iso\\\" -t iso\" "
+          "-c \"mount F \\\"D:\\cd\\\" -t cdrom\" -c c: -c \"CD GAME\" -c SETUP -c exit");
+    // Games from settings.json, and the ones that can't be used.
+    Json games;
+    CHECK(Json::Parse(R"([
+        {"name": "Keen", "folder": "D:\\dos\\keen", "commands": ["KEEN1"], "exitAfter": true},
+        {"name": "Doom", "folder": "D:\\dos\\doom", "emulator": "staging", "mounts": [{"drive": "d", "path": "D:\\iso\\doom.iso", "type": "iso"}]},
+        {"name": "Keen", "folder": "D:\\other"},
+        {"name": "No folder"},
+        {"name": "Bad emulator", "folder": "D:\\x", "emulator": "my dosbox"},
+        {"name": "Portable", "folder": "D:\\x", "emulator": "portable"},
+        {"name": "Bad drive", "folder": "D:\\x", "mounts": [{"drive": "c", "path": "D:\\y"}]},
+        {"name": "Bad command", "folder": "D:\\x", "commands": ["A\"B"]}])", games));
+    std::vector<std::string> warnings;
+    const auto list = ParseGames(games, &warnings);
+    CHECK(list.size() == 3 && warnings.size() == 5);
+    CHECK(list.size() == 3 && list[0].name == "Keen" && list[0].exitAfter && (list[0].commands == std::vector<std::string>{"KEEN1"}));
+    CHECK(list.size() == 3 && list[1].emulator == "staging" && list[1].mounts.size() == 1 && list[1].mounts[0].drive == 'D' &&
+          list[1].mounts[0].type == "iso");
+    CHECK(list.size() == 3 && list[2].emulator == "portable");
+    // Installs named in settings.
+    Json emulators;
+    CHECK(Json::Parse(R"([{"id": "portable", "name": "Portable DOSBox", "path": "D:\\dosbox\\dosbox.exe"},
+        {"id": "nopath"}, {"id": "bad id", "path": "x"}, {"id": "portable", "path": "y"}, {"id": "plain", "path": "z"}])", emulators));
+    warnings.clear();
+    const auto custom = ParseEmulators(emulators, &warnings);
+    CHECK(custom.size() == 2 && warnings.size() == 3);
+    CHECK(custom.size() == 2 && custom[0] == (CustomEmulator{"portable", "Portable DOSBox", "D:\\dosbox\\dosbox.exe"}));
+    CHECK(custom.size() == 2 && custom[1].name == "plain");
+}
+
 static void TestShellPaths() {
     using namespace tn::everything;
     CHECK(ShellOf("wsl", "wsl.exe -d Ubuntu --cd ~") == ShellKind::Wsl);
@@ -2073,6 +2115,7 @@ int main() {
     TestContainers();
     TestShellPaths();
     TestVaultParsing();
+    TestDosBox();
 #ifdef _WIN32
     TestEverythingLive();
 #endif
