@@ -1670,7 +1670,8 @@ static void TestAgents() {
     CHECK(DistroOf("wsl.exe -d Ubuntu-24.04 --cd ~") == "Ubuntu-24.04");
     CHECK(DistroOf("wsl.exe --distribution \"Fedora\"") == "Fedora" && DistroOf("cmd.exe").empty());
     // What looking in WSL prints, with a login shell's chatter around it.
-    CHECK(WslProbeCommand().find("command -v") != std::string::npos);
+    CHECK(WslProbeCommand().find("command -v") != std::string::npos && WslProbeCommand().find("/mnt/*") != std::string::npos);
+    CHECK(WslProbeCommand().find('\'') == std::string::npos);  // it goes inside single quotes
     CHECK((ParseProbe("Welcome!\r\ntn-agent:claude\r\ntn-agent:aider\ntn-agent:claude\ntn-agent:vim\n") ==
            std::vector<std::string>{"claude", "aider"}));
     CHECK(ParseProbe("").empty());

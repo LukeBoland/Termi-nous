@@ -88,7 +88,8 @@ std::string DistroOf(const std::string& commandLine) {
 std::string WslProbeCommand() {
     std::string names;
     for (const Agent& a : KnownAgents()) names += std::string(names.empty() ? "" : " ") + a.command;
-    return "for c in " + names + "; do command -v \"$c\" >/dev/null 2>&1 && echo \"tn-agent:$c\"; done";
+    // WSL puts Windows' PATH on its own, so a Windows install is found too, under /mnt: that one isn't counted.
+    return "for c in " + names + "; do p=$(command -v \"$c\" 2>/dev/null) && case \"$p\" in /mnt/*) ;; *) echo \"tn-agent:$c\";; esac; done";
 }
 
 std::vector<std::string> ParseProbe(const std::string& output) {

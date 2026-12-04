@@ -62,9 +62,11 @@ Also tried in the running program on Windows 11:
 | Splits, selection, copy and paste | Tested |
 | Settings dialog | Tested. Keyboard navigation in it is mostly untested |
 | Plugins | Each one unloaded and loaded again while running: its tab, menus, commands and windows go and come back, its own sessions are closed after asking, Git Bash and SSH tabs keep running, tunnels stop and autostart again, the TFTP server releases its port, the sidebar's connection ends, and the DLL leaves the process. Settings from before the split (telnet hosts in `hosts`, serial profiles) are read and moved |
-| Password Managers | Unit tests: parsing what `op` and `bw` print, finding entries, and a secret reaching a shell without entering the command history. Neither tool is installed here, so they and the window haven't been tried |
-| Everything Search | Searching through Everything 1.4's IPC (`TN_EVERYTHING_TEST`), and paths for each shell in unit tests. The window itself not yet tried in the running program |
-| AI Agents, Containers | Unit tests, and their commands run by hand: the WSL probe through `wsl.exe` as the plugin starts it, and `docker ps` with Docker installed but not running. Not yet tried in the running program, or with an agent installed in WSL or a container running |
+| Password Managers | In the running program: the window, finding an entry, and typing a test credential from Windows Credential Manager into Command Prompt. Unit tests: parsing what `op` and `bw` print, and a secret reaching a shell without entering the command history. Neither `op` nor `bw` is installed here, so they are untested |
+| Everything Search | In the running program, with Everything 1.4: searching, inserting a path into Command Prompt (quoted, as it holds a `+`), and `cd /d` to its folder. Paths for WSL, Git Bash and PowerShell in unit tests only. Opening a session there, Open and Show in folder untested |
+| AI Agents | In the running program: the tab, GitHub Copilot CLI found in Windows, the choice of folder, and looking in two WSL distributions, which found nothing there once Windows installs seen through WSL's `/mnt/c` stopped counting. No agent has been started by a test |
+| Containers | In the running program with Docker installed but not running: the menu says so. Untested with a container running |
+| One copy at a time | Starting it again while it runs: the new copy exits at once, and the running one shows its terminal again |
 | Session Finished notification | Windows receives it. Not seen on screen by a test |
 | PowerShell 7 from Program Files, light and high contrast themes, backdrops, drag and drop | Untested |
 
