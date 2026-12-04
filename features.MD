@@ -147,7 +147,7 @@ A Windows multi-terminal host should feel like a modern terminal workspace: fast
 
 ### 17. Rich terminal graphics and structured output
 - Support inline terminal graphics protocols including Sixel, Kitty graphics protocol, and iTerm2 inline images (OSC 1337).
-- Provide an optional collapsible inspector for rendering structured command output such as JSON, YAML, CSV tables, and Markdown. *(Done for JSON, YAML, CSV and column tables, as the Output Inspector plugin; Markdown is still to do.)*
+- Provide an optional collapsible inspector for rendering structured command output such as JSON, YAML, CSV tables, and Markdown. *(Done, as the Output Inspector plugin: JSON, YAML, CSV, column tables and Markdown.)*
 
 ### 18. Configuration portability and dynamic discovery
 - Store user configuration in a clean, schema-validated `JSONC` or `TOML` file for easy Git/dotfiles synchronization while keeping secrets isolated in Windows secure storage.

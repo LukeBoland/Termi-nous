@@ -2031,6 +2031,61 @@ static void TestInspector() {
     CHECK(p.format == Format::Delimited && p.table.rows.size() == 2 && p.skippedAfter == 1);
     p = Detect("\nName   Id\n----   --\npwsh   12\n\n\nPS C:\\> ");
     CHECK(p.format == Format::Columns && p.table.rows.size() == 1 && p.table.rows[0][1] == "12");
+    // Markdown: sections by heading, paragraphs, nested lists, code, quotes and tables.
+    const char* md =
+        "# Termi-nous\n"
+        "A terminal for Windows.\n"
+        "It runs **plugins**.\n"
+        "\n"
+        "## Install\n"
+        "- Download it\n"
+        "- Run it\n"
+        "  - as you\n"
+        "  - or not\n"
+        "\n"
+        "```powershell\n"
+        "winget install x\n"
+        "# not a heading\n"
+        "```\n"
+        "\n"
+        "## Plugins\n"
+        "| Name | File |\n"
+        "|------|:----:|\n"
+        "| SSH | ssh.dll |\n"
+        "| A \\| B | ab.dll |\n"
+        "\n"
+        "> Quoted\n"
+        "> text\n"
+        "\n"
+        "Usage\n"
+        "-----\n"
+        "Done.\n";
+    MarkdownSigns signs;
+    CHECK(ParseMarkdown(md, n, &signs) && signs.headings == 4 && signs.fences == 1 && signs.tables == 1);
+    CHECK(n.children.size() == 1 && n.children[0].key == "Termi-nous");
+    if (n.children.size() == 1 && n.children[0].children.size() == 4) {
+        const Node& top = n.children[0];
+        CHECK(top.children[0].key == "paragraph" && top.children[0].value == "A terminal for Windows. It runs **plugins**.");
+        const Node& install = top.children[1];
+        CHECK(install.key == "Install" && install.children.size() == 2 && install.children[0].kind == Node::Array);
+        CHECK(install.children[0].children.size() == 2 && install.children[0].children[1].kind == Node::Array &&
+              install.children[0].children[1].children.size() == 3);
+        CHECK(install.children[1].key == "code (powershell)" && install.children[1].value == "winget install x\n# not a heading");
+        const Node& plugins = top.children[2];
+        CHECK(plugins.key == "Plugins" && plugins.children.size() == 2 && plugins.children[0].key == "table" &&
+              plugins.children[0].children.size() == 2 && plugins.children[0].children[1].children[0].value == "A | B");
+        CHECK(plugins.children[1].key == "quote" && plugins.children[1].value == "Quoted text");
+        CHECK(top.children[3].key == "Usage" && top.children[3].children.size() == 1);
+    }
+    p = Detect(md);
+    CHECK(p.format == Format::Markdown && p.hasTable && p.tablePath == ".\"Termi-nous\".Plugins.table" &&
+          p.table.header.size() == 2 && p.table.rows.size() == 2);
+    // A YAML file with a comment at the top is still YAML; one heading and a paragraph is Markdown.
+    CHECK(Detect("# settings\nname: web\nreplicas: 3\n").format == Format::Yaml);
+    CHECK(Detect("# Notes\nSome words here.\nAnd more of them.\n").format == Format::Markdown);
+    p = Detect(std::string(md) + "PS C:\\Users> ");
+    CHECK(p.format == Format::Markdown && p.skippedAfter == 1 && p.tree.children.size() == 1 &&
+          p.tree.children[0].children.size() == 4 && p.tree.children[0].children[3].children.size() == 1);
     CHECK(Detect("Error: the thing failed").format == Format::None);
     CHECK(Detect("hello world\nthis is just text\n").format == Format::None);
     CHECK(Detect("a,b\n1,2\n", Format::Yaml).format == Format::None);

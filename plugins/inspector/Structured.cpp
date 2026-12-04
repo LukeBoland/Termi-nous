@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <utility>
 
 namespace tn::inspect {
@@ -883,6 +884,213 @@ bool ParseColumns(std::string_view text, Table& out) {
     return !out.rows.empty();
 }
 
+bool ParseMarkdown(std::string_view text, Node& out, MarkdownSigns* signs) {
+    MarkdownSigns found;
+    out = Node();
+    out.kind = Node::Object;
+    const auto lines = SplitLines(text);
+    // Where blocks go: the innermost section open, by heading level.
+    std::vector<std::pair<int, Node*>> sections{{0, &out}};
+    auto add = [&](Node n) {
+        ++found.blocks;
+        sections.back().second->children.push_back(std::move(n));
+        return &sections.back().second->children.back();
+    };
+    auto scalar = [](const std::string& key, const std::string& value) {
+        Node n;
+        n.kind = Node::String;
+        n.key = key;
+        n.value = value;
+        return n;
+    };
+    auto indentOf = [](std::string_view l) {
+        size_t i = 0;
+        while (i < l.size() && (l[i] == ' ' || l[i] == '\t')) ++i;
+        return i;
+    };
+    // "- x", "* x", "+ x", "1. x", "1) x": where the text starts, or npos.
+    auto listItem = [&](std::string_view l) -> size_t {
+        size_t i = indentOf(l);
+        if (i < l.size() && (l[i] == '-' || l[i] == '*' || l[i] == '+')) {
+            if (i + 1 < l.size() && l[i + 1] == ' ') return i + 2;
+            return npos;
+        }
+        size_t d = i;
+        while (d < l.size() && std::isdigit(static_cast<unsigned char>(l[d]))) ++d;
+        if (d > i && d < l.size() && (l[d] == '.' || l[d] == ')') && d + 1 < l.size() && l[d + 1] == ' ') return d + 2;
+        return npos;
+    };
+    auto isRule = [](std::string_view l) {
+        const std::string t = Trim(l);
+        if (t.size() < 3) return false;
+        const char c = t[0];
+        if (c != '-' && c != '*' && c != '_') return false;
+        return std::all_of(t.begin(), t.end(), [&](char x) { return x == c || x == ' '; });
+    };
+    auto tableSeparator = [](std::string_view l) {
+        const std::string t = Trim(l);
+        return t.find('-') != npos && t.find('|') != npos && t.find_first_not_of("|-: ") == npos;
+    };
+    auto cells = [](std::string_view l) {
+        std::string t = Trim(l);
+        if (!t.empty() && t.front() == '|') t.erase(0, 1);
+        if (!t.empty() && t.back() == '|') t.pop_back();
+        std::vector<std::string> out;
+        std::string cell;
+        for (size_t i = 0; i < t.size(); ++i) {
+            if (t[i] == '\\' && i + 1 < t.size() && t[i + 1] == '|') {
+                cell += '|';
+                ++i;
+            } else if (t[i] == '|') {
+                out.push_back(Trim(cell));
+                cell.clear();
+            } else {
+                cell += t[i];
+            }
+        }
+        out.push_back(Trim(cell));
+        return out;
+    };
+    std::string paragraph;
+    auto endParagraph = [&] {
+        if (!paragraph.empty()) add(scalar("paragraph", paragraph));
+        paragraph.clear();
+    };
+    for (size_t k = 0; k < lines.size(); ++k) {
+        const std::string_view line = lines[k];
+        const std::string t = Trim(line);
+        if (t.empty()) {
+            endParagraph();
+            continue;
+        }
+        // A fenced code block.
+        if (t.rfind("```", 0) == 0 || t.rfind("~~~", 0) == 0) {
+            endParagraph();
+            ++found.fences;
+            const std::string fence = t.substr(0, 3), language = Trim(t.substr(3));
+            std::string code;
+            ++k;
+            for (; k < lines.size() && Trim(lines[k]).rfind(fence, 0) != 0; ++k) {
+                if (!code.empty()) code += '\n';
+                code += std::string(lines[k]);
+            }
+            add(scalar(language.empty() ? "code" : "code (" + language + ")", code));
+            continue;
+        }
+        // A heading: "# Title", or a line underlined with === or ---.
+        int level = 0;
+        std::string title;
+        if (t[0] == '#') {
+            while (level < static_cast<int>(t.size()) && t[static_cast<size_t>(level)] == '#') ++level;
+            if (level <= 6 && (static_cast<size_t>(level) == t.size() || t[static_cast<size_t>(level)] == ' ')) {
+                title = Trim(t.substr(static_cast<size_t>(level)));
+                while (!title.empty() && title.back() == '#') title.pop_back();
+                title = Trim(title);
+            } else {
+                level = 0;
+            }
+        } else if (paragraph.empty() && k + 1 < lines.size() && listItem(line) == npos) {
+            const std::string under = Trim(lines[k + 1]);
+            if (under.size() >= 2 && (under.find_first_not_of('=') == npos || under.find_first_not_of('-') == npos)) {
+                level = under[0] == '=' ? 1 : 2;
+                title = t;
+                ++k;
+            }
+        }
+        if (level > 0) {
+            endParagraph();
+            ++found.headings;
+            while (sections.size() > 1 && sections.back().first >= level) sections.pop_back();
+            Node section;
+            section.kind = Node::Object;
+            section.key = title.empty() ? "(untitled)" : title;
+            Node* placed = add(std::move(section));
+            sections.push_back({level, placed});
+            continue;
+        }
+        // A table: a row of cells, then a line of dashes.
+        if (t.find('|') != npos && k + 1 < lines.size() && tableSeparator(lines[k + 1])) {
+            endParagraph();
+            ++found.tables;
+            const std::vector<std::string> header = cells(line);
+            Node table;
+            table.kind = Node::Array;
+            table.key = "table";
+            for (k += 2; k < lines.size() && Trim(lines[k]).find('|') != npos; ++k) {
+                const std::vector<std::string> row = cells(lines[k]);
+                Node r;
+                r.kind = Node::Object;
+                for (size_t c = 0; c < header.size(); ++c) r.children.push_back(scalar(header[c], c < row.size() ? row[c] : ""));
+                table.children.push_back(std::move(r));
+            }
+            --k;
+            add(std::move(table));
+            continue;
+        }
+        if (isRule(line)) {
+            endParagraph();
+            continue;
+        }
+        // A quote: "> text", line after line.
+        if (t[0] == '>') {
+            endParagraph();
+            std::string quote;
+            for (; k < lines.size() && !Trim(lines[k]).empty() && Trim(lines[k])[0] == '>'; ++k) {
+                if (!quote.empty()) quote += ' ';
+                quote += Trim(Trim(lines[k]).substr(1));
+            }
+            --k;
+            add(scalar("quote", quote));
+            continue;
+        }
+        // A list: items, nested by how far in they start.
+        if (listItem(line) != npos) {
+            endParagraph();
+            Node list;
+            list.kind = Node::Array;
+            list.key = "list";
+            std::vector<std::pair<size_t, Node*>> levels{{indentOf(line), &list}};
+            for (; k < lines.size(); ++k) {
+                const std::string_view l = lines[k];
+                if (Trim(l).empty()) {
+                    // A blank line between items keeps the list going.
+                    if (k + 1 < lines.size() && listItem(lines[k + 1]) != npos) continue;
+                    break;
+                }
+                const size_t at = listItem(l);
+                const size_t indent = indentOf(l);
+                if (at == npos) {
+                    // More of the item before, if indented; otherwise the list has ended.
+                    if (indent == 0 || levels.back().second->children.empty()) break;
+                    levels.back().second->children.back().value += " " + Trim(l);
+                    continue;
+                }
+                while (levels.size() > 1 && indent < levels.back().first) levels.pop_back();
+                if (indent > levels.back().first && !levels.back().second->children.empty()) {
+                    Node* parent = &levels.back().second->children.back();
+                    // An item with items under it becomes a list headed by its own text.
+                    if (parent->kind != Node::Array) {
+                        Node nested;
+                        nested.kind = Node::Array;
+                        nested.children.push_back(scalar("", parent->value));
+                        *parent = std::move(nested);
+                    }
+                    levels.push_back({indent, parent});
+                }
+                levels.back().second->children.push_back(scalar("", Trim(l.substr(at))));
+            }
+            --k;
+            add(std::move(list));
+            continue;
+        }
+        if (!paragraph.empty()) paragraph += ' ';
+        paragraph += t;
+    }
+    endParagraph();
+    if (signs) *signs = found;
+    return found.blocks > 0;
+}
+
 bool TableFromArray(const Node& array, Table& out) {
     if (array.kind != Node::Array || array.children.empty()) return false;
     out = Table();
@@ -913,13 +1121,21 @@ Parsed Detect(std::string_view text, Format forced) {
     auto finishTree = [&](Format f) {
         r.format = f;
         r.hasTable = TableFromArray(r.tree, r.table);
-        // Or the first list of objects one level down, as in kubectl's {"items": [...]}.
-        for (size_t k = 0; !r.hasTable && r.tree.kind == Node::Object && k < r.tree.children.size(); ++k) {
-            if (TableFromArray(r.tree.children[k], r.table)) {
-                r.hasTable = true;
-                r.tablePath = PathStep(r.tree, k);
+        // Or the first list of objects one level down, as in kubectl's {"items": [...]}; in Markdown, the first table
+        // in any section.
+        const int depth = f == Format::Markdown ? 8 : 1;
+        std::function<void(const Node&, const std::string&, int)> look = [&](const Node& n, const std::string& path, int level) {
+            for (size_t k = 0; !r.hasTable && n.kind == Node::Object && k < n.children.size(); ++k) {
+                const std::string here = path + PathStep(n, k);
+                if (TableFromArray(n.children[k], r.table)) {
+                    r.hasTable = true;
+                    r.tablePath = here;
+                } else if (level + 1 < depth) {
+                    look(n.children[k], here, level + 1);
+                }
             }
-        }
+        };
+        if (!r.hasTable) look(r.tree, "", 0);
         return true;
     };
     auto tryJson = [&] {
@@ -1028,6 +1244,30 @@ Parsed Detect(std::string_view text, Format forced) {
         r.tree = std::move(n);
         return finishTree(Format::Yaml);
     };
+    // Markdown: first when it shows what only Markdown has (more than one heading, code fences or tables), or else
+    // after YAML, which reads "# Title" as a comment and "- item" as a list.
+    auto tryMarkdown = [&](std::string_view text, bool strong) {
+        // A prompt after the output (ending in >, $, # or %) would read as a paragraph: it is left out.
+        std::string body(text);
+        size_t dropped = 0;
+        const size_t lastBreak = body.find_last_of('\n');
+        if (lastBreak != npos) {
+            const std::string last = Trim(body.substr(lastBreak + 1));
+            if (!last.empty() && std::string_view(">$#%").find(last.back()) != npos && last.find('|') == npos &&
+                last[0] != '#' && last[0] != '>') {
+                body.resize(lastBreak);
+                dropped = 1;
+            }
+        }
+        Node n;
+        MarkdownSigns s;
+        if (!ParseMarkdown(body, n, &s)) return false;
+        const int marks = s.headings + s.fences + s.tables;
+        if (strong ? (marks < 2 || s.blocks < 3) : (marks < 1 || s.blocks < 2)) return false;
+        r.tree = std::move(n);
+        r.skippedAfter = dropped;
+        return finishTree(Format::Markdown);
+    };
     auto tryColumns = [&](std::string_view text) {
         if (!ParseColumns(text, r.table)) return false;
         r.format = Format::Columns;
@@ -1040,8 +1280,10 @@ Parsed Detect(std::string_view text, Format forced) {
         case Format::Yaml: around([&](std::string_view t) { return tryYaml(t, false); }); break;
         case Format::Delimited: around(tryDelimited); break;
         case Format::Columns: around(tryColumns); break;
+        case Format::Markdown: tryMarkdown(trimmed, false); break;
         default:
-            tryJson() || around(tryDelimited) || around([&](std::string_view t) { return tryYaml(t, true); }) ||
+            tryJson() || around(tryDelimited) || tryMarkdown(trimmed, true) ||
+                around([&](std::string_view t) { return tryYaml(t, true); }) || tryMarkdown(trimmed, false) ||
                 around(tryColumns);
     }
     if (r.format == Format::None) r = Parsed();
@@ -1090,6 +1332,7 @@ const char* FormatName(Format f) {
         case Format::Yaml: return "YAML";
         case Format::Delimited: return "CSV";
         case Format::Columns: return "Columns";
+        case Format::Markdown: return "Markdown";
         default: return "Nothing recognised";
     }
 }

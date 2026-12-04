@@ -25,7 +25,7 @@ struct Table {
     std::vector<std::vector<std::string>> rows;  // each as long as the header
 };
 
-enum class Format { None, Json, JsonLines, Yaml, Delimited, Columns };
+enum class Format { None, Json, JsonLines, Yaml, Delimited, Columns, Markdown };
 
 struct Parsed {
     Format format = Format::None;
@@ -50,6 +50,13 @@ bool ParseDelimited(std::string_view text, char delimiter, Table& out);
 // Columns lined up under a header whose names are separated by at least two spaces (or one, where the columns line up
 // throughout). A line of dashes under the header (PowerShell's) is skipped.
 bool ParseColumns(std::string_view text, Table& out);
+// Markdown as an outline: a section for each heading (keyed by its text) holding what follows it, at its level;
+// paragraphs, lists (nested by indentation), code blocks (keyed "code" or "code (language)"), quotes and tables (lists
+// of rows, each keyed by the header). `signs` counts what only Markdown has: headings, code fences, tables.
+struct MarkdownSigns {
+    int headings = 0, fences = 0, tables = 0, blocks = 0;
+};
+bool ParseMarkdown(std::string_view text, Node& out, MarkdownSigns* signs = nullptr);
 // An array of objects as a table: a column for each key, in the order first seen.
 bool TableFromArray(const Node& array, Table& out);
 

@@ -35,7 +35,7 @@ const struct {
     const wchar_t* label;
     Format format;
 } kFormats[] = {{L"Any format", Format::None}, {L"JSON", Format::Json}, {L"YAML", Format::Yaml},
-                {L"CSV", Format::Delimited}, {L"Columns", Format::Columns}};
+                {L"CSV", Format::Delimited}, {L"Columns", Format::Columns}, {L"Markdown", Format::Markdown}};
 
 HWND g_panel, g_source, g_format, g_view, g_refresh, g_close, g_filter, g_tree, g_list, g_status;
 HFONT g_font;
@@ -351,15 +351,17 @@ std::string RowsText(char delimiter) {
 void ShowStatus() {
     std::string s;
     if (g_parsed.format == Format::None) {
-        s = "Nothing in " + std::string(kSourceNames[g_which]) + " reads as JSON, YAML, CSV or columns.";
+        s = "Nothing in " + std::string(kSourceNames[g_which]) + " reads as JSON, YAML, CSV, columns or Markdown.";
     } else {
         s = FormatName(g_parsed.format);
         if (g_tableView) {
             if (!g_parsed.tablePath.empty()) s += " " + g_parsed.tablePath;
-            s += ": " + std::to_string(g_parsed.table.rows.size()) + " rows, " + std::to_string(g_parsed.table.header.size()) + " columns";
+            const size_t rows = g_parsed.table.rows.size(), cols = g_parsed.table.header.size();
+            s += ": " + std::to_string(rows) + (rows == 1 ? " row, " : " rows, ") + std::to_string(cols) + (cols == 1 ? " column" : " columns");
             if (g_rows.size() != g_parsed.table.rows.size()) s += " (" + std::to_string(g_rows.size()) + " shown)";
         } else if (g_parsed.tree.IsContainer()) {
-            s += ": " + std::to_string(g_parsed.tree.children.size()) + (g_parsed.tree.kind == Node::Object ? " keys" : " items");
+            const size_t n = g_parsed.tree.children.size();
+            s += ": " + std::to_string(n) + (g_parsed.tree.kind == Node::Object ? (n == 1 ? " key" : " keys") : (n == 1 ? " item" : " items"));
         }
         s += ", from " + std::string(kSourceNames[g_which]);
         if (g_parsed.skippedBefore + g_parsed.skippedAfter) s += " (other text around it left out)";
@@ -369,7 +371,8 @@ void ShowStatus() {
 
 void ShowView() {
     const bool any = g_parsed.format != Format::None;
-    const bool treeFormat = g_parsed.format == Format::Json || g_parsed.format == Format::JsonLines || g_parsed.format == Format::Yaml;
+    const bool treeFormat = g_parsed.format == Format::Json || g_parsed.format == Format::JsonLines ||
+                            g_parsed.format == Format::Yaml || g_parsed.format == Format::Markdown;
     if (!treeFormat) g_tableView = g_parsed.hasTable;
     if (g_tableView && !g_parsed.hasTable) g_tableView = false;
     SendMessageW(g_view, CB_SETCURSEL, g_tableView ? 1 : 0, 0);
@@ -421,7 +424,8 @@ void Refresh(bool newText) {
     }
     if (newText) {
         g_sortColumn = -1;
-        g_tableView = !(g_parsed.format == Format::Json || g_parsed.format == Format::JsonLines || g_parsed.format == Format::Yaml);
+        g_tableView = !(g_parsed.format == Format::Json || g_parsed.format == Format::JsonLines ||
+                        g_parsed.format == Format::Yaml || g_parsed.format == Format::Markdown);
     }
     ShowView();
 }
