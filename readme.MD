@@ -231,7 +231,7 @@ The PowerShell submenu offers every version Termi-nous finds:
 
 A name stays the same when that install is updated, so `defaultProfile` and restored tabs keep working. To use another copy, add a profile whose `commandline` runs it, and it joins the PowerShell tab.
 
-Windows PowerShell, PowerShell 7 and PowerShell 7 Preview from `Program Files` can also be opened as administrator. Copies from the Store, the .NET tool or Scoop can't: they live in folders your own account can change, so running them as administrator would let any program you run gain those rights.
+Every one of them can also be opened as administrator, from *+ New ... (Administrator)* under it. The Store's copy runs from its package folder in `Program Files\WindowsApps`, which only Windows can change, rather than through its alias. The .NET tool and Scoop copies are different: they live in folders your own account can change, so any program running as you could replace them before you next open one as administrator, just as with *Run as administrator* on them in Explorer. If that matters to you, install PowerShell with its installer or from the Store instead.
 
 ## Remote files (SFTP)
 
@@ -366,7 +366,7 @@ A plugin is a DLL that exports one function, `TnGetPlugin`, returning a table of
 
 Command Prompt, PowerShell (see [PowerShell versions](#powershell-versions) for which ones) and Git Bash (with its plugin) can be opened as administrator from their submenus. They are marked **ADMIN** in the submenu and the pane's header. Windows asks for approval, depending on its User Account Control settings.
 
-Termi-nous itself stays unelevated. It starts a hidden elevated copy of itself, which runs the shell and relays its input and output over private named pipes. Each end checks that the other is the process it expects. The elevated copy runs only those shells, from System32 or Program Files. Administrator sessions are never started by settings, and come back as ordinary ones after a restart.
+Termi-nous itself stays unelevated. It starts a hidden elevated copy of itself, which runs the shell and relays its input and output over private named pipes. Each end checks that the other is the process it expects. The elevated copy runs only those shells, and finds them itself: in System32, SysWOW64 or Program Files, or, for the PowerShell .NET tool and Scoop copies, in your own folders. Termi-nous only tells it which one, by a name it checks. Administrator sessions are never started by settings, and come back as ordinary ones after a restart.
 
 Before relying on this, know that:
 

@@ -20,15 +20,16 @@ bool IsProcessElevated();
 
 // A session in an elevated helper, or directly in this process if it is already elevated. `owner` is the window the
 // consent prompt belongs to.
-std::unique_ptr<ISession> CreateElevatedSession(ElevatedShell shell, HWND owner,
+std::unique_ptr<ISession> CreateElevatedSession(ElevatedShell shell, const std::string& target, HWND owner,
                                                 std::function<void(const char*, size_t)> onData,
                                                 std::function<void(int)> onExit);
 
-// Whether the shell is installed where it would be run from.
-bool IsElevatedShellAvailable(ElevatedShell shell);
+// Whether the shell is installed where it would be run from. `target` names PwshOther's PowerShell.
+bool IsElevatedShellAvailable(ElevatedShell shell, const std::string& target = {});
 
-// Runs the helper: "--elevated-host <shell> <pipe name> <parent process id>".
-int RunElevatedHost(const std::wstring& shellName, const std::wstring& pipeName, unsigned long parentId);
+// Runs the helper: "--elevated-host <shell> <pipe name> <parent process id> [<target>]".
+int RunElevatedHost(const std::wstring& shellName, const std::wstring& pipeName, unsigned long parentId,
+                    const std::wstring& target);
 
 }  // namespace tn
 

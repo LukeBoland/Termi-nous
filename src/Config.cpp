@@ -177,6 +177,21 @@ std::string StorePackageMajorVersion(const std::string& target) {
     return folder.substr(underscore + 1, end - underscore - 1);
 }
 
+bool ParseElevatedTarget(const std::string& target, std::string& where, std::string& name) {
+    const size_t colon = target.find(':');
+    where = target.substr(0, colon);
+    name = colon == std::string::npos ? std::string() : target.substr(colon + 1);
+    if (where == "dotnet") return name.empty() && colon == std::string::npos;
+    if (where == "scoop") return name == "pwsh" || name == "pwsh-preview";
+    if (where != "pf" && where != "pf86" && where != "store") return false;
+    // A single folder's name: letters, digits, dots, dashes and underscores, and not "." or "..".
+    if (name.empty() || name.size() > 200 || name.find_first_not_of(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != std::string::npos ||
+        name.find_first_not_of('.') == std::string::npos)
+        return false;
+    return where != "store" || name.rfind("Microsoft.PowerShell", 0) == 0;
+}
+
 std::string SetTopLevelJson(const std::string& text, const std::string& key, const Json& value) {
     const size_t n = text.size();
     size_t i = 0;
@@ -705,13 +720,21 @@ std::wstring AppAliasTarget(const std::wstring& path) {
 // Every PowerShell 7 or later that is installed in the usual places: by its installer under Program Files (including
 // side-by-side previews and older versions), from the Microsoft Store, as a .NET tool, or with Scoop.
 void DiscoverPwsh(std::vector<Profile>& out) {
-    auto add = [&](const std::string& name, const std::wstring& path) {
+    auto add = [&](const std::string& name, const std::wstring& path, const std::string& elevatedTarget) {
         for (const Profile& p : out)
             if (p.name == name) return;
         out.push_back(MakeLocal(name, WideToUtf8(L"\"" + path + L"\" -NoLogo"), "PS7", "local", 0x5391FE));
+        std::string where, folder;
+        if (elevatedTarget == "pf:7" || elevatedTarget == "pf:7-preview") {  // the ones the helper knows by name
+            out.back().elevatable = elevatedTarget == "pf:7" ? ElevatedShell::Pwsh : ElevatedShell::PwshPreview;
+        } else if (ParseElevatedTarget(elevatedTarget, where, folder)) {
+            out.back().elevatable = ElevatedShell::PwshOther;
+            out.back().elevatedTarget = elevatedTarget;
+        }
     };
     for (const auto& [root, suffix] : {std::pair<const wchar_t*, const char*>{L"%ProgramFiles%", ""},
                                        {L"%ProgramFiles(x86)%", " (x86)"}}) {
+        const std::string where = *suffix ? "pf86:" : "pf:";
         const std::wstring base = ExpandEnv(std::wstring(root) + L"\\PowerShell\\");
         if (base.find(L'%') != std::wstring::npos) continue;  // no such folder variable, as on 32-bit Windows
         std::vector<std::wstring> folders;
@@ -726,7 +749,8 @@ void DiscoverPwsh(std::vector<Profile>& out) {
         } while (FindNextFileW(find, &fd));
         FindClose(find);
         std::sort(folders.begin(), folders.end());  // 7 before 7-preview
-        for (const auto& folder : folders) add(PwshFolderName(WideToUtf8(folder)) + suffix, base + folder + L"\\pwsh.exe");
+        for (const auto& folder : folders)
+            add(PwshFolderName(WideToUtf8(folder)) + suffix, base + folder + L"\\pwsh.exe", where + WideToUtf8(folder));
     }
 
     const std::wstring apps = ExpandEnv(L"%LOCALAPPDATA%\\Microsoft\\WindowsApps\\");
@@ -735,18 +759,23 @@ void DiscoverPwsh(std::vector<Profile>& out) {
         const std::wstring target = AppAliasTarget(apps + alias);
         if (target.empty()) continue;
         const std::string major = StorePackageMajorVersion(WideToUtf8(target));
-        add("PowerShell" + (major.empty() ? "" : " " + major) + channel + " (Store)", apps + alias);
+        // As administrator it runs from the package's own folder, which only Windows can change, not the alias.
+        std::string package = WideToUtf8(target);
+        const size_t slash = package.find_last_of('\\');
+        package = slash == std::string::npos ? std::string() : package.substr(0, slash);
+        package = package.substr(package.find_last_of('\\') + 1);
+        add("PowerShell" + (major.empty() ? "" : " " + major) + channel + " (Store)", apps + alias, "store:" + package);
     }
 
     const std::wstring tool = ExpandEnv(L"%USERPROFILE%\\.dotnet\\tools\\pwsh.exe");
-    if (FileExists(tool)) add("PowerShell (.NET tool)", tool);
+    if (FileExists(tool)) add("PowerShell (.NET tool)", tool, "dotnet");
 
     std::wstring scoop = ExpandEnv(L"%SCOOP%");
     if (scoop.find(L'%') != std::wstring::npos) scoop = ExpandEnv(L"%USERPROFILE%\\scoop");
     for (const auto& [app, name] : {std::pair<const wchar_t*, const char*>{L"pwsh", "PowerShell (Scoop)"},
                                     {L"pwsh-preview", "PowerShell Preview (Scoop)"}}) {
         const std::wstring path = scoop + L"\\apps\\" + app + L"\\current\\pwsh.exe";
-        if (FileExists(path)) add(name, path);
+        if (FileExists(path)) add(name, path, "scoop:" + WideToUtf8(app));
     }
 }
 
@@ -755,11 +784,15 @@ void DiscoverPwsh(std::vector<Profile>& out) {
 std::vector<Profile> DiscoverProfiles() {
     std::vector<Profile> out;
     out.push_back(MakeLocal("Windows PowerShell", "powershell.exe -NoLogo", "PS", "local", 0x2D7DD2));
+    out.back().elevatable = ElevatedShell::PowerShell;
     // The 32-bit one, for modules and COM objects that only come in 32 bits.
     const std::wstring wow = ExpandEnv(L"%SystemRoot%\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe");
     if (FileExists(wow))
+    {
         out.push_back(MakeLocal("Windows PowerShell (x86)", WideToUtf8(L"\"" + wow + L"\" -NoLogo"), "PS", "local",
                                 0x2D7DD2));
+        out.back().elevatable = ElevatedShell::PowerShellX86;
+    }
     DiscoverPwsh(out);
 
     out.push_back(MakeLocal("Command Prompt", "cmd.exe", "C:\\", "local", 0x6C7A89));

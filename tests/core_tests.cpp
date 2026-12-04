@@ -1426,6 +1426,20 @@ static void TestPowerShellVersions() {
                             "C:\\x_7\\pwsh.exe"})
         CHECK(StorePackageMajorVersion(odd).empty());
 
+    // Which PowerShell runs as administrator: only the known places, and only a single folder's name in them.
+    std::string where, name;
+    CHECK(ParseElevatedTarget("pf:7", where, name) && where == "pf" && name == "7");
+    CHECK(ParseElevatedTarget("pf86:7-preview", where, name) && where == "pf86" && name == "7-preview");
+    CHECK(ParseElevatedTarget("store:Microsoft.PowerShell_7.7.0.0_x64__8wekyb3d8bbwe", where, name) &&
+          where == "store" && name == "Microsoft.PowerShell_7.7.0.0_x64__8wekyb3d8bbwe");
+    CHECK(ParseElevatedTarget("store:Microsoft.PowerShellPreview_7.6.0.0_x64__8wekyb3d8bbwe", where, name));
+    CHECK(ParseElevatedTarget("dotnet", where, name) && where == "dotnet");
+    CHECK(ParseElevatedTarget("scoop:pwsh-preview", where, name) && name == "pwsh-preview");
+    for (const char* bad : {"", "pf:", "pf:..", "pf:.", "pf:7\\..\\..\\Windows", "pf:7/x", "pf:a b", "pf:C:",
+                            "store:Contoso.Evil_1.0", "store:..", "dotnet:x", "scoop:git", "scoop:", "other:7",
+                            "pf:7 --elevated-host"})
+        CHECK(!ParseElevatedTarget(bad, where, name));
+
     // Every kind of install lands in the PowerShell tab.
     for (const char* cmd : {"powershell.exe -NoLogo", "\"C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe\"",
                             "\"C:\\Program Files\\PowerShell\\7-preview\\pwsh.exe\" -NoLogo",

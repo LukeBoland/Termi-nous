@@ -8,7 +8,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     int argc = 0;
     if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
         if (argc >= 2 && wcscmp(argv[1], L"--elevated-host") == 0) {
-            return argc == 5 ? tn::RunElevatedHost(argv[2], argv[3], wcstoul(argv[4], nullptr, 10)) : 2;
+            return argc == 5 || argc == 6
+                       ? tn::RunElevatedHost(argv[2], argv[3], wcstoul(argv[4], nullptr, 10), argc == 6 ? argv[5] : L"")
+                       : 2;
         }
         // Started by ssh, for the SSH plugin's tunnels or files sidebar, to ask for a password.
         if (GetEnvironmentVariableW(L"TERMINOUS_ASKPASS", nullptr, 0) > 0) {

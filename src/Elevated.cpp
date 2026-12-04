@@ -70,19 +70,25 @@ struct Handle {
 
 // Full paths are used, in folders only administrators can change, so that no other program of the same name can be
 // picked up instead. They come from the system rather than from environment variables, which the user can change.
+// PowerShell 7 and later installed elsewhere (PwshOther) are named by a target the helper checks and finds itself (see
+// ParseElevatedTarget); the .NET tool and Scoop ones are in the user's own folders, as running them as administrator
+// from Explorer would be.
 struct ShellInfo {
     ElevatedShell shell;
     const wchar_t* name;  // on the helper's command line
-    bool programFiles;    // in Program Files rather than System32
+    const KNOWNFOLDERID* folder;
     const wchar_t* path;
     const wchar_t* args;
 };
 constexpr ShellInfo kShells[] = {
-    {ElevatedShell::Cmd, L"cmd", false, L"\\cmd.exe", L""},
-    {ElevatedShell::PowerShell, L"powershell", false, L"\\WindowsPowerShell\\v1.0\\powershell.exe", L" -NoLogo"},
-    {ElevatedShell::Pwsh, L"pwsh", true, L"\\PowerShell\\7\\pwsh.exe", L" -NoLogo"},
-    {ElevatedShell::PwshPreview, L"pwsh-preview", true, L"\\PowerShell\\7-preview\\pwsh.exe", L" -NoLogo"},
-    {ElevatedShell::GitBash, L"gitbash", true, L"\\Git\\bin\\bash.exe", L" --login -i"},
+    {ElevatedShell::Cmd, L"cmd", &FOLDERID_System, L"\\cmd.exe", L""},
+    {ElevatedShell::PowerShell, L"powershell", &FOLDERID_System, L"\\WindowsPowerShell\\v1.0\\powershell.exe", L" -NoLogo"},
+    {ElevatedShell::PowerShellX86, L"powershell-x86", &FOLDERID_SystemX86, L"\\WindowsPowerShell\\v1.0\\powershell.exe",
+     L" -NoLogo"},
+    {ElevatedShell::Pwsh, L"pwsh", &FOLDERID_ProgramFiles, L"\\PowerShell\\7\\pwsh.exe", L" -NoLogo"},
+    {ElevatedShell::PwshPreview, L"pwsh-preview", &FOLDERID_ProgramFiles, L"\\PowerShell\\7-preview\\pwsh.exe", L" -NoLogo"},
+    {ElevatedShell::PwshOther, L"pwsh-other", nullptr, L"", L" -NoLogo"},
+    {ElevatedShell::GitBash, L"gitbash", &FOLDERID_ProgramFiles, L"\\Git\\bin\\bash.exe", L" --login -i"},
 };
 
 const ShellInfo* FindShell(ElevatedShell shell) {
@@ -91,14 +97,39 @@ const ShellInfo* FindShell(ElevatedShell shell) {
     return nullptr;
 }
 
-std::wstring ShellPath(const ShellInfo& info) {
+std::wstring KnownFolder(const KNOWNFOLDERID& id) {
     PWSTR folder = nullptr;
     std::wstring path;
-    if (SUCCEEDED(
-            SHGetKnownFolderPath(info.programFiles ? FOLDERID_ProgramFiles : FOLDERID_System, 0, nullptr, &folder)))
-        path = std::wstring(folder) + info.path;
+    if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &folder))) path = folder;
     CoTaskMemFree(folder);
     return path;
+}
+
+// Where the shell is, or "" if it can't be named. For PwshOther, `target` says which.
+std::wstring ShellPath(const ShellInfo& info, const std::string& target) {
+    if (info.folder) {
+        const std::wstring folder = KnownFolder(*info.folder);
+        return folder.empty() ? folder : folder + info.path;
+    }
+    std::string where, name;
+    if (!ParseElevatedTarget(target, where, name)) return {};
+    const std::wstring wname = Utf8ToWide(name);
+    std::wstring base;
+    if (where == "pf" || where == "pf86") {
+        base = KnownFolder(where == "pf" ? FOLDERID_ProgramFiles : FOLDERID_ProgramFilesX86);
+        return base.empty() ? base : base + L"\\PowerShell\\" + wname + L"\\pwsh.exe";
+    }
+    if (where == "store") {
+        base = KnownFolder(FOLDERID_ProgramFiles);
+        return base.empty() ? base : base + L"\\WindowsApps\\" + wname + L"\\pwsh.exe";
+    }
+    const std::wstring home = KnownFolder(FOLDERID_Profile);
+    if (home.empty()) return {};
+    if (where == "dotnet") return home + L"\\.dotnet\\tools\\pwsh.exe";
+    std::wstring scoop(32768, L'\0');
+    scoop.resize(GetEnvironmentVariableW(L"SCOOP", scoop.data(), static_cast<DWORD>(scoop.size())));
+    if (scoop.empty() || scoop.size() >= 32768) scoop = home + L"\\scoop";
+    return scoop + L"\\apps\\" + wname + L"\\current\\pwsh.exe";
 }
 
 std::wstring OwnPath() {
@@ -137,6 +168,7 @@ bool MakePipeSecurity(SECURITY_ATTRIBUTES& sa, PSECURITY_DESCRIPTOR& descriptor)
 // The state a session shares with its threads, which can outlive it while a consent prompt is up.
 struct Link {
     ElevatedShell shell = ElevatedShell::Cmd;
+    std::string target;  // which PowerShell, for PwshOther
     HWND owner = nullptr;
     Handle closeEvent{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
 
@@ -261,8 +293,9 @@ int RunLink(const std::shared_ptr<Link>& link) {
     const std::wstring exe = OwnPath();
     const ShellInfo* shell = FindShell(link->shell);
     if (!shell) return 1;
-    const std::wstring args =
+    std::wstring args =
         L"--elevated-host " + std::wstring(shell->name) + L" " + name + L" " + std::to_wstring(GetCurrentProcessId());
+    if (shell->shell == ElevatedShell::PwshOther) args += L" " + Utf8ToWide(link->target);  // checked: no spaces
     SHELLEXECUTEINFOW sei{};
     sei.cbSize = sizeof(sei);
     sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
@@ -331,10 +364,11 @@ int RunLink(const std::shared_ptr<Link>& link) {
 
 class ElevatedSession : public ISession {
 public:
-    ElevatedSession(ElevatedShell shell, HWND owner, std::function<void(const char*, size_t)> onData,
-                    std::function<void(int)> onExit)
+    ElevatedSession(ElevatedShell shell, const std::string& target, HWND owner,
+                    std::function<void(const char*, size_t)> onData, std::function<void(int)> onExit)
         : link_(std::make_shared<Link>()) {
         link_->shell = shell;
+        link_->target = target;
         link_->owner = owner;
         link_->onData = std::move(onData);
         link_->onExit = std::move(onExit);
@@ -406,12 +440,12 @@ private:
     std::shared_ptr<Link> link_;
 };
 
-Profile ShellProfile(const ShellInfo& info) {
+Profile ShellProfile(const ShellInfo& info, const std::string& target) {
     wchar_t dir[MAX_PATH] = L"";
     GetSystemDirectoryW(dir, MAX_PATH);
     Profile p;
     p.name = WideToUtf8(info.name);
-    p.commandLine = WideToUtf8(L"\"" + ShellPath(info) + L"\"" + info.args);
+    p.commandLine = WideToUtf8(L"\"" + ShellPath(info, target) + L"\"" + info.args);
     p.startingDirectory = WideToUtf8(dir);
     return p;
 }
@@ -454,26 +488,33 @@ bool IsProcessElevated() {
     return elevated;
 }
 
-bool IsElevatedShellAvailable(ElevatedShell shell) {
+bool IsElevatedShellAvailable(ElevatedShell shell, const std::string& target) {
     const ShellInfo* info = FindShell(shell);
-    const std::wstring path = info ? ShellPath(*info) : std::wstring();
+    const std::wstring path = info ? ShellPath(*info, target) : std::wstring();
     const DWORD attributes = path.empty() ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(path.c_str());
     return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
 
-std::unique_ptr<ISession> CreateElevatedSession(ElevatedShell shell, HWND owner,
+std::unique_ptr<ISession> CreateElevatedSession(ElevatedShell shell, const std::string& target, HWND owner,
                                                 std::function<void(const char*, size_t)> onData,
                                                 std::function<void(int)> onExit) {
     const ShellInfo* info = FindShell(shell);
-    if (info && IsProcessElevated()) return CreateLocalSession(ShellProfile(*info), std::move(onData), std::move(onExit));
-    return std::make_unique<ElevatedSession>(shell, owner, std::move(onData), std::move(onExit));
+    if (info && IsProcessElevated())
+        return CreateLocalSession(ShellProfile(*info, target), std::move(onData), std::move(onExit));
+    return std::make_unique<ElevatedSession>(shell, target, owner, std::move(onData), std::move(onExit));
 }
 
-int RunElevatedHost(const std::wstring& shellName, const std::wstring& pipeName, unsigned long parentId) {
+int RunElevatedHost(const std::wstring& shellName, const std::wstring& pipeName, unsigned long parentId,
+                    const std::wstring& targetName) {
     const ShellInfo* shell = nullptr;
     for (const auto& s : kShells)
         if (shellName == s.name) shell = &s;
     if (!shell) return 2;
+    // Only PowerShell 7 and later named by a target take one, and it must be one of the known places.
+    const std::string target = WideToUtf8(targetName);
+    std::string where, name;
+    if ((shell->shell == ElevatedShell::PwshOther) != !target.empty()) return 2;
+    if (!target.empty() && !ParseElevatedTarget(target, where, name)) return 2;
 
     // The name has a fixed form, so nothing else can be reached through it.
     const std::wstring prefix = L"Termi-nous-";
@@ -526,7 +567,7 @@ int RunElevatedHost(const std::wstring& shellName, const std::wstring& pipeName,
                 continue;
             }
             session = CreateLocalSession(
-                ShellProfile(*shell), [&](const char* p, size_t n) { send(Msg::Output, p, n); },
+                ShellProfile(*shell, target), [&](const char* p, size_t n) { send(Msg::Output, p, n); },
                 [&](int code) {
                     int32_t c = code;
                     send(Msg::Exit, &c, sizeof(c));

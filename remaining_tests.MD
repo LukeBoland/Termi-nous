@@ -17,7 +17,8 @@ Live tests run on monitor 1 (`\\.\DISPLAY1`) only, until testing on the other mo
 - [ ] **A serial device:** sessions on a real port, flow control, delays, and local echo.
 - [ ] **A real network device for the TFTP server**, across a network rather than loopback.
 - [ ] **SSH password logins** (not keys), in a tab and through the askpass box for tunnels and the files sidebar. Needs a test server that checks passwords.
-- [ ] **PowerShell 7 installed under Program Files** (only the Microsoft Store one is installed).
+- [ ] **PowerShell 7 installed under Program Files** (only the Microsoft Store one is installed), also as administrator, and a 32-bit or side-by-side one (such as `6` or `7-preview`) there.
+- [ ] **PowerShell as a .NET tool or from Scoop**, as administrator (neither is installed), including Scoop in a folder set by `SCOOP`, and when the administrator is another account (the helper then looks in that account's folders and won't find it).
 - [ ] **DOSBox-X and the original DOSBox** (only DOSBox Staging is installed): found, started, and their windows shown in the pane (they may not start hidden as Staging does).
 
 ## Can be done here

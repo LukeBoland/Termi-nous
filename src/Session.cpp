@@ -290,7 +290,7 @@ bool PaneSession::Start(HWND notifyHwnd, std::string* errorOut) {
     auto onExit = [this](int code) { OnExitFromThread(code); };
 
     if (profile_.elevated != ElevatedShell::None) {
-        session_ = CreateElevatedSession(profile_.elevated, notifyHwnd, onData, onExit);
+        session_ = CreateElevatedSession(profile_.elevated, profile_.elevatedTarget, notifyHwnd, onData, onExit);
     } else if (profile_.type == ProfileType::Plugin) {
         if (!PluginSessions()) {
             if (errorOut) *errorOut = "Its plugin isn't loaded.";

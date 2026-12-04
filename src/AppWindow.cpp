@@ -64,6 +64,7 @@ constexpr ElevatedChoice kElevatedChoices[] = {
     {ElevatedShell::PowerShell, "PowerShell", "Windows PowerShell", "powershell.exe"},
     {ElevatedShell::Pwsh, "PowerShell", "PowerShell 7", "pwsh.exe"},
     {ElevatedShell::PwshPreview, "PowerShell", "PowerShell 7 Preview", "pwsh.exe"},
+    {ElevatedShell::PowerShellX86, "PowerShell", "Windows PowerShell (x86)", "powershell.exe"},
 };
 
 uint8_t CurrentModifiers() {
@@ -458,17 +459,17 @@ void AppWindow::CreateNewTab(const Profile& profile, const std::string& contextT
 }
 
 // Opens a shell as administrator. Windows asks for approval, depending on its settings.
-void AppWindow::CreateElevatedTab(ElevatedShell shell) {
+void AppWindow::CreateElevatedTab(ElevatedShell shell, const std::string& target) {
     const ElevatedChoice* choice = nullptr;
     for (const auto& c : kElevatedChoices)
         if (c.shell == shell) choice = &c;
-    // Or a plugin's profile that says it can run as administrator, such as Git Bash.
+    // Or a profile that says it can run as administrator: another PowerShell found, or a plugin's, such as Git Bash.
     const Profile* fromPlugin = nullptr;
     for (const Profile& p : settings_.profiles)
-        if (!choice && p.elevatable == shell) fromPlugin = &p;
+        if (!choice && !fromPlugin && p.elevatable == shell && p.elevatedTarget == target) fromPlugin = &p;
     if (!choice && !fromPlugin) return;
     const std::string name = choice ? choice->profile : fromPlugin->name;
-    if (!IsElevatedShellAvailable(shell)) {
+    if (!IsElevatedShellAvailable(shell, target)) {
         ShowStatusBanner(name + " is not installed where it can run as administrator", 5000);
         return;
     }
@@ -478,11 +479,12 @@ void AppWindow::CreateElevatedTab(ElevatedShell shell) {
     profile.type = ProfileType::Local;
     profile.kind = "local";
     // What runs elevated is fixed by Elevated.cpp; this only decides the section.
-    profile.commandLine = choice ? choice->program : "";
+    profile.commandLine = choice ? choice->program : fromPlugin->plugin.empty() ? "pwsh.exe" : "";
     profile.section = choice ? "" : fromPlugin->section;
     profile.plugin.clear();
     profile.startupCommand.clear();
     profile.elevated = shell;
+    profile.elevatedTarget = target;
     CreateNewTab(profile);
 }
 
@@ -951,6 +953,10 @@ void AppWindow::RebuildOverlayItems() {
         }
         for (const auto& choice : kElevatedChoices) {
             if (section.name != choice.section || !IsElevatedShellAvailable(choice.shell)) continue;
+            // A shell found as a profile offers itself, below, under its own name.
+            bool offered = false;
+            for (size_t pi : section.profiles) offered = offered || settings_.profiles[pi].elevatable == choice.shell;
+            if (offered) continue;
             OverlayItem item;
             item.label = std::string("+ New ") + choice.profile + " (Administrator)";
             item.actionId = "newElevatedTab";
@@ -959,11 +965,12 @@ void AppWindow::RebuildOverlayItems() {
         }
         for (size_t pi : section.profiles) {
             const Profile& p = settings_.profiles[pi];
-            if (p.elevatable == ElevatedShell::None || !IsElevatedShellAvailable(p.elevatable)) continue;
+            if (p.elevatable == ElevatedShell::None || !IsElevatedShellAvailable(p.elevatable, p.elevatedTarget)) continue;
             OverlayItem item;
             item.label = "+ New " + p.name + " (Administrator)";
             item.actionId = "newElevatedTab";
             item.indexPayload = static_cast<int>(p.elevatable);
+            item.detail = p.elevatedTarget;
             renderState_.overlayItems.push_back(std::move(item));
         }
         if (renderState_.overlayItems.empty()) {
@@ -1059,7 +1066,7 @@ void AppWindow::ActivateOverlaySelection() {
         if (plugins_ && split != std::string::npos)
             plugins_->MenuItemChosen(chosen.detail.substr(0, split), chosen.detail.substr(split + 1));
     } else if (chosen.actionId == "newElevatedTab") {
-        CreateElevatedTab(static_cast<ElevatedShell>(chosen.indexPayload));
+        CreateElevatedTab(static_cast<ElevatedShell>(chosen.indexPayload), chosen.detail);
     } else if (chosen.actionId == "newProfileTab") {
         if (chosen.indexPayload >= 0 && chosen.indexPayload < static_cast<int>(settings_.profiles.size())) {
             CreateNewTab(settings_.profiles[static_cast<size_t>(chosen.indexPayload)]);
