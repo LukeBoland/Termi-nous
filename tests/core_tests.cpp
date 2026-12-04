@@ -24,6 +24,7 @@
 #include "../src/Terminal.h"
 #include "../plugins/ssh/SshConfig.h"
 #include "../plugins/ssh/Tunnels.h"
+#include "../plugins/agents/Agents.h"
 #include "../src/Utf.h"
 #include "../src/Workspace.h"
 
@@ -1650,6 +1651,33 @@ static void TestSerialPresets() {
     CHECK(leafJson(ask) == "COM3" && leafJson(fixed).empty());
 }
 
+static void TestAgents() {
+    using namespace tn::agents;
+    CHECK(KnownAgents().size() == 8 && FindAgent("claude") && FindAgent("openclaw") && !FindAgent("nonsense"));
+    // Where a terminal says it is, as a Windows folder to start in.
+    CHECK(WindowsFolder("C:\\work\\app", "") == "C:\\work\\app");
+    CHECK(WindowsFolder("/C:/work/my%20app", "") == "C:\\work\\my app");
+    CHECK(WindowsFolder("/mnt/d/src/x", "Ubuntu") == "D:\\src\\x");
+    CHECK(WindowsFolder("/mnt/c", "") == "C:\\");
+    CHECK(WindowsFolder("/home/me/proj", "Ubuntu") == "\\\\wsl.localhost\\Ubuntu\\home\\me\\proj");
+    CHECK(WindowsFolder("/home/me/proj", "").empty());
+    CHECK(WindowsFolder("\\\\server\\share", "") == "\\\\server\\share");
+    CHECK(WindowsFolder("", "Ubuntu").empty() && WindowsFolder("relative", "").empty());
+    CHECK(DistroOf("wsl.exe -d Ubuntu-24.04 --cd ~") == "Ubuntu-24.04");
+    CHECK(DistroOf("wsl.exe --distribution \"Fedora\"") == "Fedora" && DistroOf("cmd.exe").empty());
+    // What looking in WSL prints, with a login shell's chatter around it.
+    CHECK(WslProbeCommand().find("command -v") != std::string::npos);
+    CHECK((ParseProbe("Welcome!\r\ntn-agent:claude\r\ntn-agent:aider\ntn-agent:claude\ntn-agent:vim\n") ==
+           std::vector<std::string>{"claude", "aider"}));
+    CHECK(ParseProbe("").empty());
+    // Recent folders: latest first, without repeats (whatever their case), and not too many.
+    auto recent = Remember({"C:\\a", "C:\\b"}, "c:\\B");
+    CHECK((recent == std::vector<std::string>{"c:\\B", "C:\\a"}));
+    for (int i = 0; i < 20; ++i) recent = Remember(recent, "C:\\f" + std::to_string(i));
+    CHECK(recent.size() == 8 && recent.front() == "C:\\f19");
+    CHECK(Remember(recent, "").size() == 8);
+}
+
 static void TestTelnetHosts() {
     Json own, shared;
     CHECK(Json::Parse(R"([{"name": "Lab", "host": "10.0.0.9", "port": 2323}, {"name": "Bad", "host": "-x"}])", own));
@@ -1927,6 +1955,7 @@ int main() {
     TestTftpProtocol();
     TestSerialPresets();
     TestTelnetHosts();
+    TestAgents();
     TestTelnetCodec();
     TestWorkspaceSplitsAndNavigation();
 #ifdef _WIN32

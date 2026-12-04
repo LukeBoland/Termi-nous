@@ -27,7 +27,7 @@
 extern "C" {
 #endif
 
-#define TN_PLUGIN_API_VERSION 1
+#define TN_PLUGIN_API_VERSION 2
 
 #ifdef _WIN32
 #define TN_PLUGIN_EXPORT __declspec(dllexport)
@@ -45,6 +45,7 @@ typedef struct TnSection {
 /* Profile flags. */
 #define TN_PROFILE_PLUGIN_SESSION 0x1  /* the plugin runs the session (OpenSession), rather than a command line */
 #define TN_PROFILE_CHOOSE_VARIANT 0x2  /* starting one first offers the plugin's Variants, such as serial ports */
+#define TN_PROFILE_VARIANT_IS_FOLDER 0x4  /* the variant chosen is the folder to start in */
 
 /* Shells Termi-nous itself can run as administrator, for TnProfile.elevated. */
 #define TN_ELEVATED_NONE 0
@@ -62,6 +63,7 @@ typedef struct TnProfile {
     const char* sessionName;  /* what its sessions are called, numbered when alike; NULL for the shell's own title */
     uint32_t flags;
     int elevated;             /* TN_ELEVATED_*: also offered as administrator */
+    const char* startingDirectory;  /* the folder it starts in, or NULL for the usual one */
 } TnProfile;
 
 /* A row in a section's menu, or a variant to choose. */
@@ -172,6 +174,9 @@ typedef struct TnPlugin {
     void (*BarMarkClicked)(const char* markId);
     /* settings.json has been read again. */
     void (*SettingsChanged)(void);
+    /* One of Variants was chosen, before the session starts. Returns 0 to start nothing, or 1 with `variant` (which
+     * holds the id chosen) set to what to start with, such as a folder the plugin asked for. NULL to take the id. */
+    int (*VariantChosen)(const char* profileId, char* variant, size_t size);
 } TnPlugin;
 
 typedef const TnPlugin* (*TnGetPluginFunction)(void);

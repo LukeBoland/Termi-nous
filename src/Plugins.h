@@ -85,6 +85,8 @@ public:
     std::vector<Profile> Profiles() const;
     std::vector<MenuItem> SectionMenu(const std::string& section) const;
     std::vector<MenuItem> Variants(const std::string& pluginId, const std::string& profileId) const;
+    // The plugin's say on a variant chosen: false to start nothing, or true with `variant` as what to start with.
+    bool VariantChosen(const std::string& pluginId, const std::string& profileId, std::string& variant);
     std::vector<Command> Commands() const;
     void MenuItemChosen(const std::string& pluginId, const std::string& itemId);
     bool RunCommand(const std::string& action);  // "plugin.command"

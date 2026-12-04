@@ -10,6 +10,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - [Using Termi-nous](#using-termi-nous)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Settings](#settings)
+- [AI agents](#ai-agents)
 - [Plugins](#plugins)
 - [Administrator shells](#administrator-shells)
 - [Limitations](#limitations)
@@ -21,6 +22,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - **One tab per kind of session**, each with a submenu of its open sessions and the new ones you can start. You can reorder tabs and hide the ones you don't use.
 - **Shells:** Command Prompt, every installed WSL distribution, and every version of PowerShell are found automatically. See [PowerShell versions](#powershell-versions).
 - **Git Bash** (plugin), found where Git for Windows puts it.
+- **AI agents** (plugin): Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, Aider, OpenCode, Hermes and OpenClaw, installed in Windows or in WSL, each started in the folder you choose. See [AI agents](#ai-agents).
 - **SSH and telnet hosts** (plugins) saved by name. Hosts in `~/.ssh/config` are listed too. The telnet client is built in.
 - **SSH tunnels** (SSH plugin): local, remote and SOCKS port forwards through a saved SSH host. They run in the background, can start with Termi-nous, and reconnect when the connection drops.
 - **Remote files** (SSH plugin): a sidebar beside an SSH session lists the files on its host and follows the shell's folder. Download, upload by dragging files onto it, rename, delete and make folders. See [Remote files](#remote-files-sftp).
@@ -279,12 +281,21 @@ Tunnels and the files sidebar run `ssh` without a terminal to type in. When `ssh
 
 Each new connection asks again: a tunnel that reconnects, or the sidebar for another host. A key loaded into the SSH agent avoids being asked at all.
 
+## AI agents
+
+The *AI Agents* tab lists the AI coding agents that run in a terminal and are installed: Claude Code (`claude`), OpenAI Codex CLI (`codex`), Gemini CLI (`gemini`), GitHub Copilot CLI (`copilot`), Aider (`aider`), OpenCode (`opencode`), Hermes (`hermes`) and OpenClaw (`openclaw`). In Windows they are found on the `PATH` and where their installers put them, such as `%APPDATA%\npm` and `%USERPROFILE%\.local\bin`.
+
+Starting one asks where: the folder of the session you are in, a folder you used recently, your home folder, or *Choose a folder...*. Its sessions are named after the agent and the folder, such as *Claude Code - shop*. A session in WSL can start a Windows agent in its folder, through `\\wsl.localhost`.
+
+Agents installed inside WSL are found when you choose *Look for agents in WSL* in the tab's menu or the command palette, because looking starts each distribution. What it finds is remembered, under `aiAgents` in `settings.json`. They run in a login shell, so that whatever sets up their `PATH`, such as nvm, has run.
+
 ## Plugins
 
 Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Everything else comes from a plugin: a DLL in the `plugins` folder next to `Termi-nous.exe`, loaded when Termi-nous starts.
 
 | Plugin | File | What it adds |
 |---|---|---|
+| AI Agents | `agents.dll` | The AI Agents tab: AI coding agents installed in Windows or WSL, each started in a folder you choose |
 | Git Bash | `gitbash.dll` | The Git Bash tab, and Git Bash as administrator |
 | Serial | `serial.dll` | The Serial tab, saved serial configurations and the Serial Ports window |
 | SSH | `ssh.dll` | The SSH tab, saved hosts and those in `~/.ssh/config`, tunnels and the remote files sidebar |
@@ -342,6 +353,7 @@ Before relying on this, know that:
 | `src/Plugins`, `src/PluginHost` | Loading plugins, and what Termi-nous does for them |
 | `include/TermiNousPlugin.h` | The plugin interface |
 | `plugins/PluginKit.h` | C++ helpers for plugins |
+| `plugins/agents` | AI agents: finding them, natively and in WSL, and choosing a folder |
 | `plugins/gitbash` | Git Bash |
 | `plugins/serial` | Serial ports: finding them, configurations, sessions and their window |
 | `plugins/ssh` | SSH hosts, tunnels, SFTP and the files sidebar |

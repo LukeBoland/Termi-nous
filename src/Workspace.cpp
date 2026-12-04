@@ -120,8 +120,17 @@ std::string ConnectionName(const Profile& profile) {
     if (section == "WSL") return WslDistroName(profile);
     // PowerShell's own title is just its path, which doesn't tell the versions apart.
     if (section == "PowerShell") return profile.name;
-    if (!profile.sessionName.empty())
-        return profile.variant.empty() ? profile.sessionName : profile.sessionName + " - " + profile.variant;
+    if (!profile.sessionName.empty()) {
+        if (profile.variant.empty()) return profile.sessionName;
+        // A folder is named by its last part, as "Claude Code - project".
+        std::string variant = profile.variant;
+        if (profile.variantIsFolder) {
+            while (variant.size() > 1 && (variant.back() == '\\' || variant.back() == '/')) variant.pop_back();
+            const size_t slash = variant.find_last_of("\\/");
+            if (slash != std::string::npos && slash + 1 < variant.size()) variant = variant.substr(slash + 1);
+        }
+        return profile.sessionName + " - " + variant;
+    }
     if (section != "SSH") return {};
     const std::string prefix = section + ": ";
     std::string name = profile.name.rfind(prefix, 0) == 0 ? profile.name.substr(prefix.size()) : profile.name;

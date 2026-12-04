@@ -55,6 +55,7 @@ struct Profile {
     std::string sessionName;
     std::string variant;
     bool chooseVariant = false;
+    bool variantIsFolder = false;  // the variant is where it starts
     ElevatedShell elevatable = ElevatedShell::None;
 };
 

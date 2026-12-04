@@ -337,6 +337,8 @@ std::vector<Profile> PluginManager::Profiles() const {
             p.commandLine = Str(t->commandLine);
             p.sessionName = Str(t->sessionName);
             p.chooseVariant = (t->flags & TN_PROFILE_CHOOSE_VARIANT) != 0;
+            p.variantIsFolder = (t->flags & TN_PROFILE_VARIANT_IS_FOLDER) != 0;
+            p.startingDirectory = Str(t->startingDirectory);
             if (t->flags & TN_PROFILE_PLUGIN_SESSION) p.type = ProfileType::Plugin;
             p.elevatable = static_cast<ElevatedShell>(t->elevated);
             p.dynamic = true;
@@ -357,6 +359,17 @@ std::vector<PluginManager::MenuItem> PluginManager::SectionMenu(const std::strin
         });
     }
     return out;
+}
+
+bool PluginManager::VariantChosen(const std::string& pluginId, const std::string& profileId, std::string& variant) {
+    Module* m = LoadedModule(pluginId);
+    if (!m || !m->plugin->VariantChosen) return true;
+    std::vector<char> buffer(32768, '\0');
+    CopyOut(variant, buffer.data(), buffer.size());
+    if (!m->plugin->VariantChosen(profileId.c_str(), buffer.data(), buffer.size())) return false;
+    buffer.back() = '\0';
+    variant = buffer.data();
+    return true;
 }
 
 std::vector<PluginManager::MenuItem> PluginManager::Variants(const std::string& pluginId,

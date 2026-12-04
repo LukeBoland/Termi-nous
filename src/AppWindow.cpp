@@ -1019,7 +1019,10 @@ void AppWindow::ActivateOverlaySelection() {
     } else if (chosen.actionId == "openPort") {
         Profile profile = portProfile_;
         profile.variant = chosen.detail;
-        CreateNewTab(profile);
+        if (!plugins_ || plugins_->VariantChosen(profile.plugin, profile.pluginProfile, profile.variant)) {
+            if (profile.variantIsFolder && !profile.variant.empty()) profile.startingDirectory = profile.variant;
+            CreateNewTab(profile);
+        }
     } else if (chosen.actionId == "pluginItem") {
         const size_t split = chosen.detail.find('\n');
         if (plugins_ && split != std::string::npos)
