@@ -1791,6 +1791,10 @@ static void TestAgentTerminalFeatures() {
     CHECK(t.workingDirectory() == "C:\\work" && t.progressState() == 1 && t.progressValue() == 42);
     t.Feed("\x1b]9;4;0;0\x07");
     CHECK(t.progressState() == 0);
+    t.Feed("\x1b]9;4;2;150\x07");
+    CHECK(t.progressState() == 2 && t.progressValue() == 100);  // kept in range
+    CHECK(ProgressRank(2) > ProgressRank(4) && ProgressRank(4) > ProgressRank(1) && ProgressRank(1) > ProgressRank(3) &&
+          ProgressRank(3) > ProgressRank(0));
 }
 
 // Keys the Kitty keyboard protocol's way.

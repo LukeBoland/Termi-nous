@@ -301,6 +301,13 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
             const Tab& t = *tabs[ti];
             if (t.section != state.sections[i].name) continue;
             ++open;
+            // Progress shows for every session, the one in use too.
+            int ps = 0, pv = 0;
+            if (t.Progress(ps, pv) && (ProgressRank(ps) > ProgressRank(it.progressState) ||
+                                       (ps == it.progressState && pv > it.progressValue))) {
+                it.progressState = ps;
+                it.progressValue = pv;
+            }
             if (ti == state.activeTab) {
                 it.active = true;
                 continue;
@@ -466,6 +473,9 @@ void Renderer::DrawTabBar(const RenderState& state) {
                       D2D1::RectF(labelLeft, tr.top + 7.0f, tr.right, tr.bottom - 3.0f), brush_.Get(),
                       D2D1_DRAW_TEXT_OPTIONS_CLIP);
 
+        // Progress one of its sessions reports, along the bottom of the tab.
+        if (it.progressState) DrawProgress(it.progressState, it.progressValue, tr.left + 4.0f, tr.right - 4.0f, tr.bottom - 3.0f, 2.0f);
+
         // Dot for a bell or new output in one of the section's background sessions.
         if (it.bell || it.activity) {
             brush_->SetColor(RgbToD2D(it.bell ? 0xF1C40F : 0x3498DB));
@@ -473,6 +483,24 @@ void Renderer::DrawTabBar(const RenderState& state) {
                              brush_.Get());
         }
         rt_->PopAxisAlignedClip();
+    }
+}
+
+void Renderer::DrawProgress(int state, int value, float left, float right, float y, float height) {
+    if (state == 0 || right <= left) return;
+    const uint32_t color = state == 2 ? 0xEF4444 : state == 4 ? 0xEAB308 : state == 3 ? 0x38BDF8 : 0x22C55E;
+    brush_->SetColor(RgbToD2D(color, 0.25f));
+    rt_->FillRectangle(D2D1::RectF(left, y, right, y + height), brush_.Get());
+    brush_->SetColor(RgbToD2D(color));
+    const float width = right - left;
+    if (state == 3) {
+        // Busy without a percentage: a piece that moves along.
+        const float piece = width * 0.25f;
+        const float at = static_cast<float>((GetTickCount64() / 40) % 100) / 100.0f * (width + piece) - piece;
+        rt_->FillRectangle(D2D1::RectF(left + std::max(0.0f, at), y, left + std::min(width, at + piece), y + height), brush_.Get());
+    } else {
+        rt_->FillRectangle(D2D1::RectF(left, y, left + width * static_cast<float>(std::clamp(value, 0, 100)) / 100.0f, y + height),
+                           brush_.Get());
     }
 }
 
@@ -618,6 +646,10 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
     brush_->SetColor(RgbToD2D(headerBg));
     rt_->FillRectangle(D2D1::RectF(bounds.left, bounds.top, bounds.right, bounds.top + kPaneHeaderHeight),
                        brush_.Get());
+
+    // Progress the program reports, along the bottom of the header.
+    DrawProgress(pane->terminal().progressState(), pane->terminal().progressValue(), bounds.left, bounds.right,
+                 bounds.top + kPaneHeaderHeight - 2.0f, 2.0f);
 
     const bool elevated = pane->isElevated();
     uint32_t kindCol = elevated ? kElevatedColor : prof.hasTabColor ? prof.tabColor : KindBadgeColor(prof.kind);

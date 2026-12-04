@@ -178,6 +178,18 @@ void AppWindow::TickPanel() {
     PlacePanel();
     LayoutEmbedded();  // windows shown in panes follow them, and hide while they slide
     UpdateFocusReports();
+    // A busy bar without a percentage (OSC 9;4;3) moves, so it is drawn again now and then while one shows.
+    if (++progressTicks_ % 3 == 0) {
+        bool busy = false;
+        for (const auto& tab : tabs_) {
+            int state = 0, value = 0;
+            busy = busy || (tab->Progress(state, value) && state == 3);
+        }
+        if (busy) {
+            InvalidateBar();
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+    }
 }
 
 // Programs that asked (mode 1004) are told when their pane gains and loses the keyboard.

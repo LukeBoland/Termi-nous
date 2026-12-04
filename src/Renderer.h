@@ -41,6 +41,7 @@ struct BarItem {
     bool active = false;    // holds the current session
     bool bell = false;
     bool activity = false;
+    int progressState = 0, progressValue = 0;  // OSC 9;4, from the section's sessions
     RectF rect;
 };
 
@@ -152,6 +153,8 @@ private:
     float MeasureText(const std::wstring& text, IDWriteTextFormat* format) const;
     void DrawSectionMenu(const RenderState& state);
     void DrawUnderline(uint16_t attrs, float left, float right, float baseline);
+    // A thin progress bar from left to right at y, for OSC 9;4's state and value.
+    void DrawProgress(int state, int value, float left, float right, float y, float height);
     void DrawOverlay(const RenderState& state, float width, float height);
     void DrawStatusBanner(const std::string& msg, float width, float height);
 

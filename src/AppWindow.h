@@ -150,7 +150,8 @@ private:
     };
     void LayoutEmbedded();
     void UpdateFocusReports();
-    uint64_t focusReportedPane_ = 0;  // the pane last told it has the focus (mode 1004), or 0
+    uint64_t focusReportedPane_ = 0;
+    unsigned progressTicks_ = 0;  // the pane last told it has the focus (mode 1004), or 0
     void Adopt(HWND window, Embedded& e);
     void Release(HWND window, Embedded& e);
     void TogglePopOut();  // the active pane's

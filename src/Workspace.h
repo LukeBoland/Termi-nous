@@ -65,6 +65,9 @@ struct Tab {
     std::string EffectiveTitle() const;
     bool HasUnreadActivity() const;
     bool HasBell() const;
+    // The progress its sessions report (OSC 9;4) that matters most: an error, then paused, then progress, then busy
+    // without a percentage. False if none reports any.
+    bool Progress(int& state, int& value) const;
 };
 
 // A top-level tab: one kind of session, whose submenu lists its open sessions and the profiles that start new ones.
@@ -102,6 +105,8 @@ std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
 
 // Collect all leaf panes in pre-order.
 void CollectPanes(SplitNode* node, std::vector<PaneSession*>& out);
+// Which of two OSC 9;4 progress states matters more to show: 2 error, 4 paused, 1 progress, 3 busy, 0 none.
+int ProgressRank(int state);
 void CollectPanesConst(const SplitNode* node, std::vector<const PaneSession*>& out);
 
 // Compute pixel layout for a tab's pane tree inside `area`, and collect split divider bars.

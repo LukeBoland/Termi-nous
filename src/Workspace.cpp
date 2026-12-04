@@ -196,6 +196,31 @@ bool Tab::HasBell() const {
     return false;
 }
 
+int ProgressRank(int state) {
+    switch (state) {
+        case 2: return 4;
+        case 4: return 3;
+        case 1: return 2;
+        case 3: return 1;
+        default: return 0;
+    }
+}
+
+bool Tab::Progress(int& state, int& value) const {
+    std::vector<const PaneSession*> panes;
+    CollectPanesConst(root.get(), panes);
+    state = 0;
+    value = 0;
+    for (const auto* p : panes) {
+        const int s = p->terminal().progressState(), v = p->terminal().progressValue();
+        if (ProgressRank(s) > ProgressRank(state) || (s == state && v > value)) {
+            state = s;
+            value = v;
+        }
+    }
+    return state != 0;
+}
+
 void CollectPanes(SplitNode* node, std::vector<PaneSession*>& out) {
     if (!node) return;
     if (node->isLeaf()) {
