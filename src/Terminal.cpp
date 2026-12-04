@@ -111,6 +111,11 @@ void Terminal::ShowImage(std::shared_ptr<InlineImage> image, float width, float 
 }
 
 void Terminal::DcsDispatch() {
+    if (!dcsBuffer_.empty() && dcsBuffer_[0] == '\x02') {
+        if (dcsBuffer_.size() > 1 && dcsBuffer_[1] == 'G') KittyGraphics(dcsBuffer_.substr(2));
+        dcsBuffer_.clear();
+        return;
+    }
     // Sixel: DCS P1 ; P2 ; P3 q data. P2 = 1 leaves what isn't drawn clear.
     const std::string& d = dcsBuffer_;
     size_t q = 0;
@@ -133,6 +138,118 @@ void Terminal::DcsDispatch() {
         }
     }
     dcsBuffer_.clear();
+}
+
+// The Kitty graphics protocol: APC G key=value,... ; base64 payload. Images sent directly (t=d), as PNG (f=100) or raw
+// RGB or RGBA pixels (f=24, 32), transmitted (a=t), displayed (a=p), both (a=T), deleted (a=d) or asked about (a=q).
+// Compressed payloads and images read from files or shared memory aren't supported, and are answered with an error.
+void Terminal::KittyGraphics(const std::string& command) {
+    std::string control = command.substr(0, command.find(';'));
+    std::string payload = command.find(';') == std::string::npos ? std::string() : command.substr(command.find(';') + 1);
+    // Further pieces of an image (m=1 before) carry only m and the payload.
+    if (!kittyPending_.empty() || !kittyPendingControl_.empty()) {
+        kittyPending_ += payload;
+        if (kittyPending_.size() > (64u << 20)) {
+            kittyPending_.clear();
+            kittyPendingControl_.clear();
+            return;
+        }
+        if (control.find("m=1") != std::string::npos) return;
+        control = kittyPendingControl_;
+        payload.swap(kittyPending_);
+        kittyPending_.clear();
+        kittyPendingControl_.clear();
+    } else if (control.find("m=1") != std::string::npos) {
+        kittyPendingControl_ = control;
+        kittyPending_ = payload;
+        return;
+    }
+    std::map<std::string, std::string> keys;
+    size_t start = 0;
+    while (start <= control.size()) {
+        const size_t end = control.find(',', start);
+        const std::string part = control.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        const size_t eq = part.find('=');
+        if (eq != std::string::npos) keys[part.substr(0, eq)] = part.substr(eq + 1);
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    auto num = [&](const char* k, int def) { return keys.count(k) ? std::atoi(keys[k].c_str()) : def; };
+    const std::string action = keys.count("a") ? keys["a"] : "t";
+    const uint32_t id = static_cast<uint32_t>(std::max(0, num("i", 0)));
+    const int quiet = num("q", 0);
+    auto reply = [&](const std::string& message) {
+        const bool ok = message == "OK";
+        if (!onResponse || id == 0 || (ok && quiet >= 1) || quiet >= 2) return;
+        onResponse("\x1b_Gi=" + std::to_string(id) + ";" + message + "\x1b\\");
+    };
+    if (action == "d") {
+        // Deleting: all, or by id. Lower case keeps the image to show again; upper case lets it go too.
+        const std::string what = keys.count("d") ? keys["d"] : "a";
+        const bool byId = what == "i" || what == "I";
+        images_.erase(std::remove_if(images_.begin(), images_.end(),
+                                     [&](const ImagePlacement& p) {
+                                         return p.alt == usingAlt_ && (!byId || (p.image && p.image->kittyId == id));
+                                     }),
+                      images_.end());
+        if (what == "A") kittyImages_.clear();
+        if (what == "I") kittyImages_.erase(id);
+        Touch();
+        return;
+    }
+    std::shared_ptr<InlineImage> image;
+    if (action == "t" || action == "T" || action == "q") {
+        if (keys.count("t") && keys["t"] != "d") return reply("ENOTSUPPORTED:only direct transmission");
+        if (keys.count("o")) return reply("ENOTSUPPORTED:compression");
+        std::string data;
+        if (!Base64Decode(payload, data)) return reply("EINVAL:bad base64");
+        const int format = num("f", 32);
+        image = std::make_shared<InlineImage>();
+        image->kittyId = id;
+        if (format == 100) {
+            if (!ImageFileSize(data, image->pixelWidth, image->pixelHeight)) return reply("EBADPNG:not a PNG");
+            image->file = std::move(data);
+        } else if (format == 24 || format == 32) {
+            const int w = num("s", 0), h = num("v", 0), bytes = format / 8;
+            if (w <= 0 || h <= 0 || w > 8192 || h > 8192 || data.size() < static_cast<size_t>(w) * h * bytes)
+                return reply("EINVAL:size");
+            image->pixelWidth = w;
+            image->pixelHeight = h;
+            image->pixels.resize(static_cast<size_t>(w) * h);
+            for (size_t i = 0; i < image->pixels.size(); ++i) {
+                const auto* px = reinterpret_cast<const unsigned char*>(data.data()) + i * bytes;
+                const uint32_t a = bytes == 4 ? px[3] : 255;
+                image->pixels[i] = (a << 24) | (static_cast<uint32_t>(px[0]) << 16) | (static_cast<uint32_t>(px[1]) << 8) | px[2];
+            }
+        } else {
+            return reply("EINVAL:format");
+        }
+        if (action == "q") return reply("OK");  // only asked whether it would work
+        if (id) {
+            kittyImages_[id] = image;
+            if (kittyImages_.size() > 256) kittyImages_.erase(kittyImages_.begin());
+        }
+        if (action == "t") return reply("OK");
+    } else if (action == "p") {
+        auto it = kittyImages_.find(id);
+        if (it == kittyImages_.end()) return reply("ENOENT:no such image");
+        image = std::make_shared<InlineImage>(*it->second);  // a placement of its own
+    } else {
+        return;
+    }
+    // Shown: in the cells asked for (c, r), or at its own size.
+    const int c = num("c", 0), r = num("r", 0);
+    const std::string widthSpec = c > 0 ? std::to_string(c) : "auto", heightSpec = r > 0 ? std::to_string(r) : "auto";
+    float dw = 0, dh = 0;
+    FitImage(image->pixelWidth, image->pixelHeight, widthSpec, heightSpec, !(c > 0 && r > 0), cols_, rows_, cellWidth_,
+             cellHeight_, dw, dh);
+    const int x = cx_, y = cy_;
+    ShowImage(image, dw, dh);
+    if (num("C", 0) == 1) {  // the cursor stays where it was
+        cx_ = x;
+        cy_ = std::min(y, rows_ - 1);
+    }
+    reply("OK");
 }
 
 const std::string& Terminal::LinkTarget(uint16_t id) const {
@@ -270,7 +387,9 @@ void Terminal::ProcessCodepoint(char32_t c) {
             if (c == 'P' || c == 'X' || c == '^' || c == '_') {
                 state_ = State::Dcs;
                 dcsBuffer_.clear();
-                if (c != 'P') dcsBuffer_ = "\x01";  // not a DCS: kept from being taken for one
+                // APC (ESC _) is marked, for Kitty graphics; SOS and PM are kept from being taken for anything.
+                if (c == '_') dcsBuffer_ = "\x02";
+                else if (c != 'P') dcsBuffer_ = "\x01";
                 return;
             }
             if (c == '(' || c == ')' || c == '*' || c == '+') {

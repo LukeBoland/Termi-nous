@@ -1862,6 +1862,47 @@ static void TestInlineImages() {
     CHECK(t.images().empty());
 }
 
+// The Kitty graphics protocol, through APC.
+static void TestKittyGraphics() {
+    const std::string png1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    Terminal t(20, 10);
+    t.SetCellSize(8.0f, 16.0f);
+    std::string replies;
+    t.onResponse = [&](const std::string& r) { replies += r; };
+    // The query programs send to see whether it's supported: answered, nothing shown.
+    t.Feed("\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\");
+    CHECK(replies == "\x1b_Gi=31;OK\x1b\\" && t.images().empty());
+    // A PNG sent and shown, in 3 x 2 cells.
+    replies.clear();
+    t.Feed("ab\x1b_Ga=T,f=100,i=1,c=3,r=2;" + png1x1 + "\x1b\\");
+    CHECK(t.images().size() == 1 && replies == "\x1b_Gi=1;OK\x1b\\");
+    CHECK(t.images().size() == 1 && t.images()[0].col == 2 && t.images()[0].cols == 3 && t.images()[0].rows == 2);
+    CHECK(t.cursorY() == 2);
+    // Raw RGB, two pixels, in two pieces, quietly; C=1 leaves the cursor where it was.
+    replies.clear();
+    t.Feed("\x1b[5;1H\x1b_Ga=T,f=24,s=2,v=1,i=2,q=1,C=1,m=1;/wAA\x1b\\");
+    CHECK(t.images().size() == 1);
+    t.Feed("\x1b_Gm=0;AP8A\x1b\\");
+    CHECK(t.images().size() == 2 && replies.empty() && t.cursorY() == 4 && t.cursorX() == 0);
+    CHECK(t.images().size() == 2 && t.images()[1].image->pixelWidth == 2 && t.images()[1].image->pixels.size() == 2 &&
+          t.images()[1].image->pixels[0] == 0xFFFF0000u && t.images()[1].image->pixels[1] == 0xFF00FF00u);
+    // Shown again by id; an unknown id and compression are refused.
+    t.Feed("\x1b[8;1H\x1b_Ga=p,i=1\x1b\\");
+    CHECK(t.images().size() == 3);
+    replies.clear();
+    t.Feed("\x1b_Ga=p,i=9\x1b\\\x1b_Ga=T,f=100,o=z,i=5;" + png1x1 + "\x1b\\\x1b_Ga=T,t=f,i=6;L2V0Yy9wYXNzd2Q=\x1b\\");
+    CHECK(replies.find("i=9;ENOENT") != std::string::npos && replies.find("i=5;ENOTSUPPORTED") != std::string::npos &&
+          replies.find("i=6;ENOTSUPPORTED") != std::string::npos && t.images().size() == 3);
+    // Deleted by id (both placements of image 1), then all.
+    t.Feed("\x1b_Ga=d,d=i,i=1\x1b\\");
+    CHECK(t.images().size() == 1 && t.images()[0].image->kittyId == 2);
+    t.Feed("\x1b_Ga=d\x1b\\");
+    CHECK(t.images().empty());
+    // Other APC strings are ignored and don't print.
+    t.Feed("\x1b_Xhello\x1b\\");
+    CHECK(t.images().empty() && t.cursorX() == 0);
+}
+
 // Keys the Kitty keyboard protocol's way.
 static void TestKittyKeys() {
     // Not asked for: as usual.
@@ -2285,6 +2326,7 @@ int main() {
     TestSyncGate();
     TestKittyKeys();
     TestInlineImages();
+    TestKittyGraphics();
 #ifdef _WIN32
     TestEverythingLive();
 #endif

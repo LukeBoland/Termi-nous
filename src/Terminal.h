@@ -77,6 +77,7 @@ int CharWidth(char32_t cp);
 // or pixels already decoded (0xAARRGGBB).
 struct InlineImage {
     uint64_t id = 0;  // unique, for caching what is drawn
+    uint32_t kittyId = 0;  // the id a Kitty graphics program gave it, or 0
     int pixelWidth = 0, pixelHeight = 0;
     std::string file;
     std::vector<uint32_t> pixels;
@@ -219,6 +220,10 @@ private:
     std::vector<ImagePlacement> images_;
     float cellWidth_ = 8.0f, cellHeight_ = 16.0f;
     void DcsDispatch();
+    void KittyGraphics(const std::string& command);  // APC G ...
+    // Kitty graphics: images sent and kept by id, and one being sent in pieces.
+    std::map<uint32_t, std::shared_ptr<InlineImage>> kittyImages_;
+    std::string kittyPending_, kittyPendingControl_;
     void ShowImage(std::shared_ptr<InlineImage> image, float width, float height);
     void PruneImages();               // those whose lines have gone, or that take too much memory
     void DropImagesAt(int64_t line, int col);  // text printed over one removes it
