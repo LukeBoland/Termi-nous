@@ -35,6 +35,7 @@
 #include "../plugins/dosbox/DosBox.h"
 #include "../plugins/inspector/Structured.h"
 #include "../plugins/transfer/FileTransfer.h"
+#include "../plugins/rdp/RdpHosts.h"
 #include "../src/Utf.h"
 #include "../src/Workspace.h"
 
@@ -2308,6 +2309,50 @@ static void TestFolds() {
     CHECK(WithShellIntegration(p, "").commandLine == "powershell.exe");
 }
 
+// The RDP plugin: addresses, saved hosts and Remote Desktop's command line.
+static void TestRdp() {
+    std::string host;
+    int port = 0;
+    CHECK(ParseRdpAddress("server01", host, port) && host == "server01" && port == 3389);
+    CHECK(ParseRdpAddress(" 10.0.0.5:3390 ", host, port) && host == "10.0.0.5" && port == 3390);
+    CHECK(ParseRdpAddress("[fe80::1%4]:3391", host, port) && host == "[fe80::1%4]" && port == 3391);
+    CHECK(ParseRdpAddress("[::1]", host, port) && host == "[::1]" && port == 3389);
+    for (const char* bad : {"", "host:", "host:0", "host:70000", "host:12a", "fe80::1", "-v", "a b", "a\"b", "[::1]:",
+                            "[::1]x", "host/path", "/admin"})
+        CHECK(!ParseRdpAddress(bad, host, port));
+    CHECK(RdpAddress("pc", 3389) == "pc" && RdpAddress("pc", 3390) == "pc:3390");
+    CHECK(MstscArguments("pc", 3390, 1792, 642, true) == L"/v:pc:3390 /w:1792 /h:642 /admin");
+    CHECK(MstscArguments("pc", 3389, 50, 100000, false) == L"/v:pc /w:200 /h:8192");
+
+    RdpHost h;
+    h.name = "Build server";
+    h.host = "build01.example.com";
+    h.user = "EXAMPLE\\builder";
+    CHECK(ValidateRdpHost(h).empty());
+    h.host = "build 01";
+    CHECK(!ValidateRdpHost(h).empty());
+    h.host = "build01";
+    h.port = 0;
+    CHECK(!ValidateRdpHost(h).empty());
+    h.port = 3389;
+    h.user = "bad\"user";
+    CHECK(!ValidateRdpHost(h).empty());
+    h.user = "builder@example.com";
+    h.admin = true;
+    Json list = Json::MakeArray();
+    list.push(RdpHostToJson(h));
+    Json dup = RdpHostToJson(h);
+    list.push(dup);  // the same name again: skipped
+    Json broken = Json::MakeObject();
+    broken.set("name", std::string("Broken"));
+    broken.set("host", std::string("a b"));
+    list.push(broken);
+    std::vector<std::string> warnings;
+    const auto hosts = LoadRdpHosts(list, &warnings);
+    CHECK(hosts.size() == 1 && hosts[0] == h && warnings.size() == 2);
+    CHECK(!RdpHostToJson(h).has("port") && RdpHostToJson(h)["admin"].asBool(false));
+}
+
 // Keys the Kitty keyboard protocol's way.
 static void TestKittyKeys() {
     // Not asked for: as usual.
@@ -2735,6 +2780,7 @@ int main() {
     TestInspector();
     TestFileTransfer();
     TestFolds();
+    TestRdp();
 #ifdef _WIN32
     TestEverythingLive();
 #endif

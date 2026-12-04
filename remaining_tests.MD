@@ -21,6 +21,8 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **PowerShell 7 installed under Program Files** (only the Microsoft Store one is installed), also as administrator, and a 32-bit or side-by-side one (such as `6` or `7-preview`) there.
 - [ ] **PowerShell as a .NET tool or from Scoop**, as administrator (neither is installed), including Scoop in a folder set by `SCOOP`, and when the administrator is another account (the helper then looks in that account's folders and won't find it).
 
+- [ ] **Remote Desktop with a real server:** signing in (the password box, and the password saved), the session in the pane, typing and the mouse in it, the pane resized and the session following (dynamic resolution), splitting and zooming, popping out and full screen, the clipboard shared, closing the tab and connecting again to the same session, signing out ending it, a saved host's user name and `/admin`, the certificate warning, a Remote Desktop Gateway. Needs a computer to connect to (Windows Home can't be one): another PC, or a container with xrdp, which would mean downloading an image.
+
 ## Can be done here
 
 - [ ] **AI Agents:** starting an agent in each kind of folder offered (the session's folder, a recent one, home, *Choose a folder...*), the session's name ("GitHub Copilot CLI - folder"), and the folder being remembered. Starting the VS Code Copilot shim may download the Copilot CLI, so this needs a go-ahead or another agent.
@@ -41,5 +43,6 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **The TFTP server's firewall button**, which changes the system's firewall settings, so only with a go-ahead.
 - [ ] **The Session Finished notification** seen on screen.
 - [ ] **Keyboard navigation** in the Settings dialog.
+- [ ] **The Remote Desktop Hosts window:** adding, editing and removing hosts, and what it refuses; Remote Desktop's recent computers offered under *Remote Desktop Connection*.
 - [ ] **Light and high contrast themes, and backdrops** (Mica, Acrylic), including the files sidebar and the tab bar's switches in the light theme.
 - [ ] **Dragging and dropping files** onto a terminal pane, with WSL path translation.
