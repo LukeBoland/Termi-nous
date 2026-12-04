@@ -39,6 +39,7 @@
     <ClCompile Include="SerialPorts.cpp" />
     <ClCompile Include="SerialSession.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
+    <ClCompile Include="..\transfer\FileTransfer.cpp" />
     <ClCompile Include="..\..\src\PacedWriter.cpp" />
   </ItemGroup>
   <ItemGroup>

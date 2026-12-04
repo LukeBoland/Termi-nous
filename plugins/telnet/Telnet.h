@@ -56,6 +56,10 @@ public:
 
     bool Start(int cols, int rows);
     void Write(const std::string& data);
+    void WriteRaw(const std::string& bytes);
+    // Where the client's own messages ("Connecting to...", "Connection closed") and its local echo go, rather than
+    // with what the other side sends.
+    void SetNoticeHandler(std::function<void(const char*, size_t)> onNotice);  // bytes as they are (IAC doubled, CR as CR NUL), without echo
     void Resize(int cols, int rows);
     void Close();
     bool alive() const;

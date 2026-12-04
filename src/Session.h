@@ -39,6 +39,7 @@ public:
     virtual int ExitCode() const { return 0; }
     virtual bool IsElevated() const { return false; }  // confirmed to be running with administrator rights
     virtual void* EmbeddedWindow() const { return nullptr; }  // another program's window shown in place of the terminal
+    virtual void* PluginContext() const { return nullptr; }   // a plugin session's TnSessionIo context
 };
 
 // Makes the sessions of plugins' own profiles (ProfileType::Plugin). Set by whatever loads plugins.
@@ -102,6 +103,7 @@ public:
     bool isElevated() const { return session_ && session_->IsElevated(); }
     void SetCellSize(float width, float height) { term_.SetCellSize(width, height); }
     void* embeddedWindow() const { return session_ ? session_->EmbeddedWindow() : nullptr; }
+    void* pluginContext() const { return session_ ? session_->PluginContext() : nullptr; }
     bool hasExited() const { return exited_; }
     int exitCode() const { return exitCode_; }
 

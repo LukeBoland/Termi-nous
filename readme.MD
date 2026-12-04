@@ -12,6 +12,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - [Settings](#settings)
 - [AI agents](#ai-agents)
 - [Password managers](#password-managers)
+- [File transfers over serial and telnet](#file-transfers-over-serial-and-telnet)
 - [Output Inspector](#output-inspector)
 - [DOSBox](#dosbox)
 - [Plugins](#plugins)
@@ -35,6 +36,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - **Remote files** (SSH plugin): a sidebar beside an SSH session lists the files on its host and follows the shell's folder. Download, upload by dragging files onto it, rename, delete and make folders. See [Remote files](#remote-files-sftp).
 - **TFTP server** (plugin) for loading firmware and configurations onto network devices and saving them back, with a live list of transfers. See [TFTP server](#tftp-server).
 - **Serial ports** (plugin) saved by name, with all the usual line settings. A saved configuration can use a fixed port or ask which one to open.
+- **File transfers** over serial and telnet: XMODEM, YMODEM and ZMODEM, sending and receiving, with ZMODEM downloads starting by themselves; and a hex view of what arrives. See [File transfers over serial and telnet](#file-transfers-over-serial-and-telnet).
 - **Plugins:** each of those is a DLL that can be loaded and unloaded from the settings while Termi-nous runs, and you can write your own. See [Plugins](#plugins).
 - **Administrator shells** next to ordinary ones, clearly marked.
 - **Split panes** with zoom, resizing and typing into several panes at once.
@@ -270,6 +272,27 @@ A tunnel that needs a password, a key's passphrase or a decision about a new hos
 
 `bindAddress` sets the address to listen on, such as `*` for all of them. Without it, only this computer (or, for a remote tunnel, the server itself) can connect.
 
+## File transfers over serial and telnet
+
+In a serial or telnet session, the command palette has *Send Files with ZMODEM...*, *Send Files with YMODEM...*, *Send a File with XMODEM...*, *Receive Files with ZMODEM*, *Receive Files with YMODEM* and *Receive a File with XMODEM...*, each starting with *Serial:* or *Telnet:*.
+
+- **ZMODEM** streams, with CRC-32 (or CRC-16 if the other side wants it), and when a block arrives damaged it carries on from where the damage was, rather than starting again. When the other side starts sending with ZMODEM (such as `sz file` on a Linux device), receiving starts by itself.
+- **YMODEM** sends a batch of files with their names and sizes, in 1K blocks.
+- **XMODEM** sends one file, in 1K blocks (XMODEM-1K); receiving takes 128-byte and 1K blocks, with a CRC or a checksum. XMODEM sends no name or size, so a file received is named when you start, and the padding at its end is taken off.
+
+Received files go to your Downloads folder, under the names the other side gives (only the name, never a folder, and never over a file that is already there: *name (2).ext* instead). While a file goes, the session shows its progress on a line of its own, and typing is held back: `Ctrl+C` or `Esc` cancels. A ZMODEM command (the protocol's way for a sender to run something on the receiver) is refused.
+
+*Show Received Bytes in Hex, or as Text* shows what arrives as a hex dump, sixteen bytes a line with their characters beside them, until it is chosen again. What Termi-nous shows itself, such as telnet's notices and local echo, stays as text.
+
+```jsonc
+"fileTransfers": {
+  "folder": "D:\\Received",   // where received files go (Downloads if not set)
+  "autoZmodem": false         // don't start receiving when the other side starts a ZMODEM send
+}
+```
+
+Over telnet, the bytes are sent as telnet needs them (0xFF doubled, a lone CR followed by NUL), and ZMODEM escapes them anyway. The serial delays after each character and line apply to transfers too, so leave them at 0 for speed.
+
 ## TFTP server
 
 Choose *TFTP Server...* in the command palette to serve a folder over TFTP, for switches, routers, phones and other devices that load firmware and configurations that way, or save them back.
@@ -359,9 +382,9 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 | Output Inspector | `inspector.dll` | JSON, YAML, CSV and column tables from a session, as a tree or a table |
 | Git Bash | `gitbash.dll` | The Git Bash tab, and Git Bash as administrator |
 | Password Managers | `vault.dll` | Typing a password from Windows Credential Manager, 1Password or Bitwarden |
-| Serial | `serial.dll` | The Serial tab, saved serial configurations and the Serial Ports window |
+| Serial | `serial.dll` | The Serial tab, saved serial configurations, the Serial Ports window, file transfers and the hex view |
 | SSH | `ssh.dll` | The SSH tab, saved hosts and those in `~/.ssh/config`, tunnels and the remote files sidebar |
-| Telnet | `telnet.dll` | The Telnet tab, its client and the Telnet Hosts window |
+| Telnet | `telnet.dll` | The Telnet tab, its client, the Telnet Hosts window, file transfers and the hex view |
 | TFTP Server | `tftp.dll` | The TFTP server and its window |
 
 **Settings > Plugins** lists them. Untick one to unload it at once, and tick it to load it again; Termi-nous remembers which are off. Unloading a plugin takes away its tab, menus, commands and windows. Sessions it runs itself, serial and telnet, are closed after asking; sessions it only started, such as Git Bash or SSH in a terminal, keep running. Unloading the SSH plugin stops its tunnels. The TFTP server won't unload while a transfer is under way.
@@ -370,7 +393,7 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 
 A plugin is a DLL that exports one function, `TnGetPlugin`, returning a table of what it offers. The plain C interface is in [include/TermiNousPlugin.h](include/TermiNousPlugin.h). Its comments say what each part does, and these are the main rules:
 
-- A plugin can add tabs (sections), profiles, submenu rows, commands with default shortcuts, a choice to make each time a profile opens (such as which serial port, or a folder), marks at the end of the tab bar, modeless windows, a side panel beside the terminals (one is shown at a time: the latest, with the one before it coming back when it goes), and sessions of its own that it reads and writes, or that show another program's window in their pane. It can read the text of the session in use: the selection, the last command's output, the screen or all of it.
+- A plugin can add tabs (sections), profiles, submenu rows, commands with default shortcuts, a choice to make each time a profile opens (such as which serial port, or a folder), marks at the end of the tab bar, modeless windows, a side panel beside the terminals (one is shown at a time: the latest, with the one before it coming back when it goes), and sessions of its own that it reads and writes, or that show another program's window in their pane. It can read the text of the session in use: the selection, the last command's output, the screen or all of it, and tell which of its own sessions is in use.
 - Termi-nous calls a plugin only on its window's thread. A plugin's own threads may write a session's output at any time, but anything else has to be handed to the window's thread first, such as with a message-only window of the plugin's own.
 - `Unload` must leave nothing running: no threads, windows, timers or callbacks. The DLL is freed when it returns.
 - Strings are UTF-8, and settings are read and written as JSON text, one top-level key of `settings.json` at a time.
@@ -421,6 +444,7 @@ Before relying on this, know that:
 | `plugins/dosbox` | DOSBox: finding it, games, and its command line |
 | `plugins/FolderKit` | Folders for plugins: a terminal's folder as a Windows one, and recent folders |
 | `tests/fake_dosbox.cpp` | A stand-in for DOSBox, for testing the plugin where DOSBox isn't installed |
+| `tests/xfer_peer.cpp` | A telnet server on loopback that sends and receives files, for testing transfers without a device |
 | `plugins/everything` | Searching with Everything, and paths as each shell wants them |
 | `plugins/gitbash` | Git Bash |
 | `plugins/vault` | Password managers: Credential Manager, 1Password and Bitwarden |
@@ -428,6 +452,7 @@ Before relying on this, know that:
 | `plugins/ssh` | SSH hosts, tunnels, SFTP and the files sidebar |
 | `plugins/telnet` | Telnet protocol, sessions and hosts |
 | `plugins/tftp` | The TFTP server and its window |
+| `plugins/transfer` | XMODEM, YMODEM and ZMODEM, running a transfer over a line, and the commands the Serial and Telnet plugins share |
 | `tests/core_tests.cpp` | Unit tests |
 
 Setting `TN_DEBUG_LOG` to a file name makes Termi-nous write to it what it does with windows shown in panes.

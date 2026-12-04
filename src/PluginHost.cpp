@@ -312,6 +312,7 @@ bool AppWindow::ActiveSessionForPlugins(ActiveSession& out) {
     out.commandLine = p.commandLine;
     out.workingDirectory = pane->terminal().workingDirectory();
     out.title = pane->terminal().title();
+    out.sessionContext = pane->pluginContext();
     return true;
 }
 

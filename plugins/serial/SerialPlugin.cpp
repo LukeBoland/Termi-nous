@@ -9,6 +9,7 @@
 #include "SerialDialog.h"
 #include "SerialPorts.h"
 #include "SerialSession.h"
+#include "../transfer/TransferCommands.h"
 
 namespace {
 
@@ -21,7 +22,32 @@ std::set<struct Running*> g_running;
 struct Running {
     std::unique_ptr<SerialSession> session;
     TnSessionIo io{};
+    std::unique_ptr<xfer::Runner> transfers;  // file transfers over its line
+    std::atomic<bool> hex{false};             // bytes received shown in hex
 };
+
+// What arrives: to a file transfer if one is running (or starting), or else to the terminal, as text or in hex.
+void Arrived(Running* r, const char* data, size_t size) {
+    if (r->transfers && r->transfers->Incoming(data, size)) return;
+    if (r->hex) {
+        const std::string lines = xfer::HexLines(data, size);
+        r->io.Output(r->io.context, lines.data(), lines.size());
+    } else {
+        r->io.Output(r->io.context, data, size);
+    }
+}
+
+// The session in use, if it is one of this plugin's.
+Running* Active() {
+    void* context = nullptr;
+    if (!plugin::Host()->GetActiveSession(plugin::Host()->host, &context, [](void* c, const TnActiveSession* s) {
+            *static_cast<void**>(c) = s->sessionContext;
+        }))
+        return nullptr;
+    for (Running* r : g_running)
+        if (context && r->io.context == context) return r;
+    return nullptr;
+}
 
 std::string ProfileId(const SerialPreset& p) { return "preset:" + p.name; }
 
@@ -78,6 +104,7 @@ int Load(const TnHostApi* host, char*, size_t) {
 void Unload() {
     // The host closes the sessions first; any left are closed here, so that nothing of the plugin runs on.
     for (Running* r : std::vector<Running*>(g_running.begin(), g_running.end())) {
+        r->transfers->Stop();
         r->session->Close();
         delete r;
     }
@@ -141,9 +168,16 @@ int OpenSession(const char* profileId, const char* variant, int, int, const TnSe
     }
     auto* r = new Running;
     r->io = *io;
+    r->transfers = std::make_unique<xfer::Runner>(
+        [r](const std::string& bytes) { r->session->WriteRaw(bytes); },
+        [r](const std::string& text) { r->io.Output(r->io.context, text.data(), text.size()); });
+    if (xfer::AutoZmodem()) r->transfers->SetAutoReceive(xfer::ReceiveFolder());
     r->session = std::make_unique<SerialSession>(
-        settings, [r](const char* data, size_t size) { r->io.Output(r->io.context, data, size); },
-        [r](int code) { r->io.Exited(r->io.context, code); });
+        settings, [r](const char* data, size_t size) { Arrived(r, data, size); },
+        [r](int code) {
+            r->transfers->Cancel("The port closed.");
+            r->io.Exited(r->io.context, code);
+        });
     std::string problem;
     if (!r->session->Open(problem)) {
         delete r;
@@ -153,11 +187,19 @@ int OpenSession(const char* profileId, const char* variant, int, int, const TnSe
     g_running.insert(r);
     out->self = r;
     out->Write = [](void* self, const char* data, size_t size) {
-        static_cast<Running*>(self)->session->Write(std::string(data, size));
+        auto* r = static_cast<Running*>(self);
+        const std::string typed(data, size);
+        // While a file goes, typing doesn't: Ctrl+C or Esc stops it.
+        if (r->transfers->Busy()) {
+            if (typed.find('\x03') != std::string::npos || typed == "\x1b") r->transfers->Cancel("Cancelled.");
+            return;
+        }
+        r->session->Write(typed);
     };
     out->Resize = [](void*, int, int) {};
     out->Close = [](void* self) {
         auto* r = static_cast<Running*>(self);
+        r->transfers->Stop();
         r->session->Close();
         g_running.erase(r);
         delete r;
@@ -168,21 +210,29 @@ int OpenSession(const char* profileId, const char* variant, int, int, const TnSe
 void Commands(void* context, void (*add)(void*, const TnCommand*)) {
     const TnCommand ports{"ports", "Serial Ports...", nullptr};
     add(context, &ports);
+    xfer::AddTransferCommands("Serial", context, add);
 }
 
 void RunCommand(const char* id) {
-    if (std::string(id) == "ports") EditPresets(plugin::MainWindow(), false);
+    if (std::string(id) == "ports") return EditPresets(plugin::MainWindow(), false);
+    Running* r = Active();
+    if (!r) return plugin::Banner("Switch to a serial session first.", 4000);
+    xfer::RunTransferCommand(id, *r->transfers, r->hex, r->session->alive());
 }
 
 void ShowSettings(void* owner) { EditPresets(static_cast<HWND>(owner), false); }
 
-void SettingsChanged() { Reload(true); }
+void SettingsChanged() {
+    Reload(true);
+    for (Running* r : g_running) r->transfers->SetAutoReceive(xfer::AutoZmodem() ? xfer::ReceiveFolder() : std::filesystem::path());
+}
 
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "serial",
     "Serial",
-    "Sessions on serial ports, from saved configurations of speed, framing, flow control and delays.",
+    "Sessions on serial ports, from saved configurations of speed, framing, flow control and delays; files sent and "
+    "received with XMODEM, YMODEM and ZMODEM; and bytes received shown in hex.",
     "1.0",
     Load,
     nullptr,

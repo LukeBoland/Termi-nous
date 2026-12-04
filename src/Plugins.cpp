@@ -53,6 +53,7 @@ public:
         return live;
     }
     void* EmbeddedWindow() const override { return open_ ? embedded_ : nullptr; }
+    void* PluginContext() const override { return const_cast<PluginSession*>(this); }  // what io_.context is
     void SetEmbeddedWindow(void* window) { embedded_ = window; }
 
     bool Start(int cols, int rows, std::string* errorOut) override {
@@ -165,8 +166,8 @@ TnHostApi PluginManager::MakeApi(PluginManager* self) {
     api.GetActiveSession = [](void* h, void* context, void (*got)(void*, const TnActiveSession*)) -> int {
         PluginHost::ActiveSession s;
         if (!got || !Self(h)->host_.ActiveSessionForPlugins(s)) return 0;
-        TnActiveSession out{s.pluginId.c_str(), s.profileId.c_str(),       s.profileName.c_str(), s.kind.c_str(),
-                            s.commandLine.c_str(), s.workingDirectory.c_str(), s.title.c_str()};
+        TnActiveSession out{s.pluginId.c_str(),    s.profileId.c_str(),        s.profileName.c_str(), s.kind.c_str(),
+                            s.commandLine.c_str(), s.workingDirectory.c_str(), s.title.c_str(),       s.sessionContext};
         got(context, &out);
         return 1;
     };

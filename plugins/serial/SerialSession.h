@@ -21,6 +21,7 @@ public:
 
     bool Open(std::string& error);
     void Write(const std::string& typed);  // turns Enter into the line end the settings ask for
+    void WriteRaw(const std::string& bytes);  // as they are, without echo: for file transfers
     // Stops it; onExit is not called once this returns.
     void Close();
     bool alive() const { return alive_; }

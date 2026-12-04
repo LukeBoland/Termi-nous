@@ -74,6 +74,10 @@ void SerialSession::Write(const std::string& typed) {
     if (cfg_.localEcho && onData_) onData_(typed.data(), typed.size());
 }
 
+void SerialSession::WriteRaw(const std::string& bytes) {
+    if (alive_ && comm_ != INVALID_HANDLE_VALUE && !bytes.empty()) writer_.Write(bytes);
+}
+
 void SerialSession::Close() {
     closing_ = true;
     alive_ = false;

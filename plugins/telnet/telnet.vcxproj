@@ -33,6 +33,7 @@
     <ClCompile Include="TelnetDialog.cpp" />
     <ClCompile Include="TelnetHosts.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
+    <ClCompile Include="..\transfer\FileTransfer.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Telnet.h" />

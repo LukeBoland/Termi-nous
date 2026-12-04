@@ -8,6 +8,7 @@
 #include "Telnet.h"
 #include "TelnetDialog.h"
 #include "TelnetHosts.h"
+#include "../transfer/TransferCommands.h"
 
 namespace {
 
@@ -21,8 +22,35 @@ bool g_legacy = false;  // some are still in the "hosts" list shared with SSH, w
 struct Running {
     std::unique_ptr<TelnetClient> client;
     TnSessionIo io{};
+    std::unique_ptr<xfer::Runner> transfers;  // file transfers over the connection
+    std::atomic<bool> hex{false};             // bytes received shown in hex
+    std::atomic<bool> afterHex{false};        // the last thing shown was hex, so the next hex follows on
 };
 std::set<Running*> g_running;
+
+void Arrived(Running* r, const char* data, size_t size) {
+    if (r->transfers && r->transfers->Incoming(data, size)) return;
+    if (r->hex) {
+        // On a line of its own, after anything else shown, such as local echo.
+        const std::string lines = (r->afterHex ? "" : "\r\n") + xfer::HexLines(data, size);
+        r->afterHex = true;
+        r->io.Output(r->io.context, lines.data(), lines.size());
+    } else {
+        r->afterHex = false;
+        r->io.Output(r->io.context, data, size);
+    }
+}
+
+Running* Active() {
+    void* context = nullptr;
+    if (!plugin::Host()->GetActiveSession(plugin::Host()->host, &context, [](void* c, const TnActiveSession* s) {
+            *static_cast<void**>(c) = s->sessionContext;
+        }))
+        return nullptr;
+    for (Running* r : g_running)
+        if (context && r->io.context == context) return r;
+    return nullptr;
+}
 
 std::string ProfileId(const TelnetHost& h) { return "host:" + h.name; }
 
@@ -68,6 +96,7 @@ void Unload() {
     // The host closes the sessions first; any left are closed here. A connection thread still looking up a name keeps
     // the DLL loaded until it has finished, and calls nothing once closed.
     for (Running* r : std::vector<Running*>(g_running.begin(), g_running.end())) {
+        r->transfers->Stop();
         r->client->Close();
         delete r;
     }
@@ -115,9 +144,20 @@ int OpenSession(const char* profileId, const char*, int cols, int rows, const Tn
     }
     auto* r = new Running;
     r->io = *io;
+    r->transfers = std::make_unique<xfer::Runner>(
+        [r](const std::string& bytes) { r->client->WriteRaw(bytes); },
+        [r](const std::string& text) { r->io.Output(r->io.context, text.data(), text.size()); });
+    if (xfer::AutoZmodem()) r->transfers->SetAutoReceive(xfer::ReceiveFolder());
     r->client = std::make_unique<TelnetClient>(
-        host->host, host->port, [r](const char* data, size_t size) { r->io.Output(r->io.context, data, size); },
-        [r](int code) { r->io.Exited(r->io.context, code); });
+        host->host, host->port, [r](const char* data, size_t size) { Arrived(r, data, size); },
+        [r](int code) {
+            r->transfers->Cancel("The connection closed.");
+            r->io.Exited(r->io.context, code);
+        });
+    r->client->SetNoticeHandler([r](const char* data, size_t size) {
+        r->afterHex = false;
+        r->io.Output(r->io.context, data, size);
+    });
     if (!r->client->Start(cols, rows)) {
         delete r;
         plugin::CopyOut("The connection couldn't be started.", error, errorSize);
@@ -126,11 +166,18 @@ int OpenSession(const char* profileId, const char*, int cols, int rows, const Tn
     g_running.insert(r);
     out->self = r;
     out->Write = [](void* self, const char* data, size_t size) {
-        static_cast<Running*>(self)->client->Write(std::string(data, size));
+        auto* r = static_cast<Running*>(self);
+        const std::string typed(data, size);
+        if (r->transfers->Busy()) {
+            if (typed.find('\x03') != std::string::npos || typed == "\x1b") r->transfers->Cancel("Cancelled.");
+            return;
+        }
+        r->client->Write(typed);
     };
     out->Resize = [](void* self, int c, int rw) { static_cast<Running*>(self)->client->Resize(c, rw); };
     out->Close = [](void* self) {
         auto* r = static_cast<Running*>(self);
+        r->transfers->Stop();
         r->client->Close();
         g_running.erase(r);
         delete r;
@@ -141,21 +188,29 @@ int OpenSession(const char* profileId, const char*, int cols, int rows, const Tn
 void Commands(void* context, void (*add)(void*, const TnCommand*)) {
     const TnCommand hosts{"hosts", "Telnet Hosts...", nullptr};
     add(context, &hosts);
+    xfer::AddTransferCommands("Telnet", context, add);
 }
 
 void RunCommand(const char* id) {
-    if (std::string(id) == "hosts") EditHosts(plugin::MainWindow(), false);
+    if (std::string(id) == "hosts") return EditHosts(plugin::MainWindow(), false);
+    Running* r = Active();
+    if (!r) return plugin::Banner("Switch to a telnet session first.", 4000);
+    xfer::RunTransferCommand(id, *r->transfers, r->hex, r->client->alive());
 }
 
 void ShowSettings(void* owner) { EditHosts(static_cast<HWND>(owner), false); }
 
-void SettingsChanged() { Reload(true); }
+void SettingsChanged() {
+    Reload(true);
+    for (Running* r : g_running) r->transfers->SetAutoReceive(xfer::AutoZmodem() ? xfer::ReceiveFolder() : std::filesystem::path());
+}
 
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "telnet",
     "Telnet",
-    "Sessions with saved telnet hosts, for switches, routers and other equipment that doesn't speak SSH.",
+    "Sessions with saved telnet hosts, for switches, routers and other equipment that doesn't speak SSH; files sent "
+    "and received with XMODEM, YMODEM and ZMODEM; and bytes received shown in hex.",
     "1.0",
     Load,
     nullptr,

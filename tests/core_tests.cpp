@@ -34,6 +34,7 @@
 #include "../plugins/vault/VaultParse.h"
 #include "../plugins/dosbox/DosBox.h"
 #include "../plugins/inspector/Structured.h"
+#include "../plugins/transfer/FileTransfer.h"
 #include "../src/Utf.h"
 #include "../src/Workspace.h"
 
@@ -2046,6 +2047,147 @@ static void TestInspector() {
     CHECK(Contains("Running", "RUN") && !Contains("abc", "x"));
 }
 
+// File transfers: each protocol's sender against its receiver, in memory, with time simulated.
+static bool RunTransfer(xfer::Transfer& tx, xfer::Transfer& rx, long corruptAt = -1) {
+    uint64_t now = 0;
+    tx.Start(now);
+    rx.Start(now);
+    size_t sent = 0;
+    for (int step = 0; step < 400000; ++step) {
+        std::string a = tx.TakeOutgoing();
+        if (corruptAt >= 0 && sent <= static_cast<size_t>(corruptAt) && static_cast<size_t>(corruptAt) < sent + a.size()) {
+            a[static_cast<size_t>(corruptAt) - sent] ^= 0x55;
+            corruptAt = -1;
+        }
+        sent += a.size();
+        if (!a.empty()) rx.Received(a.data(), a.size(), now);
+        const std::string b = rx.TakeOutgoing();
+        if (!b.empty()) tx.Received(b.data(), b.size(), now);
+        if (a.empty() && b.empty()) {
+            now += 500;
+            tx.Tick(now);
+            rx.Tick(now);
+        } else {
+            now += 1;
+        }
+        if (tx.status().finished && rx.status().finished) {
+            if (!tx.status().ok || !rx.status().ok)
+                std::printf("  transfer: %s / %s\n", tx.status().message.c_str(), rx.status().message.c_str());
+            return tx.status().ok && rx.status().ok;
+        }
+    }
+    std::printf("  transfer didn't finish: %s / %s\n", tx.status().message.c_str(), rx.status().message.c_str());
+    return false;
+}
+
+static std::string ReadAll(const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+static void TestFileTransfer() {
+    namespace fs = std::filesystem;
+    CHECK(xfer::Crc16("123456789", 9) == 0x31C3);
+    CHECK(xfer::Crc32("123456789", 9) == 0xCBF43926u);
+    CHECK(xfer::SafeFileName("../../etc/passwd") == "passwd" && xfer::SafeFileName("C:\\x\\con.txt") == "_con.txt");
+    CHECK(xfer::SafeFileName("a<b>c?.txt") == "abc.txt" && xfer::SafeFileName("...") == "received.bin" &&
+          xfer::SafeFileName("") == "received.bin" && xfer::SafeFileName("LPT1") == "_LPT1");
+    CHECK(xfer::HexLines("Hello\r\n", 7) == "48 65 6C 6C 6F 0D 0A " + std::string(27, ' ') + " Hello..\r\n");
+    CHECK(xfer::LooksLikeZmodemSend("rz\r**\x18" "B00000000000000\r\x8a\x11") && !xfer::LooksLikeZmodemSend("hello"));
+    CHECK(xfer::LooksLikeZmodemReceive("**\x18" "B0100000023be50\r\x8a\x11"));
+
+    const fs::path root = fs::temp_directory_path() / "tn_transfer_test";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const fs::path from = root / "from", to = root / "to";
+    fs::create_directories(from);
+    fs::create_directories(to);
+    auto make = [&](const char* name, size_t size, unsigned seed) {
+        std::string data(size, '\0');
+        for (size_t i = 0; i < size; ++i) data[i] = static_cast<char>((i * 131 + seed * 7 + (i >> 5)) & 0xFF);
+        // Every byte the protocols treat specially.
+        const char special[] = {0x18, 0x10, 0x11, 0x13, 0x0D, static_cast<char>(0x8D), static_cast<char>(0xFF), 0x7F, 0x1A, 0x2A};
+        for (size_t i = 0; i < sizeof(special) && i < size; ++i) data[i] = special[i];
+        if (size) data[size - 1] = 0x42;  // XMODEM can't tell trailing SUBs from padding
+        std::ofstream(from / name, std::ios::binary).write(data.data(), static_cast<std::streamsize>(data.size()));
+        return from / name;
+    };
+    const fs::path a = make("a.bin", 3 * 1024 + 5, 1), empty = make("empty.txt", 0, 2), one = make("one.bin", 1, 3),
+                   big = make("big file.bin", 100 * 1024 + 77, 4);
+    auto same = [&](const fs::path& sent, const fs::path& got) { return fs::exists(got) && ReadAll(sent) == ReadAll(got); };
+    xfer::ReceiveOptions options;
+    options.folder = to;
+
+    // XMODEM with CRC, and with 1K blocks; then the same name again, which isn't overwritten.
+    {
+        auto tx = xfer::MakeSender(xfer::Protocol::XModem, {a});
+        options.xmodemName = "x.bin";
+        auto rx = xfer::MakeReceiver(xfer::Protocol::XModem, options);
+        CHECK(RunTransfer(*tx, *rx) && same(a, to / "x.bin"));
+        auto tx2 = xfer::MakeSender(xfer::Protocol::XModem1K, {big});
+        auto rx2 = xfer::MakeReceiver(xfer::Protocol::XModem, options);
+        CHECK(RunTransfer(*tx2, *rx2, 5000) && same(big, to / "x (2).bin"));
+    }
+    // A checksum receiver (NAK rather than 'C'): 128 bytes, number, inverse and a one-byte sum.
+    {
+        auto tx = xfer::MakeSender(xfer::Protocol::XModem, {a});
+        tx->Start(0);
+        tx->Received("\x15", 1, 1);
+        const std::string first = tx->TakeOutgoing();
+        CHECK(first.size() == 132 && first[0] == 0x01 && first[1] == 1 && static_cast<uint8_t>(first[2]) == 254);
+    }
+    // YMODEM: a batch, with names, an empty file and one of a byte.
+    {
+        fs::remove_all(to, ec);
+        fs::create_directories(to);
+        auto tx = xfer::MakeSender(xfer::Protocol::YModem, {a, empty, one, big});
+        auto rx = xfer::MakeReceiver(xfer::Protocol::YModem, options);
+        CHECK(RunTransfer(*tx, *rx, 9000));
+        CHECK(same(a, to / "a.bin") && same(empty, to / "empty.txt") && same(one, to / "one.bin") && same(big, to / "big file.bin"));
+        CHECK(rx->status().files == 4 && rx->written().size() == 4);
+    }
+    // ZMODEM with CRC-32, a damaged byte mid-stream, then CRC-16.
+    {
+        fs::remove_all(to, ec);
+        fs::create_directories(to);
+        auto tx = xfer::MakeSender(xfer::Protocol::ZModem, {a, empty, one, big});
+        auto rx = xfer::MakeReceiver(xfer::Protocol::ZModem, options);
+        CHECK(RunTransfer(*tx, *rx, 20000));
+        CHECK(same(a, to / "a.bin") && same(empty, to / "empty.txt") && same(one, to / "one.bin") && same(big, to / "big file.bin"));
+        CHECK(rx->status().files == 4 && tx->status().files == 4);
+        fs::remove_all(to, ec);
+        fs::create_directories(to);
+        xfer::ReceiveOptions crc16 = options;
+        crc16.crc32 = false;
+        auto tx2 = xfer::MakeSender(xfer::Protocol::ZModem, {big});
+        auto rx2 = xfer::MakeReceiver(xfer::Protocol::ZModem, crc16);
+        CHECK(RunTransfer(*tx2, *rx2, 3000) && same(big, to / "big file.bin"));
+        // What rz really sends first, byte for byte.
+        auto rx3 = xfer::MakeReceiver(xfer::Protocol::ZModem, options);
+        rx3->Start(0);
+        CHECK(rx3->TakeOutgoing() == "**\x18" "B0100000023be50\r\x8a\x11");
+    }
+    // Cancelling: the other side stops when five CANs arrive.
+    {
+        auto tx = xfer::MakeSender(xfer::Protocol::ZModem, {big});
+        auto rx = xfer::MakeReceiver(xfer::Protocol::ZModem, options);
+        tx->Start(0);
+        rx->Start(0);
+        tx->Cancel("Stopped here.");
+        const std::string out = tx->TakeOutgoing();
+        rx->Received(out.data(), out.size(), 1);
+        CHECK(tx->status().finished && !tx->status().ok && rx->status().finished && !rx->status().ok);
+    }
+    // A receiver that never hears anything gives up.
+    {
+        auto rx = xfer::MakeReceiver(xfer::Protocol::YModem, options);
+        rx->Start(0);
+        for (uint64_t t = 0; t < 60000 && !rx->status().finished; t += 500) rx->Tick(t);
+        CHECK(rx->status().finished && !rx->status().ok);
+    }
+    fs::remove_all(root, ec);
+}
+
 // Keys the Kitty keyboard protocol's way.
 static void TestKittyKeys() {
     // Not asked for: as usual.
@@ -2471,6 +2613,7 @@ int main() {
     TestInlineImages();
     TestKittyGraphics();
     TestInspector();
+    TestFileTransfer();
 #ifdef _WIN32
     TestEverythingLive();
 #endif

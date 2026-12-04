@@ -104,6 +104,7 @@ typedef struct TnActiveSession {
     const char* commandLine;
     const char* workingDirectory;  /* as the shell last said (OSC 7), or "" */
     const char* title;             /* as the shell last set it */
+    void* sessionContext;          /* for the plugin's own sessions: the TnSessionIo context it was opened with */
 } TnActiveSession;
 
 /* Which text GetSessionText reads, and which it read. */

@@ -186,6 +186,7 @@ struct Connection {
     bool closed = false;
     bool lineStart = true;  // what was shown last ended its line
     std::function<void(const char*, size_t)> onData;
+    std::function<void(const char*, size_t)> onNotice;  // the client's own messages, if they go apart from the data
     std::function<void(int)> onExit;
 
     Event close, wake;
@@ -203,7 +204,19 @@ struct Connection {
     // On a line of its own.
     void Notice(const std::string& text) {
         std::lock_guard<std::mutex> lock(callbackMutex);
-        Show((lineStart ? "" : "\r\n") + ("\x1b[90m[" + text + "]\x1b[0m\r\n"));
+        const std::string s = (lineStart ? "" : "\r\n") + ("\x1b[90m[" + text + "]\x1b[0m\r\n");
+        if (closed) return;
+        if (!onNotice) return Show(s);
+        lineStart = true;
+        onNotice(s.data(), s.size());
+    }
+    // What is typed, shown here when the other side doesn't echo it: like the notices, not from the other side.
+    void Local(const std::string& s) {
+        std::lock_guard<std::mutex> lock(callbackMutex);
+        if (closed || s.empty()) return;
+        if (!onNotice) return Show(s);
+        lineStart = s.back() == '\n';
+        onNotice(s.data(), s.size());
     }
     void Show(const std::string& s) {  // with callbackMutex held
         if (closed || !onData || s.empty()) return;
@@ -405,7 +418,28 @@ void TelnetClient::Write(const std::string& data) {
         echo = !c_->codec.remoteEcho();
     }
     SetEvent(c_->wake.h);
-    if (echo) c_->Data(LocalEcho(data));
+    if (echo) c_->Local(LocalEcho(data));
+}
+
+void TelnetClient::SetNoticeHandler(std::function<void(const char*, size_t)> onNotice) {
+    std::lock_guard<std::mutex> lock(c_->callbackMutex);
+    c_->onNotice = std::move(onNotice);
+}
+
+void TelnetClient::WriteRaw(const std::string& bytes) {
+    if (!c_->connected) return;
+    std::string out;
+    out.reserve(bytes.size() + 16);
+    for (char c : bytes) {
+        out += c;
+        if (static_cast<unsigned char>(c) == kIac) out += c;
+        else if (c == '\r') out += '\0';  // a CR on its own, as telnet sends it outside binary mode
+    }
+    {
+        std::lock_guard<std::mutex> lock(c_->mutex);
+        c_->outgoing += out;
+    }
+    SetEvent(c_->wake.h);
 }
 
 void TelnetClient::Resize(int cols, int rows) {
@@ -421,6 +455,7 @@ void TelnetClient::Close() {
         std::lock_guard<std::mutex> lock(c_->callbackMutex);
         c_->closed = true;
         c_->onData = nullptr;
+        c_->onNotice = nullptr;
         c_->onExit = nullptr;
     }
     c_->alive = false;

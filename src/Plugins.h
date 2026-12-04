@@ -30,6 +30,7 @@ public:
     // The active session, as plugins see it; false if there is none.
     struct ActiveSession {
         std::string pluginId, profileId, profileName, kind, commandLine, workingDirectory, title;
+        void* sessionContext = nullptr;
     };
     virtual bool ActiveSessionForPlugins(ActiveSession& out) = 0;
     virtual void OpenPluginProfile(const std::string& pluginId, const std::string& profileId, const std::string& variant) = 0;
