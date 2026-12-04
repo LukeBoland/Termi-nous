@@ -144,6 +144,10 @@ typedef struct TnHostApi {
     int (*TypeIntoActiveSession)(void* host, const char* text, int pressEnter);
     /* Starts a session of the default shell in `folder`. */
     void (*OpenShellIn)(void* host, const char* folder);
+    /* Types a password or other secret into the session in use, as keystrokes, then Enter if `pressEnter`. It is
+     * written to the session alone: not to the command history, not to other panes, and not on screen by Termi-nous.
+     * Returns 0 with why if it can't, such as when there is no session or input goes to several panes. */
+    int (*TypeSecretIntoActiveSession)(void* host, const char* secret, int pressEnter, char* why, size_t whySize);
 } TnHostApi;
 
 /* A plugin: what TnGetPlugin returns. It must stay valid while the DLL is loaded. */

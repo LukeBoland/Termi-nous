@@ -369,6 +369,19 @@ void PaneSession::SendInput(const std::string& data) {
     session_->Write(data);
 }
 
+void PaneSession::SendSecret(std::string data) {
+    if (session_ && session_->IsAlive()) {
+        scrollOffset_ = 0;
+        currentInputLine_.clear();  // what was typed before it isn't a command line of its own either
+        session_->Write(data);
+    }
+#ifdef _WIN32
+    SecureZeroMemory(data.data(), data.size());
+#else
+    for (char& c : data) *static_cast<volatile char*>(&c) = 0;
+#endif
+}
+
 void PaneSession::SendCommandLine(const std::string& cmd) {
     SendInput(cmd + "\r");
 }

@@ -79,6 +79,9 @@ public:
 
     // Send user input bytes to the underlying session (handles command history & serial options).
     void SendInput(const std::string& data);
+    // A password or other secret: written to the session and nowhere else, not even the command history. The copy it
+    // is given is wiped afterwards.
+    void SendSecret(std::string data);
     // Send a complete command line (appends newline).
     void SendCommandLine(const std::string& cmd);
 

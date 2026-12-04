@@ -11,6 +11,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Settings](#settings)
 - [AI agents](#ai-agents)
+- [Password managers](#password-managers)
 - [Plugins](#plugins)
 - [Administrator shells](#administrator-shells)
 - [Limitations](#limitations)
@@ -24,6 +25,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - **Git Bash** (plugin), found where Git for Windows puts it.
 - **AI agents** (plugin): Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, Aider, OpenCode, Hermes and OpenClaw, installed in Windows or in WSL, each started in the folder you choose. See [AI agents](#ai-agents).
 - **File search** (plugin): `Ctrl+Shift+J` finds files and folders by name across all drives with [Everything](https://www.voidtools.com/), then puts the path in the terminal (translated for WSL and Git Bash, and quoted as the shell needs), changes to the folder, opens a new session there, opens the file, or shows it in Explorer. Everything must be running; the window offers to start it.
+- **Passwords** (plugin): `Ctrl+Shift+U` types a password or user name from a password manager into the session in use, such as at a login or `sudo` prompt. See [Password managers](#password-managers).
 - **Containers** (plugin): a shell in any running Docker or Podman container, from the Containers tab. It uses bash if the container has it, and sh if not. The list is fetched again when you open the tab's menu; if the engine isn't running, the menu says so.
 - **SSH and telnet hosts** (plugins) saved by name. Hosts in `~/.ssh/config` are listed too. The telnet client is built in.
 - **SSH tunnels** (SSH plugin): local, remote and SOCKS port forwards through a saved SSH host. They run in the background, can start with Termi-nous, and reconnect when the connection drops.
@@ -141,6 +143,7 @@ All of these can be changed under **Settings > Shortcuts**, or in `keybindings`.
 | `Ctrl+Shift+M` | Privacy mode (mask IP addresses and secrets) |
 | `Ctrl+Shift+L` | Remote files sidebar, for SSH sessions (plugin) |
 | `Ctrl+Shift+J` | Find files with Everything (plugin) |
+| `Ctrl+Shift+U` | Type a password from a password manager (plugin) |
 | `Ctrl+,` | Open `settings.json` |
 
 If another program already holds one of the first three, Termi-nous takes it over with a keyboard hook while it is running.
@@ -292,6 +295,16 @@ Starting one asks where: the folder of the session you are in, a folder you used
 
 Agents installed inside WSL are found when you choose *Look for agents in WSL* in the tab's menu or the command palette, because looking starts each distribution. What it finds is remembered, under `aiAgents` in `settings.json`. They run in a login shell, so that whatever sets up their `PATH`, such as nvm, has run.
 
+## Password managers
+
+Press `Ctrl+Shift+U` at a password prompt, find the entry, and choose *Type password* (or *Password and Enter*, or *Type user name*). It is typed into the session you are in, as keystrokes. The entries come from:
+
+- **Windows Credential Manager:** its generic credentials, as other programs and `cmdkey` save them. Always there.
+- **1Password,** through its CLI, `op`, with *Integrate with 1Password CLI* turned on in the app, so that the app unlocks it, with Windows Hello for example.
+- **Bitwarden,** through its CLI, `bw`, logged in once with `bw login`. When the vault is locked, *Unlock Bitwarden...* asks for the master password and passes it to `bw unlock` in its environment. Termi-nous keeps the key it gets in memory only, until it exits or you choose *Lock Bitwarden Again*.
+
+Choosing an entry is the approval for that one use. The password is typed into that session alone: not into other panes (it refuses while typing goes to all of them), not into the command history, not onto the clipboard, and never shown or saved. Buffers that held it are wiped. A program that shows what you type, such as a serial session with local echo, shows it as it would show your typing.
+
 ## Plugins
 
 Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Everything else comes from a plugin: a DLL in the `plugins` folder next to `Termi-nous.exe`, loaded when Termi-nous starts.
@@ -302,6 +315,7 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 | Containers | `containers.dll` | The Containers tab: a shell in each running Docker or Podman container |
 | Everything Search | `everything.dll` | Finding files by name with Everything, for their paths in the terminal |
 | Git Bash | `gitbash.dll` | The Git Bash tab, and Git Bash as administrator |
+| Password Managers | `vault.dll` | Typing a password from Windows Credential Manager, 1Password or Bitwarden |
 | Serial | `serial.dll` | The Serial tab, saved serial configurations and the Serial Ports window |
 | SSH | `ssh.dll` | The SSH tab, saved hosts and those in `~/.ssh/config`, tunnels and the remote files sidebar |
 | Telnet | `telnet.dll` | The Telnet tab, its client and the Telnet Hosts window |
@@ -362,6 +376,7 @@ Before relying on this, know that:
 | `plugins/containers` | Docker and Podman containers |
 | `plugins/everything` | Searching with Everything, and paths as each shell wants them |
 | `plugins/gitbash` | Git Bash |
+| `plugins/vault` | Password managers: Credential Manager, 1Password and Bitwarden |
 | `plugins/serial` | Serial ports: finding them, configurations, sessions and their window |
 | `plugins/ssh` | SSH hosts, tunnels, SFTP and the files sidebar |
 | `plugins/telnet` | Telnet protocol, sessions and hosts |

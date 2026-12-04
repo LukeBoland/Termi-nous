@@ -172,6 +172,13 @@ TnHostApi PluginManager::MakeApi(PluginManager* self) {
         return Self(h)->host_.TypeIntoActiveSession(Str(text), pressEnter != 0) ? 1 : 0;
     };
     api.OpenShellIn = [](void* h, const char* folder) { Self(h)->host_.OpenShellIn(Str(folder)); };
+    api.TypeSecretIntoActiveSession = [](void* h, const char* secret, int pressEnter, char* why, size_t whySize) -> int {
+        std::string problem;
+        // Straight from the plugin's buffer: no copy of the secret is kept here.
+        if (Self(h)->host_.TypeSecretIntoActiveSession(secret ? secret : "", pressEnter != 0, problem)) return 1;
+        CopyOut(problem, why, whySize);
+        return 0;
+    };
     return api;
 }
 

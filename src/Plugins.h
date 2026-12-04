@@ -36,6 +36,7 @@ public:
     virtual void OpenPluginProfileElevated(const std::string& pluginId, const std::string& profileId) = 0;
     virtual bool TypeIntoActiveSession(const std::string& text, bool pressEnter) = 0;
     virtual void OpenShellIn(const std::string& folder) = 0;
+    virtual bool TypeSecretIntoActiveSession(const char* secret, bool pressEnter, std::string& why) = 0;
 };
 
 class PluginManager {

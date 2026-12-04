@@ -38,6 +38,25 @@ bool AppWindow::TypeIntoActiveSession(const std::string& text, bool pressEnter) 
     return true;
 }
 
+bool AppWindow::TypeSecretIntoActiveSession(const char* secret, bool pressEnter, std::string& why) {
+    PaneSession* pane = ActivePane();
+    if (!pane) {
+        why = "There is no session to type it into.";
+        return false;
+    }
+    if (Tab* tab = ActiveTab(); tab && tab->broadcastInput) {
+        why = "Typing goes to all the panes of this tab. Turn that off first (Ctrl+Shift+B).";
+        return false;
+    }
+    // Keystrokes, not a paste: a password prompt reads them one by one. Written in place, without copying it.
+    pane->SendSecret(secret);
+    if (pressEnter) pane->SendSecret("\r");
+    SummonPanel();
+    SetForegroundWindow(hwnd_);
+    SetFocus(hwnd_);
+    return true;
+}
+
 void AppWindow::OpenShellIn(const std::string& folder) {
     Profile profile = settings_.DefaultProfile();
     profile.startingDirectory = folder;

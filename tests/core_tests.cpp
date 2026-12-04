@@ -28,6 +28,7 @@
 #include "../plugins/containers/Containers.h"
 #include "../plugins/everything/EverythingIpc.h"
 #include "../plugins/everything/ShellPaths.h"
+#include "../plugins/vault/VaultParse.h"
 #include "../src/Utf.h"
 #include "../src/Workspace.h"
 
@@ -1701,6 +1702,37 @@ static void TestContainers() {
           "\"C:\\Docker\\docker.exe\" exec -it web sh -c \"if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi\"");
 }
 
+static void TestVaultParsing() {
+    using namespace tn::vault;
+    // As `op item list --categories Login --format json` prints them.
+    const auto op = ParseOnePasswordList(R"([
+        {"id": "abc123", "title": "Router", "vault": {"id": "v1", "name": "Work"}, "category": "LOGIN",
+         "additional_information": "admin"},
+        {"id": "", "title": "No id"},
+        {"id": "def456", "title": "Mail", "category": "LOGIN"}])");
+    CHECK(op.size() == 2 && op[0] == (Entry{"1password", "abc123", "Router (Work)", "admin"}));
+    CHECK(op.size() == 2 && op[1].title == "Mail" && op[1].user.empty());
+    CHECK(ParseOnePasswordList("not json").empty() && ParseOnePasswordList("{}").empty());
+    // As `bw list items` prints them: logins only, and nothing of the password kept.
+    const auto bw = ParseBitwardenList(R"([
+        {"id": "1", "type": 1, "name": "Switch", "login": {"username": "ops", "password": "hunter2"}},
+        {"id": "2", "type": 2, "name": "A note", "notes": "x"},
+        {"id": "3", "type": 1, "name": "No login"}])");
+    CHECK(bw.size() == 1 && bw[0] == (Entry{"bitwarden", "1", "Switch", "ops"}));
+    CHECK(BitwardenStatus(R"({"serverUrl": null, "status": "locked"})") == "locked" && BitwardenStatus("x").empty());
+    // Finding entries: each word, in the name or user name, whatever the case.
+    std::vector<Entry> all = op;
+    all.insert(all.end(), bw.begin(), bw.end());
+    CHECK(FilterEntries(all, "").size() == 3);
+    CHECK(FilterEntries(all, "ROUTER").size() == 1 && FilterEntries(all, "work admin").size() == 1);
+    CHECK(FilterEntries(all, "ops").size() == 1 && FilterEntries(all, "router ops").empty());
+    std::string s = "secret\r\n";
+    TrimLineEnd(s);
+    CHECK(s == "secret");
+    Wipe(s);
+    CHECK(s.empty());
+}
+
 static void TestShellPaths() {
     using namespace tn::everything;
     CHECK(ShellOf("wsl", "wsl.exe -d Ubuntu --cd ~") == ShellKind::Wsl);
@@ -1960,6 +1992,22 @@ static void TestConPtyNaturalExit() {
     }
 }
 
+// A password typed by a plugin reaches the shell but not the command history, and what was typed before it isn't
+// recorded as a command either.
+static void TestSecretInput() {
+    Profile prof = CmdProfile("cmd.exe /d");
+    prof.commandHistory = true;
+    PaneSession p(1, prof, 80, 24, 1000, {}, "");
+    CHECK(p.Start(nullptr));
+    p.SendInput("echo one\r");
+    p.SendInput("sudo-ish ");
+    p.SendSecret("tn-secret-7f3a\r");
+    p.SendInput("echo two\r");
+    CHECK((p.commandHistory() == std::vector<std::string>{"echo one", "echo two"}));
+    p.SendCommandLine("exit 3");
+    CHECK(WaitForExit(p, 5000) && p.exitCode() == 3);
+}
+
 // Typing "exit" into an interactive shell is the case users hit.
 static void TestConPtyInteractiveExit() {
     PaneSession p(1, CmdProfile("cmd.exe /d"), 80, 24, 1000, {}, "");
@@ -2023,6 +2071,7 @@ int main() {
     TestAgents();
     TestContainers();
     TestShellPaths();
+    TestVaultParsing();
 #ifdef _WIN32
     TestEverythingLive();
 #endif
@@ -2032,6 +2081,7 @@ int main() {
     TestTelnetSession();
     TestConPtyNaturalExit();
     TestConPtyInteractiveExit();
+    TestSecretInput();
     TestConPtyTerminate();
     TestTftpServer();
     TestSftpLive();
