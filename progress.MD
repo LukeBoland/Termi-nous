@@ -44,7 +44,7 @@ How to use and build Termi-nous is in [readme.MD](readme.MD). The full specifica
 
 ## Testing
 
-Also tried in the running program on Windows 11:
+Also tried in the running program on Windows 11. What hasn't been tried yet is listed in [remaining_tests.MD](remaining_tests.MD).
 
 | Area | State |
 |---|---|

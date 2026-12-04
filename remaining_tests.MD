@@ -1,0 +1,35 @@
+# Remaining Tests
+
+Tests that haven't been done yet, in the running program unless it says otherwise. When one is done, it moves from here to the testing table in [progress.MD](progress.MD); anything built without being tried is added here.
+
+Live tests run on monitor 1 (`\\.\DISPLAY1`) only, until testing on the other monitors is allowed. Each needs only Termi-nous's own test copy running, and restores `settings.json`, `workspace.json` and `known_hosts` afterwards.
+
+## Waiting for permission
+
+- [ ] **Other monitors:** the panel following the focused window and the pointer across monitors, pinning to a monitor other than monitor 1, moving between monitors with different scaling, and the Pin switch's "this monitor" on each of them.
+
+## Needs something not on the test machine
+
+- [ ] **1Password** in the Password Managers plugin: listing logins through `op`, the app's unlock prompt, and typing a password. Needs the 1Password CLI with the app's CLI integration.
+- [ ] **Bitwarden** in the Password Managers plugin: a locked vault, *Unlock Bitwarden...* with the master password, listing, typing a password, and *Lock Bitwarden Again*. Needs the Bitwarden CLI, logged in.
+- [ ] **A running container** in the Containers plugin: the list, opening a shell (bash, and sh in a container without bash), Podman alongside Docker, and the list changing when containers start and stop. Needs Docker Desktop running (it is installed but stopped) or Podman.
+- [ ] **An AI agent installed inside WSL**, found by *Look for agents in WSL*, and started in a folder from there.
+- [ ] **A serial device:** sessions on a real port, flow control, delays, and local echo.
+- [ ] **A real network device for the TFTP server**, across a network rather than loopback.
+- [ ] **SSH password logins** (not keys), in a tab and through the askpass box for tunnels and the files sidebar. Needs a test server that checks passwords.
+- [ ] **PowerShell 7 installed under Program Files** (only the Microsoft Store one is installed).
+
+## Can be done here
+
+- [ ] **AI Agents:** starting an agent in each kind of folder offered (the session's folder, a recent one, home, *Choose a folder...*), the session's name ("GitHub Copilot CLI - folder"), and the folder being remembered. Starting the VS Code Copilot shim may download the Copilot CLI, so this needs a go-ahead or another agent.
+- [ ] **AI Agents:** a WSL session's folder offered through `\\wsl.localhost`, and a Windows agent starting there.
+- [ ] **Everything Search:** *New session there*, *Open*, *Show in folder* and *Copy path*; inserting paths into WSL, Git Bash and PowerShell sessions (only unit-tested); Up and Down from the search box; *Start Everything* when it isn't running.
+- [ ] **Password Managers:** *Password and Enter* and *Type user name*; the refusal while typing goes to all panes; a credential typed into a session that has the in-app command history on (unit-tested only).
+- [ ] **The plugins added since the plugin tests** (AI Agents, Containers, Everything Search, Password Managers) unloaded and loaded again from the Plugins page while running, including AI Agents refusing to unload while it looks in WSL.
+- [ ] **The files sidebar:** dropping files and folders onto it from Explorer, and an actual mouse drag out of it into Explorer.
+- [ ] **The Administrator shells' approval prompt** (Windows is set to approve without asking).
+- [ ] **The TFTP server's firewall button**, which changes the system's firewall settings, so only with a go-ahead.
+- [ ] **The Session Finished notification** seen on screen.
+- [ ] **Keyboard navigation** in the Settings dialog.
+- [ ] **Light and high contrast themes, and backdrops** (Mica, Acrylic), including the files sidebar and the tab bar's switches in the light theme.
+- [ ] **Dragging and dropping files** onto a terminal pane, with WSL path translation.
