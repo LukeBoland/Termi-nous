@@ -2243,6 +2243,66 @@ static void TestFileTransfer() {
     fs::remove_all(root, ec);
 }
 
+// Folding command output: which lines go, the rows shown, and finding a line among them.
+static void TestFolds() {
+    // Commands at 10 (output 11-19), 20 (output 21-21) and 30 (output 31-39), and one still running at 40.
+    std::vector<CommandMark> marks(4);
+    marks[0] = {10, 10, 11, 20, 0};
+    marks[1] = {20, 20, 21, 22, 0};
+    marks[2] = {30, 30, 31, 40, 1};
+    marks[3] = {40, 40, 41, -1, -1};
+    CHECK(Foldable(marks[0]) && !Foldable(marks[1]) && !Foldable(marks[3]));  // one line isn't worth folding
+    auto ranges = FoldRanges(marks, {10, 30, 40}, 0, 50);
+    CHECK(ranges.size() == 2 && ranges[0].start == 11 && ranges[0].length == 9 && ranges[1].start == 31 && ranges[1].length == 9);
+    CHECK(ViewLineCount(0, 50, ranges) == 50 - 8 - 8);
+    // From row 9: line 9, 10, the placeholder for 11-19, 20, 21...
+    auto rows = ViewRowsFrom(9, 6, 0, 50, ranges);
+    CHECK(rows.size() == 6 && rows[0].line == 9 && rows[1].line == 10 && rows[2].hidden == 9 && rows[2].prompt == 10 &&
+          rows[3].line == 20 && rows[4].line == 21 && rows[5].line == 22);
+    // Starting on a placeholder, and running past the end.
+    rows = ViewRowsFrom(11, 3, 0, 50, ranges);
+    CHECK(rows.size() == 3 && rows[0].hidden == 9 && rows[1].line == 20);
+    rows = ViewRowsFrom(30, 10, 0, 50, ranges);
+    CHECK(rows.size() == 4 && rows.back().line == 49);
+    CHECK(ViewIndexOf(5, 0, ranges) == 5 && ViewIndexOf(15, 0, ranges) == 11 && ViewIndexOf(20, 0, ranges) == 12 &&
+          ViewIndexOf(35, 0, ranges) == 23 && ViewIndexOf(45, 0, ranges) == 29);
+    // Only what is still there: a fold that starts above the first line is cut to it.
+    ranges = FoldRanges(marks, {10}, 15, 50);
+    CHECK(ranges.size() == 1 && ranges[0].start == 15 && ranges[0].length == 5);
+    CHECK(FoldRanges(marks, {}, 0, 50).empty());
+
+    // A shell that marks prompts and commands but not output (no C): output starts on the line after the command.
+    Terminal t(40, 10);
+    t.Feed("\x1b]133;A\x07$ \x1b]133;B\x07ls\r\none\r\ntwo\r\nthree\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07");
+    CHECK(t.commandMarks().size() == 2 && t.commandMarks()[0].commandLine == 0 && t.commandMarks()[0].outputLine == 1 &&
+          t.commandMarks()[0].endLine == 4 && t.commandMarks()[0].exitCode == 0);
+
+    // Shell integration: PowerShell's prompt wrapped, Command Prompt's PROMPT, and nothing for anything else.
+    Profile p;
+    p.shellIntegration = true;
+    p.commandLine = "powershell.exe -NoLogo";
+    Profile q = WithShellIntegration(p, "");
+    CHECK(q.commandLine.rfind("powershell.exe -NoLogo -NoExit -EncodedCommand ", 0) == 0);
+    p.commandLine = "\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\" -NoLogo";
+    CHECK(WithShellIntegration(p, "").commandLine.find("-EncodedCommand") != std::string::npos);
+    p.commandLine = "pwsh.exe -NoLogo -Command Get-Date";
+    CHECK(WithShellIntegration(p, "").commandLine == p.commandLine);
+    p.commandLine = "pwsh -c ls";
+    CHECK(WithShellIntegration(p, "").commandLine == p.commandLine);
+    p.commandLine = "cmd.exe";
+    q = WithShellIntegration(p, "[$T] $P$G");
+    CHECK(q.environment.size() == 1 && q.environment[0].first == "PROMPT" &&
+          q.environment[0].second.find("[$T] $P$G") != std::string::npos &&
+          q.environment[0].second.find("$e]133;A$e\\") != std::string::npos);
+    p.commandLine = "cmd.exe /c build.cmd";
+    CHECK(WithShellIntegration(p, "").environment.empty());
+    p.commandLine = "wsl.exe -d Ubuntu";
+    CHECK(WithShellIntegration(p, "").commandLine == p.commandLine && WithShellIntegration(p, "").environment.empty());
+    p.commandLine = "powershell.exe";
+    p.shellIntegration = false;
+    CHECK(WithShellIntegration(p, "").commandLine == "powershell.exe");
+}
+
 // Keys the Kitty keyboard protocol's way.
 static void TestKittyKeys() {
     // Not asked for: as usual.
@@ -2669,6 +2729,7 @@ int main() {
     TestKittyGraphics();
     TestInspector();
     TestFileTransfer();
+    TestFolds();
 #ifdef _WIN32
     TestEverythingLive();
 #endif

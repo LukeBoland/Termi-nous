@@ -220,10 +220,19 @@ ID2D1Bitmap* Renderer::ImageBitmap(const InlineImage& image) {
     return c.bitmap.Get();
 }
 
-void Renderer::DrawImages(const Terminal& term, int64_t viewTop, const RectF& content, bool privacy) {
+void Renderer::DrawImages(const Terminal& term, const std::vector<ViewRow>& view, const RectF& content, bool privacy) {
+    if (view.empty()) return;
     for (const ImagePlacement& p : term.images()) {
         if (p.alt != term.altScreen()) continue;
-        const int64_t row = p.line - viewTop;
+        // Its row in the view; one that starts above it is placed as if the lines between weren't folded, and one in
+        // folded output isn't shown.
+        int64_t row = p.line - view.front().line;
+        if (p.line >= view.front().line) {
+            row = -1;
+            for (size_t r = 0; r < view.size(); ++r)
+                if (view[r].hidden == 0 && view[r].line == p.line) row = static_cast<int64_t>(r);
+            if (row < 0) continue;
+        }
         if (row + p.rows <= 0 || row >= term.rows()) continue;
         const float left = content.left + static_cast<float>(p.col) * cellWidth_;
         const float top = content.top + static_cast<float>(row) * cellHeight_;
@@ -760,15 +769,29 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
                              D2D1_ANTIALIAS_MODE_ALIASED);
 
     const Terminal& term = pane->terminal();
-    int64_t viewTop = term.screenTop() - pane->scrollOffset();
-    int rows = term.rows();
+    const std::vector<ViewRow> view = pane->ViewRows();
     int cols = term.cols();
+    int cursorRow = -1;
 
-    for (int row = 0; row < rows; ++row) {
-        int64_t absLine = viewTop + row;
-        const Line& line = term.GetLine(absLine);
+    for (int row = 0; row < static_cast<int>(view.size()); ++row) {
         float y = content.top + row * cellHeight_;
         if (y + cellHeight_ > content.bottom + 1.0f) break;
+        if (view[static_cast<size_t>(row)].hidden > 0) {
+            // A folded command's output: one row saying so.
+            brush_->SetColor(RgbToD2D(scheme.foreground, 0.07f));
+            rt_->FillRectangle(D2D1::RectF(content.left, y, content.right, y + cellHeight_), brush_.Get());
+            const int64_t hidden = view[static_cast<size_t>(row)].hidden;
+            const std::wstring text = L"\x25B8 " + std::to_wstring(hidden) + L" lines of output folded \x2014 click to unfold";
+            brush_->SetColor(RgbToD2D(scheme.foreground, 0.55f));
+            if (termFormat_)
+                rt_->DrawText(text.c_str(), static_cast<UINT32>(text.size()), termFormat_.Get(),
+                              D2D1::RectF(content.left + 2.0f, y, content.right, y + cellHeight_), brush_.Get(),
+                              D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            continue;
+        }
+        int64_t absLine = view[static_cast<size_t>(row)].line;
+        if (absLine == term.screenTop() + term.cursorY()) cursorRow = row;
+        const Line& line = term.GetLine(absLine);
 
         std::u32string privacyRow;
         if (state.privacyMode) privacyRow = MaskSensitiveLine(term.LineText(absLine, false));
@@ -870,12 +893,12 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
         }
     }
 
-    DrawImages(term, viewTop, content, state.privacyMode);
+    DrawImages(term, view, content, state.privacyMode);
 
-    // Cursor (drawn when at bottom of scrollback and cursor is visible).
-    if (pane->scrollOffset() == 0 && term.cursorVisible() && (!isActive || state.cursorBlinkOn)) {
+    // Cursor (drawn when at bottom of scrollback and cursor is visible), on the row its line is shown on.
+    if (pane->scrollOffset() == 0 && cursorRow >= 0 && term.cursorVisible() && (!isActive || state.cursorBlinkOn)) {
         float cx = content.left + term.cursorX() * cellWidth_;
-        float cy = content.top + term.cursorY() * cellHeight_;
+        float cy = content.top + cursorRow * cellHeight_;
         brush_->SetColor(RgbToD2D(scheme.cursor, isActive ? 0.75f : 0.35f));
         if (isActive) {
             rt_->FillRectangle(D2D1::RectF(cx, cy, cx + cellWidth_, cy + cellHeight_), brush_.Get());
@@ -887,7 +910,7 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
     rt_->PopAxisAlignedClip();
 
     // Scrollbar thumb.
-    int64_t totalLines = term.lineCount();
+    int64_t totalLines = pane->ViewTotal();
     if (totalLines > term.rows()) {
         float trackTop = bounds.top + kPaneHeaderHeight + 2.0f;
         float trackH = std::max(10.0f, bounds.bottom - trackTop - 2.0f);

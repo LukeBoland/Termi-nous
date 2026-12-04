@@ -1033,6 +1033,11 @@ void Terminal::OscDispatch() {
         cwd_ = path;
     } else if (cmd == "133" && !arg.empty()) {
         int64_t line = AbsCursorLine();
+        // A shell that marks its prompt and command but not where output starts (no C): it starts on the line after
+        // the command.
+        if ((arg[0] == 'A' || arg[0] == 'D') && !marks_.empty() && marks_.back().commandLine >= 0 &&
+            marks_.back().outputLine < 0)
+            marks_.back().outputLine = std::min(marks_.back().commandLine + 1, line);
         switch (arg[0]) {
             case 'A': {
                 CommandMark m;

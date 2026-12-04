@@ -40,7 +40,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - **Plugins:** each of those is a DLL that can be loaded and unloaded from the settings while Termi-nous runs, and you can write your own. See [Plugins](#plugins).
 - **Administrator shells** next to ordinary ones, clearly marked.
 - **Split panes** with zoom, resizing and typing into several panes at once.
-- **Terminal emulation:** 24-bit colour, single, double, curly, dotted and dashed underlines in their own colours (SGR 58), alternate screen, wide characters and emoji, scrollback, and shell integration through OSC 7, 9;9 and 133. What AI agents and other modern programs use: synchronized output (mode 2026), so that updates show whole; focus reporting (mode 1004); the Kitty keyboard protocol, so that keys such as Shift+Enter reach them as themselves; hyperlinks (OSC 8), opened with `Ctrl`+click when they lead to the web, mail or a local file; progress (OSC 9;4), shown as a thin bar along the pane's header and its tab; and notifications (OSC 9 and OSC 777), which mark the session's tab and, when you are in another program, show as Windows notifications.
+- **Terminal emulation:** 24-bit colour, single, double, curly, dotted and dashed underlines in their own colours (SGR 58), alternate screen, wide characters and emoji, scrollback, and shell integration through OSC 7, 9;9 and 133, which Termi-nous turns on itself in PowerShell and Command Prompt. A command's output can be folded away to one line and unfolded again. What AI agents and other modern programs use: synchronized output (mode 2026), so that updates show whole; focus reporting (mode 1004); the Kitty keyboard protocol, so that keys such as Shift+Enter reach them as themselves; hyperlinks (OSC 8), opened with `Ctrl`+click when they lead to the web, mail or a local file; progress (OSC 9;4), shown as a thin bar along the pane's header and its tab; and notifications (OSC 9 and OSC 777), which mark the session's tab and, when you are in another program, show as Windows notifications.
 - **Output Inspector** (plugin): JSON, YAML, CSV, column tables and Markdown from a session, in a panel beside the terminal. See [Output Inspector](#output-inspector).
 - **Inline images:** PNG, JPEG, GIF and BMP sent with iTerm2's `OSC 1337 File=` (as `imgcat` does), sized as the image is or in cells, pixels or a share of the pane, Sixel, and the Kitty graphics protocol (PNG or raw RGB and RGBA pixels, sent whole or in pieces, shown at their own size or in cells, shown again by id, deleted, and the query programs use to check for it; compressed images and images read from files are refused). They scroll with the text, and privacy mode hides them. Sixel and Kitty graphics don't get through Windows' pseudoconsole, so they show in telnet and serial sessions but not in shells, WSL or SSH; images sent with OSC 1337 show in all of them.
 - **Text tools:** line and block selection, search, clipboard history, links to web addresses and files, and highlighting by regular expression.
@@ -142,6 +142,7 @@ All of these can be changed under **Settings > Shortcuts**, or in `keybindings`.
 | `Shift+PgUp` / `Shift+PgDn` | Scroll a page |
 | `Ctrl+Shift+Home` / `End` | Scroll to the top / bottom |
 | `Ctrl+Shift+Up` / `Down` | Previous / next command's output (needs shell integration) |
+| `Ctrl+Shift+,` | Fold or unfold the last command's output (needs shell integration) |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Larger / smaller / normal text |
 | `Ctrl+Shift+Space` | Turn auto-hide on or off |
 | `Ctrl+Shift+K` | Pin the panel to its monitor, or let it follow |
@@ -155,6 +156,15 @@ All of these can be changed under **Settings > Shortcuts**, or in `keybindings`.
 | `Ctrl+,` | Open `settings.json` |
 
 If another program already holds one of the first three, Termi-nous takes it over with a keyboard hook while it is running.
+
+## Shell integration and folding output
+
+With `shellIntegration` on, Termi-nous has PowerShell and Command Prompt mark each prompt, command and result, and say which folder they are in (OSC 133 and 9;9), as many terminals do. That is what these need:
+
+- **Folding:** `Ctrl+Shift+,` folds the last command's output into one line saying how many lines it holds, and unfolds it again. *Fold All Command Output* and *Unfold All Command Output* are in the command palette. Click a folded line to unfold it; going to a line in folded output, such as a search match, unfolds it too. Folding changes only what is shown: copying and searching still have all of it.
+- `Ctrl+Shift+Up` and `Down` going from command to command, the exit status in the pane's header, the Output Inspector reading the last command's output, and the folder for plugins that start things there (AI agents, DOSBox, a new shell).
+
+How: PowerShell is started with `-NoExit -EncodedCommand`, which wraps its `prompt` function, whatever your profile set it to; Command Prompt gets a `PROMPT` around the one it would have had. A profile whose command line runs a command or script of its own (`-Command`, `-File`, `/c` and so on), or sets `PROMPT` itself, is left as it is. Other shells, such as bash in WSL, can send the same sequences from their own prompt (as Oh My Posh and Starship can).
 
 ## Settings
 
@@ -185,6 +195,7 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `theme` | `"dark"` | `dark`, `light` or `highContrast` |
 | `backdrop`, `opacity` | `"none"`, `1.0` | `none`, `mica` or `acrylic`; 0.2 to 1 |
 | `copyOnSelect` | `false` | Copy as soon as text is selected |
+| `shellIntegration` | `true` | Mark prompts, commands and the folder in PowerShell and Command Prompt (see below) |
 | `pasteWarnings` | `true` | Warn before risky pastes |
 | `clipboardHistory` | `true` | Remember what is copied, until exit |
 | `restoreSession` | `true` | Bring back tabs on start |

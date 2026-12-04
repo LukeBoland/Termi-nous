@@ -76,6 +76,7 @@ const ShortcutInfo kShortcuts[] = {
     {"toggleFullscreen", "alt+enter", "Full screen"},
     {"toggleFocusMode", "ctrl+shift+enter", "Focus mode (hide the tabs)"},
     {"togglePrivacyMode", "ctrl+shift+m", "Privacy mode"},
+    {"toggleFold", "ctrl+shift+,", "Fold or unfold the last command's output"},
     {"openSettings", "ctrl+,", "Open settings.json"},
 };
 
@@ -481,6 +482,7 @@ Settings ParseSettings(const Json& root) {
     s.padding = root["padding"].asNumber(s.padding);
     s.cursorBlink = root["cursorBlink"].asBool(s.cursorBlink);
     s.copyOnSelect = root["copyOnSelect"].asBool(s.copyOnSelect);
+    s.shellIntegration = root["shellIntegration"].asBool(s.shellIntegration);
     s.pasteWarnings = root["pasteWarnings"].asBool(s.pasteWarnings);
     s.restoreSession = root["restoreSession"].asBool(s.restoreSession);
     s.notifications = root["notifications"].asBool(s.notifications);

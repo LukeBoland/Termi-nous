@@ -60,6 +60,8 @@ struct Profile {
     bool chooseVariant = false;
     bool variantIsFolder = false;  // the variant is where it starts
     ElevatedShell elevatable = ElevatedShell::None;
+    // Shell integration for this session (from the "shellIntegration" setting, not saved with the profile).
+    bool shellIntegration = false;
 };
 
 struct Trigger {
@@ -117,6 +119,7 @@ struct Settings {
     double padding = 6.0;
     bool cursorBlink = true;
     bool copyOnSelect = false;
+    bool shellIntegration = true;  // marks prompts and commands in PowerShell and Command Prompt (OSC 133)
     bool pasteWarnings = true;
     bool restoreSession = true;
     bool notifications = true;

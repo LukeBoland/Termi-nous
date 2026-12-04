@@ -91,10 +91,20 @@ public:
         if (!profile_.environment.empty()) {
             LPWCH baseEnv = GetEnvironmentStringsW();
             if (baseEnv) {
+                // What the profile sets replaces what is inherited: with both, the first would count.
+                auto overridden = [&](const wchar_t* entry) {
+                    const wchar_t* eq = wcschr(entry + 1, L'=');  // names like "=C:" start with '='
+                    const size_t nameLen = eq ? static_cast<size_t>(eq - entry) : wcslen(entry);
+                    for (const auto& kv : profile_.environment) {
+                        const std::wstring name = Utf8ToWide(kv.first);
+                        if (name.size() == nameLen && _wcsnicmp(name.c_str(), entry, nameLen) == 0) return true;
+                    }
+                    return false;
+                };
                 const wchar_t* p = baseEnv;
                 while (*p) {
                     size_t len = wcslen(p) + 1;
-                    envBlock.insert(envBlock.end(), p, p + len);
+                    if (!overridden(p)) envBlock.insert(envBlock.end(), p, p + len);
                     p += len;
                 }
                 FreeEnvironmentStringsW(baseEnv);
@@ -242,6 +252,92 @@ PluginSessionFactory& PluginSessions() {
 
 void SetPluginSessionFactory(PluginSessionFactory factory) { PluginSessions() = std::move(factory); }
 
+namespace {
+
+std::string Base64(const std::string& bytes) {
+    static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for (size_t i = 0; i < bytes.size(); i += 3) {
+        uint32_t v = static_cast<uint8_t>(bytes[i]) << 16;
+        if (i + 1 < bytes.size()) v |= static_cast<uint8_t>(bytes[i + 1]) << 8;
+        if (i + 2 < bytes.size()) v |= static_cast<uint8_t>(bytes[i + 2]);
+        out += digits[(v >> 18) & 63];
+        out += digits[(v >> 12) & 63];
+        out += i + 1 < bytes.size() ? digits[(v >> 6) & 63] : '=';
+        out += i + 2 < bytes.size() ? digits[v & 63] : '=';
+    }
+    return out;
+}
+
+std::string LowerAscii(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+// PowerShell's prompt, wrapped: the exit status of what ran (D), the folder (OSC 9;9), the prompt (A) and where the
+// command starts (B), around whatever prompt there was, such as one a profile set.
+const char kPowerShellIntegration[] =
+    "$global:__tnPrompt = $function:prompt\n"
+    "function global:prompt {\n"
+    "  $tnOk = $?\n"
+    "  $tnCode = if ($tnOk) { 0 } elseif ($global:LASTEXITCODE) { $global:LASTEXITCODE } else { 1 }\n"
+    "  $e = [char]27; $b = [char]7\n"
+    "  $p = & $global:__tnPrompt\n"
+    "  $cwd = if ($PWD.Provider.Name -eq 'FileSystem') { \"$e]9;9;`\"$($PWD.ProviderPath)`\"$b\" } else { '' }\n"
+    "  \"$e]133;D;$tnCode$b$cwd$e]133;A$b$p$e]133;B$b\"\n"
+    "}\n";
+
+}  // namespace
+
+Profile WithShellIntegration(Profile profile, const std::string& inheritedPrompt) {
+    if (!profile.shellIntegration || profile.type != ProfileType::Local) return profile;
+    const std::string cmd = profile.commandLine;
+    // The program: the first word, or what is in quotes.
+    size_t programEnd = 0;
+    std::string program;
+    if (!cmd.empty() && cmd[0] == '"') {
+        const size_t close = cmd.find('"', 1);
+        program = cmd.substr(1, close == std::string::npos ? std::string::npos : close - 1);
+        programEnd = close == std::string::npos ? cmd.size() : close + 1;
+    } else {
+        programEnd = std::min(cmd.size(), cmd.find(' '));
+        program = cmd.substr(0, programEnd);
+    }
+    const size_t slash = program.find_last_of("\\/");
+    program = LowerAscii(program.substr(slash == std::string::npos ? 0 : slash + 1));
+    const std::string args = LowerAscii(cmd.substr(programEnd));
+    auto has = [&](const char* word) {
+        size_t at = 0;
+        while ((at = args.find(word, at)) != std::string::npos) {
+            const size_t end = at + std::char_traits<char>::length(word);
+            if ((at == 0 || args[at - 1] == ' ') && (end == args.size() || args[end] == ' ' || args[end] == ':')) return true;
+            at = end;
+        }
+        return false;
+    };
+    const bool powershell = program == "powershell.exe" || program == "powershell" || program == "pwsh.exe" ||
+                            program == "pwsh" || program == "pwsh-preview.exe";
+    if (powershell) {
+        for (const char* own : {"-command", "-c", "-file", "-f", "-encodedcommand", "-ec", "-e", "-noexit", "-noninteractive"})
+            if (has(own)) return profile;
+        std::string utf16;
+        for (char c : std::string(kPowerShellIntegration)) {
+            utf16 += c;
+            utf16 += '\0';
+        }
+        profile.commandLine += " -NoExit -EncodedCommand " + Base64(utf16);
+        return profile;
+    }
+    if (program == "cmd.exe" || program == "cmd") {
+        if (has("/c") || has("/k") || has("/r")) return profile;
+        for (const auto& [name, value] : profile.environment)
+            if (LowerAscii(name) == "prompt") return profile;  // the profile sets its own
+        const std::string inner = inheritedPrompt.empty() ? "$P$G" : inheritedPrompt;
+        profile.environment.push_back({"PROMPT", "$e]133;D$e\\$e]9;9;$P$e\\$e]133;A$e\\" + inner + "$e]133;B$e\\"});
+    }
+    return profile;
+}
+
 #ifdef _WIN32
 std::unique_ptr<ISession> CreateLocalSession(const Profile& profile, std::function<void(const char*, size_t)> onData,
                                              std::function<void(int)> onExit) {
@@ -300,7 +396,9 @@ bool PaneSession::Start(HWND notifyHwnd, std::string* errorOut) {
         }
         session_ = PluginSessions()(profile_, onData, onExit);
     } else {
-        session_ = std::make_unique<ConPtySession>(profile_, onData, onExit);
+        char prompt[1024] = "";
+        if (GetEnvironmentVariableA("PROMPT", prompt, sizeof(prompt)) >= sizeof(prompt)) prompt[0] = 0;
+        session_ = std::make_unique<ConPtySession>(WithShellIntegration(profile_, prompt), onData, onExit);
     }
     std::string err;
     if (!session_->Start(term_.cols(), term_.rows(), &err)) {
@@ -451,30 +549,81 @@ void PaneSession::RecordInputCharForHistory(const std::string& data) {
     }
 }
 
+std::vector<FoldRange> PaneSession::Ranges() const {
+    if (folded_.empty() || term_.altScreen()) return {};
+    return FoldRanges(term_.commandMarks(), folded_, term_.firstLine(), term_.endLine());
+}
+
+int64_t PaneSession::ViewTotal() const { return ViewLineCount(term_.firstLine(), term_.endLine(), Ranges()); }
+
+int PaneSession::MaxScroll() const { return static_cast<int>(std::max<int64_t>(0, ViewTotal() - term_.rows())); }
+
+std::vector<ViewRow> PaneSession::ViewRows() const {
+    const auto ranges = Ranges();
+    const int64_t first = term_.firstLine(), end = term_.endLine();
+    const int64_t total = ViewLineCount(first, end, ranges);
+    const int64_t top = std::max<int64_t>(0, total - term_.rows() - scrollOffset_);
+    return ViewRowsFrom(top, term_.rows(), first, end, ranges);
+}
+
+bool PaneSession::ToggleFold(int64_t promptLine) {
+    // Folds of commands gone from the scrollback go too.
+    for (auto it = folded_.begin(); it != folded_.end() && *it < term_.firstLine();) it = folded_.erase(it);
+    if (folded_.erase(promptLine)) {
+        scrollOffset_ = std::clamp(scrollOffset_, 0, MaxScroll());
+        return true;
+    }
+    for (const CommandMark& m : term_.commandMarks()) {
+        if (m.promptLine != promptLine || !Foldable(m)) continue;
+        folded_.insert(promptLine);
+        scrollOffset_ = std::clamp(scrollOffset_, 0, MaxScroll());
+        return true;
+    }
+    return false;
+}
+
+bool PaneSession::ToggleLastFold() {
+    if (term_.altScreen()) return false;
+    const auto& marks = term_.commandMarks();
+    for (auto it = marks.rbegin(); it != marks.rend(); ++it)
+        if (Foldable(*it)) return ToggleFold(it->promptLine);
+    return false;
+}
+
+bool PaneSession::FoldAll(bool fold) {
+    const size_t before = folded_.size();
+    if (!fold) {
+        folded_.clear();
+    } else {
+        for (const CommandMark& m : term_.commandMarks())
+            if (Foldable(m) && m.promptLine >= term_.firstLine()) folded_.insert(m.promptLine);
+    }
+    scrollOffset_ = std::clamp(scrollOffset_, 0, MaxScroll());
+    return folded_.size() != before;
+}
+
 void PaneSession::Resize(int cols, int rows) {
     cols = std::max(2, cols);
     rows = std::max(1, rows);
     if (cols == term_.cols() && rows == term_.rows()) return;
     term_.Resize(cols, rows);
     if (session_) session_->Resize(cols, rows);
-    int maxScroll = static_cast<int>(term_.screenTop() - term_.firstLine());
-    scrollOffset_ = std::clamp(scrollOffset_, 0, std::max(0, maxScroll));
+    scrollOffset_ = std::clamp(scrollOffset_, 0, MaxScroll());
 }
 
-void PaneSession::ScrollBy(int deltaLines) {
-    int maxScroll = static_cast<int>(term_.screenTop() - term_.firstLine());
-    scrollOffset_ = std::clamp(scrollOffset_ + deltaLines, 0, std::max(0, maxScroll));
-}
+void PaneSession::ScrollBy(int deltaLines) { scrollOffset_ = std::clamp(scrollOffset_ + deltaLines, 0, MaxScroll()); }
 
-void PaneSession::ScrollToTop() {
-    scrollOffset_ = static_cast<int>(term_.screenTop() - term_.firstLine());
-}
+void PaneSession::ScrollToTop() { scrollOffset_ = MaxScroll(); }
 
 void PaneSession::ScrollToAbsLine(int64_t absLine) {
-    int64_t targetTop = absLine - term_.rows() / 2;
-    int64_t offset = term_.screenTop() - targetTop;
-    int maxScroll = static_cast<int>(term_.screenTop() - term_.firstLine());
-    scrollOffset_ = std::clamp(static_cast<int>(offset), 0, std::max(0, maxScroll));
+    // Going to a line in folded output, such as a search match, unfolds it.
+    for (const FoldRange& r : Ranges())
+        if (absLine >= r.start && absLine < r.start + r.length) folded_.erase(r.prompt);
+    const auto ranges = Ranges();
+    const int64_t total = ViewLineCount(term_.firstLine(), term_.endLine(), ranges);
+    const int64_t targetTop = ViewIndexOf(absLine, term_.firstLine(), ranges) - term_.rows() / 2;
+    const int64_t offset = total - term_.rows() - targetTop;
+    scrollOffset_ = std::clamp(static_cast<int>(offset), 0, MaxScroll());
 }
 
 void PaneSession::BeginSelection(int64_t absLine, int col, bool block) {

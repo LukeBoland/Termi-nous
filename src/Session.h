@@ -10,11 +10,13 @@
 #include <memory>
 #include <mutex>
 #include <regex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "Config.h"
+#include "Folds.h"
 #include "PacedWriter.h"
 #include "SyncGate.h"
 #include "Terminal.h"
@@ -46,6 +48,11 @@ public:
 using PluginSessionFactory = std::function<std::unique_ptr<ISession>(
     const Profile& profile, std::function<void(const char*, size_t)> onData, std::function<void(int)> onExit)>;
 void SetPluginSessionFactory(PluginSessionFactory factory);
+
+// A profile with shell integration added, when it is on and the shell is one Termi-nous knows how to: PowerShell
+// (its prompt function wrapped, through -NoExit -EncodedCommand) and Command Prompt (its PROMPT). A command line that
+// already runs a command or script of its own is left alone. `inheritedPrompt` is PROMPT as it would be inherited.
+Profile WithShellIntegration(Profile profile, const std::string& inheritedPrompt);
 
 #ifdef _WIN32
 // A shell in a pseudoconsole of this process.
@@ -107,8 +114,15 @@ public:
     bool hasExited() const { return exited_; }
     int exitCode() const { return exitCode_; }
 
-    // Scrollback viewport offset (0 = pinned to bottom, >0 = lines scrolled up).
+    // Scrollback viewport offset (0 = pinned to bottom, >0 = rows scrolled up).
     int scrollOffset() const { return scrollOffset_; }
+    // What the pane shows, top to bottom: lines, and a placeholder row for each folded command's output.
+    std::vector<ViewRow> ViewRows() const;
+    int64_t ViewTotal() const;  // rows all of the scrollback and screen take, folded
+    // Folding command output (from shell integration's marks). Each returns whether anything changed.
+    bool ToggleFold(int64_t promptLine);
+    bool ToggleLastFold();  // the last finished command with output
+    bool FoldAll(bool fold);
     void ScrollBy(int deltaLines);
     void ScrollToBottom() { scrollOffset_ = 0; }
     void ScrollToTop();
@@ -156,8 +170,12 @@ private:
     void OpenLogFile(const std::string& logDir);
     void WriteLogEvent(const std::string& data);
 
+    std::vector<FoldRange> Ranges() const;
+    int MaxScroll() const;
+
     uint64_t id_;
     Profile profile_;
+    std::set<int64_t> folded_;  // by prompt line
     Terminal term_;
     std::unique_ptr<ISession> session_;
 #ifdef _WIN32

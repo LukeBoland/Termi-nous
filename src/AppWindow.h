@@ -67,6 +67,8 @@ private:
     bool TryOpenSmartLink(PaneSession* pane, int64_t absLine, int col);
     bool ScreenToCell(PaneSession* pane, const RectF& paneBounds, float x, float y, int64_t& absLineOut,
                       int& colOut) const;
+    // The command whose folded output is shown on the row at y, or -1.
+    int64_t FoldAt(PaneSession* pane, const RectF& paneBounds, float y) const;
     // For selecting: the nearest boundary between characters, keeping points outside the pane at its edges.
     void ScreenToBoundary(PaneSession* pane, const RectF& paneBounds, float x, float y, int64_t& absLineOut,
                           int& colOut) const;

@@ -431,6 +431,7 @@ PaneSession* AppWindow::ActivePane() {
 std::shared_ptr<PaneSession> AppWindow::CreatePaneSession(const Profile& profile, const std::string& overrideCwd) {
     Profile effective = profile;
     if (!overrideCwd.empty()) effective.startingDirectory = overrideCwd;
+    effective.shellIntegration = settings_.shellIntegration;
     auto pane = std::make_shared<PaneSession>(nextPaneId_++, effective, 80, 24, settings_.scrollback,
                                               settings_.triggers, settings_.logDirectory);
     std::string err;
@@ -707,11 +708,22 @@ bool AppWindow::ExecuteAction(const std::string& action) {
         if (PaneSession* p = ActivePane()) { p->ScrollToBottom(); InvalidateRect(hwnd_, nullptr, FALSE); }
         return true;
     }
+    if (action == "toggleFold" || action == "foldAll" || action == "unfoldAll") {
+        if (PaneSession* p = ActivePane()) {
+            const bool changed = action == "toggleFold" ? p->ToggleLastFold() : p->FoldAll(action == "foldAll");
+            if (!changed && p->terminal().commandMarks().empty())
+                ShowStatusBanner("This shell doesn't mark its commands, so there is nothing to fold. PowerShell and "
+                                 "Command Prompt do with \"shellIntegration\" on.", 5000);
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+        return true;
+    }
     if (action == "prevCommand" || action == "nextCommand") {
         if (PaneSession* p = ActivePane()) {
             const auto& marks = p->terminal().commandMarks();
             if (!marks.empty()) {
-                int64_t curLine = p->terminal().screenTop() - p->scrollOffset();
+                const std::vector<ViewRow> view = p->ViewRows();
+                int64_t curLine = view.empty() ? p->terminal().screenTop() : view.front().line;
                 if (action == "prevCommand") {
                     for (auto it = marks.rbegin(); it != marks.rend(); ++it) {
                         if (it->promptLine < curLine) { p->ScrollToAbsLine(it->promptLine); break; }
@@ -796,6 +808,9 @@ void AppWindow::RebuildOverlayItems() {
             {"Focus Next Pane", "focusNextPane"},
             {"Rename Tab / Working Context...", "renameTab"},
             {"Find in Scrollback...", "find"},
+            {"Fold or Unfold the Last Command's Output", "toggleFold"},
+            {"Fold All Command Output", "foldAll"},
+            {"Unfold All Command Output", "unfoldAll"},
             {"Clipboard History...", "clipboardHistory"},
             {"Session Command History...", "commandHistory"},
             {"Export Active Session Output to File...", "exportSession"},
@@ -1397,9 +1412,21 @@ bool AppWindow::ScreenToCell(PaneSession* pane, const RectF& paneBounds, float x
     if (x < content.left || y < content.top) return false;
     int col = std::clamp(static_cast<int>((x - content.left) / renderer_.cellWidth()), 0, pane->terminal().cols());
     int row = std::clamp(static_cast<int>((y - content.top) / renderer_.cellHeight()), 0, pane->terminal().rows() - 1);
-    absLineOut = (pane->terminal().screenTop() - pane->scrollOffset()) + row;
+    const std::vector<ViewRow> view = pane->ViewRows();
+    if (view.empty()) absLineOut = pane->terminal().screenTop() + row;
+    else if (row < static_cast<int>(view.size())) absLineOut = view[static_cast<size_t>(row)].line;
+    else absLineOut = view.back().line + view.back().hidden + (row - static_cast<int>(view.size()));
     colOut = col;
     return true;
+}
+
+int64_t AppWindow::FoldAt(PaneSession* pane, const RectF& paneBounds, float y) const {
+    RectF content = renderer_.PaneContentRect(paneBounds, static_cast<float>(settings_.padding));
+    if (y < content.top) return -1;
+    const int row = static_cast<int>((y - content.top) / renderer_.cellHeight());
+    const std::vector<ViewRow> view = pane->ViewRows();
+    if (row < 0 || row >= static_cast<int>(view.size()) || view[static_cast<size_t>(row)].hidden == 0) return -1;
+    return view[static_cast<size_t>(row)].prompt;
 }
 
 void AppWindow::OnMouseDown(float x, float y, bool rightButton) {
@@ -1437,6 +1464,12 @@ void AppWindow::OnMouseDown(float x, float y, bool rightButton) {
             return;
         }
 
+        // A folded command's output: a click unfolds it.
+        if (const int64_t fold = FoldAt(pl.pane, pl.bounds, y); fold >= 0) {
+            pl.pane->ToggleFold(fold);
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            return;
+        }
         int64_t absLine = 0;
         int col = 0;
         if (ScreenToCell(pl.pane, pl.bounds, x, y, absLine, col)) {

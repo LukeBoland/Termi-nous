@@ -25,6 +25,7 @@ add_library(terminous_core STATIC
     src/SyncGate.cpp
     src/KittyKeys.cpp
     src/Images.cpp
+    src/Folds.cpp
     src/Elevated.cpp
     src/Workspace.cpp
 )
