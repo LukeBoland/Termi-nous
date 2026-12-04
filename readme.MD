@@ -37,7 +37,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - **Remote files** (SSH plugin): a sidebar beside an SSH session lists the files on its host and follows the shell's folder. Download, upload by dragging files onto it, rename, delete and make folders. See [Remote files](#remote-files-sftp).
 - **TFTP server** (plugin) for loading firmware and configurations onto network devices and saving them back, with a live list of transfers. See [TFTP server](#tftp-server).
 - **Serial ports** (plugin) saved by name, with all the usual line settings. A saved configuration can use a fixed port or ask which one to open.
-- **Remote Desktop** (plugin): RDP sessions in an RDP tab, through Windows' own client, shown in their panes. See [Remote Desktop](#remote-desktop).
+- **Remote Desktop** (plugin): RDP sessions in an RDP tab, through Windows' own Remote Desktop control, in their panes. See [Remote Desktop](#remote-desktop).
 - **File transfers** over serial and telnet: XMODEM, YMODEM and ZMODEM, sending and receiving, with ZMODEM downloads starting by themselves; and a hex view of what arrives. See [File transfers over serial and telnet](#file-transfers-over-serial-and-telnet).
 - **Plugins:** each of those is a DLL that can be loaded and unloaded from the settings while Termi-nous runs, and you can write your own. See [Plugins](#plugins).
 - **Administrator shells** next to ordinary ones, clearly marked.
@@ -287,20 +287,21 @@ A tunnel that needs a password, a key's passphrase or a decision about a new hos
 
 ## Remote Desktop
 
-The *RDP* tab (`Ctrl+Alt+F11`) opens Remote Desktop sessions in panes. *Remote Desktop Connection* offers the computers Remote Desktop has connected to lately, and *Another computer...* asks for one (`name`, `name:port` or `[IPv6]:port`). *Add a host...* and *Remote Desktop Hosts...* in the command palette keep hosts with a name, the port, a user name to suggest and the administrative session (`/admin`).
+The *RDP* tab (`Ctrl+Alt+F11`) opens Remote Desktop sessions in panes. *Remote Desktop Connection* offers the computers Remote Desktop Connection has connected to lately, and *Another computer...* asks for one (`name`, `name:port` or `[IPv6]:port`). *Add a host...* and *Remote Desktop Hosts...* in the command palette keep hosts with a name, the port, a user name to suggest, the administrative session (`/admin`) and whether to sign in through Windows first.
 
-It is Windows' own Remote Desktop client (`mstsc`) at work, shown in the pane:
+It is Windows' own Remote Desktop control (`mstscax.dll`, what Remote Desktop Connection itself is built on) at work, in the pane:
 
-- Its window goes into the pane as soon as it exists, so it shows nowhere else; its boxes (connecting, can't connect, the certificate) are brought over the terminal. *Pop Out or Put Back the Window in This Pane* in the command palette makes it a window of its own, for full screen for example.
-- It starts at about the size of the terminal, and follows the pane's size where your Remote Desktop settings let it (dynamic resolution).
-- The password is Remote Desktop's to ask for, and to save if you let it (in Windows Credential Manager); Termi-nous never sees it. A host's user name is suggested to Remote Desktop where it keeps that itself.
-- It is started with `/v:` on its command line rather than with a connection file, so Windows doesn't warn about an unsigned connection file. Everything else (sharing the clipboard, drives and printers, sound, the display) comes from your Remote Desktop defaults, `Default.rdp` in Documents, which *Remote Desktop Connection*'s *Show Options* and *Save* change.
-- Closing the tab disconnects, as closing Remote Desktop's own window does: the remote session goes on, to be connected to again. The session ends when Remote Desktop does, such as when you sign out there or the connection fails.
+- The remote desktop fills the pane, and follows it when the pane or the window changes size (dynamic resolution, where the computer supports it, as Windows and xrdp do). *Pop Out or Put Back the Window in This Pane* in the command palette makes it a window of its own, which can be resized, maximized or moved to another monitor, and puts it back.
+- The keyboard goes to the remote computer while its pane is the active one. The clipboard is shared both ways.
+- The certificate warning, for a computer whose certificate can't be checked, comes up over the pane, as in Remote Desktop Connection.
+- **Sign in through Windows first** (Network Level Authentication, the usual for Windows computers, and what *Another computer...* uses) has Windows ask for the password before connecting, and save it if you let it (in Windows Credential Manager). Turn it off for computers that show their own sign-in screen, such as Linux with xrdp: you then sign in on the remote screen, in the pane. Either way the password is never seen by Termi-nous. A host's user name is filled in for you.
+- Closing the tab disconnects, as closing Remote Desktop Connection does: the remote session goes on, to be connected to again. When the session ends there (you sign out, or the computer ends it) or the connection fails, the pane says why.
 
 ```jsonc
 "rdpHosts": [
   { "name": "Build server", "host": "build01.example.com", "user": "EXAMPLE\\builder" },
-  { "name": "Lab", "host": "10.0.0.20", "port": 3390, "admin": true }
+  { "name": "Lab", "host": "10.0.0.20", "port": 3390, "admin": true },
+  { "name": "Linux desktop", "host": "192.0.2.30", "user": "me", "nla": false }
 ]
 ```
 
@@ -413,7 +414,7 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 | Everything Search | `everything.dll` | Finding files by name with Everything, for their paths in the terminal |
 | Output Inspector | `inspector.dll` | JSON, YAML, CSV, column tables and Markdown from a session, as a tree or a table |
 | Git Bash | `gitbash.dll` | The Git Bash tab, and Git Bash as administrator |
-| Remote Desktop | `rdp.dll` | The RDP tab: Remote Desktop sessions through Windows' own client, in their panes, and the Remote Desktop Hosts window |
+| Remote Desktop | `rdp.dll` | The RDP tab: Remote Desktop sessions through Windows' own Remote Desktop control, in their panes, and the Remote Desktop Hosts window |
 | Password Managers | `vault.dll` | Typing a password from Windows Credential Manager, 1Password or Bitwarden |
 | Serial | `serial.dll` | The Serial tab, saved serial configurations, the Serial Ports window, file transfers and the hex view |
 | SSH | `ssh.dll` | The SSH tab, saved hosts and those in `~/.ssh/config`, tunnels and the remote files sidebar |
@@ -485,7 +486,7 @@ Before relying on this, know that:
 | `plugins/ssh` | SSH hosts, tunnels, SFTP and the files sidebar |
 | `plugins/telnet` | Telnet protocol, sessions and hosts |
 | `plugins/tftp` | The TFTP server and its window |
-| `plugins/rdp` | Remote Desktop: hosts, addresses, mstsc's command line, and its window in the pane |
+| `plugins/rdp` | Remote Desktop: hosts and addresses, and the Remote Desktop control hosted in a window of its own, shown in the pane |
 | `plugins/transfer` | XMODEM, YMODEM and ZMODEM, running a transfer over a line, and the commands the Serial and Telnet plugins share |
 | `tests/core_tests.cpp` | Unit tests |
 

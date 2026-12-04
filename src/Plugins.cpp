@@ -52,7 +52,8 @@ public:
         static std::set<PluginSession*> live;
         return live;
     }
-    void* EmbeddedWindow() const override { return open_ ? embedded_ : nullptr; }
+    // Once the session has ended its window, if still there, no longer covers the pane: what it said shows instead.
+    void* EmbeddedWindow() const override { return open_ && alive_ ? embedded_ : nullptr; }
     void* PluginContext() const override { return const_cast<PluginSession*>(this); }  // what io_.context is
     void SetEmbeddedWindow(void* window) { embedded_ = window; }
 

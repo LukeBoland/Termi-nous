@@ -12,7 +12,7 @@ namespace tn {
 namespace {
 
 enum : WORD {
-    kIdName = 140, kIdHost, kIdPort, kIdUser, kIdAdmin, kIdAddress,
+    kIdName = 140, kIdHost, kIdPort, kIdUser, kIdAdmin, kIdAddress, kIdNla,
     kIdList = 300, kIdAdd, kIdEdit, kIdRemove,
 };
 
@@ -25,7 +25,7 @@ struct HostEditor {
 
     bool Run(HWND owner) {
         TemplateBuilder t(index < 0 ? L"Add Remote Desktop Host" : L"Edit Remote Desktop Host",
-                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 240, 148);
+                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 240, 162);
         t.Add(kStatic, L"&Name:", kNoId, SS_LEFT, 10, 12, 52, 9);
         t.Add(kEditBox, L"", kIdName, WS_TABSTOP | ES_AUTOHSCROLL, 66, 10, 164, 13, WS_EX_CLIENTEDGE);
         t.Add(kStatic, L"&Computer:", kNoId, SS_LEFT, 10, 30, 52, 9);
@@ -37,8 +37,11 @@ struct HostEditor {
         t.Add(kStatic, L"Suggested to Remote Desktop, which asks for the password and can save it.", kNoId, SS_LEFT,
               66, 62, 164, 18);
         t.Add(kButton, L"&Administrative session (/admin)", kIdAdmin, WS_TABSTOP | BS_AUTOCHECKBOX, 66, 84, 164, 11);
-        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 118, 126, 54, 15);
-        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 176, 126, 54, 15);
+        t.Add(kButton, L"Sign in through &Windows first (NLA)", kIdNla, WS_TABSTOP | BS_AUTOCHECKBOX, 66, 98, 164, 11);
+        t.Add(kStatic, L"Untick for computers that show their own sign-in screen, such as Linux with xrdp.", kNoId, SS_LEFT,
+              78, 110, 152, 18);
+        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 118, 140, 54, 15);
+        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 176, 140, 54, 15);
         return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
@@ -67,6 +70,7 @@ struct HostEditor {
         SetText(hwnd, kIdPort, std::to_string(host.port));
         SetText(hwnd, kIdUser, host.user);
         CheckDlgButton(hwnd, kIdAdmin, host.admin ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(hwnd, kIdNla, host.nla ? BST_CHECKED : BST_UNCHECKED);
     }
 
     void OnOk() {
@@ -76,6 +80,7 @@ struct HostEditor {
         h.port = std::atoi(GetText(hwnd, kIdPort).c_str());
         h.user = GetText(hwnd, kIdUser);
         h.admin = IsDlgButtonChecked(hwnd, kIdAdmin) == BST_CHECKED;
+        h.nla = IsDlgButtonChecked(hwnd, kIdNla) == BST_CHECKED;
         if (h.name.empty()) h.name = h.host;
         std::string error = ValidateRdpHost(h);
         for (size_t i = 0; error.empty() && i < all->size(); ++i) {

@@ -48,6 +48,7 @@ Json RdpHostToJson(const RdpHost& h) {
     if (h.port != 3389) j.set("port", h.port);
     if (!h.user.empty()) j.set("user", h.user);
     if (h.admin) j.set("admin", true);
+    if (!h.nla) j.set("nla", false);
     return j;
 }
 
@@ -61,6 +62,7 @@ std::vector<RdpHost> LoadRdpHosts(const Json& list, std::vector<std::string>* wa
         h.port = j["port"].asInt(3389);
         h.user = j["user"].asString();
         h.admin = j["admin"].asBool(false);
+        h.nla = j["nla"].asBool(true);
         std::string error = ValidateRdpHost(h);
         if (error.empty() && std::any_of(out.begin(), out.end(), [&](const RdpHost& o) { return o.name == h.name; }))
             error = "The name is used more than once.";
@@ -110,17 +112,6 @@ bool ParseRdpAddress(const std::string& text, std::string& host, int& port) {
 
 std::string RdpAddress(const std::string& host, int port) {
     return port == 3389 ? host : host + ":" + std::to_string(port);
-}
-
-std::wstring MstscArguments(const std::string& host, int port, int width, int height, bool admin) {
-    // Remote Desktop takes sizes from 200 x 200 to 8192 x 8192.
-    width = std::clamp(width, 200, 8192);
-    height = std::clamp(height, 200, 8192);
-    const std::string address = RdpAddress(host, port);
-    std::wstring args = L"/v:" + std::wstring(address.begin(), address.end());
-    args += L" /w:" + std::to_wstring(width) + L" /h:" + std::to_wstring(height);
-    if (admin) args += L" /admin";
-    return args;
 }
 
 }  // namespace tn

@@ -179,6 +179,19 @@ void AppWindow::LayoutEmbedded() {
         // The terminal behind it can't use the keyboard, so the window in front gets it.
         if (pane == ActivePane() && GetForegroundWindow() == hwnd_ && GetFocus() == hwnd_) SetFocus(window);
     }
+    // Windows no pane has any more (their sessions ended, but they are still there until the tab closes): hidden, so
+    // the pane shows what the session said, and the keyboard back to the terminal.
+    for (auto& [window, e] : embedded_) {
+        if (std::any_of(all.begin(), all.end(), [&](PaneSession* p) { return p->embeddedWindow() == window; })) continue;
+        if (!e.shown && !e.poppedOut) continue;
+        DebugLog("no longer embedded " + Hex(window));
+        const HWND focus = GetFocus();
+        const bool hadFocus = focus && (focus == window || IsChild(window, focus));
+        ShowWindow(window, SW_HIDE);
+        e.shown = false;
+        e.poppedOut = false;
+        if (hadFocus) SetFocus(hwnd_);
+    }
 }
 
 void AppWindow::TogglePopOut() {
@@ -192,10 +205,14 @@ void AppWindow::TogglePopOut() {
     if (!e.poppedOut) {
         Release(window, e);
         e.poppedOut = true;
+        // It comes out where the pane was: kept on top too while Termi-nous is, or it would be hidden behind it.
+        if (GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) & WS_EX_TOPMOST)
+            SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
         SetForegroundWindow(window);
         ShowStatusBanner("Popped out. Use the same command again to put it back in its tab.", 4000);
     } else {
         e.poppedOut = false;
+        SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         SetForegroundWindow(hwnd_);
         LayoutEmbedded();
     }

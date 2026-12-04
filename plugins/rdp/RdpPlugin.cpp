@@ -1,16 +1,15 @@
-// The RDP plugin: Remote Desktop sessions in an RDP tab, through Windows' own client (mstsc), whose window is shown in
-// the session's pane. Saved hosts, and any other computer, with Remote Desktop's own recent list offered. The
-// connection uses your Remote Desktop defaults (Default.rdp); it is started without a connection file, so Windows
-// doesn't warn about an unsigned one. Closing the tab disconnects, leaving the remote session as it is.
+// The RDP plugin: Remote Desktop sessions in an RDP tab, through Windows' own Remote Desktop control (mstscax.dll,
+// what Remote Desktop Connection is built on), hosted in a window of the plugin's own that is shown in the session's
+// pane. Saved hosts, and any other computer, with Remote Desktop's own recent list offered. Windows asks for the
+// password and can save it; the plugin never sees it. Closing the tab disconnects, leaving the remote session.
 #include <algorithm>
-#include <map>
-#include <mutex>
+#include <memory>
 #include <set>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "../PluginKit.h"
+#include "RdpControl.h"
 #include "RdpDialog.h"
 #include "RdpHosts.h"
 #include "Utf.h"
@@ -66,186 +65,51 @@ std::vector<std::string> RecentComputers() {
     return out;
 }
 
-// The user name Remote Desktop suggests for a computer, where it keeps it itself.
-void SuggestUser(const std::string& address, const std::string& user) {
-    if (user.empty()) return;
-    HKEY key = nullptr;
-    const std::wstring path = std::wstring(kClientKey) + L"\\Servers\\" + Utf8ToWide(address);
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
-        return;
-    const std::wstring value = Utf8ToWide(user);
-    RegSetValueExW(key, L"UsernameHint", 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
-                   static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
-    RegCloseKey(key);
-}
-
 // --- Sessions
 
 struct Running {
     TnSessionIo io{};
-    HANDLE process = nullptr, job = nullptr, stop = nullptr;
-    DWORD pid = 0;
-    std::mutex mutex;
-    bool closing = false;
-    std::thread waiter;
-    UINT_PTR timer = 0;
-    ULONGLONG started = 0;
-    bool embedded = false;
-    std::set<HWND> moved;  // its dialogs already brought over to the terminal
+    std::unique_ptr<RdpControl> control;
 };
 std::set<Running*> g_running;
-std::map<UINT_PTR, Running*> g_timers;
 
-void Say(Running* r, const std::string& text) {
-    std::lock_guard<std::mutex> lock(r->mutex);
-    if (!r->closing) r->io.Output(r->io.context, text.data(), text.size());
-}
-
-// Remote Desktop's own window: made hidden at once, and shown when connected.
-HWND SessionWindowOf(DWORD pid) {
-    struct Find {
-        DWORD pid;
-        HWND found = nullptr;
-    } find{pid};
-    EnumWindows(
-        [](HWND w, LPARAM l) -> BOOL {
-            auto* f = reinterpret_cast<Find*>(l);
-            DWORD owner = 0;
-            GetWindowThreadProcessId(w, &owner);
-            wchar_t cls[64] = {};
-            GetClassNameW(w, cls, 64);
-            if (owner == f->pid && wcscmp(cls, L"TscShellContainerClass") == 0) {
-                f->found = w;
-                return FALSE;
-            }
-            return TRUE;
-        },
-        reinterpret_cast<LPARAM>(&find));
-    return find.found;
-}
-
-void StopLooking(Running* r) {
-    if (!r->timer) return;
-    KillTimer(nullptr, r->timer);
-    g_timers.erase(r->timer);
-    r->timer = 0;
-}
-
-// Remote Desktop's own boxes (connecting, can't connect, the certificate) open where Windows puts them: each is
-// brought over the terminal once, so that it is where the session is.
-void BringDialogsOver(Running* r) {
-    struct Ctx {
-        Running* r;
-        RECT over{};
-    } ctx{r};
-    GetWindowRect(plugin::MainWindow(), &ctx.over);
-    EnumWindows(
-        [](HWND w, LPARAM l) -> BOOL {
-            auto* c = reinterpret_cast<Ctx*>(l);
-            DWORD owner = 0;
-            GetWindowThreadProcessId(w, &owner);
-            wchar_t cls[16] = {};
-            GetClassNameW(w, cls, 16);
-            if (owner != c->r->pid || wcscmp(cls, L"#32770") != 0 || !IsWindowVisible(w) || c->r->moved.count(w))
-                return TRUE;
-            c->r->moved.insert(w);
-            RECT box{};
-            GetWindowRect(w, &box);
-            const int width = box.right - box.left, height = box.bottom - box.top;
-            const int x = (c->over.left + c->over.right - width) / 2, y = (c->over.top + c->over.bottom - height) / 2;
-            SetWindowPos(w, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-            return TRUE;
-        },
-        reinterpret_cast<LPARAM>(&ctx));
-}
-
-// While it runs: its window put in the pane once there, and its boxes brought over.
-void CALLBACK LookForWindow(HWND, UINT, UINT_PTR id, DWORD) {
-    const auto it = g_timers.find(id);
-    if (it == g_timers.end() || !plugin::Host()) {
-        KillTimer(nullptr, id);
-        return;
-    }
-    Running* r = it->second;
-    if (!r->embedded) {
-        if (HWND window = SessionWindowOf(r->pid)) {
-            r->embedded = true;
-            plugin::Host()->EmbedWindow(plugin::Host()->host, r->io.context, window);
-        }
-    }
-    BringDialogsOver(r);
-}
-
-void BringForward(DWORD pid) {
-    if (HWND w = SessionWindowOf(pid); w && !GetParent(w) && IsWindowVisible(w)) {
-        if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
-        SetForegroundWindow(w);
-    }
-}
-
-int Start(const std::string& host, int port, const std::string& user, bool admin, const TnSessionIo* io, TnSession* out,
-          char* error, size_t errorSize) {
-    const std::string address = RdpAddress(host, port);
-    SuggestUser(address, user);
-    wchar_t system[MAX_PATH] = {};
-    GetSystemDirectoryW(system, MAX_PATH);
-    // Started at about the size of the terminal; Remote Desktop follows the pane's size after that, when it can.
-    RECT client{};
-    GetClientRect(plugin::MainWindow(), &client);
-    std::wstring cmd = L"\"" + std::wstring(system) + L"\\mstsc.exe\" " +
-                       MstscArguments(host, port, client.right - 12, client.bottom - 36, admin);
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, system, &si, &pi)) {
-        plugin::CopyOut("Remote Desktop (mstsc) couldn't be started.", error, errorSize);
-        return 0;
-    }
+int Start(const std::string& name, const std::string& host, int port, const std::string& user, bool admin, bool nla,
+          const TnSessionIo* io, TnSession* out, char* error, size_t errorSize) {
     auto* r = new Running;
     r->io = *io;
-    r->process = pi.hProcess;
-    r->pid = pi.dwProcessId;
-    r->job = plugin::MakeKillJob();  // closing Termi-nous closes it too
-    if (r->job) AssignProcessToJobObject(r->job, pi.hProcess);
-    r->stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    AllowSetForegroundWindow(pi.dwProcessId);
-    ResumeThread(pi.hThread);
-    CloseHandle(pi.hThread);
+    RdpConnection c;
+    c.host = host;
+    c.port = port;
+    c.user = user;
+    c.admin = admin;
+    c.nla = nla;
+    c.title = Utf8ToWide("Remote Desktop - " + name);
+    const std::string address = RdpAddress(host, port);
+    r->control = std::make_unique<RdpControl>(
+        c,
+        [r](const std::string& text) {
+            const std::string line = "\x1b[90m" + text + "\x1b[0m\r\n";
+            r->io.Output(r->io.context, line.data(), line.size());
+        },
+        [r](int reason) { r->io.Exited(r->io.context, reason); });
+    std::string problem;
+    if (!r->control->Start(plugin::MainWindow(), problem)) {
+        delete r;
+        plugin::CopyOut(problem, error, errorSize);
+        return 0;
+    }
+    const std::string intro = "\x1b[90mRemote Desktop to " + address + (admin ? " (administrative session)" : "") +
+                              (nla ? ". Windows asks for the password if it hasn't saved it.\r\n" : ". The computer asks you to sign in.\r\n") +
+                              "Closing this tab disconnects, leaving the remote session as it is.\x1b[0m\r\n";
+    r->io.Output(r->io.context, intro.data(), intro.size());
+    plugin::Host()->EmbedWindow(plugin::Host()->host, r->io.context, r->control->window());
     g_running.insert(r);
-    r->started = GetTickCount64();
-    Say(r, "\x1b[90mConnecting to " + address + " with Remote Desktop" + (admin ? " (administrative session)" : "") +
-               "...\r\nIt shows here once connected; Remote Desktop asks for the password if it hasn't saved it.\r\n"
-               "Closing this tab disconnects, leaving the remote session as it is.\x1b[0m\r\n");
-    r->timer = SetTimer(nullptr, 0, 100, LookForWindow);
-    if (r->timer) g_timers[r->timer] = r;
-    r->waiter = std::thread([r] {
-        HANDLE waits[] = {r->process, r->stop};
-        if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) != WAIT_OBJECT_0) return;
-        DWORD code = 0;
-        GetExitCodeProcess(r->process, &code);
-        std::lock_guard<std::mutex> lock(r->mutex);
-        if (r->closing) return;
-        r->io.Exited(r->io.context, static_cast<int>(code));
-    });
     out->self = r;
-    out->Write = [](void* self, const char* data, size_t size) {
-        auto* r = static_cast<Running*>(self);
-        if (std::string(data, size).find('\r') != std::string::npos) BringForward(r->pid);
-    };
+    out->Write = [](void*, const char*, size_t) {};  // the keyboard goes to the remote desktop itself
     out->Resize = [](void*, int, int) {};
     out->Close = [](void* self) {
         auto* r = static_cast<Running*>(self);
-        {
-            std::lock_guard<std::mutex> lock(r->mutex);
-            r->closing = true;
-        }
-        StopLooking(r);
-        // Its own close asks whether to disconnect: ending it disconnects without asking, as the tab was closed.
-        if (WaitForSingleObject(r->process, 0) == WAIT_TIMEOUT) TerminateProcess(r->process, 0);
-        SetEvent(r->stop);
-        if (r->waiter.joinable()) r->waiter.join();
-        for (HANDLE h : {r->process, r->job, r->stop})
-            if (h) CloseHandle(h);
+        r->control.reset();  // disconnects
         g_running.erase(r);
         delete r;
     };
@@ -262,16 +126,7 @@ int Load(const TnHostApi* host, char*, size_t) {
 
 void Unload() {
     for (Running* r : std::vector<Running*>(g_running.begin(), g_running.end())) {
-        {
-            std::lock_guard<std::mutex> lock(r->mutex);
-            r->closing = true;
-        }
-        StopLooking(r);
-        if (r->process) TerminateProcess(r->process, 0);
-        SetEvent(r->stop);
-        if (r->waiter.joinable()) r->waiter.join();
-        for (HANDLE h : {r->process, r->job, r->stop})
-            if (h) CloseHandle(h);
+        r->control.reset();
         delete r;
     }
     g_running.clear();
@@ -347,10 +202,10 @@ int OpenSession(const char* profileId, const char* variant, int, int, const TnSe
             plugin::CopyOut("Choose a computer to connect to.", error, errorSize);
             return 0;
         }
-        return Start(host, port, "", false, io, out, error, errorSize);
+        return Start(RdpAddress(host, port), host, port, "", false, true, io, out, error, errorSize);
     }
     for (const RdpHost& h : g_hosts)
-        if (id == "host:" + h.name) return Start(h.host, h.port, h.user, h.admin, io, out, error, errorSize);
+        if (id == "host:" + h.name) return Start(h.name, h.host, h.port, h.user, h.admin, h.nla, io, out, error, errorSize);
     plugin::CopyOut("That Remote Desktop host is no longer saved.", error, errorSize);
     return 0;
 }
@@ -372,8 +227,8 @@ const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "rdp",
     "Remote Desktop",
-    "Remote Desktop sessions in an RDP tab, through Windows' own client, shown in their panes: saved hosts, and any "
-    "other computer, with Remote Desktop's recent list.",
+    "Remote Desktop sessions in an RDP tab, through Windows' own Remote Desktop control, shown in their panes: saved "
+    "hosts, and any other computer, with Remote Desktop's recent list.",
     "1.0",
     Load,
     nullptr,

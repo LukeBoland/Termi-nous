@@ -21,7 +21,7 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **PowerShell 7 installed under Program Files** (only the Microsoft Store one is installed), also as administrator, and a 32-bit or side-by-side one (such as `6` or `7-preview`) there.
 - [ ] **PowerShell as a .NET tool or from Scoop**, as administrator (neither is installed), including Scoop in a folder set by `SCOOP`, and when the administrator is another account (the helper then looks in that account's folders and won't find it).
 
-- [ ] **Remote Desktop with a real server:** signing in (the password box, and the password saved), the session in the pane, typing and the mouse in it, the pane resized and the session following (dynamic resolution), splitting and zooming, popping out and full screen, the clipboard shared, closing the tab and connecting again to the same session, signing out ending it, a saved host's user name and `/admin`, the certificate warning, a Remote Desktop Gateway. Needs a computer to connect to (Windows Home can't be one): another PC, or a container with xrdp, which would mean downloading an image.
+- [ ] **Remote Desktop with a Windows computer:** Windows' sign-in before connecting (NLA: the password box, and the password saved), the administrative session, a Remote Desktop Gateway, full screen from the popped-out window, zooming a pane, and a computer that can't be reached. Tested with xrdp only, as Windows Home can't be connected to. Also: opening the RDP menu with `Ctrl+Alt+F11` while the RDP tab's only session has ended didn't show the menu in the test (closing the pane first did).
 
 ## Can be done here
 

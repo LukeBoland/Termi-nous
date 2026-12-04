@@ -2321,8 +2321,6 @@ static void TestRdp() {
                             "[::1]x", "host/path", "/admin"})
         CHECK(!ParseRdpAddress(bad, host, port));
     CHECK(RdpAddress("pc", 3389) == "pc" && RdpAddress("pc", 3390) == "pc:3390");
-    CHECK(MstscArguments("pc", 3390, 1792, 642, true) == L"/v:pc:3390 /w:1792 /h:642 /admin");
-    CHECK(MstscArguments("pc", 3389, 50, 100000, false) == L"/v:pc /w:200 /h:8192");
 
     RdpHost h;
     h.name = "Build server";
@@ -2350,7 +2348,11 @@ static void TestRdp() {
     std::vector<std::string> warnings;
     const auto hosts = LoadRdpHosts(list, &warnings);
     CHECK(hosts.size() == 1 && hosts[0] == h && warnings.size() == 2);
-    CHECK(!RdpHostToJson(h).has("port") && RdpHostToJson(h)["admin"].asBool(false));
+    CHECK(!RdpHostToJson(h).has("port") && RdpHostToJson(h)["admin"].asBool(false) && !RdpHostToJson(h).has("nla"));
+    h.nla = false;
+    Json one = Json::MakeArray();
+    one.push(RdpHostToJson(h));
+    CHECK(LoadRdpHosts(one, nullptr).size() == 1 && !LoadRdpHosts(one, nullptr)[0].nla);
 }
 
 // Keys the Kitty keyboard protocol's way.

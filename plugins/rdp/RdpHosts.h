@@ -1,5 +1,4 @@
-// The RDP plugin's saved hosts ("rdpHosts" in settings.json), computer addresses, and the command line for Windows'
-// Remote Desktop client.
+// The RDP plugin's saved hosts ("rdpHosts" in settings.json) and computer addresses.
 #pragma once
 
 #include <string>
@@ -15,9 +14,10 @@ struct RdpHost {
     int port = 3389;
     std::string user;   // suggested to Remote Desktop for this computer; empty leaves it to ask
     bool admin = false; // the administrative session (/admin)
+    bool nla = true;    // Windows' sign-in before connecting (Network Level Authentication); off for xrdp and the like
 
     bool operator==(const RdpHost& o) const {
-        return name == o.name && host == o.host && port == o.port && user == o.user && admin == o.admin;
+        return name == o.name && host == o.host && port == o.port && user == o.user && admin == o.admin && nla == o.nla;
     }
 };
 
@@ -31,9 +31,5 @@ std::vector<RdpHost> LoadRdpHosts(const Json& list, std::vector<std::string>* wa
 bool ParseRdpAddress(const std::string& text, std::string& host, int& port);
 // The address as Remote Desktop takes it: the port left off when it is 3389.
 std::string RdpAddress(const std::string& host, int port);
-
-// Arguments for mstsc.exe: the computer, the size to start at (kept within what Remote Desktop accepts) and the
-// administrative session. Nothing from a settings file, so Windows doesn't warn about an unsigned connection file.
-std::wstring MstscArguments(const std::string& host, int port, int width, int height, bool admin);
 
 }  // namespace tn

@@ -30,12 +30,14 @@
   <ItemGroup>
     <ClCompile Include="RdpPlugin.cpp" />
     <ClCompile Include="RdpDialog.cpp" />
+    <ClCompile Include="RdpControl.cpp" />
     <ClCompile Include="RdpHosts.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="RdpHosts.h" />
     <ClInclude Include="RdpDialog.h" />
+    <ClInclude Include="RdpControl.h" />
     <ClInclude Include="..\PluginKit.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
