@@ -25,6 +25,7 @@
 #include "../plugins/ssh/SshConfig.h"
 #include "../plugins/ssh/Tunnels.h"
 #include "../plugins/agents/Agents.h"
+#include "../plugins/containers/Containers.h"
 #include "../src/Utf.h"
 #include "../src/Workspace.h"
 
@@ -1678,6 +1679,26 @@ static void TestAgents() {
     CHECK(Remember(recent, "").size() == 8);
 }
 
+static void TestContainers() {
+    using namespace tn::containers;
+    const std::string ps = "0123abcd\tweb\tnginx:1.27\tUp 3 hours\r\n"
+                           "4567ef01\tdb,db-alias\tpostgres:17\tUp 2 minutes (healthy)\n"
+                           "89ab\t-evil\talpine\tUp 1 second\n"
+                           "cdef\tbad name\talpine\tUp\n"
+                           "only\ttwo\n"
+                           "\n";
+    const auto list = ParsePs(ps);
+    CHECK(list.size() == 2);
+    CHECK(list.size() == 2 && list[0].name == "web" && list[0].image == "nginx:1.27" && list[0].status == "Up 3 hours");
+    CHECK(list.size() == 2 && list[1].name == "db" && list[1].id == "4567ef01");
+    CHECK(ParsePs("").empty());
+    for (const char* ok : {"web", "my_app.1-blue", "0abc"}) CHECK(IsContainerName(ok));
+    for (const char* bad : {"", "-x", ".x", "a b", "a;b", "a\"b", "a&b"}) CHECK(!IsContainerName(bad));
+    CHECK(std::string(PsFormat()) == "{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}");
+    CHECK(ShellCommandLine("C:\\Docker\\docker.exe", "web") ==
+          "\"C:\\Docker\\docker.exe\" exec -it web sh -c \"if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi\"");
+}
+
 static void TestTelnetHosts() {
     Json own, shared;
     CHECK(Json::Parse(R"([{"name": "Lab", "host": "10.0.0.9", "port": 2323}, {"name": "Bad", "host": "-x"}])", own));
@@ -1956,6 +1977,7 @@ int main() {
     TestSerialPresets();
     TestTelnetHosts();
     TestAgents();
+    TestContainers();
     TestTelnetCodec();
     TestWorkspaceSplitsAndNavigation();
 #ifdef _WIN32

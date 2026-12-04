@@ -25,7 +25,7 @@ How to use and build Termi-nous is in [readme.MD](readme.MD). The full specifica
 ### Plugins
 - [x] **Plugin interface** ([TermiNousPlugin.h](include/TermiNousPlugin.h)): a plain C table that each DLL returns from `TnGetPlugin`. Plugins add sections, profiles, submenu rows, commands with default shortcuts, choices made when a profile opens (such as a serial port, or a folder to start in, which the plugin can ask for itself), tab bar marks, modeless windows, a side panel, and sessions of their own. They read and write single keys of `settings.json`.
 - [x] **Loading and unloading** ([Plugins.cpp](src/Plugins.cpp), [PluginHost.cpp](src/PluginHost.cpp)): from the `plugins` folder at start, and from the Plugins page of the settings while running, remembered in `disabledPlugins`. Unloading asks before closing the plugin's own sessions, and leaves shells it only started running.
-- [x] **Built in only:** Command Prompt, PowerShell, WSL and custom profiles. **Plugins:** [AI Agents](plugins/agents) (found in Windows and, when asked, in WSL; started in a folder chosen each time), [Git Bash](plugins/gitbash), [Serial](plugins/serial), [SSH](plugins/ssh) (hosts, tunnels, SFTP and the files sidebar), [Telnet](plugins/telnet) and the [TFTP server](plugins/tftp). Settings saved before the split are read where they were and moved on the next save.
+- [x] **Built in only:** Command Prompt, PowerShell, WSL and custom profiles. **Plugins:** [AI Agents](plugins/agents) (found in Windows and, when asked, in WSL; started in a folder chosen each time), [Containers](plugins/containers) (running Docker and Podman containers, looked for again when the menu opens), [Git Bash](plugins/gitbash), [Serial](plugins/serial), [SSH](plugins/ssh) (hosts, tunnels, SFTP and the files sidebar), [Telnet](plugins/telnet) and the [TFTP server](plugins/tftp). Settings saved before the split are read where they were and moved on the next save.
 
 ### Interface
 - [x] **Drop-down panel** ([TabBar.cpp](src/TabBar.cpp)): a tab bar with the terminal attached, sliding together at the top of the active monitor. Auto-hide or pinned, resizable, hidden over full-screen programs, aware of each monitor's scaling.
@@ -62,6 +62,7 @@ Also tried in the running program on Windows 11:
 | Splits, selection, copy and paste | Tested |
 | Settings dialog | Tested. Keyboard navigation in it is mostly untested |
 | Plugins | Each one unloaded and loaded again while running: its tab, menus, commands and windows go and come back, its own sessions are closed after asking, Git Bash and SSH tabs keep running, tunnels stop and autostart again, the TFTP server releases its port, the sidebar's connection ends, and the DLL leaves the process. Settings from before the split (telnet hosts in `hosts`, serial profiles) are read and moved |
+| AI Agents, Containers | Unit tests, and their commands run by hand: the WSL probe through `wsl.exe` as the plugin starts it, and `docker ps` with Docker installed but not running. Not yet tried in the running program, or with an agent installed in WSL or a container running |
 | Session Finished notification | Windows receives it. Not seen on screen by a test |
 | PowerShell 7 from Program Files, light and high contrast themes, backdrops, drag and drop | Untested |
 

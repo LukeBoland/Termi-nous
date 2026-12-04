@@ -7,6 +7,7 @@
 #include "Win32Common.h"
 
 #include <string>
+#include <thread>
 
 namespace tn::plugin {
 
@@ -58,6 +59,64 @@ inline void CopyOut(const std::string& text, char* buffer, size_t size) {
     const size_t n = text.size() < size - 1 ? text.size() : size - 1;
     for (size_t i = 0; i < n; ++i) buffer[i] = text[i];
     buffer[n] = '\0';
+}
+
+// Runs a command without a window and collects what it prints to standard output, giving up (and ending it) after
+// `timeoutMs`. With a `job`, the process is put in it, so that closing the job ends it early. True if it finished in
+// time; `exitCode` says how.
+inline bool RunAndRead(const std::wstring& commandLine, unsigned long timeoutMs, std::string& output,
+                       HANDLE job = nullptr, unsigned long* exitCode = nullptr) {
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    HANDLE readEnd = nullptr, writeEnd = nullptr;
+    if (!CreatePipe(&readEnd, &writeEnd, &sa, 0)) return false;
+    SetHandleInformation(readEnd, HANDLE_FLAG_INHERIT, 0);
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                             OPEN_EXISTING, 0, nullptr);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = nul;
+    si.hStdOutput = writeEnd;
+    si.hStdError = nul;
+    PROCESS_INFORMATION pi{};
+    std::wstring cmd = commandLine;
+    const BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED,
+                                   nullptr, nullptr, &si, &pi);
+    CloseHandle(writeEnd);
+    if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+    if (!ok) {
+        CloseHandle(readEnd);
+        return false;
+    }
+    if (job) AssignProcessToJobObject(job, pi.hProcess);
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
+    // Read on another thread, so that the wait can give up.
+    std::thread reader([&] {
+        char buf[4096];
+        DWORD got = 0;
+        while (ReadFile(readEnd, buf, sizeof(buf), &got, nullptr) && got > 0) output.append(buf, got);
+    });
+    const bool finished = WaitForSingleObject(pi.hProcess, timeoutMs) == WAIT_OBJECT_0;
+    if (!finished) TerminateProcess(pi.hProcess, 1);
+    reader.join();  // ends once nothing holds the pipe open
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    if (exitCode) *exitCode = code;
+    CloseHandle(readEnd);
+    CloseHandle(pi.hProcess);
+    return finished;
+}
+
+// A job object whose processes end when it is closed.
+inline HANDLE MakeKillJob() {
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (job) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+    }
+    return job;
 }
 
 // A message-only window of the plugin's own, so that its threads can hand work to the window thread. `handler` runs

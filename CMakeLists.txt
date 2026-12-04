@@ -48,6 +48,11 @@ target_include_directories(tn_agents PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/
 target_link_libraries(tn_agents PUBLIC terminous_core)
 terminous_warnings(tn_agents)
 
+add_library(tn_containers STATIC plugins/containers/Containers.cpp)
+target_include_directories(tn_containers PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/containers)
+target_link_libraries(tn_containers PUBLIC terminous_core)
+terminous_warnings(tn_containers)
+
 add_library(tn_telnet STATIC plugins/telnet/Telnet.cpp plugins/telnet/TelnetHosts.cpp)
 target_include_directories(tn_telnet PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/telnet)
 target_link_libraries(tn_telnet PUBLIC terminous_core)
@@ -108,11 +113,13 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     target_link_libraries(plugin_ssh PRIVATE tn_ssh d2d1 dwrite)
     terminous_plugin(plugin_agents agents plugins/agents/AgentsPlugin.cpp)
     target_link_libraries(plugin_agents PRIVATE tn_agents)
+    terminous_plugin(plugin_containers containers plugins/containers/ContainersPlugin.cpp)
+    target_link_libraries(plugin_containers PRIVATE tn_containers)
 endif()
 
 # Unit test suite.
 enable_testing()
 add_executable(core_tests tests/core_tests.cpp)
-target_link_libraries(core_tests PRIVATE terminous_core tn_tftp tn_serial tn_telnet tn_ssh tn_agents)
+target_link_libraries(core_tests PRIVATE terminous_core tn_tftp tn_serial tn_telnet tn_ssh tn_agents tn_containers)
 terminous_warnings(core_tests)
 add_test(NAME core_tests COMMAND core_tests)

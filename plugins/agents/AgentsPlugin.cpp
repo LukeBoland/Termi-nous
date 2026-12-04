@@ -162,46 +162,6 @@ std::vector<std::string> Distros() {
     return out;
 }
 
-// Runs a command without a window and returns what it printed, giving up after `timeoutMs`.
-bool RunAndRead(const std::wstring& commandLine, DWORD timeoutMs, std::string& output) {
-    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
-    HANDLE readEnd = nullptr, writeEnd = nullptr;
-    if (!CreatePipe(&readEnd, &writeEnd, &sa, 0)) return false;
-    SetHandleInformation(readEnd, HANDLE_FLAG_INHERIT, 0);
-    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = nul;
-    si.hStdOutput = writeEnd;
-    si.hStdError = nul;
-    PROCESS_INFORMATION pi{};
-    std::wstring cmd = commandLine;
-    const BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED,
-                                   nullptr, nullptr, &si, &pi);
-    CloseHandle(writeEnd);
-    if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
-    if (!ok) {
-        CloseHandle(readEnd);
-        return false;
-    }
-    if (g_scanJob) AssignProcessToJobObject(g_scanJob, pi.hProcess);
-    ResumeThread(pi.hThread);
-    CloseHandle(pi.hThread);
-    // Read on another thread, so that the wait can give up.
-    std::thread reader([&] {
-        char buf[4096];
-        DWORD got = 0;
-        while (ReadFile(readEnd, buf, sizeof(buf), &got, nullptr) && got > 0) output.append(buf, got);
-    });
-    const bool finished = WaitForSingleObject(pi.hProcess, timeoutMs) == WAIT_OBJECT_0;
-    if (!finished) TerminateProcess(pi.hProcess, 1);
-    reader.join();  // ends once nothing holds the pipe open
-    CloseHandle(readEnd);
-    CloseHandle(pi.hProcess);
-    return finished;
-}
-
 void ScanWsl() {
     if (g_scanning) return;
     const std::vector<std::string> distros = Distros();
@@ -216,18 +176,13 @@ void ScanWsl() {
     g_stopScan = false;
     g_scanned.clear();
     g_scanProblems.clear();
-    g_scanJob = CreateJobObjectW(nullptr, nullptr);
-    if (g_scanJob) {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(g_scanJob, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
-    }
+    g_scanJob = plugin::MakeKillJob();
     g_scanner = std::thread([distros] {
         for (const std::string& d : distros) {
             if (g_stopScan) return;
             std::string output;
             const std::wstring cmd = L"wsl.exe -d " + Utf8ToWide(d) + L" -- bash -lic '" + Utf8ToWide(WslProbeCommand()) + L"'";
-            if (!RunAndRead(cmd, 60000, output)) {
+            if (!plugin::RunAndRead(cmd, 60000, output, g_scanJob)) {
                 g_scanProblems.push_back(d);
                 continue;
             }
