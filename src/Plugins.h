@@ -37,6 +37,7 @@ public:
     virtual bool TypeIntoActiveSession(const std::string& text, bool pressEnter) = 0;
     virtual void OpenShellIn(const std::string& folder) = 0;
     virtual bool TypeSecretIntoActiveSession(const char* secret, bool pressEnter, std::string& why) = 0;
+    virtual void EmbeddedWindowsChanged() = 0;  // a session's embedded window came or went
 };
 
 class PluginManager {

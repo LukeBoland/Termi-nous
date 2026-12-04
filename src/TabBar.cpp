@@ -176,6 +176,7 @@ void AppWindow::TickPanel() {
     step(slide_, slideTo);
     step(tuck_, tuckTo);
     PlacePanel();
+    LayoutEmbedded();  // windows shown in panes follow them, and hide while they slide
 }
 
 // Positions the terminal and the bar for the current slide. To slide, a window stays where it is while its contents

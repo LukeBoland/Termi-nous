@@ -27,7 +27,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - **AI agents** (plugin): Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, Aider, OpenCode, Hermes and OpenClaw, installed in Windows or in WSL, each started in the folder you choose. See [AI agents](#ai-agents).
 - **File search** (plugin): `Ctrl+Shift+J` finds files and folders by name across all drives with [Everything](https://www.voidtools.com/), then puts the path in the terminal (translated for WSL and Git Bash, and quoted as the shell needs), changes to the folder, opens a new session there, opens the file, or shows it in Explorer. Everything must be running; the window offers to start it.
 - **Passwords** (plugin): `Ctrl+Shift+U` types a password or user name from a password manager into the session in use, such as at a login or `sudo` prompt. See [Password managers](#password-managers).
-- **DOSBox** (plugin): DOSBox, DOSBox-X and DOSBox Staging from a DOSBox tab, with a folder of your choice, or a saved game's, as `C:`. See [DOSBox](#dosbox).
+- **DOSBox** (plugin): DOSBox, DOSBox-X and DOSBox Staging in a pane of their own, with a folder of your choice, or a saved game's, as `C:`. See [DOSBox](#dosbox).
 - **Containers** (plugin): a shell in any running Docker or Podman container, from the Containers tab. It uses bash if the container has it, and sh if not. The list is fetched again when you open the tab's menu; if the engine isn't running, the menu says so.
 - **SSH and telnet hosts** (plugins) saved by name. Hosts in `~/.ssh/config` are listed too. The telnet client is built in.
 - **SSH tunnels** (SSH plugin): local, remote and SOCKS port forwards through a saved SSH host. They run in the background, can start with Termi-nous, and reconnect when the connection drops.
@@ -311,7 +311,7 @@ Choosing an entry is the approval for that one use. The password is typed into t
 
 The *DOSBox* tab offers each of DOSBox Staging, DOSBox-X and DOSBox that is installed. Starting one asks which folder to mount as `C:`: the folder of the session you are in, a recent one, or *Choose a folder...*. *Add a game...* saves a game: its folder, a name, and the DOS commands to start it with, such as `KEEN1`; it is then started from the tab in one step.
 
-DOSBox runs in its own window for now, tied to its tab: the pane says what is running, `Enter` in it brings DOSBox to the front, closing the tab closes DOSBox, and the session ends when DOSBox does. Closing Termi-nous closes it too.
+DOSBox's window is shown in its pane, in place of a terminal: it follows the pane's size, hides with its tab, and has the keyboard while its pane is the active one. The global shortcuts, such as `Ctrl+Alt+~` and `Ctrl+Alt+F1` to `F12`, still work while it does. *Pop Out or Put Back the Window in This Pane* in the command palette makes it a window of its own, for full screen with `Alt+Enter` for example, and puts it back. DOSBox starts hidden, so its window never shows anywhere but in the pane. Closing the tab closes DOSBox, the session ends when DOSBox does, and closing Termi-nous closes it too. With `"embed": false` under `dosbox`, it runs in its own window instead, tied to its tab, and `Enter` in the pane brings it to the front.
 
 Games can also be written in `settings.json`, with a configuration file, more drives (a folder, a folder as a CD-ROM, or a CD image), and a DOSBox of their own. A DOSBox that isn't found where installers put it can be named under `emulators`:
 
@@ -353,7 +353,7 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 
 A plugin is a DLL that exports one function, `TnGetPlugin`, returning a table of what it offers. The plain C interface is in [include/TermiNousPlugin.h](include/TermiNousPlugin.h). Its comments say what each part does, and these are the main rules:
 
-- A plugin can add tabs (sections), profiles, submenu rows, commands with default shortcuts, a choice to make each time a profile opens (such as which serial port), marks at the end of the tab bar, modeless windows, a side panel beside the terminals, and sessions of its own that it reads and writes.
+- A plugin can add tabs (sections), profiles, submenu rows, commands with default shortcuts, a choice to make each time a profile opens (such as which serial port, or a folder), marks at the end of the tab bar, modeless windows, a side panel beside the terminals, and sessions of its own that it reads and writes, or that show another program's window in their pane.
 - Termi-nous calls a plugin only on its window's thread. A plugin's own threads may write a session's output at any time, but anything else has to be handed to the window's thread first, such as with a message-only window of the plugin's own.
 - `Unload` must leave nothing running: no threads, windows, timers or callbacks. The DLL is freed when it returns.
 - Strings are UTF-8, and settings are read and written as JSON text, one top-level key of `settings.json` at a time.
@@ -411,6 +411,8 @@ Before relying on this, know that:
 | `plugins/telnet` | Telnet protocol, sessions and hosts |
 | `plugins/tftp` | The TFTP server and its window |
 | `tests/core_tests.cpp` | Unit tests |
+
+Setting `TN_DEBUG_LOG` to a file name makes Termi-nous write to it what it does with windows shown in panes.
 
 The tests cover the emulator, settings, sections, shortcuts, the workspace, and the plugins' workings: SSH hosts and tunnels, SFTP, telnet, serial configurations and TFTP. Each plugin's workings are also built as a static library for them. On Windows they also run real shells, telnet connections and a TFTP server on the local machine. A test-only CMake build is meant to work on other systems:
 

@@ -148,6 +148,11 @@ typedef struct TnHostApi {
      * written to the session alone: not to the command history, not to other panes, and not on screen by Termi-nous.
      * Returns 0 with why if it can't, such as when there is no session or input goes to several panes. */
     int (*TypeSecretIntoActiveSession)(void* host, const char* secret, int pressEnter, char* why, size_t whySize);
+    /* Shows another program's window (an HWND, such as an emulator's) in the pane of one of the plugin's sessions,
+     * in place of its terminal: `sessionContext` is the TnSessionIo context the session was opened with. Termi-nous
+     * keeps it fitted to the pane, hides it with its tab, and can pop it out to a window of its own and back. NULL
+     * gives it back as it was. Returns 0 if there is no such session. */
+    int (*EmbedWindow)(void* host, void* sessionContext, void* window);
 } TnHostApi;
 
 /* A plugin: what TnGetPlugin returns. It must stay valid while the DLL is loaded. */

@@ -138,6 +138,20 @@ private:
     bool TypeIntoActiveSession(const std::string& text, bool pressEnter) override;
     void OpenShellIn(const std::string& folder) override;
     bool TypeSecretIntoActiveSession(const char* secret, bool pressEnter, std::string& why) override;
+    void EmbeddedWindowsChanged() override;
+
+    // Other programs' windows shown in panes in place of terminals, such as DOSBox (PluginHost.cpp).
+    struct Embedded {
+        LONG_PTR style = 0, exStyle = 0;  // as it had them, to give back
+        bool adopted = false;             // a child of this window now
+        bool poppedOut = false;           // given back as a window of its own, until put back
+        bool shown = false;
+        RECT placed{};
+    };
+    void LayoutEmbedded();
+    void Adopt(HWND window, Embedded& e);
+    void Release(HWND window, Embedded& e);
+    void TogglePopOut();  // the active pane's
 
     HWND hwnd_ = nullptr;
     Settings settings_;
@@ -145,6 +159,7 @@ private:
     KeyHook keyHook_;
     SettingsDialog settingsDialog_;
     std::unique_ptr<PluginManager> plugins_;
+    std::map<HWND, Embedded> embedded_;
     std::vector<Profile> baseProfiles_;  // from settings and discovery, before plugins add theirs
     bool applyingPlugins_ = false;
     std::map<std::string, KeyChord> baseKeybindings_;  // from settings, before plugins add their defaults

@@ -39,8 +39,21 @@ class PluginSession : public ISession {
 public:
     PluginSession(const TnPlugin* plugin, const Profile& profile, std::function<void(const char*, size_t)> onData,
                   std::function<void(int)> onExit)
-        : plugin_(plugin), profile_(profile), onData_(std::move(onData)), onExit_(std::move(onExit)) {}
-    ~PluginSession() override { Terminate(); }
+        : plugin_(plugin), profile_(profile), onData_(std::move(onData)), onExit_(std::move(onExit)) {
+        Live().insert(this);
+    }
+    ~PluginSession() override {
+        Terminate();
+        Live().erase(this);
+    }
+
+    // The sessions there are, so that a context a plugin passes back can be checked before it is used.
+    static std::set<PluginSession*>& Live() {
+        static std::set<PluginSession*> live;
+        return live;
+    }
+    void* EmbeddedWindow() const override { return open_ ? embedded_ : nullptr; }
+    void SetEmbeddedWindow(void* window) { embedded_ = window; }
 
     bool Start(int cols, int rows, std::string* errorOut) override {
         if (!plugin_ || !plugin_->OpenSession) {
@@ -90,6 +103,7 @@ private:
     TnSessionIo io_{};
     TnSession session_{};
     bool open_ = false;
+    void* embedded_ = nullptr;
     std::atomic<bool> alive_{false};
     std::atomic<int> exitCode_{0};
 };
@@ -172,6 +186,13 @@ TnHostApi PluginManager::MakeApi(PluginManager* self) {
         return Self(h)->host_.TypeIntoActiveSession(Str(text), pressEnter != 0) ? 1 : 0;
     };
     api.OpenShellIn = [](void* h, const char* folder) { Self(h)->host_.OpenShellIn(Str(folder)); };
+    api.EmbedWindow = [](void* h, void* context, void* window) -> int {
+        auto* session = static_cast<PluginSession*>(context);
+        if (!PluginSession::Live().count(session)) return 0;
+        session->SetEmbeddedWindow(window && IsWindow(static_cast<HWND>(window)) ? window : nullptr);
+        Self(h)->host_.EmbeddedWindowsChanged();
+        return 1;
+    };
     api.TypeSecretIntoActiveSession = [](void* h, const char* secret, int pressEnter, char* why, size_t whySize) -> int {
         std::string problem;
         // Straight from the plugin's buffer: no copy of the secret is kept here.

@@ -636,6 +636,10 @@ bool AppWindow::ExecuteAction(const std::string& action) {
         InvalidateBar();
         return true;
     }
+    if (action == "togglePopOut") {
+        TogglePopOut();
+        return true;
+    }
     if (action == "togglePinMonitor") {
         // Pinned, the panel stays on the monitor it is on now; unpinned, it follows as it did before.
         if (settings_.tabBarMonitor == BarMonitor::Terminal) {
@@ -777,6 +781,7 @@ void AppWindow::RebuildOverlayItems() {
             {"Export All Sessions Output to File...", "exportAllSessions"},
             {"Toggle Auto-Hide Tab Bar", "toggleTabBar"},
             {"Toggle Pin Panel to This Monitor", "togglePinMonitor"},
+            {"Pop Out or Put Back the Window in This Pane", "togglePopOut"},
             {"Toggle Distraction-Free Focus Mode", "toggleFocusMode"},
             {"Toggle Privacy / Screen-Share Mode", "togglePrivacyMode"},
             {"Toggle Fullscreen", "toggleFullscreen"},

@@ -1,6 +1,7 @@
-// The DOSBox plugin: DOSBox, DOSBox-X and DOSBox Staging as sessions in a DOSBox tab. Each runs in its own window for
-// now, tied to its tab: the pane says so, Enter in it brings DOSBox forward, closing the tab closes DOSBox, and the
-// session ends when DOSBox does. A folder (or a saved game's folder) is mounted as C:, with startup commands.
+// The DOSBox plugin: DOSBox, DOSBox-X and DOSBox Staging as sessions in a DOSBox tab. DOSBox's window is shown in
+// the session's pane (Termi-nous can pop it out and back); without that, it is a window of its own tied to the tab.
+// Closing the tab closes DOSBox, and the session ends when DOSBox does. A folder (or a saved game's folder) is mounted
+// as C:, with startup commands.
 #include <algorithm>
 #include <atomic>
 #include <map>
@@ -33,6 +34,7 @@ struct Emulator {
 std::vector<Emulator> g_emulators;
 std::vector<Game> g_games;
 std::vector<std::string> g_recent;
+bool g_embed = true;  // DOSBox's window in its pane, unless "dosbox": {"embed": false}
 std::vector<std::string> g_profileIds, g_profileNames;  // kept alive for Profiles
 
 std::wstring Expand(const wchar_t* s) {
@@ -123,6 +125,7 @@ void ReadSettings(bool tell) {
         if (std::none_of(custom.begin(), custom.end(), [&](const Emulator& c) { return c.id == e.id; })) custom.push_back(e);
     g_emulators = custom;
     g_games = ParseGames(j["games"], &warnings);
+    g_embed = j["embed"].asBool(true);
     g_recent.clear();
     for (size_t i = 0; j["recentFolders"].isArray() && i < j["recentFolders"].size(); ++i)
         g_recent.push_back(j["recentFolders"].at(i).asString());
@@ -154,15 +157,86 @@ struct Running {
     std::mutex mutex;
     bool closing = false;  // once set, the pane is told nothing more
     std::thread waiter;
+    UINT_PTR embedTimer = 0;  // looking for its window, to show it in the pane
+    ULONGLONG started = 0;
 };
 std::set<Running*> g_running;
+std::map<UINT_PTR, Running*> g_embedTimers;
+
+// Its main window: at the top, owned by no other, and either SDL's (which every DOSBox uses), sized, even while it
+// is still hidden, or else any visible one.
+HWND MainWindowOf(DWORD pid) {
+    struct Find {
+        DWORD pid;
+        HWND sdl = nullptr, visible = nullptr;
+    } find{pid};
+    EnumWindows(
+        [](HWND w, LPARAM l) -> BOOL {
+            auto* f = reinterpret_cast<Find*>(l);
+            DWORD owner = 0;
+            GetWindowThreadProcessId(w, &owner);
+            if (owner != f->pid || GetWindow(w, GW_OWNER)) return TRUE;
+            wchar_t cls[64] = {};
+            GetClassNameW(w, cls, 64);
+            RECT r{};
+            GetWindowRect(w, &r);
+            if (wcscmp(cls, L"SDL_app") == 0 && r.right - r.left >= 50 && !f->sdl) f->sdl = w;
+            if (IsWindowVisible(w) && !f->visible) f->visible = w;
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&find));
+    return find.sdl ? find.sdl : find.visible;
+}
+
+void StopLooking(Running* r) {
+    if (!r->embedTimer) return;
+    KillTimer(nullptr, r->embedTimer);
+    g_embedTimers.erase(r->embedTimer);
+    r->embedTimer = 0;
+}
+
+// Until its window appears: then Termi-nous shows it in the pane.
+void CALLBACK LookForWindow(HWND, UINT, UINT_PTR id, DWORD) {
+    const auto it = g_embedTimers.find(id);
+    if (it == g_embedTimers.end() || !plugin::Host()) {
+        KillTimer(nullptr, id);
+        return;
+    }
+    Running* r = it->second;
+    if (HWND window = MainWindowOf(r->pid)) {
+        StopLooking(r);
+        plugin::Host()->EmbedWindow(plugin::Host()->host, r->io.context, window);
+    } else if (GetTickCount64() - r->started > 20000) {
+        StopLooking(r);  // it stays a window of its own
+    }
+    if (r->embedTimer == 0) {
+        // Started hidden, so that it shows nowhere but the pane: if that didn't happen, it shows as itself.
+        if (HWND window = MainWindowOf(r->pid); window && !IsWindowVisible(window) && !GetParent(window))
+            ShowWindow(window, SW_SHOW);
+    }
+}
+
+// Waits for a process to end, answering messages meanwhile: its window may be a child of the terminal's, and may need
+// an answer from this thread to close.
+bool WaitAnswering(HANDLE process, DWORD ms) {
+    const ULONGLONG until = GetTickCount64() + ms;
+    for (;;) {
+        const ULONGLONG now = GetTickCount64();
+        if (now >= until) return WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
+        const DWORD got = MsgWaitForMultipleObjects(1, &process, FALSE, static_cast<DWORD>(until - now), QS_SENDMESSAGE);
+        if (got == WAIT_OBJECT_0) return true;
+        if (got == WAIT_TIMEOUT) return false;
+        MSG msg;
+        PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);  // runs what was sent
+    }
+}
 
 void Say(Running* r, const std::string& text) {
     std::lock_guard<std::mutex> lock(r->mutex);
     if (!r->closing) r->io.Output(r->io.context, text.data(), text.size());
 }
 
-// Brings the process's visible windows forward.
+// Brings the process's window forward, when it is one of its own (popped out, or never shown in the pane).
 void BringForward(DWORD pid) {
     struct Find {
         DWORD pid;
@@ -201,9 +275,16 @@ int Start(const Emulator& emulator, const std::string& folder, const std::string
         plugin::CopyOut("The folder " + folder + " isn't there.", error, errorSize);
         return 0;
     }
-    std::wstring cmd = L"\"" + emulator.exe + L"\" " + Utf8ToWide(DosBoxArguments(folder, conf, mounts, commands, exitAfter));
+    std::wstring cmd = L"\"" + emulator.exe + L"\" ";
+    if (emulator.id == "staging") cmd += L"--noconsole ";
+    cmd += Utf8ToWide(DosBoxArguments(folder, conf, mounts, commands, exitAfter));
     STARTUPINFOW si{};
     si.cb = sizeof(si);
+    if (g_embed) {
+        // Its window starts hidden, and shows only once it is in the pane (or by itself, if it can't be put there).
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+    }
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr,
                         Utf8ToWide(folder).c_str(), &si, &pi)) {
@@ -221,8 +302,16 @@ int Start(const Emulator& emulator, const std::string& folder, const std::string
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     g_running.insert(r);
-    Say(r, "\x1b[90m" + emulator.name + " is running in its own window, with " + folder +
-               " as C:.\r\nPress Enter here to bring it to the front. Closing this tab closes it.\x1b[0m\r\n");
+    r->started = GetTickCount64();
+    if (g_embed) {
+        Say(r, "\x1b[90mStarting " + emulator.name + " with " + folder + " as C:...\r\n"
+               "If its window is popped out, press Enter here to bring it to the front.\x1b[0m\r\n");
+        r->embedTimer = SetTimer(nullptr, 0, 150, LookForWindow);
+        if (r->embedTimer) g_embedTimers[r->embedTimer] = r;
+    } else {
+        Say(r, "\x1b[90m" + emulator.name + " is running in its own window, with " + folder +
+                   " as C:.\r\nPress Enter here to bring it to the front. Closing this tab closes it.\x1b[0m\r\n");
+    }
     r->waiter = std::thread([r] {
         HANDLE waits[] = {r->process, r->stop};
         if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) != WAIT_OBJECT_0) return;  // closed from here
@@ -244,10 +333,11 @@ int Start(const Emulator& emulator, const std::string& folder, const std::string
             std::lock_guard<std::mutex> lock(r->mutex);
             r->closing = true;
         }
+        StopLooking(r);
         // Asked to close first, so that it can let go of what it has open; ended if it doesn't.
         if (WaitForSingleObject(r->process, 0) == WAIT_TIMEOUT) {
             CloseWindowsOf(r->pid);
-            if (WaitForSingleObject(r->process, 2000) == WAIT_TIMEOUT) TerminateProcess(r->process, 1);
+            if (!WaitAnswering(r->process, 2000)) TerminateProcess(r->process, 1);
         }
         SetEvent(r->stop);
         if (r->waiter.joinable()) r->waiter.join();
@@ -375,6 +465,7 @@ void Unload() {
         r->closing = true;
     }
     for (Running* r : std::vector<Running*>(g_running.begin(), g_running.end())) {
+        StopLooking(r);
         if (r->process) TerminateProcess(r->process, 1);
         SetEvent(r->stop);
         if (r->waiter.joinable()) r->waiter.join();
@@ -507,7 +598,7 @@ const TnPlugin kPlugin = {
     "dosbox",
     "DOSBox",
     "DOSBox, DOSBox-X and DOSBox Staging in a DOSBox tab, with a folder of your choice, or a saved game's, as C:. "
-    "Each runs in its own window, tied to its tab.",
+    "DOSBox's window is shown in its pane, and can be popped out and put back.",
     "1.0",
     Load,
     nullptr,

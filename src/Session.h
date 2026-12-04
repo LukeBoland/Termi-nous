@@ -37,6 +37,7 @@ public:
     virtual bool IsAlive() const = 0;
     virtual int ExitCode() const { return 0; }
     virtual bool IsElevated() const { return false; }  // confirmed to be running with administrator rights
+    virtual void* EmbeddedWindow() const { return nullptr; }  // another program's window shown in place of the terminal
 };
 
 // Makes the sessions of plugins' own profiles (ProfileType::Plugin). Set by whatever loads plugins.
@@ -94,6 +95,7 @@ public:
 
     bool isAlive() const { return session_ && session_->IsAlive(); }
     bool isElevated() const { return session_ && session_->IsElevated(); }
+    void* embeddedWindow() const { return session_ ? session_->EmbeddedWindow() : nullptr; }
     bool hasExited() const { return exited_; }
     int exitCode() const { return exitCode_; }
 

@@ -38,6 +38,151 @@ bool AppWindow::TypeIntoActiveSession(const std::string& text, bool pressEnter) 
     return true;
 }
 
+namespace {
+
+// For finding out what embedding does: lines appended to the file TN_DEBUG_LOG names, if it is set.
+void DebugLog(const std::string& line) {
+    static const std::wstring path = [] {
+        wchar_t buf[MAX_PATH] = {};
+        return GetEnvironmentVariableW(L"TN_DEBUG_LOG", buf, MAX_PATH) ? std::wstring(buf) : std::wstring();
+    }();
+    if (path.empty()) return;
+    HANDLE f = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    const std::string text = std::to_string(GetTickCount64() % 100000) + " " + line + "\r\n";
+    DWORD written = 0;
+    WriteFile(f, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+    CloseHandle(f);
+}
+
+std::string Hex(HWND h) {
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%llx", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(h)));
+    return buf;
+}
+
+}  // namespace
+
+void AppWindow::EmbeddedWindowsChanged() {
+    DebugLog("a plugin changed an embedded window");
+    LayoutEmbedded();
+}
+
+void AppWindow::Adopt(HWND window, Embedded& e) {
+    DebugLog("adopt " + Hex(window));
+    e.style = GetWindowLongPtrW(window, GWL_STYLE);
+    e.exStyle = GetWindowLongPtrW(window, GWL_EXSTYLE);
+    // A child without a frame of its own, clipped to this window and moved with it.
+    SetWindowLongPtrW(window, GWL_STYLE,
+                      (e.style & ~static_cast<LONG_PTR>(WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX |
+                                                         WS_MAXIMIZEBOX)) |
+                          WS_CHILD | WS_CLIPSIBLINGS);
+    SetWindowLongPtrW(window, GWL_EXSTYLE,
+                      e.exStyle & ~static_cast<LONG_PTR>(WS_EX_APPWINDOW | WS_EX_WINDOWEDGE | WS_EX_DLGMODALFRAME |
+                                                         WS_EX_CLIENTEDGE | WS_EX_TOPMOST));
+    SetParent(window, hwnd_);
+    e.adopted = true;
+    e.shown = false;
+}
+
+void AppWindow::Release(HWND window, Embedded& e) {
+    if (!e.adopted) return;
+    RECT r{};
+    GetWindowRect(window, &r);  // where it is on the screen now
+    SetParent(window, nullptr);
+    SetWindowLongPtrW(window, GWL_STYLE, e.style);
+    SetWindowLongPtrW(window, GWL_EXSTYLE, e.exStyle);
+    // As big as it was in the pane, with its frame around that.
+    RECT frame = r;
+    AdjustWindowRectEx(&frame, static_cast<DWORD>(e.style), FALSE, static_cast<DWORD>(e.exStyle));
+    SetWindowPos(window, HWND_TOP, frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top,
+                 SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    e.adopted = false;
+    e.shown = false;
+}
+
+// Keeps each embedded window over its pane's terminal area while its tab is in view, and hidden otherwise.
+void AppWindow::LayoutEmbedded() {
+    for (auto it = embedded_.begin(); it != embedded_.end();) {
+        if (IsWindow(it->first)) {
+            ++it;
+        } else {
+            DebugLog("gone " + Hex(it->first));
+            it = embedded_.erase(it);
+        }
+    }
+    std::vector<PaneSession*> all;
+    for (const auto& tab : tabs_) CollectPanes(tab->root.get(), all);
+    if (embedded_.empty() && std::none_of(all.begin(), all.end(), [](PaneSession* p) { return p->embeddedWindow(); })) return;
+
+    // Only when the terminal is all the way down and nothing of this window's own is drawn over the panes.
+    const bool inView = hwnd_ && IsWindowVisible(hwnd_) && !IsIconic(hwnd_) && slide_ >= 1.0f && tuck_ <= 0.0f &&
+                        (renderState_.overlay == OverlayMode::None || renderState_.overlay == OverlayMode::SectionMenu);
+    std::map<PaneSession*, RECT> where;
+    if (Tab* tab = ActiveTab(); tab && inView) {
+        RECT rc{};
+        GetClientRect(hwnd_, &rc);
+        const float scale = renderer_.dpiScale();
+        RectF area{0.0f, 0.0f, std::max(100.0f, static_cast<float>(rc.right) / scale - renderState_.reservedRight),
+                   std::max(60.0f, static_cast<float>(rc.bottom) / scale)};
+        std::vector<PaneLayout> layouts;
+        std::vector<DividerHit> divs;
+        ComputePaneLayout(tab->root.get(), tab->zoomedPane, area, Renderer::kPaneGap, layouts, divs);
+        for (const auto& pl : layouts) {
+            const RectF c = renderer_.PaneContentRect(pl.bounds, static_cast<float>(settings_.padding));
+            where[pl.pane] = RECT{static_cast<LONG>(std::lround(c.left * scale)), static_cast<LONG>(std::lround(c.top * scale)),
+                                  static_cast<LONG>(std::lround(c.right * scale)), static_cast<LONG>(std::lround(c.bottom * scale))};
+        }
+    }
+    for (PaneSession* pane : all) {
+        HWND window = static_cast<HWND>(pane->embeddedWindow());
+        if (!window || !IsWindow(window)) continue;
+        Embedded& e = embedded_[window];
+        if (e.poppedOut) continue;
+        if (!e.adopted) Adopt(window, e);
+        const auto it = where.find(pane);
+        if (it == where.end()) {
+            if (e.shown) {
+                DebugLog("hide " + Hex(window) + " inView=" + std::to_string(inView) + " slide=" + std::to_string(slide_) +
+                         " tuck=" + std::to_string(tuck_) + " overlay=" + std::to_string(static_cast<int>(renderState_.overlay)));
+                ShowWindow(window, SW_HIDE);
+            }
+            e.shown = false;
+            continue;
+        }
+        const RECT& r = it->second;
+        if (!e.shown || !EqualRect(&r, &e.placed)) {
+            DebugLog("place " + Hex(window) + " " + std::to_string(r.left) + "," + std::to_string(r.top) + "," +
+                     std::to_string(r.right) + "," + std::to_string(r.bottom) + " parent=" + Hex(GetParent(window)));
+            SetWindowPos(window, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+        e.placed = r;
+        e.shown = true;
+        // The terminal behind it can't use the keyboard, so the window in front gets it.
+        if (pane == ActivePane() && GetForegroundWindow() == hwnd_ && GetFocus() == hwnd_) SetFocus(window);
+    }
+}
+
+void AppWindow::TogglePopOut() {
+    PaneSession* pane = ActivePane();
+    HWND window = pane ? static_cast<HWND>(pane->embeddedWindow()) : nullptr;
+    if (!window || !IsWindow(window)) {
+        ShowStatusBanner("This session has no window of its own to pop out.", 4000);
+        return;
+    }
+    Embedded& e = embedded_[window];
+    if (!e.poppedOut) {
+        Release(window, e);
+        e.poppedOut = true;
+        SetForegroundWindow(window);
+        ShowStatusBanner("Popped out. Use the same command again to put it back in its tab.", 4000);
+    } else {
+        e.poppedOut = false;
+        SetForegroundWindow(hwnd_);
+        LayoutEmbedded();
+    }
+}
+
 bool AppWindow::TypeSecretIntoActiveSession(const char* secret, bool pressEnter, std::string& why) {
     PaneSession* pane = ActivePane();
     if (!pane) {
