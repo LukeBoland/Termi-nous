@@ -35,6 +35,8 @@ constexpr UINT WM_APP_SESSION_EXIT = WM_APP + 2;
 constexpr UINT WM_APP_TRAY = WM_APP + 3;
 // Posted by KeyHook with the hotkey id in wParam, like WM_HOTKEY.
 constexpr UINT WM_APP_HOTKEY = WM_APP + 4;
+// The registered message a second copy of Termi-nous posts to the running one, to show it before it exits.
+inline constexpr const wchar_t* kShowRunningInstance = L"TermiNous.ShowRunningInstance";
 
 constexpr UINT_PTR kTimerTabBar = 1;
 constexpr UINT_PTR kTimerCursorBlink = 2;

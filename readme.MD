@@ -70,7 +70,7 @@ There is no installer. `Termi-nous.exe` runs from wherever you put it, with its 
 
 ## Using Termi-nous
 
-Start `Termi-nous.exe` and the panel slides down.
+Start `Termi-nous.exe` and the panel slides down. Only one copy runs at a time: starting it again shows the one that is running.
 
 | To | Do this |
 |---|---|

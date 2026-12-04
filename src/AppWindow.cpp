@@ -183,6 +183,13 @@ LRESULT CALLBACK AppWindow::StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
 }
 
 LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
+    static const UINT showRunning = RegisterWindowMessageW(kShowRunningInstance);
+    if (msg == showRunning && showRunning != 0) {
+        // Started again while running: show this one.
+        SummonPanel();
+        SetForegroundWindow(hwnd_);
+        return 0;
+    }
     if (msg == taskbarCreated_ && taskbarCreated_ != 0) {
         trayAdded_ = false;  // Explorer restarted and lost the icon.
         EnsureTrayIcon();

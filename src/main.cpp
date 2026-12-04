@@ -18,6 +18,25 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         }
         LocalFree(argv);
     }
+
+    // One Termi-nous at a time: two would fight over the hotkeys and over settings.json. Starting it again shows the
+    // one that is running instead. (The elevated helper and the password box above are parts of it, not copies.)
+    HANDLE instance = CreateMutexW(nullptr, TRUE, L"Local\\Termi-nous.SingleInstance");
+    if (instance && GetLastError() == ERROR_ALREADY_EXISTS) {
+        for (int i = 0; i < 50; ++i) {  // it may still be making its window
+            if (HWND running = FindWindowW(L"TermiNousWindowClass", nullptr)) {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(running, &pid);
+                AllowSetForegroundWindow(pid);
+                PostMessageW(running, RegisterWindowMessageW(tn::kShowRunningInstance), 0, 0);
+                break;
+            }
+            Sleep(100);
+        }
+        CloseHandle(instance);
+        return 0;
+    }
+
     OleInitialize(nullptr);  // COM, and dragging files out of plugins' windows
 
     int exitCode = 0;
@@ -32,5 +51,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     }
 
     OleUninitialize();
+    if (instance) CloseHandle(instance);  // another can start now
     return exitCode;
 }
