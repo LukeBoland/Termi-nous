@@ -12,6 +12,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - [Settings](#settings)
 - [AI agents](#ai-agents)
 - [Password managers](#password-managers)
+- [Output Inspector](#output-inspector)
 - [DOSBox](#dosbox)
 - [Plugins](#plugins)
 - [Administrator shells](#administrator-shells)
@@ -38,6 +39,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - **Administrator shells** next to ordinary ones, clearly marked.
 - **Split panes** with zoom, resizing and typing into several panes at once.
 - **Terminal emulation:** 24-bit colour, single, double, curly, dotted and dashed underlines in their own colours (SGR 58), alternate screen, wide characters and emoji, scrollback, and shell integration through OSC 7, 9;9 and 133. What AI agents and other modern programs use: synchronized output (mode 2026), so that updates show whole; focus reporting (mode 1004); the Kitty keyboard protocol, so that keys such as Shift+Enter reach them as themselves; hyperlinks (OSC 8), opened with `Ctrl`+click when they lead to the web, mail or a local file; progress (OSC 9;4), shown as a thin bar along the pane's header and its tab; and notifications (OSC 9 and OSC 777), which mark the session's tab and, when you are in another program, show as Windows notifications.
+- **Output Inspector** (plugin): JSON, YAML, CSV and column tables from a session, in a panel beside the terminal. See [Output Inspector](#output-inspector).
 - **Inline images:** PNG, JPEG, GIF and BMP sent with iTerm2's `OSC 1337 File=` (as `imgcat` does), sized as the image is or in cells, pixels or a share of the pane, Sixel, and the Kitty graphics protocol (PNG or raw RGB and RGBA pixels, sent whole or in pieces, shown at their own size or in cells, shown again by id, deleted, and the query programs use to check for it; compressed images and images read from files are refused). They scroll with the text, and privacy mode hides them. Sixel and Kitty graphics don't get through Windows' pseudoconsole, so they show in telnet and serial sessions but not in shells, WSL or SSH; images sent with OSC 1337 show in all of them.
 - **Text tools:** line and block selection, search, clipboard history, links to web addresses and files, and highlighting by regular expression.
 - **Safer pasting:** a warning before pasting several lines or risky commands.
@@ -147,6 +149,7 @@ All of these can be changed under **Settings > Shortcuts**, or in `keybindings`.
 | `Ctrl+Shift+L` | Remote files sidebar, for SSH sessions (plugin) |
 | `Ctrl+Shift+J` | Find files with Everything (plugin) |
 | `Ctrl+Shift+U` | Type a password from a password manager (plugin) |
+| `Ctrl+Shift+I` | Inspect output as JSON, YAML or a table (plugin) |
 | `Ctrl+,` | Open `settings.json` |
 
 If another program already holds one of the first three, Termi-nous takes it over with a keyboard hook while it is running.
@@ -308,6 +311,18 @@ Press `Ctrl+Shift+U` at a password prompt, find the entry, and choose *Type pass
 
 Choosing an entry is the approval for that one use. The password is typed into that session alone: not into other panes (it refuses while typing goes to all of them), not into the command history, not onto the clipboard, and never shown or saved. Buffers that held it are wiped. A program that shows what you type, such as a serial session with local echo, shows it as it would show your typing.
 
+## Output Inspector
+
+`Ctrl+Shift+I` (or *Inspect Output* in the command palette) reads the session you are in and shows what it finds in a panel beside the terminal:
+
+- **What it reads:** what is selected; or else the last command's output, where the shell marks its commands (OSC 133 shell integration); or else the screen, and the whole scrollback if nothing on the screen reads. The list at the top chooses one of them instead.
+- **What it understands:** JSON (also with a prompt or other text around it, and JSON Lines, one value a line), YAML (the block and flow forms programs print, several documents, comments, block text; anchors and tags are dropped), CSV and other delimited text (commas, tabs, semicolons, pipes and Markdown tables, with quoted fields), and tables lined up in columns, as `docker ps`, `kubectl get` and PowerShell's tables print them. A prompt and the command just before, and the next prompt after, are left out. The second list makes it read one format only.
+- **The tree** opens a level at a time and starts with the first level open. **The table** shows CSV and column tables, and a list of objects (or the first one inside an object, such as kubectl's `items`); click a column to sort it, numbers as numbers.
+- **The filter** keeps what matches: in the tree, the matching values and the branches that lead to them; in the table, the rows.
+- **Copying:** `Ctrl+C`, or right-click: a value, its path as jq writes it (such as `.items[1].name`), or a branch as JSON; in the table, the selected rows, tab-separated or as CSV.
+
+`Refresh` reads again, and `Esc` or the close button puts it away. The panel shares the right of the window with the remote files sidebar: the latest one opened is shown, and closing it brings back the one under it.
+
 ## DOSBox
 
 The *DOSBox* tab offers each of DOSBox Staging, DOSBox-X and DOSBox that is installed. Starting one asks which folder to mount as `C:`: the folder of the session you are in, a recent one, or *Choose a folder...*. *Add a game...* saves a game: its folder, a name, and the DOS commands to start it with, such as `KEEN1`; it is then started from the tab in one step.
@@ -341,6 +356,7 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 | DOSBox | `dosbox.dll` | The DOSBox tab: DOSBox, DOSBox-X and DOSBox Staging, with a folder or a saved game as C: |
 | Containers | `containers.dll` | The Containers tab: a shell in each running Docker or Podman container |
 | Everything Search | `everything.dll` | Finding files by name with Everything, for their paths in the terminal |
+| Output Inspector | `inspector.dll` | JSON, YAML, CSV and column tables from a session, as a tree or a table |
 | Git Bash | `gitbash.dll` | The Git Bash tab, and Git Bash as administrator |
 | Password Managers | `vault.dll` | Typing a password from Windows Credential Manager, 1Password or Bitwarden |
 | Serial | `serial.dll` | The Serial tab, saved serial configurations and the Serial Ports window |
@@ -354,7 +370,7 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 
 A plugin is a DLL that exports one function, `TnGetPlugin`, returning a table of what it offers. The plain C interface is in [include/TermiNousPlugin.h](include/TermiNousPlugin.h). Its comments say what each part does, and these are the main rules:
 
-- A plugin can add tabs (sections), profiles, submenu rows, commands with default shortcuts, a choice to make each time a profile opens (such as which serial port, or a folder), marks at the end of the tab bar, modeless windows, a side panel beside the terminals, and sessions of its own that it reads and writes, or that show another program's window in their pane.
+- A plugin can add tabs (sections), profiles, submenu rows, commands with default shortcuts, a choice to make each time a profile opens (such as which serial port, or a folder), marks at the end of the tab bar, modeless windows, a side panel beside the terminals (one is shown at a time: the latest, with the one before it coming back when it goes), and sessions of its own that it reads and writes, or that show another program's window in their pane. It can read the text of the session in use: the selection, the last command's output, the screen or all of it.
 - Termi-nous calls a plugin only on its window's thread. A plugin's own threads may write a session's output at any time, but anything else has to be handed to the window's thread first, such as with a message-only window of the plugin's own.
 - `Unload` must leave nothing running: no threads, windows, timers or callbacks. The DLL is freed when it returns.
 - Strings are UTF-8, and settings are read and written as JSON text, one top-level key of `settings.json` at a time.
@@ -401,6 +417,7 @@ Before relying on this, know that:
 | `plugins/PluginKit.h` | C++ helpers for plugins |
 | `plugins/agents` | AI agents: finding them, natively and in WSL, and choosing a folder |
 | `plugins/containers` | Docker and Podman containers |
+| `plugins/inspector` | The Output Inspector: reading JSON, YAML and tables (`Structured`), and its panel |
 | `plugins/dosbox` | DOSBox: finding it, games, and its command line |
 | `plugins/FolderKit` | Folders for plugins: a terminal's folder as a Windows one, and recent folders |
 | `tests/fake_dosbox.cpp` | A stand-in for DOSBox, for testing the plugin where DOSBox isn't installed |

@@ -171,10 +171,7 @@ TnHostApi PluginManager::MakeApi(PluginManager* self) {
         return 1;
     };
     api.SetSidePanel = [](void* h, const char* pluginId, void* hwnd, int width) {
-        PluginManager& m = *Self(h);
-        if (width > 0 && hwnd) m.sidePanel_ = {Str(pluginId), static_cast<HWND>(hwnd), width};
-        else if (m.sidePanel_.pluginId == Str(pluginId)) m.sidePanel_ = {};
-        m.host_.PluginMarksChanged();
+        Self(h)->SetSidePanel(Str(pluginId), static_cast<HWND>(hwnd), width);
     };
     api.OpenProfile = [](void* h, const char* pluginId, const char* profileId, const char* variant) {
         Self(h)->host_.OpenPluginProfile(Str(pluginId), Str(profileId), Str(variant));
@@ -200,7 +197,27 @@ TnHostApi PluginManager::MakeApi(PluginManager* self) {
         CopyOut(problem, why, whySize);
         return 0;
     };
+    api.GetSessionText = [](void* h, int what, void* context, void (*got)(void*, const char*, size_t, int)) -> int {
+        std::string text;
+        int which = 0;
+        if (!got || !Self(h)->host_.SessionTextForPlugins(what, text, which)) return 0;
+        got(context, text.c_str(), text.size(), which);
+        return 1;
+    };
     return api;
+}
+
+// A plugin's new panel goes on top; one already there keeps its place when it changes size; one taken away lets the
+// one under it show again.
+void PluginManager::SetSidePanel(const std::string& pluginId, HWND hwnd, int width) {
+    auto& panels = sidePanels_;
+    const auto it = std::find_if(panels.begin(), panels.end(), [&](const SidePanel& p) { return p.pluginId == pluginId; });
+    if (width > 0 && hwnd && it != panels.end()) *it = {pluginId, hwnd, width};
+    else if (it != panels.end()) panels.erase(it);
+    else if (width > 0 && hwnd) panels.push_back({pluginId, hwnd, width});
+    for (size_t i = 0; i + 1 < panels.size(); ++i)
+        if (IsWindow(panels[i].hwnd)) ShowWindow(panels[i].hwnd, SW_HIDE);
+    host_.PluginMarksChanged();
 }
 
 PluginManager::PluginManager(PluginHost& host) : host_(host) { api_ = MakeApi(this); }
@@ -323,7 +340,7 @@ void PluginManager::UnloadAll() {
     }
     modules_.clear();
     marks_.clear();
-    sidePanel_ = {};
+    sidePanels_.clear();
     dialogs_.clear();
     for (Entry& e : entries_) e.loaded = false;
 }
@@ -331,7 +348,9 @@ void PluginManager::UnloadAll() {
 void PluginManager::Forget(const std::string& id) {
     marks_.erase(std::remove_if(marks_.begin(), marks_.end(), [&](const BarMark& b) { return b.pluginId == id; }),
                  marks_.end());
-    if (sidePanel_.pluginId == id) sidePanel_ = {};
+    sidePanels_.erase(std::remove_if(sidePanels_.begin(), sidePanels_.end(),
+                                     [&](const SidePanel& p) { return p.pluginId == id; }),
+                      sidePanels_.end());
 }
 
 std::vector<PluginManager::Section> PluginManager::Sections() const {

@@ -1,0 +1,707 @@
+// The Output Inspector plugin: JSON, YAML, CSV and column tables from a session, read into a panel beside the
+// terminal, as a tree that opens a level at a time or as a sortable table, with a filter, and copying of values, jq
+// paths, JSON and rows.
+#include <algorithm>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "../PluginKit.h"
+#include "Structured.h"
+#include "Utf.h"
+
+#include <commctrl.h>
+#include <uxtheme.h>
+#include <windowsx.h>
+
+namespace {
+
+using namespace tn;
+using namespace tn::inspect;
+
+constexpr wchar_t kClassName[] = L"TermiNousInspectorPanel";
+constexpr float kMaxWidth = 640.0f;
+constexpr UINT_PTR kFilterTimer = 1;
+constexpr size_t kMaxChildrenShown = 20000;  // in one level of the tree; the rest is summed up
+constexpr size_t kMaxFilteredItems = 5000;
+
+enum : int { kIdSource = 100, kIdFormat, kIdView, kIdRefresh, kIdClose, kIdFilter, kIdTree, kIdList, kIdStatus };
+enum : UINT { kCopyValue = 1, kCopyPath, kCopyJson, kCopyRows, kCopyRowsCsv };
+
+// Which text, as the source box lists them (the order of TN_TEXT_*).
+const wchar_t* const kSources[] = {L"Automatic", L"Selection", L"Last command's output", L"Screen", L"Whole session"};
+const char* const kSourceNames[] = {"", "the selection", "the last command's output", "the screen", "the whole session"};
+const struct {
+    const wchar_t* label;
+    Format format;
+} kFormats[] = {{L"Any format", Format::None}, {L"JSON", Format::Json}, {L"YAML", Format::Yaml},
+                {L"CSV", Format::Delimited}, {L"Columns", Format::Columns}};
+
+HWND g_panel, g_source, g_format, g_view, g_refresh, g_close, g_filter, g_tree, g_list, g_status;
+HFONT g_font;
+HBRUSH g_background, g_field;
+COLORREF g_text = 0, g_dim = 0, g_bg = 0, g_fieldBg = 0;
+int g_width = 0;  // shown at, in device-independent pixels; 0 while hidden
+bool g_classRegistered = false;
+
+Parsed g_parsed;
+int g_which = TN_TEXT_AUTO;
+bool g_tableView = false;
+std::vector<size_t> g_rows;  // the table's rows shown, in order
+int g_sortColumn = -1;
+bool g_sortUp = true;
+
+std::wstring W(const std::string& s) { return Utf8ToWide(s); }
+
+COLORREF Rgb(uint32_t c) { return RGB((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF); }
+
+float Scale() { return static_cast<float>(GetDpiForWindow(plugin::MainWindow() ? plugin::MainWindow() : GetDesktopWindow())) / 96.0f; }
+
+int Px(float dip) { return static_cast<int>(dip * Scale() + 0.5f); }
+
+// --- Theme and layout
+
+void ApplyTheme() {
+    const std::string theme = plugin::Host() ? plugin::Host()->Theme(plugin::Host()->host) : "dark";
+    const bool contrast = theme == "highContrast", light = theme == "light";
+    if (contrast) {
+        g_bg = GetSysColor(COLOR_WINDOW);
+        g_fieldBg = GetSysColor(COLOR_WINDOW);
+        g_text = GetSysColor(COLOR_WINDOWTEXT);
+        g_dim = GetSysColor(COLOR_GRAYTEXT);
+    } else {
+        // As the files sidebar has them.
+        g_bg = Rgb(light ? 0xF3F4F6 : 0x181B22);
+        g_fieldBg = Rgb(light ? 0xFFFFFF : 0x11141A);
+        g_text = Rgb(light ? 0x1F2937 : 0xD6DAE1);
+        g_dim = Rgb(light ? 0x6B7280 : 0x8A93A3);
+    }
+    if (g_background) DeleteObject(g_background);
+    if (g_field) DeleteObject(g_field);
+    g_background = CreateSolidBrush(g_bg);
+    g_field = CreateSolidBrush(g_fieldBg);
+    const bool dark = !light && !contrast;
+    const wchar_t* explorer = dark ? L"DarkMode_Explorer" : L"Explorer";
+    const wchar_t* fields = dark ? L"DarkMode_CFD" : nullptr;
+    for (HWND combo : {g_source, g_format, g_view}) SetWindowTheme(combo, fields, nullptr);
+    SetWindowTheme(g_filter, fields, nullptr);
+    for (HWND button : {g_refresh, g_close}) SetWindowTheme(button, explorer, nullptr);
+    SetWindowTheme(g_tree, explorer, nullptr);
+    TreeView_SetBkColor(g_tree, g_fieldBg);
+    TreeView_SetTextColor(g_tree, g_text);
+    TreeView_SetLineColor(g_tree, g_dim);
+    SetWindowTheme(g_list, explorer, nullptr);
+    SetWindowTheme(ListView_GetHeader(g_list), dark ? L"DarkMode_ItemsView" : nullptr, nullptr);
+    ListView_SetBkColor(g_list, g_fieldBg);
+    ListView_SetTextBkColor(g_list, g_fieldBg);
+    ListView_SetTextColor(g_list, g_text);
+    if (g_panel) InvalidateRect(g_panel, nullptr, TRUE);
+}
+
+void MakeFont() {
+    if (g_font) DeleteObject(g_font);
+    NONCLIENTMETRICSW m{sizeof(m)};
+    SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(m), &m, 0, static_cast<UINT>(96 * Scale()));
+    g_font = CreateFontIndirectW(&m.lfMessageFont);
+    for (HWND h : {g_source, g_format, g_view, g_refresh, g_close, g_filter, g_tree, g_list, g_status})
+        if (h) SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
+}
+
+void Layout() {
+    if (!g_panel) return;
+    RECT rc{};
+    GetClientRect(g_panel, &rc);
+    const int m = Px(8), gap = Px(6), h = Px(26), w = rc.right - rc.left;
+    int x = m + Px(1);
+    const int closeW = Px(28), refreshW = Px(64), viewW = Px(70), formatW = Px(96);
+    const int sourceW = std::max(Px(80), w - x - m - closeW - refreshW - viewW - formatW - 4 * gap);
+    MoveWindow(g_source, x, m, sourceW, Px(300), TRUE);
+    x += sourceW + gap;
+    MoveWindow(g_format, x, m, formatW, Px(300), TRUE);
+    x += formatW + gap;
+    MoveWindow(g_view, x, m, viewW, Px(300), TRUE);
+    x += viewW + gap;
+    MoveWindow(g_refresh, x, m, refreshW, h, TRUE);
+    MoveWindow(g_close, w - m - closeW, m, closeW, h, TRUE);
+    const int filterTop = m + h + gap;
+    MoveWindow(g_filter, m + Px(1), filterTop, w - 2 * m - Px(1), Px(24), TRUE);
+    const int statusH = Px(20), top = filterTop + Px(24) + gap, bottom = rc.bottom - m - statusH;
+    MoveWindow(g_tree, m + Px(1), top, w - 2 * m - Px(1), std::max(0, bottom - top), TRUE);
+    MoveWindow(g_list, m + Px(1), top, w - 2 * m - Px(1), std::max(0, bottom - top), TRUE);
+    MoveWindow(g_status, m + Px(1), bottom + Px(4), w - 2 * m - Px(1), statusH, TRUE);
+}
+
+// The table's header draws its text in the theme's colour (the dark theme's own is too dim to read).
+LRESULT CALLBACK ListProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
+    if (msg == WM_NOTIFY) {
+        auto* n = reinterpret_cast<NMHDR*>(lParam);
+        if (n->hwndFrom == ListView_GetHeader(hwnd) && n->code == NM_CUSTOMDRAW) {
+            auto* cd = reinterpret_cast<NMCUSTOMDRAW*>(lParam);
+            if (cd->dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+            if (cd->dwDrawStage == CDDS_ITEMPREPAINT) {
+                SetTextColor(cd->hdc, g_text);
+                return CDRF_DODEFAULT;
+            }
+        }
+    }
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
+// --- Copying
+
+void CopyText(const std::string& text) {
+    if (!OpenClipboard(g_panel)) return;
+    EmptyClipboard();
+    const std::wstring w = W(text);
+    if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t))) {
+        if (void* p = GlobalLock(mem)) {
+            memcpy(p, w.c_str(), (w.size() + 1) * sizeof(wchar_t));
+            GlobalUnlock(mem);
+            if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);
+        } else {
+            GlobalFree(mem);
+        }
+    }
+    CloseClipboard();
+}
+
+// --- The tree
+
+const Node* NodeOf(HTREEITEM item) {
+    TVITEMW tv{};
+    tv.mask = TVIF_PARAM;
+    tv.hItem = item;
+    return item && TreeView_GetItem(g_tree, &tv) ? reinterpret_cast<const Node*>(tv.lParam) : nullptr;
+}
+
+// What a node is called under its parent: its key, or its place in an array.
+std::string NameIn(const Node* parent, const Node& node) {
+    if (!parent) return "";
+    if (parent->kind == Node::Object) return node.key;
+    return "[" + std::to_string(&node - parent->children.data()) + "]";
+}
+
+HTREEITEM AddItem(HTREEITEM parent, const Node* parentNode, const Node& node, bool canOpen) {
+    const std::wstring label = W(Label(node, NameIn(parentNode, node)));
+    TVINSERTSTRUCTW ins{};
+    ins.hParent = parent;
+    ins.hInsertAfter = TVI_LAST;
+    ins.item.mask = TVIF_TEXT | TVIF_PARAM | TVIF_CHILDREN;
+    ins.item.pszText = const_cast<wchar_t*>(label.c_str());
+    ins.item.lParam = reinterpret_cast<LPARAM>(&node);
+    ins.item.cChildren = canOpen && node.IsContainer() && !node.children.empty() ? 1 : 0;
+    return TreeView_InsertItem(g_tree, &ins);
+}
+
+// Its children, put in when it is first opened.
+void AddChildren(HTREEITEM item, const Node& node) {
+    const size_t shown = std::min(node.children.size(), kMaxChildrenShown);
+    for (size_t k = 0; k < shown; ++k) AddItem(item, &node, node.children[k], true);
+    if (shown < node.children.size()) {
+        const std::wstring more = L"... " + std::to_wstring(node.children.size() - shown) + L" more";
+        TVINSERTSTRUCTW ins{};
+        ins.hParent = item;
+        ins.hInsertAfter = TVI_LAST;
+        ins.item.mask = TVIF_TEXT | TVIF_PARAM;
+        ins.item.pszText = const_cast<wchar_t*>(more.c_str());
+        ins.item.lParam = 0;
+        TreeView_InsertItem(g_tree, &ins);
+    }
+}
+
+// With a filter: the nodes that match and what holds them, opened. Returns whether anything under `node` matched.
+bool AddMatching(HTREEITEM parent, const Node* parentNode, const Node& node, const std::string& filter, size_t& budget) {
+    if (budget == 0) return false;
+    const bool self = Contains(Label(node, NameIn(parentNode, node)), filter);
+    std::vector<const Node*> matching;
+    std::function<bool(const Node&)> any = [&](const Node& n) {
+        if (Contains(Label(n, n.key), filter)) return true;
+        return std::any_of(n.children.begin(), n.children.end(), [&](const Node& c) { return any(c); });
+    };
+    for (const Node& c : node.children)
+        if (any(c) || Contains(NameIn(&node, c), filter)) matching.push_back(&c);
+    if (!self && matching.empty()) return false;
+    --budget;
+    HTREEITEM item = AddItem(parent, parentNode, node, true);
+    for (const Node* c : matching) AddMatching(item, &node, *c, filter, budget);
+    if (!matching.empty()) TreeView_Expand(g_tree, item, TVE_EXPAND);
+    return true;
+}
+
+std::string PathOf(HTREEITEM item) {
+    std::vector<HTREEITEM> chain;
+    for (HTREEITEM i = item; i; i = TreeView_GetParent(g_tree, i)) chain.push_back(i);
+    std::string path;
+    const Node* parent = g_parsed.tree.IsContainer() ? &g_parsed.tree : nullptr;
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+        const Node* node = NodeOf(*it);
+        if (!node) break;
+        if (parent && node != parent) path += PathStep(*parent, static_cast<size_t>(node - parent->children.data()));
+        parent = node;
+    }
+    return path.empty() ? "." : path;
+}
+
+void FillTree() {
+    SendMessageW(g_tree, WM_SETREDRAW, FALSE, 0);
+    TreeView_DeleteAllItems(g_tree);
+    const Node& root = g_parsed.tree;
+    const std::string filter = WideToUtf8([] {
+        wchar_t buf[512] = {};
+        GetWindowTextW(g_filter, buf, 512);
+        return std::wstring(buf);
+    }());
+    if (!filter.empty()) {
+        size_t budget = kMaxFilteredItems;
+        if (root.IsContainer())
+            for (const Node& c : root.children) AddMatching(TVI_ROOT, &root, c, filter, budget);
+        else
+            AddMatching(TVI_ROOT, nullptr, root, filter, budget);
+    } else if (root.IsContainer()) {
+        AddChildren(TVI_ROOT, root);
+        // The first level opened, when there isn't much of it.
+        if (root.children.size() <= 30)
+            for (HTREEITEM i = TreeView_GetRoot(g_tree); i; i = TreeView_GetNextSibling(g_tree, i))
+                TreeView_Expand(g_tree, i, TVE_EXPAND);
+    } else {
+        AddItem(TVI_ROOT, nullptr, root, false);
+    }
+    TreeView_SelectItem(g_tree, TreeView_GetRoot(g_tree));
+    SendMessageW(g_tree, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(g_tree, nullptr, TRUE);
+}
+
+// --- The table
+
+std::string FilterText() {
+    wchar_t buf[512] = {};
+    GetWindowTextW(g_filter, buf, 512);
+    return WideToUtf8(buf);
+}
+
+void FillTable() {
+    const Table& t = g_parsed.table;
+    SendMessageW(g_list, WM_SETREDRAW, FALSE, 0);
+    while (ListView_DeleteColumn(g_list, 0)) {
+    }
+    HDC dc = GetDC(g_list);
+    HGDIOBJ old = SelectObject(dc, g_font);
+    for (size_t c = 0; c < t.header.size(); ++c) {
+        // Wide enough for the header and the first rows, within reason.
+        auto measure = [&](const std::string& s) {
+            const std::wstring w = W(s.substr(0, 80));
+            SIZE size{};
+            GetTextExtentPoint32W(dc, w.c_str(), static_cast<int>(w.size()), &size);
+            return size.cx;
+        };
+        LONG width = measure(t.header[c]) + Px(24);
+        for (size_t r = 0; r < t.rows.size() && r < 100; ++r) width = std::max(width, measure(t.rows[r][c]) + Px(16));
+        const std::wstring name = W(t.header[c]);
+        LVCOLUMNW col{};
+        col.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
+        col.pszText = const_cast<wchar_t*>(name.c_str());
+        col.cx = std::clamp<int>(width, Px(48), Px(320));
+        col.iSubItem = static_cast<int>(c);
+        ListView_InsertColumn(g_list, static_cast<int>(c), &col);
+    }
+    SelectObject(dc, old);
+    ReleaseDC(g_list, dc);
+    const std::string filter = FilterText();
+    g_rows.clear();
+    for (size_t r = 0; r < t.rows.size(); ++r)
+        if (filter.empty() || std::any_of(t.rows[r].begin(), t.rows[r].end(), [&](const std::string& cell) { return Contains(cell, filter); }))
+            g_rows.push_back(r);
+    if (g_sortColumn >= 0 && static_cast<size_t>(g_sortColumn) < t.header.size()) {
+        const size_t c = static_cast<size_t>(g_sortColumn);
+        std::stable_sort(g_rows.begin(), g_rows.end(), [&](size_t a, size_t b) {
+            const int cmp = CompareCells(t.rows[a][c], t.rows[b][c]);
+            return g_sortUp ? cmp < 0 : cmp > 0;
+        });
+    }
+    ListView_SetItemCountEx(g_list, static_cast<int>(g_rows.size()), LVSICF_NOINVALIDATEALL);
+    SendMessageW(g_list, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(g_list, nullptr, TRUE);
+}
+
+std::string RowsText(char delimiter) {
+    std::string out;
+    const Table& t = g_parsed.table;
+    for (int i = ListView_GetNextItem(g_list, -1, LVNI_SELECTED); i >= 0; i = ListView_GetNextItem(g_list, i, LVNI_SELECTED)) {
+        if (static_cast<size_t>(i) >= g_rows.size()) break;
+        const auto& row = t.rows[g_rows[static_cast<size_t>(i)]];
+        for (size_t c = 0; c < row.size(); ++c) {
+            if (c) out += delimiter;
+            const std::string& cell = row[c];
+            const bool quote = delimiter == ',' && cell.find_first_of(",\"\r\n") != std::string::npos;
+            if (!quote) {
+                out += cell;
+                continue;
+            }
+            out += '"';
+            for (char ch : cell) out += ch == '"' ? std::string("\"\"") : std::string(1, ch);
+            out += '"';
+        }
+        out += "\r\n";
+    }
+    return out;
+}
+
+// --- Showing it
+
+void ShowStatus() {
+    std::string s;
+    if (g_parsed.format == Format::None) {
+        s = "Nothing in " + std::string(kSourceNames[g_which]) + " reads as JSON, YAML, CSV or columns.";
+    } else {
+        s = FormatName(g_parsed.format);
+        if (g_tableView) {
+            if (!g_parsed.tablePath.empty()) s += " " + g_parsed.tablePath;
+            s += ": " + std::to_string(g_parsed.table.rows.size()) + " rows, " + std::to_string(g_parsed.table.header.size()) + " columns";
+            if (g_rows.size() != g_parsed.table.rows.size()) s += " (" + std::to_string(g_rows.size()) + " shown)";
+        } else if (g_parsed.tree.IsContainer()) {
+            s += ": " + std::to_string(g_parsed.tree.children.size()) + (g_parsed.tree.kind == Node::Object ? " keys" : " items");
+        }
+        s += ", from " + std::string(kSourceNames[g_which]);
+        if (g_parsed.skippedBefore + g_parsed.skippedAfter) s += " (other text around it left out)";
+    }
+    SetWindowTextW(g_status, W(s).c_str());
+}
+
+void ShowView() {
+    const bool any = g_parsed.format != Format::None;
+    const bool treeFormat = g_parsed.format == Format::Json || g_parsed.format == Format::JsonLines || g_parsed.format == Format::Yaml;
+    if (!treeFormat) g_tableView = g_parsed.hasTable;
+    if (g_tableView && !g_parsed.hasTable) g_tableView = false;
+    SendMessageW(g_view, CB_SETCURSEL, g_tableView ? 1 : 0, 0);
+    EnableWindow(g_view, treeFormat && g_parsed.hasTable);
+    if (g_tableView) FillTable();
+    else if (any) FillTree();
+    ShowWindow(g_tree, any && !g_tableView ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_list, any && g_tableView ? SW_SHOW : SW_HIDE);
+    ShowStatus();
+}
+
+struct Got {
+    std::string text;
+    int which = 0;
+};
+
+bool Read(int what, Got& got) {
+    return plugin::Host()->GetSessionText(plugin::Host()->host, what, &got, [](void* c, const char* text, size_t size, int which) {
+        auto* g = static_cast<Got*>(c);
+        g->text.assign(text, size);
+        g->which = which;
+    }) != 0;
+}
+
+// Reads the text chosen and works out what it is.
+void Refresh(bool newText) {
+    const int what = static_cast<int>(SendMessageW(g_source, CB_GETCURSEL, 0, 0));
+    const Format forced = kFormats[std::max<LRESULT>(0, SendMessageW(g_format, CB_GETCURSEL, 0, 0))].format;
+    TreeView_DeleteAllItems(g_tree);
+    ListView_SetItemCountEx(g_list, 0, 0);
+    Got got;
+    g_parsed = Parsed();
+    g_which = what;
+    if (Read(what, got)) {
+        g_which = got.which;
+        g_parsed = Detect(got.text, forced);
+        // Nothing on the screen: perhaps further up.
+        if (g_parsed.format == Format::None && what == TN_TEXT_AUTO && got.which == TN_TEXT_SCREEN && Read(TN_TEXT_ALL, got)) {
+            Parsed all = Detect(got.text, forced);
+            if (all.format != Format::None) {
+                g_parsed = std::move(all);
+                g_which = TN_TEXT_ALL;
+            }
+        }
+    } else if (what != TN_TEXT_AUTO) {
+        g_which = what;
+    } else {
+        g_which = TN_TEXT_SCREEN;
+    }
+    if (newText) {
+        g_sortColumn = -1;
+        g_tableView = !(g_parsed.format == Format::Json || g_parsed.format == Format::JsonLines || g_parsed.format == Format::Yaml);
+    }
+    ShowView();
+}
+
+void Place(bool show) {
+    int width = 0;
+    if (show) {
+        RECT rc{};
+        GetClientRect(plugin::MainWindow(), &rc);
+        width = static_cast<int>(std::min(kMaxWidth, static_cast<float>(rc.right - rc.left) / Scale() * 0.45f));
+    }
+    if (width == g_width) return;
+    g_width = width;
+    plugin::Host()->SetSidePanel(plugin::Host()->host, "inspector", width ? g_panel : nullptr, width);
+    if (!width) ShowWindow(g_panel, SW_HIDE);
+}
+
+void Close() {
+    Place(false);
+    if (plugin::MainWindow()) SetFocus(plugin::MainWindow());
+}
+
+void ShowMenu(bool table, POINT at) {
+    HMENU menu = CreatePopupMenu();
+    if (table) {
+        AppendMenuW(menu, MF_STRING, kCopyRows, L"Copy rows\tCtrl+C");
+        AppendMenuW(menu, MF_STRING, kCopyRowsCsv, L"Copy rows as CSV");
+    } else {
+        AppendMenuW(menu, MF_STRING, kCopyValue, L"Copy value\tCtrl+C");
+        AppendMenuW(menu, MF_STRING, kCopyPath, L"Copy path (jq)");
+        AppendMenuW(menu, MF_STRING, kCopyJson, L"Copy as JSON");
+    }
+    const UINT chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, g_panel, nullptr);
+    DestroyMenu(menu);
+    const Node* node = NodeOf(TreeView_GetSelection(g_tree));
+    switch (chosen) {
+        case kCopyValue: if (node) CopyText(ValueText(*node)); break;
+        case kCopyPath: if (node) CopyText(PathOf(TreeView_GetSelection(g_tree))); break;
+        case kCopyJson: if (node) CopyText(ToJson(*node, 2)); break;
+        case kCopyRows: CopyText(RowsText('\t')); break;
+        case kCopyRowsCsv: CopyText(RowsText(',')); break;
+        default: break;
+    }
+}
+
+LRESULT OnNotify(NMHDR* n) {
+    if (n->hwndFrom == g_tree) {
+        if (n->code == TVN_ITEMEXPANDINGW) {
+            auto* e = reinterpret_cast<NMTREEVIEWW*>(n);
+            const Node* node = reinterpret_cast<const Node*>(e->itemNew.lParam);
+            if (e->action == TVE_EXPAND && node && !TreeView_GetChild(g_tree, e->itemNew.hItem)) AddChildren(e->itemNew.hItem, *node);
+        } else if (n->code == TVN_KEYDOWN) {
+            const auto* k = reinterpret_cast<NMTVKEYDOWN*>(n);
+            if (k->wVKey == 'C' && (GetKeyState(VK_CONTROL) & 0x8000))
+                if (const Node* node = NodeOf(TreeView_GetSelection(g_tree))) CopyText(ValueText(*node));
+        } else if (n->code == NM_RCLICK) {
+            POINT at{};
+            GetCursorPos(&at);
+            TVHITTESTINFO hit{};
+            hit.pt = at;
+            ScreenToClient(g_tree, &hit.pt);
+            if (HTREEITEM item = TreeView_HitTest(g_tree, &hit)) TreeView_SelectItem(g_tree, item);
+            ShowMenu(false, at);
+            return 1;
+        }
+    } else if (n->hwndFrom == g_list) {
+        if (n->code == LVN_GETDISPINFOW) {
+            auto* d = reinterpret_cast<NMLVDISPINFOW*>(n);
+            const size_t row = static_cast<size_t>(d->item.iItem), col = static_cast<size_t>(d->item.iSubItem);
+            if ((d->item.mask & LVIF_TEXT) && row < g_rows.size() && d->item.cchTextMax > 0) {
+                const auto& cells = g_parsed.table.rows[g_rows[row]];
+                std::wstring w = col < cells.size() ? W(cells[col].substr(0, 1000)) : std::wstring();
+                std::replace(w.begin(), w.end(), L'\n', L' ');
+                std::replace(w.begin(), w.end(), L'\r', L' ');
+                wcsncpy_s(d->item.pszText, static_cast<size_t>(d->item.cchTextMax), w.c_str(), _TRUNCATE);
+            }
+        } else if (n->code == LVN_COLUMNCLICK) {
+            const int col = reinterpret_cast<NMLISTVIEW*>(n)->iSubItem;
+            g_sortUp = col == g_sortColumn ? !g_sortUp : true;
+            g_sortColumn = col;
+            FillTable();
+        } else if (n->code == LVN_KEYDOWN) {
+            const auto* k = reinterpret_cast<NMLVKEYDOWN*>(n);
+            if (k->wVKey == 'C' && (GetKeyState(VK_CONTROL) & 0x8000)) CopyText(RowsText('\t'));
+            if (k->wVKey == 'A' && (GetKeyState(VK_CONTROL) & 0x8000)) ListView_SetItemState(g_list, -1, LVIS_SELECTED, LVIS_SELECTED);
+        } else if (n->code == NM_RCLICK) {
+            POINT at{};
+            GetCursorPos(&at);
+            ShowMenu(true, at);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+LRESULT CALLBACK PanelProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+        case WM_SIZE: Layout(); return 0;
+        case WM_ERASEBKGND: {
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            FillRect(reinterpret_cast<HDC>(wParam), &rc, g_background);
+            RECT edge{rc.left, rc.top, rc.left + 1, rc.bottom};
+            HBRUSH line = CreateSolidBrush(g_dim);
+            FillRect(reinterpret_cast<HDC>(wParam), &edge, line);
+            DeleteObject(line);
+            return 1;
+        }
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
+            HDC dc = reinterpret_cast<HDC>(wParam);
+            const bool status = reinterpret_cast<HWND>(lParam) == g_status;
+            SetTextColor(dc, status ? g_dim : g_text);
+            SetBkColor(dc, status ? g_bg : g_fieldBg);
+            return reinterpret_cast<LRESULT>(status ? g_background : g_field);
+        }
+        case WM_NOTIFY: return OnNotify(reinterpret_cast<NMHDR*>(lParam));
+        case WM_COMMAND: {
+            const int id = LOWORD(wParam), code = HIWORD(wParam);
+            if (id == IDCANCEL || id == kIdClose) Close();
+            else if (id == kIdRefresh) Refresh(true);
+            else if ((id == kIdSource || id == kIdFormat) && code == CBN_SELCHANGE) Refresh(true);
+            else if (id == kIdView && code == CBN_SELCHANGE) {
+                g_tableView = SendMessageW(g_view, CB_GETCURSEL, 0, 0) == 1;
+                ShowView();
+            } else if (id == kIdFilter && code == EN_CHANGE) SetTimer(hwnd, kFilterTimer, 200, nullptr);
+            return 0;
+        }
+        case WM_TIMER:
+            if (wParam == kFilterTimer) {
+                KillTimer(hwnd, kFilterTimer);
+                ShowView();
+            }
+            return 0;
+        case WM_MOUSEWHEEL: {
+            // Sent on by the terminal while the pointer is over the panel: to the list under it.
+            POINT at{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            ScreenToClient(hwnd, &at);
+            HWND child = ChildWindowFromPointEx(hwnd, at, CWP_SKIPINVISIBLE);
+            if (child && child != hwnd) return SendMessageW(child, msg, wParam, lParam);
+            return 0;
+        }
+        case WM_DPICHANGED_AFTERPARENT:
+            MakeFont();
+            Layout();
+            return 0;
+        default: return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+}
+
+HWND Make(const wchar_t* cls, const wchar_t* text, DWORD style, int id, DWORD exStyle = 0) {
+    return CreateWindowExW(exStyle, cls, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 10, 10, g_panel,
+                           reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), plugin::Module(), nullptr);
+}
+
+bool MakePanel() {
+    if (g_panel) return true;
+    if (!g_classRegistered) {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = PanelProc;
+        wc.hInstance = plugin::Module();
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.lpszClassName = kClassName;
+        g_classRegistered = RegisterClassW(&wc) != 0;
+    }
+    INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_TREEVIEW_CLASSES | ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES};
+    InitCommonControlsEx(&icc);
+    g_panel = CreateWindowExW(WS_EX_CONTROLPARENT, kClassName, L"Output Inspector", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                              0, 0, 0, 0, plugin::MainWindow(), nullptr, plugin::Module(), nullptr);
+    if (!g_panel) return false;
+    g_source = Make(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, kIdSource);
+    for (const wchar_t* s : kSources) SendMessageW(g_source, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(s));
+    SendMessageW(g_source, CB_SETCURSEL, 0, 0);
+    g_format = Make(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP, kIdFormat);
+    for (const auto& f : kFormats) SendMessageW(g_format, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(f.label));
+    SendMessageW(g_format, CB_SETCURSEL, 0, 0);
+    g_view = Make(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP, kIdView);
+    for (const wchar_t* s : {L"Tree", L"Table"}) SendMessageW(g_view, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(s));
+    g_refresh = Make(WC_BUTTONW, L"&Refresh", BS_PUSHBUTTON | WS_TABSTOP, kIdRefresh);
+    g_close = Make(WC_BUTTONW, L"✕", BS_PUSHBUTTON | WS_TABSTOP, kIdClose);
+    g_filter = Make(WC_EDITW, L"", ES_AUTOHSCROLL | WS_TABSTOP, kIdFilter, WS_EX_CLIENTEDGE);
+    SendMessageW(g_filter, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Filter"));
+    g_tree = Make(WC_TREEVIEWW, L"", TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS | WS_TABSTOP, kIdTree);
+    TreeView_SetExtendedStyle(g_tree, TVS_EX_DOUBLEBUFFER, TVS_EX_DOUBLEBUFFER);
+    g_list = Make(WC_LISTVIEWW, L"", LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS | WS_TABSTOP, kIdList);
+    ListView_SetExtendedListViewStyle(g_list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_HEADERDRAGDROP);
+    SetWindowSubclass(g_list, ListProc, 1, 0);
+    g_status = Make(WC_STATICW, L"", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, kIdStatus);
+    ShowWindow(g_list, SW_HIDE);
+    MakeFont();
+    ApplyTheme();
+    plugin::Host()->AddDialog(plugin::Host()->host, g_panel);  // Tab, and Esc to close
+    return true;
+}
+
+void Inspect() {
+    if (!MakePanel()) return;
+    if (!plugin::Host()->GetActiveSession(plugin::Host()->host, nullptr, [](void*, const TnActiveSession*) {})) {
+        plugin::Banner("There is no session to inspect.", 4000);
+        return;
+    }
+    SendMessageW(g_source, CB_SETCURSEL, TN_TEXT_AUTO, 0);
+    SetWindowTextW(g_filter, L"");
+    KillTimer(g_panel, kFilterTimer);
+    Refresh(true);
+    Place(true);
+    Layout();
+    SetFocus(g_tableView ? g_list : g_tree);
+}
+
+// --- The plugin
+
+int Load(const TnHostApi* host, char*, size_t) {
+    plugin::Host() = host;
+    return 1;
+}
+
+void Unload() {
+    if (g_panel) {
+        if (g_width) plugin::Host()->SetSidePanel(plugin::Host()->host, "inspector", nullptr, 0);
+        plugin::Host()->RemoveDialog(plugin::Host()->host, g_panel);
+        RemoveWindowSubclass(g_list, ListProc, 1);
+        DestroyWindow(g_panel);
+    }
+    g_panel = g_source = g_format = g_view = g_refresh = g_close = g_filter = g_tree = g_list = g_status = nullptr;
+    g_width = 0;
+    for (HGDIOBJ* o : {reinterpret_cast<HGDIOBJ*>(&g_font), reinterpret_cast<HGDIOBJ*>(&g_background), reinterpret_cast<HGDIOBJ*>(&g_field)}) {
+        if (*o) DeleteObject(*o);
+        *o = nullptr;
+    }
+    if (g_classRegistered) UnregisterClassW(kClassName, plugin::Module());
+    g_classRegistered = false;
+    g_parsed = Parsed();
+    g_rows.clear();
+    plugin::Host() = nullptr;
+}
+
+void Commands(void* context, void (*add)(void*, const TnCommand*)) {
+    const TnCommand inspect{"inspect", "Inspect Output (JSON, YAML, CSV)", "ctrl+shift+i"};
+    add(context, &inspect);
+    const TnCommand close{"close", "Close the Output Inspector", nullptr};
+    add(context, &close);
+}
+
+void RunCommand(const char* id) {
+    const std::string c = id;
+    if (c == "inspect") Inspect();
+    else if (c == "close") Close();
+}
+
+void SettingsChanged() {
+    if (!g_panel) return;
+    ApplyTheme();
+}
+
+const TnPlugin kPlugin = {
+    TN_PLUGIN_API_VERSION,
+    "inspector",
+    "Output Inspector",
+    "JSON, YAML, CSV and column tables from a session (the selection, the last command's output or the screen), in a "
+    "panel beside the terminal: a tree or a sortable table, with a filter, and copying of values, jq paths and rows.",
+    "1.0",
+    Load,
+    nullptr,
+    Unload,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    Commands,
+    RunCommand,
+    nullptr,
+    nullptr,
+    SettingsChanged,
+    nullptr,
+};
+
+}  // namespace
+
+extern "C" TN_PLUGIN_EXPORT const TnPlugin* TnGetPlugin(void) { return &kPlugin; }

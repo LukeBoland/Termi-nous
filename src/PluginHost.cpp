@@ -315,6 +315,53 @@ bool AppWindow::ActiveSessionForPlugins(ActiveSession& out) {
     return true;
 }
 
+bool AppWindow::SessionTextForPlugins(int what, std::string& text, int& which) {
+    PaneSession* pane = ActivePane();
+    if (!pane) return false;
+    const Terminal& term = pane->terminal();
+    auto lastOutput = [&]() -> std::u32string {
+        // The last command that has output, finished or still running; nothing without shell integration.
+        const auto& marks = term.commandMarks();
+        for (auto it = marks.rbegin(); it != marks.rend(); ++it) {
+            if (it->outputLine < 0) continue;
+            int64_t end = it->endLine >= 0 ? it->endLine : term.screenTop() + term.cursorY() + 1;
+            // The prompt that ends it begins at endLine; the output stops on the line before.
+            int64_t last = end - 1;
+            while (last >= it->outputLine && term.LineText(last).empty()) --last;
+            if (last < it->outputLine) return {};
+            return term.GetText(std::max(it->outputLine, term.firstLine()), 0, last, term.cols(), false);
+        }
+        return {};
+    };
+    auto screen = [&] {
+        int64_t last = term.screenTop() + term.rows() - 1;
+        while (last > term.screenTop() && term.LineText(last).empty()) --last;
+        return term.GetText(term.screenTop(), 0, last, term.cols(), false);
+    };
+    std::u32string got;
+    which = what;
+    switch (what) {
+        case TN_TEXT_SELECTION: got = pane->SelectedText(); break;
+        case TN_TEXT_LAST_OUTPUT: got = lastOutput(); break;
+        case TN_TEXT_SCREEN: got = screen(); break;
+        case TN_TEXT_ALL: got = term.GetAllText(); break;
+        default:
+            got = pane->SelectedText();
+            which = TN_TEXT_SELECTION;
+            if (got.empty()) {
+                got = lastOutput();
+                which = TN_TEXT_LAST_OUTPUT;
+            }
+            if (got.empty()) {
+                got = screen();
+                which = TN_TEXT_SCREEN;
+            }
+    }
+    if (got.empty()) return false;
+    text = WideToUtf8(U32ToWide(got));
+    return true;
+}
+
 void AppWindow::OpenPluginProfile(const std::string& pluginId, const std::string& profileId, const std::string& variant) {
     for (const Profile& p : settings_.profiles) {
         if (p.plugin != pluginId || p.pluginProfile != profileId) continue;

@@ -27,7 +27,7 @@
 extern "C" {
 #endif
 
-#define TN_PLUGIN_API_VERSION 2
+#define TN_PLUGIN_API_VERSION 3
 
 #ifdef _WIN32
 #define TN_PLUGIN_EXPORT __declspec(dllexport)
@@ -106,6 +106,13 @@ typedef struct TnActiveSession {
     const char* title;             /* as the shell last set it */
 } TnActiveSession;
 
+/* Which text GetSessionText reads, and which it read. */
+#define TN_TEXT_AUTO 0         /* the selection; else the last command's output; else the screen */
+#define TN_TEXT_SELECTION 1    /* what is selected */
+#define TN_TEXT_LAST_OUTPUT 2  /* the output of the last command, where the shell marks commands (OSC 133) */
+#define TN_TEXT_SCREEN 3       /* what is on the screen */
+#define TN_TEXT_ALL 4          /* the scrollback and the screen */
+
 /* What Termi-nous offers plugins. Every function takes `host` first. */
 typedef struct TnHostApi {
     uint32_t apiVersion;
@@ -132,7 +139,7 @@ typedef struct TnHostApi {
     /* The session the user is in: calls `got` and returns 1, or returns 0 if there is none. */
     int (*GetActiveSession)(void* host, void* context, void (*got)(void* context, const TnActiveSession* session));
     /* A child window of MainWindow, kept along the right of the terminals, `width` device-independent pixels wide;
-     * 0 takes it away. One plugin at a time. */
+     * 0 takes it away. One is shown at a time: the latest, and when it goes, the one before it comes back. */
     void (*SetSidePanel)(void* host, const char* pluginId, void* hwnd, int width);
     /* Starts a session of one of the plugin's profiles, with a variant if it has them. */
     void (*OpenProfile)(void* host, const char* pluginId, const char* profileId, const char* variant);
@@ -153,6 +160,11 @@ typedef struct TnHostApi {
      * keeps it fitted to the pane, hides it with its tab, and can pop it out to a window of its own and back. NULL
      * gives it back as it was. Returns 0 if there is no such session. */
     int (*EmbedWindow)(void* host, void* sessionContext, void* window);
+    /* Text of the session in use, as UTF-8 with CRLF between lines: `what` is a TN_TEXT_*. Calls `got` with the text
+     * and which of them it is, and returns 1; returns 0 if there is no session or no such text (nothing selected, or no
+     * command output marked). In privacy mode it still reads what the session holds: only the screen hides it. */
+    int (*GetSessionText)(void* host, int what, void* context,
+                          void (*got)(void* context, const char* text, size_t size, int which));
 } TnHostApi;
 
 /* A plugin: what TnGetPlugin returns. It must stay valid while the DLL is loaded. */

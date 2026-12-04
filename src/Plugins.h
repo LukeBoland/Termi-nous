@@ -38,6 +38,8 @@ public:
     virtual void OpenShellIn(const std::string& folder) = 0;
     virtual bool TypeSecretIntoActiveSession(const char* secret, bool pressEnter, std::string& why) = 0;
     virtual void EmbeddedWindowsChanged() = 0;  // a session's embedded window came or went
+    // Text of the active session (TN_TEXT_*): false if there is none; `which` says what was read.
+    virtual bool SessionTextForPlugins(int what, std::string& text, int& which) = 0;
 };
 
 class PluginManager {
@@ -99,7 +101,11 @@ public:
     void SettingsChanged();
 
     const std::vector<BarMark>& marks() const { return marks_; }
-    const SidePanel& sidePanel() const { return sidePanel_; }
+    // The side panel shown: the latest one set. Panels set before it wait, hidden, until it goes.
+    const SidePanel& sidePanel() const {
+        static const SidePanel none;
+        return sidePanels_.empty() ? none : sidePanels_.back();
+    }
     const std::set<HWND>& dialogs() const { return dialogs_; }
 
     // A session of a TN_PROFILE_PLUGIN_SESSION profile, for PaneSession.
@@ -117,7 +123,8 @@ private:
     std::map<std::string, std::unique_ptr<Module>> modules_;  // loaded ones
     TnHostApi api_{};
     std::vector<BarMark> marks_;
-    SidePanel sidePanel_;
+    std::vector<SidePanel> sidePanels_;
+    void SetSidePanel(const std::string& pluginId, HWND hwnd, int width);
     std::set<HWND> dialogs_;
 };
 

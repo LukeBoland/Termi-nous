@@ -33,6 +33,7 @@
 #include "../plugins/everything/ShellPaths.h"
 #include "../plugins/vault/VaultParse.h"
 #include "../plugins/dosbox/DosBox.h"
+#include "../plugins/inspector/Structured.h"
 #include "../src/Utf.h"
 #include "../src/Workspace.h"
 
@@ -1917,6 +1918,134 @@ static void TestKittyGraphics() {
     CHECK(t.images().empty() && t.cursorX() == 0);
 }
 
+// The output inspector's readers: JSON, YAML, delimited and column tables, and picking which a text is.
+static void TestInspector() {
+    using namespace tn::inspect;
+    Node n;
+    std::string error;
+    CHECK(ParseJson(R"({"b": 1, "a": [true, null, "x\u00e9\ud83d\ude00"], "c": {"d": -1.5e3}})", n, &error));
+    CHECK(n.kind == Node::Object && n.children.size() == 3 && n.children[0].key == "b");  // order kept
+    CHECK(n.children.size() == 3 && n.children[1].children.size() == 3 && n.children[1].children[2].value == "x\xC3\xA9\xF0\x9F\x98\x80");
+    CHECK(n.children.size() == 3 && n.children[2].children[0].kind == Node::Number && n.children[2].children[0].value == "-1.5e3");
+    for (const char* bad : {"{", "[1,]", "{\"a\" 1}", "01", "\"\\q\"", "[1] x", "{'a': 1}", "nul"}) CHECK(!ParseJson(bad, n));
+    CHECK(ToJson(n, 0).empty() == false);
+    CHECK(ParseJson(R"({"a":[1,{"b":"q\""}],"e":{}})", n) && ToJson(n, 0) == R"({"a":[1,{"b":"q\""}],"e":{}})");
+    CHECK(ToJson(n, 2) == "{\n  \"a\": [\n    1,\n    {\n      \"b\": \"q\\\"\"\n    }\n  ],\n  \"e\": {}\n}");
+
+    // YAML: mappings, sequences (also level with their key), flow, scalars of each kind, block scalars, comments.
+    const char* yaml =
+        "# a comment\n"
+        "apiVersion: v1\n"
+        "kind: Pod\n"
+        "metadata:\n"
+        "  name: web   # trailing comment\n"
+        "  labels: {app: web, tier: \"front end\"}\n"
+        "spec:\n"
+        "  containers:\n"
+        "  - name: nginx\n"
+        "    image: 'nginx:1.25'\n"
+        "    ports:\n"
+        "      - containerPort: 80\n"
+        "        protocol: TCP\n"
+        "  replicas: 3\n"
+        "  enabled: true\n"
+        "  empty: ~\n"
+        "  tags: [a, b, 'c d']\n"
+        "script: |\n"
+        "  echo one\n"
+        "  echo two\n"
+        "folded: >-\n"
+        "  one\n"
+        "  two\n"
+        "url: http://example.com:8080/x\n";
+    error.clear();
+    CHECK(ParseYaml(yaml, n, &error));
+    if (!error.empty()) std::printf("  yaml error: %s\n", error.c_str());
+    CHECK(n.kind == Node::Object && n.children.size() == 7);
+    if (n.children.size() == 7) {
+        const Node& meta = n.children[2];
+        CHECK(n.children[0].key == "apiVersion" && n.children[0].value == "v1" && n.children[6].key == "url");
+        CHECK(meta.key == "metadata" && meta.children.size() == 2 && meta.children[0].key == "name" && meta.children[0].value == "web");
+        CHECK(meta.children.size() == 2 && meta.children[1].children.size() == 2 && meta.children[1].children[1].value == "front end" &&
+              meta.children[1].children[1].key == "tier");
+        const Node& spec = n.children[3];
+        CHECK(spec.children.size() == 5 && spec.children[0].kind == Node::Array && spec.children[0].children.size() == 1);
+        if (spec.children.size() == 5 && spec.children[0].children.size() == 1) {
+            const Node& c = spec.children[0].children[0];
+            CHECK(c.kind == Node::Object && c.children.size() == 3 && c.children[1].value == "nginx:1.25");
+            CHECK(c.children.size() == 3 && c.children[2].children.size() == 1 && c.children[2].children[0].children.size() == 2 &&
+                  c.children[2].children[0].children[0].kind == Node::Number);
+            CHECK(spec.children[1].kind == Node::Number && spec.children[2].kind == Node::Bool && spec.children[3].kind == Node::Null);
+            CHECK(spec.children[4].children.size() == 3 && spec.children[4].children[2].value == "c d");
+        }
+        CHECK(n.children[4].value == "echo one\necho two\n" && n.children[5].value == "one two");
+        CHECK(n.children[6].value == "http://example.com:8080/x");
+    }
+    CHECK(ParseYaml("- a\n- b: 1\n  c: 2\n- - x\n  - y\n", n) && n.kind == Node::Array && n.children.size() == 3 &&
+          n.children[1].children.size() == 2 && n.children[2].children.size() == 2);
+    CHECK(ParseYaml("---\na: 1\n---\nb: 2\n", n) && n.kind == Node::Array && n.children.size() == 2);
+    CHECK(!ParseYaml("a: 1\n  b: 2\n", n));
+    CHECK(!ParseYaml("a: 1\nnot a mapping line\n", n));
+
+    // Delimited tables: quotes, commas and line breaks in them, and Markdown's pipes.
+    Table t;
+    CHECK(ParseDelimited("name,age,note\r\nAnn,31,\"likes \"\"tea\"\", and cake\"\r\nBo,4,\"two\nlines\"\r\n", ',', t));
+    CHECK(t.header.size() == 3 && t.rows.size() == 2 && t.rows[0][2] == "likes \"tea\", and cake" && t.rows[1][2] == "two\nlines");
+    CHECK(!ParseDelimited("a,b\n1,2,3\n", ',', t));
+    CHECK(ParseDelimited("| a | b |\n|---|:-:|\n| 1 | 2 |\n", '|', t) && t.header[1] == "b" && t.rows.size() == 1 && t.rows[0][0] == "1");
+
+    // Tables lined up in columns: docker ps, and PowerShell's dashes.
+    CHECK(ParseColumns("CONTAINER ID   IMAGE          STATUS\n"
+                       "9b2539a00cd8   bolandl/web    Up 5 minutes\n"
+                       "5a9b5385d897   alpine:3       Exited (0) 2 hours ago\n", t));
+    CHECK(t.header.size() == 3 && t.header[0] == "CONTAINER ID" && t.rows.size() == 2 && t.rows[1][2] == "Exited (0) 2 hours ago");
+    CHECK(ParseColumns("Name       Id  SI ProcessName\n"
+                       "----       --  -- -----------\n"
+                       "explorer 4321   1 explorer\n"
+                       "pwsh       12   1 pwsh\n", t));
+    CHECK(t.header.size() == 4 && t.rows.size() == 2 && t.rows[0][0] == "explorer" && t.rows[0][1] == "4321" &&
+          t.rows[1][1] == "12" && t.rows[0][3] == "explorer");
+    CHECK(!ParseColumns("just some words here\nand some more of them\n", t));
+
+    // Which it is.
+    Parsed p = Detect("PS C:\\> kubectl get pods -o json\n{\n  \"items\": [{\"name\": \"a\"}, {\"name\": \"b\", \"x\": 1}]\n}\nPS C:\\> ");
+    CHECK(p.format == Format::Json && p.skippedBefore == 1 && p.skippedAfter == 1 && p.tree.children.size() == 1);
+    CHECK(p.hasTable && p.tablePath == ".items" && p.table.header.size() == 2 && p.table.rows.size() == 2);
+    p = Detect("[{\"name\": \"a\", \"n\": 1}, {\"name\": \"b\", \"m\": true}]");
+    CHECK(p.format == Format::Json && p.hasTable && p.table.header.size() == 3 && p.table.rows.size() == 2 && p.table.rows[1][2] == "true");
+    p = Detect("{\"a\": 1}\n{\"a\": 2}\n{\"a\": 3}\n");
+    CHECK(p.format == Format::JsonLines && p.tree.children.size() == 3 && p.hasTable);
+    p = Detect("a,b\n1,2\n");
+    CHECK(p.format == Format::Delimited && p.delimiter == ',');
+    p = Detect("a\tb\tc\n1\t2\t3\n");
+    CHECK(p.format == Format::Delimited && p.delimiter == '\t' && p.table.header.size() == 3);
+    p = Detect(yaml);
+    CHECK(p.format == Format::Yaml);
+    p = Detect("NAME    READY   STATUS\nweb-1   1/1     Running\n");
+    CHECK(p.format == Format::Columns && p.table.rows.size() == 1);
+    // With a prompt and command before, and the next prompt after.
+    p = Detect("PS C:\\> Get-Content x.yaml\nname: web\nreplicas: 3\nPS C:\\> ");
+    CHECK(p.format == Format::Yaml && p.skippedBefore == 1 && p.skippedAfter == 1 && p.tree.children.size() == 2);
+    p = Detect("a,b,c\n1,2,3\n4,5,6\nuser@host:~$ ");
+    CHECK(p.format == Format::Delimited && p.table.rows.size() == 2 && p.skippedAfter == 1);
+    p = Detect("\nName   Id\n----   --\npwsh   12\n\n\nPS C:\\> ");
+    CHECK(p.format == Format::Columns && p.table.rows.size() == 1 && p.table.rows[0][1] == "12");
+    CHECK(Detect("Error: the thing failed").format == Format::None);
+    CHECK(Detect("hello world\nthis is just text\n").format == Format::None);
+    CHECK(Detect("a,b\n1,2\n", Format::Yaml).format == Format::None);
+
+    // Paths, labels and comparing cells.
+    CHECK(ParseJson(R"({"items": [{"odd key": 1}], "_ok": 2})", n));
+    CHECK(PathStep(n, 0) == ".items" && PathStep(n.children[0], 0) == "[0]" && PathStep(n.children[0].children[0], 0) == ".\"odd key\"");
+    CHECK(Label(n.children[0], "items") == "items [1]" && Label(n.children[1], "_ok") == "_ok: 2");
+    Node s;
+    s.kind = Node::String;
+    s.value = "two\nlines";
+    CHECK(Label(s, "x") == "x: \"two\\nlines\"" && ValueText(s) == "two\nlines");
+    CHECK(CompareCells("9", "10") < 0 && CompareCells("b", "A") > 0 && CompareCells("1.5", "1.5") == 0);
+    CHECK(Contains("Running", "RUN") && !Contains("abc", "x"));
+}
+
 // Keys the Kitty keyboard protocol's way.
 static void TestKittyKeys() {
     // Not asked for: as usual.
@@ -2341,6 +2470,7 @@ int main() {
     TestKittyKeys();
     TestInlineImages();
     TestKittyGraphics();
+    TestInspector();
 #ifdef _WIN32
     TestEverythingLive();
 #endif

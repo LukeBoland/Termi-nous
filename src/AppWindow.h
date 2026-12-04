@@ -133,6 +133,7 @@ private:
     void PluginContributionsChanged() override;
     void PluginMarksChanged() override;
     bool ActiveSessionForPlugins(ActiveSession& out) override;
+    bool SessionTextForPlugins(int what, std::string& text, int& which) override;
     void OpenPluginProfile(const std::string& pluginId, const std::string& profileId, const std::string& variant) override;
     void OpenPluginProfileElevated(const std::string& pluginId, const std::string& profileId) override;
     bool TypeIntoActiveSession(const std::string& text, bool pressEnter) override;
