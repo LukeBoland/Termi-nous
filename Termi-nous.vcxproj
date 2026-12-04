@@ -88,6 +88,7 @@
     <ClCompile Include="src\Session.cpp" />
     <ClCompile Include="src\PacedWriter.cpp" />
     <ClCompile Include="src\SyncGate.cpp" />
+    <ClCompile Include="src\KittyKeys.cpp" />
     <ClCompile Include="src\Elevated.cpp" />
     <ClCompile Include="src\Terminal.cpp" />
     <ClCompile Include="src\Workspace.cpp" />
@@ -106,6 +107,7 @@
     <ClInclude Include="src\Session.h" />
     <ClInclude Include="src\PacedWriter.h" />
     <ClInclude Include="src\SyncGate.h" />
+    <ClInclude Include="src\KittyKeys.h" />
     <ClInclude Include="src\Elevated.h" />
     <ClInclude Include="src\Terminal.h" />
     <ClInclude Include="src\Utf.h" />

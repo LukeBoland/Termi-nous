@@ -1,4 +1,5 @@
 #include "AppWindow.h"
+#include "KittyKeys.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1172,6 +1173,34 @@ bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {
     // Translate special terminal keys (arrows, Home/End, PageUp/Down, Insert/Delete, F-keys, Ctrl+key).
     PaneSession* pane = ActivePane();
     if (!pane) return false;
+
+    // A program that asked for the Kitty keyboard protocol gets keys that would otherwise be ambiguous its way, such
+    // as Shift+Enter apart from Enter.
+    if (const int flags = pane->terminal().keyboardFlags()) {
+        uint8_t kmods = 0;
+        if (mods & kModShift) kmods |= kKittyShift;
+        if (mods & kModAlt) kmods |= kKittyAlt;
+        if (mods & kModCtrl) kmods |= kKittyCtrl;
+        std::string seq;
+        switch (vk) {
+            case VK_RETURN: seq = KittyEncode(KittyKey::Enter, 0, kmods, flags); break;
+            case VK_TAB: seq = KittyEncode(KittyKey::Tab, 0, kmods, flags); break;
+            case VK_BACK: seq = KittyEncode(KittyKey::Backspace, 0, kmods, flags); break;
+            case VK_ESCAPE: seq = KittyEncode(KittyKey::Escape, 0, kmods, flags); break;
+            default: {
+                // Ctrl and Alt together are AltGr on many keyboards, which types text: that is left as it is.
+                if ((mods & kModCtrl) && (mods & kModAlt)) break;
+                char32_t cp = MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR) & 0x7FFF;
+                if (cp >= U'A' && cp <= U'Z') cp = cp - U'A' + U'a';
+                if (cp >= 0x20 && cp != 0x7F) seq = KittyEncode(KittyKey::Text, cp, kmods, flags);
+                break;
+            }
+        }
+        if (!seq.empty()) {
+            SendToActiveOrBroadcast(seq);
+            return true;
+        }
+    }
     std::string seq = TranslateKeyToVt(vk, mods, pane->terminal().appCursorKeys());
     if (!seq.empty()) {
         SendToActiveOrBroadcast(seq);

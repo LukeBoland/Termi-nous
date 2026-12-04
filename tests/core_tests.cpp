@@ -22,6 +22,8 @@
 #include "../plugins/telnet/Telnet.h"
 #include "../plugins/telnet/TelnetHosts.h"
 #include "../src/Terminal.h"
+#include "../src/KittyKeys.h"
+#include "../src/SyncGate.h"
 #include "../plugins/ssh/SshConfig.h"
 #include "../plugins/ssh/Tunnels.h"
 #include "../plugins/agents/Agents.h"
@@ -1791,6 +1793,27 @@ static void TestAgentTerminalFeatures() {
     CHECK(t.progressState() == 0);
 }
 
+// Keys the Kitty keyboard protocol's way.
+static void TestKittyKeys() {
+    // Not asked for: as usual.
+    CHECK(KittyEncode(KittyKey::Enter, 0, kKittyShift, 0).empty());
+    // Disambiguate (1): Escape always, and Enter, Tab and Backspace only with modifiers.
+    CHECK(KittyEncode(KittyKey::Escape, 0, 0, 1) == "\x1b[27u");
+    CHECK(KittyEncode(KittyKey::Enter, 0, 0, 1).empty());
+    CHECK(KittyEncode(KittyKey::Enter, 0, kKittyShift, 1) == "\x1b[13;2u");
+    CHECK(KittyEncode(KittyKey::Enter, 0, kKittyCtrl, 1) == "\x1b[13;5u");
+    CHECK(KittyEncode(KittyKey::Tab, 0, kKittyShift, 1) == "\x1b[9;2u");
+    CHECK(KittyEncode(KittyKey::Backspace, 0, kKittyAlt, 1) == "\x1b[127;3u");
+    // Text: on its own or with Shift it stays text; Ctrl or Alt make it a code.
+    CHECK(KittyEncode(KittyKey::Text, U'a', 0, 1).empty() && KittyEncode(KittyKey::Text, U'a', kKittyShift, 1).empty());
+    CHECK(KittyEncode(KittyKey::Text, U'c', kKittyCtrl, 1) == "\x1b[99;5u");
+    CHECK(KittyEncode(KittyKey::Text, U'x', kKittyAlt | kKittyShift, 1) == "\x1b[120;4u");
+    CHECK(KittyEncode(KittyKey::Text, 0, kKittyCtrl, 1).empty());
+    // Report all keys (8): even plain ones.
+    CHECK(KittyEncode(KittyKey::Enter, 0, 0, 8) == "\x1b[13u" && KittyEncode(KittyKey::Text, U'a', 0, 8) == "\x1b[97u");
+    CHECK(KittyEncode(KittyKey::Text, U'a', kKittyShift, 9) == "\x1b[97;2u");
+}
+
 // Synchronized output: an update is held back until it is all there, and not for long.
 static void TestSyncGate() {
     SyncGate g;
@@ -2191,6 +2214,7 @@ int main() {
     TestDosBox();
     TestAgentTerminalFeatures();
     TestSyncGate();
+    TestKittyKeys();
 #ifdef _WIN32
     TestEverythingLive();
 #endif

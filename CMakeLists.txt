@@ -23,6 +23,7 @@ add_library(terminous_core STATIC
     src/Session.cpp
     src/PacedWriter.cpp
     src/SyncGate.cpp
+    src/KittyKeys.cpp
     src/Elevated.cpp
     src/Workspace.cpp
 )
