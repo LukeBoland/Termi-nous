@@ -16,6 +16,7 @@
 
 #include "Config.h"
 #include "PacedWriter.h"
+#include "SyncGate.h"
 #include "Terminal.h"
 
 #ifdef _WIN32
@@ -80,6 +81,10 @@ public:
 
     // Send user input bytes to the underlying session (handles command history & serial options).
     void SendInput(const std::string& data);
+    // A reply the terminal makes on its own, such as a focus report: written to the session, not to the history.
+    void SendReport(const std::string& data) {
+        if (session_ && session_->IsAlive()) session_->Write(data);
+    }
     // A password or other secret: written to the session and nowhere else, not even the command history. The copy it
     // is given is wiped afterwards.
     void SendSecret(std::string data);
@@ -128,6 +133,10 @@ public:
     bool hasUnreadActivity() const { return unreadActivity_; }
     bool hasBell() const { return bellPending_; }
     void ClearAlerts() { unreadActivity_ = false; bellPending_ = false; }
+    // A desktop notification the program asked for since the last call (OSC 9 or OSC 777), if any.
+    bool TakeNotification(std::string& title, std::string& body);
+    // Shows output held back for a synchronized update that has gone on too long. True if there was any.
+    bool FlushHeldOutput();
 
     // Per-session command history (for shells/serial without native history).
     const std::vector<std::string>& commandHistory() const { return cmdHistory_; }
@@ -172,6 +181,9 @@ private:
 
     bool unreadActivity_ = false;
     bool bellPending_ = false;
+    bool notifyPending_ = false;
+    std::string notifyTitle_, notifyBody_;
+    SyncGate sync_;
 
     std::string currentInputLine_;
     std::vector<std::string> cmdHistory_;

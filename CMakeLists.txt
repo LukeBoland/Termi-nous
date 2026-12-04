@@ -22,6 +22,7 @@ add_library(terminous_core STATIC
     src/Config.cpp
     src/Session.cpp
     src/PacedWriter.cpp
+    src/SyncGate.cpp
     src/Elevated.cpp
     src/Workspace.cpp
 )

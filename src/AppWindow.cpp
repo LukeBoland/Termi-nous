@@ -252,6 +252,13 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                 TickPanel();
             } else if (wParam == kTimerCursorBlink) {
                 InvalidateBar();  // Also keeps the bar's session counts and activity dots current.
+                bool late = false;
+                for (auto& tab : tabs_) {
+                    std::vector<PaneSession*> panes;
+                    CollectPanes(tab->root.get(), panes);
+                    for (PaneSession* p : panes) late = p->FlushHeldOutput() || late;
+                }
+                if (late) InvalidateRect(hwnd_, nullptr, FALSE);
                 if (settings_.cursorBlink) {
                     renderState_.cursorBlinkOn = !renderState_.cursorBlinkOn;
                     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -275,6 +282,16 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                         std::string alertLine;
                         bool isFocused = (p == active) && (GetForegroundWindow() == hwnd_);
                         if (p->DrainOutput(isFocused, &alertLine)) {
+                            std::string noteTitle, noteBody;
+                            if (p->TakeNotification(noteTitle, noteBody)) {
+                                // Such as an AI agent waiting for approval: told where the user is looking.
+                                const std::string title = noteTitle.empty() ? p->DisplayTitle() : noteTitle;
+                                if (!isFocused && GetForegroundWindow() != hwnd_) {
+                                    if (settings_.notifications) ShowToastNotification(title, noteBody.empty() ? title : noteBody);
+                                } else if (!isFocused) {
+                                    ShowStatusBanner(title + (noteBody.empty() ? "" : ": " + noteBody), 6000);
+                                }
+                            }
                             if (p == active) p->ClearAlerts();
                             if (!alertLine.empty()) {
                                 ShowStatusBanner("Trigger: " + alertLine);
@@ -1442,6 +1459,20 @@ void AppWindow::OnMouseUp(float, float) {
 }
 
 bool AppWindow::TryOpenSmartLink(PaneSession* pane, int64_t absLine, int col) {
+    // A link the program made (OSC 8): opened if it is to the web, mail or a local file, and nothing else.
+    const Line& cells = pane->terminal().GetLine(absLine);
+    if (col >= 0 && static_cast<size_t>(col) < cells.cells.size() && cells.cells[static_cast<size_t>(col)].link) {
+        const std::string uri = pane->terminal().LinkTarget(cells.cells[static_cast<size_t>(col)].link);
+        std::string scheme = uri.substr(0, uri.find(':'));
+        std::transform(scheme.begin(), scheme.end(), scheme.begin(), [](char ch) { return static_cast<char>(std::tolower(static_cast<unsigned char>(ch))); });
+        const bool local = scheme == "file" && (uri.rfind("file:///", 0) == 0 || uri.rfind("file://localhost/", 0) == 0);
+        if (scheme == "http" || scheme == "https" || scheme == "mailto" || scheme == "ftp" || local) {
+            ShellExecuteW(hwnd_, L"open", Utf8ToWide(uri).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        } else {
+            ShowStatusBanner("Links of the kind \"" + scheme + ":\" aren't opened.", 4000);
+        }
+        return true;
+    }
     std::string line = WideToUtf8(U32ToWide(pane->terminal().LineText(absLine)));
     if (col < 0 || static_cast<size_t>(col) >= line.size()) return false;
 

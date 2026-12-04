@@ -177,6 +177,23 @@ void AppWindow::TickPanel() {
     step(tuck_, tuckTo);
     PlacePanel();
     LayoutEmbedded();  // windows shown in panes follow them, and hide while they slide
+    UpdateFocusReports();
+}
+
+// Programs that asked (mode 1004) are told when their pane gains and loses the keyboard.
+void AppWindow::UpdateFocusReports() {
+    HWND fg = GetForegroundWindow();
+    PaneSession* now = fg == hwnd_ ? ActivePane() : nullptr;
+    const uint64_t id = now ? now->id() : 0;
+    if (id == focusReportedPane_) return;
+    for (auto& tab : tabs_) {
+        std::vector<PaneSession*> panes;
+        CollectPanes(tab->root.get(), panes);
+        for (PaneSession* p : panes)
+            if (p->id() == focusReportedPane_ && p->terminal().focusReporting()) p->SendReport("\x1b[O");
+    }
+    if (now && now->terminal().focusReporting()) now->SendReport("\x1b[I");
+    focusReportedPane_ = id;
 }
 
 // Positions the terminal and the bar for the current slide. To slide, a window stays where it is while its contents

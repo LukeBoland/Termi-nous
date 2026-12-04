@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -46,6 +47,7 @@ struct Cell {
     Color bg = kDefaultColor;
     Color underline = kDefaultColor;  // the text colour by default
     uint16_t attrs = 0;
+    uint16_t link = 0;  // an OSC 8 hyperlink (see Terminal::LinkTarget), or 0
 };
 
 struct Line {
@@ -99,6 +101,16 @@ public:
     bool bracketedPaste() const { return bracketedPaste_; }
     bool altScreen() const { return usingAlt_; }
     bool mouseReporting() const { return mouseMode_ != 0; }
+    bool focusReporting() const { return focusReporting_; }      // mode 1004: tell the program of focus changes
+    bool synchronizedOutput() const { return syncOutput_; }      // mode 2026: inside an update to show whole
+    // The Kitty keyboard protocol's flags in force (1: disambiguate, 2: report event types, 4: alternate keys,
+    // 8: report all keys as escape codes, 16: associated text), or 0 for the usual encoding.
+    int keyboardFlags() const { return (usingAlt_ ? altKeyFlags_ : keyFlags_).empty() ? 0 : (usingAlt_ ? altKeyFlags_ : keyFlags_).back(); }
+    // Where an OSC 8 hyperlink leads, by the id in Cell::link; "" for none.
+    const std::string& LinkTarget(uint16_t id) const;
+    // OSC 9;4 progress: state 0 none, 1 normal, 2 error, 3 indeterminate, 4 paused; value 0 to 100.
+    int progressState() const { return progressState_; }
+    int progressValue() const { return progressValue_; }
 
     const std::string& title() const { return title_; }
     const std::string& workingDirectory() const { return cwd_; }
@@ -115,6 +127,8 @@ public:
     std::function<void(const std::string&)> onResponse;  // bytes to send back to the child
     std::function<void()> onBell;
     std::function<void(const std::string&)> onTitle;
+    // A desktop notification the program asked for (OSC 9 with a message, or OSC 777 notify). The title may be "".
+    std::function<void(const std::string& title, const std::string& body)> onNotify;
 
 private:
     enum class State { Ground, Escape, EscapeIntermediate, Csi, Osc, OscEscape, Dcs, DcsEscape, Charset };
@@ -171,6 +185,13 @@ private:
     bool usingAlt_ = false;
     int mouseMode_ = 0;
     bool decGraphics_ = false;
+    bool focusReporting_ = false;
+    bool syncOutput_ = false;
+    std::vector<int> keyFlags_, altKeyFlags_;  // Kitty keyboard protocol: a stack for each screen
+    std::vector<std::string> links_{std::string()};  // OSC 8 targets; 0 is none
+    std::map<std::string, uint16_t> linkIds_;
+    int progressState_ = 0, progressValue_ = 0;
+    int ModeStatus(int mode, bool priv) const;  // for DECRQM: 1 set, 2 reset, 0 unknown
     char32_t lastPrinted_ = U' ';
 
     struct Saved { int x = 0, y = 0; Cell pen; bool originMode = false; bool decGraphics = false; } saved_, altSaved_;

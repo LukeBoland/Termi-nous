@@ -1735,6 +1735,79 @@ static void TestVaultParsing() {
     CHECK(s.empty());
 }
 
+// What AI agents and other modern terminal programs rely on.
+static void TestAgentTerminalFeatures() {
+    Terminal t(40, 5);
+    std::string replies;
+    t.onResponse = [&](const std::string& r) { replies += r; };
+    std::vector<std::pair<std::string, std::string>> notes;
+    t.onNotify = [&](const std::string& title, const std::string& body) { notes.push_back({title, body}); };
+
+    // Modes, and asking about them (DECRQM).
+    t.Feed("\x1b[?2026$p\x1b[?1004$p\x1b[?9999$p");
+    CHECK(replies == "\x1b[?2026;2$y\x1b[?1004;2$y\x1b[?9999;0$y");
+    replies.clear();
+    t.Feed("\x1b[?2026h\x1b[?1004h\x1b[?2004h\x1b[?2026$p\x1b[4$p");
+    CHECK(t.synchronizedOutput() && t.focusReporting() && t.bracketedPaste());
+    CHECK(replies == "\x1b[?2026;1$y\x1b[4;2$y");
+    t.Feed("\x1b[?2026l\x1b[?1004l");
+    CHECK(!t.synchronizedOutput() && !t.focusReporting());
+
+    // The Kitty keyboard protocol's flags: pushed, set, asked about and popped, apart for each screen.
+    replies.clear();
+    t.Feed("\x1b[?u");
+    CHECK(replies == "\x1b[?0u" && t.keyboardFlags() == 0);
+    t.Feed("\x1b[>1u");
+    CHECK(t.keyboardFlags() == 1);
+    t.Feed("\x1b[>3u\x1b[=4;2u");
+    CHECK(t.keyboardFlags() == 7);
+    t.Feed("\x1b[=2;3u");
+    CHECK(t.keyboardFlags() == 5);
+    t.Feed("\x1b[?1049h");
+    CHECK(t.keyboardFlags() == 0);  // the other screen has a stack of its own
+    t.Feed("\x1b[>8u\x1b[?1049l");
+    CHECK(t.keyboardFlags() == 5);
+    t.Feed("\x1b[<u");
+    CHECK(t.keyboardFlags() == 1);
+    t.Feed("\x1b[<5u");
+    CHECK(t.keyboardFlags() == 0);
+
+    // OSC 8 hyperlinks on the cells printed while one is open; the same address keeps its id.
+    t.Feed("\x1b[2J\x1b[H\x1b]8;;https://example.com/a\x1b\\ab\x1b]8;;\x1b\\c\x1b]8;id=x;https://example.com/a\x07" "d");
+    const Line& line = t.GetLine(t.screenTop());
+    CHECK(line.cells[0].link != 0 && line.cells[1].link == line.cells[0].link && line.cells[2].link == 0);
+    CHECK(line.cells[3].link == line.cells[0].link && t.LinkTarget(line.cells[0].link) == "https://example.com/a");
+    CHECK(t.LinkTarget(0).empty() && t.LinkTarget(60001).empty());
+
+    // Notifications: OSC 9 with a message and OSC 777 notify; OSC 9's numbered commands are something else.
+    t.Feed("\x1b]9;Claude is waiting for approval\x07");
+    t.Feed("\x1b]777;notify;Codex;Task done\x1b\\");
+    t.Feed("\x1b]9;9;C:\\work\x07\x1b]9;4;1;42\x07");
+    CHECK(notes.size() == 2);
+    CHECK(notes.size() == 2 && notes[0].first.empty() && notes[0].second == "Claude is waiting for approval");
+    CHECK(notes.size() == 2 && notes[1].first == "Codex" && notes[1].second == "Task done");
+    CHECK(t.workingDirectory() == "C:\\work" && t.progressState() == 1 && t.progressValue() == 42);
+    t.Feed("\x1b]9;4;0;0\x07");
+    CHECK(t.progressState() == 0);
+}
+
+// Synchronized output: an update is held back until it is all there, and not for long.
+static void TestSyncGate() {
+    SyncGate g;
+    CHECK(g.Pass("plain", 0) == "plain" && !g.holding());
+    CHECK(g.Pass("before\x1b[?2026hframe 1 ", 10) == "before\x1b[?2026h" && g.holding());
+    CHECK(g.Pass("still frame 1 ", 20).empty() && g.holding());
+    CHECK(g.Pass("end\x1b[?2026lafter", 30) == "frame 1 still frame 1 end\x1b[?2026lafter" && !g.holding());
+    // Two updates in one read, and the end of one split between reads.
+    CHECK(g.Pass("\x1b[?2026ha\x1b[?2026l\x1b[?2026hb\x1b[?20", 40) == "\x1b[?2026ha\x1b[?2026l\x1b[?2026h");
+    CHECK(g.Pass("26lc", 50) == "b\x1b[?2026lc" && !g.holding());
+    // An update that never ends is shown after a while.
+    CHECK(g.Pass("\x1b[?2026hstuck", 100) == "\x1b[?2026h");
+    CHECK(g.Expire(100 + SyncGate::kMaxHoldMs).empty());
+    CHECK(g.Expire(100 + SyncGate::kMaxHoldMs + 1) == "stuck" && !g.holding());
+    CHECK(g.Pass("\x1b[?2026hx", 2000) == "\x1b[?2026h" && g.Pass("y", 2000 + SyncGate::kMaxHoldMs + 1) == "xy");
+}
+
 static void TestDosBox() {
     using namespace tn::dosbox;
     // Arguments as Windows programs read them back.
@@ -2116,6 +2189,8 @@ int main() {
     TestShellPaths();
     TestVaultParsing();
     TestDosBox();
+    TestAgentTerminalFeatures();
+    TestSyncGate();
 #ifdef _WIN32
     TestEverythingLive();
 #endif

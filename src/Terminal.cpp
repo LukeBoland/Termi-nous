@@ -1,6 +1,8 @@
 #include "Terminal.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cstdio>
 #include <cwctype>
 
 #include "Utf.h"
@@ -48,6 +50,28 @@ Cell Terminal::BlankCell() const {
     return c;
 }
 
+const std::string& Terminal::LinkTarget(uint16_t id) const {
+    static const std::string kNone;
+    return id < links_.size() ? links_[id] : kNone;
+}
+
+int Terminal::ModeStatus(int mode, bool priv) const {
+    auto status = [](bool on) { return on ? 1 : 2; };
+    if (!priv) return mode == 4 ? status(insertMode_) : 0;
+    switch (mode) {
+        case 1: return status(appCursorKeys_);
+        case 6: return status(originMode_);
+        case 7: return status(autoWrap_);
+        case 25: return status(cursorVisible_);
+        case 47: case 1047: case 1049: return status(usingAlt_);
+        case 9: case 1000: case 1002: case 1003: return status(mouseMode_ == mode);
+        case 1004: return status(focusReporting_);
+        case 2004: return status(bracketedPaste_);
+        case 2026: return status(syncOutput_);
+        default: return 0;
+    }
+}
+
 Line Terminal::BlankLine() const {
     Line l;
     l.cells.assign(static_cast<size_t>(cols_), BlankCell());
@@ -71,6 +95,11 @@ void Terminal::Reset() {
     usingAlt_ = false;
     mouseMode_ = 0;
     decGraphics_ = false;
+    focusReporting_ = false;
+    syncOutput_ = false;
+    keyFlags_.clear();
+    altKeyFlags_.clear();
+    progressState_ = progressValue_ = 0;
     state_ = State::Ground;
     tabStops_.assign(static_cast<size_t>(cols_), false);
     for (int i = 0; i < cols_; i += 8) tabStops_[static_cast<size_t>(i)] = true;
@@ -409,6 +438,14 @@ void Terminal::CsiDispatch(char32_t c) {
 
     if (!intermediates_.empty()) {
         if (intermediates_ == " " && c == 'q') return;  // DECSCUSR cursor style (ignored)
+        if (intermediates_ == "$" && c == 'p') {        // DECRQM: is this mode set?
+            if (onResponse) {
+                const int mode = Param(0, 0);
+                onResponse(std::string(priv ? "\x1b[?" : "\x1b[") + std::to_string(mode) + ";" +
+                           std::to_string(ModeStatus(mode, priv)) + "$y");
+            }
+            return;
+        }
         if (intermediates_ == "!" && c == 'p') {        // DECSTR soft reset
             pen_ = Cell(); cursorVisible_ = true; originMode_ = false; autoWrap_ = true; insertMode_ = false;
             scrollTop_ = 0; scrollBottom_ = rows_ - 1;
@@ -417,6 +454,27 @@ void Terminal::CsiDispatch(char32_t c) {
     }
     if (privateMarker_ == '>' || privateMarker_ == '<' || privateMarker_ == '=') {
         if (c == 'c' && privateMarker_ == '>' && onResponse) onResponse("\x1b[>0;10;1c");
+        if (c == 'u') {
+            // The Kitty keyboard protocol: > pushes flags, < pops some, = sets the ones in force.
+            auto& stack = usingAlt_ ? altKeyFlags_ : keyFlags_;
+            const int flags = std::clamp(Param(0, 0), 0, 31);
+            if (privateMarker_ == '>') {
+                stack.push_back(flags);
+                if (stack.size() > 16) stack.erase(stack.begin());
+            } else if (privateMarker_ == '<') {
+                for (int i = 0; i < std::max(1, Param(0, 1)) && !stack.empty(); ++i) stack.pop_back();
+            } else {
+                const int mode = Param(1, 1);
+                int now = stack.empty() ? 0 : stack.back();
+                now = mode == 2 ? (now | flags) : mode == 3 ? (now & ~flags) : flags;
+                if (stack.empty()) stack.push_back(now);
+                else stack.back() = now;
+            }
+        }
+        return;
+    }
+    if (priv && c == 'u') {  // which Kitty keyboard flags are in force
+        if (onResponse) onResponse("\x1b[?" + std::to_string(keyboardFlags()) + "u");
         return;
     }
     // With '?', only these mean much the same as without. The rest are something else entirely: vi's "ESC [ ? 4 m" asks
@@ -526,6 +584,8 @@ void Terminal::SetMode(int mode, bool priv, bool on) {
         case 1049: SwitchAltScreen(on, true); break;
         case 1048: if (on) SaveCursor(); else RestoreCursor(); break;
         case 2004: bracketedPaste_ = on; break;
+        case 1004: focusReporting_ = on; break;
+        case 2026: syncOutput_ = on; break;
         case 9: case 1000: case 1002: case 1003: mouseMode_ = on ? mode : 0; break;
         default: break;
     }
@@ -688,6 +748,43 @@ void Terminal::OscDispatch() {
             path = slash == std::string::npos ? std::string() : path.substr(slash);
         }
         cwd_ = path;
+    } else if (cmd == "8") {
+        // OSC 8 ; params ; URI: what is printed from here on leads there, until an empty URI.
+        const size_t uriAt = arg.find(';');
+        const std::string uri = uriAt == std::string::npos ? std::string() : arg.substr(uriAt + 1);
+        if (uri.empty() || uri.size() > 2048) {
+            pen_.link = 0;
+        } else {
+            auto it = linkIds_.find(uri);
+            if (it != linkIds_.end()) {
+                pen_.link = it->second;
+            } else if (links_.size() < 60000) {
+                const uint16_t id = static_cast<uint16_t>(links_.size());
+                links_.push_back(uri);
+                linkIds_[uri] = id;
+                pen_.link = id;
+            } else {
+                pen_.link = 0;  // too many to remember
+            }
+        }
+    } else if (cmd == "777") {
+        // OSC 777 ; notify ; title ; body
+        if (arg.rfind("notify;", 0) == 0) {
+            const std::string rest = arg.substr(7);
+            const size_t split = rest.find(';');
+            if (onNotify) onNotify(rest.substr(0, split), split == std::string::npos ? std::string() : rest.substr(split + 1));
+        }
+    } else if (cmd == "9" && arg.rfind("4;", 0) == 0) {
+        // OSC 9 ; 4 ; state ; value: progress, as Windows Terminal shows it.
+        const std::string numbers = arg.substr(2);
+        const size_t split = numbers.find(';');
+        const int state = std::atoi(numbers.c_str());
+        const int value = split == std::string::npos ? 0 : std::atoi(numbers.c_str() + split + 1);
+        progressState_ = std::clamp(state, 0, 4);
+        progressValue_ = std::clamp(value, 0, 100);
+    } else if (cmd == "9" && !arg.empty() && !std::isdigit(static_cast<unsigned char>(arg[0]))) {
+        // OSC 9 ; message: a notification (ConEmu's numbered OSC 9 commands are something else).
+        if (onNotify) onNotify(std::string(), arg);
     } else if (cmd == "9" && arg.rfind("9;", 0) == 0) {
         // Windows Terminal style CWD: OSC 9;9;"C:\path"
         std::string path = arg.substr(2);

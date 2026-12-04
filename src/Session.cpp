@@ -16,6 +16,16 @@
 
 namespace tn {
 
+namespace {
+
+uint64_t NowMs() {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch())
+                                     .count());
+}
+
+}  // namespace
+
 #ifdef _WIN32
 
 namespace {
@@ -246,6 +256,13 @@ PaneSession::PaneSession(uint64_t id, const Profile& profile, int cols, int rows
         if (session_) session_->Write(resp);
     };
     term_.onBell = [this]() { bellPending_ = true; };
+    term_.onNotify = [this](const std::string& title, const std::string& body) {
+        // Marked like a bell on its tab, and shown as a notification when the user is elsewhere.
+        bellPending_ = true;
+        notifyPending_ = true;
+        notifyTitle_ = title.substr(0, 200);
+        notifyBody_ = body.substr(0, 1000);
+    };
 
     for (const auto& t : triggers) {
         CompiledTrigger ct;
@@ -338,9 +355,12 @@ bool PaneSession::DrainOutput(bool isActivePane, std::string* triggerAlertOut) {
         chunk.swap(pendingOut_);
     }
 
+    WriteLogEvent(chunk);  // as it came
+    // An update the program marked as one is shown once it is all here.
+    const std::string shown = sync_.Pass(chunk, NowMs());
+    if (shown.empty()) return false;
     int64_t prevEnd = term_.endLine();
-    term_.Feed(chunk);
-    WriteLogEvent(chunk);
+    term_.Feed(shown);
 
     if (!isActivePane) unreadActivity_ = true;
 
@@ -355,6 +375,23 @@ bool PaneSession::DrainOutput(bool isActivePane, std::string* triggerAlertOut) {
             }
         }
     }
+    return true;
+}
+
+bool PaneSession::TakeNotification(std::string& title, std::string& body) {
+    if (!notifyPending_) return false;
+    notifyPending_ = false;
+    title.swap(notifyTitle_);
+    body.swap(notifyBody_);
+    notifyTitle_.clear();
+    notifyBody_.clear();
+    return true;
+}
+
+bool PaneSession::FlushHeldOutput() {
+    const std::string late = sync_.Expire(NowMs());
+    if (late.empty()) return false;
+    term_.Feed(late);
     return true;
 }
 
