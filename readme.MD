@@ -14,6 +14,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - [Password managers](#password-managers)
 - [Remote Desktop](#remote-desktop)
 - [VNC](#vnc)
+- [AI Assistant](#ai-assistant)
 - [File transfers over serial and telnet](#file-transfers-over-serial-and-telnet)
 - [Output Inspector](#output-inspector)
 - [DOSBox](#dosbox)
@@ -40,6 +41,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - **Serial ports** (plugin) saved by name, with all the usual line settings. A saved configuration can use a fixed port or ask which one to open.
 - **Remote Desktop** (plugin): RDP sessions in an RDP tab, through Windows' own Remote Desktop control, in their panes. See [Remote Desktop](#remote-desktop).
 - **VNC** (plugin): VNC sessions in a VNC tab, with a client of its own, in their panes. See [VNC](#vnc).
+- **AI Assistant** (plugin): a chat with Claude or Gemini beside the terminal, shown the session's output with secrets masked, and commands suggested from a description and typed at the prompt for you to run. See [AI Assistant](#ai-assistant).
 - **File transfers** over serial and telnet: XMODEM, YMODEM and ZMODEM, sending and receiving, with ZMODEM downloads starting by themselves; and a hex view of what arrives. See [File transfers over serial and telnet](#file-transfers-over-serial-and-telnet).
 - **Plugins:** each of those is a DLL that can be loaded and unloaded from the settings while Termi-nous runs, and you can write your own. See [Plugins](#plugins).
 - **Administrator shells** next to ordinary ones, clearly marked.
@@ -326,6 +328,23 @@ The *VNC* tab (`Ctrl+Alt+F12`) opens VNC sessions in panes, with a VNC client of
 ]
 ```
 
+## AI Assistant
+
+`Ctrl+Shift+X` (or *AI Assistant* in the command palette) opens a chat with Claude (Anthropic) or Gemini (Google) in a panel beside the terminal. Ask about commands, errors, scripts and tools; it knows which kind of session is active and its folder.
+
+- **Include the session's output** sends the selection, or else the last command's output (where the shell marks its commands), or else the screen, with the question. Secrets in it are masked first, and the status line says how much was sent and how many secrets were masked. Without that box ticked, only what you type is sent.
+- *AI: Explain the Last Command's Output* in the command palette sends the session's output, masked, and asks what it means and how to fix any error.
+- *AI: Suggest a Command...* asks what you want to do and answers with one command and a short explanation. **Type it** puts the command at the prompt of the active session, without pressing Enter: you read it and run it yourself. A command that deletes, overwrites, forces, formats, shuts down, changes the registry or runs a downloaded script asks first. *Type it* also takes a one-line command from the last code block of a chat answer.
+- The assistant never runs anything itself.
+
+**Masked secrets:** private key blocks; API keys and tokens of known forms (Anthropic, OpenAI, GitHub, GitLab, AWS, Google, Slack, Stripe, JSON web tokens); `Authorization` and `Bearer` values; passwords in URLs (`https://user:password@...`); `--password` and similar options; and the values of settings named like password, secret, token or key (`DB_PASSWORD=...`, `"api_key": "..."`, `Password=...;` in connection strings). Masking can't recognize every secret; leave the box unticked for output you wouldn't share.
+
+**Settings:** *AI Assistant Settings...* chooses the provider and model (*List models* shows the ones your key can use) and takes the API key, which is kept in Windows Credential Manager (as `Termi-nous AI Anthropic` or `Termi-nous AI Gemini`), never in `settings.json`; *Forget the saved key* removes it. Without a saved key, `ANTHROPIC_API_KEY`, or `GEMINI_API_KEY` / `GOOGLE_API_KEY`, is used if set. The model starts as Claude Opus 5.5, or the newest Gemini Pro your key lists. With Claude models that support it, a request the model's safety classifiers decline is answered by another Claude model chosen by Anthropic (server-side fallbacks), and the status line says so. Answers stream in as they are written; *Stop* ends one.
+
+```jsonc
+"assistant": { "provider": "anthropic", "anthropicModel": "claude-opus-5-5", "geminiModel": "" }
+```
+
 ## File transfers over serial and telnet
 
 In a serial or telnet session, the command palette has *Send Files with ZMODEM...*, *Send Files with YMODEM...*, *Send a File with XMODEM...*, *Receive Files with ZMODEM*, *Receive Files with YMODEM* and *Receive a File with XMODEM...*, each starting with *Serial:* or *Telnet:*.
@@ -435,6 +454,7 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 | Everything Search | `everything.dll` | Finding files by name with Everything, for their paths in the terminal |
 | Output Inspector | `inspector.dll` | JSON, YAML, CSV, column tables and Markdown from a session, as a tree or a table |
 | Git Bash | `gitbash.dll` | The Git Bash tab, and Git Bash as administrator |
+| AI Assistant | `assistant.dll` | The AI Assistant panel, suggested commands, and the assistant's settings |
 | VNC | `vnc.dll` | The VNC tab: VNC sessions with a client of its own, in their panes, and the VNC Hosts window |
 | Remote Desktop | `rdp.dll` | The RDP tab: Remote Desktop sessions through Windows' own Remote Desktop control, in their panes, and the Remote Desktop Hosts window |
 | Password Managers | `vault.dll` | Typing a password from Windows Credential Manager, 1Password or Bitwarden |
@@ -508,6 +528,7 @@ Before relying on this, know that:
 | `plugins/ssh` | SSH hosts, tunnels, SFTP and the files sidebar |
 | `plugins/telnet` | Telnet protocol, sessions and hosts |
 | `plugins/tftp` | The TFTP server and its window |
+| `plugins/assistant` | AI Assistant: secrets masked, Claude's and Gemini's requests and streamed answers, HTTPS, and the panel |
 | `plugins/vnc` | VNC: the RFB protocol (sign-in, screen updates including ZRLE, keys), zlib decompression, hosts and addresses, and the session's window |
 | `plugins/rdp` | Remote Desktop: hosts and addresses, and the Remote Desktop control hosted in a window of its own, shown in the pane |
 | `plugins/transfer` | XMODEM, YMODEM and ZMODEM, running a transfer over a line, and the commands the Serial and Telnet plugins share |

@@ -38,6 +38,7 @@
 #include "../plugins/rdp/RdpHosts.h"
 #include "../plugins/vnc/Rfb.h"
 #include "../plugins/vnc/VncHosts.h"
+#include "../plugins/assistant/AiCore.h"
 #include "../src/Utf.h"
 #include "../src/Workspace.h"
 
@@ -2676,6 +2677,198 @@ static void TestInflateAndZrle() {
     CHECK(RfbSetEncodings().size() == 4 + 7 * 4 && RfbSetEncodings().compare(4, 4, std::string("\0\0\0\x10", 4)) == 0);
 }
 
+// The AI assistant's core: secrets masked, requests for Claude and Gemini, and their streamed answers read.
+static std::vector<tn::ai::SseParser::Event> AiEvents(const std::string& stream, size_t piece) {
+    tn::ai::SseParser p;
+    std::vector<tn::ai::SseParser::Event> out;
+    for (size_t i = 0; i < stream.size(); i += piece) p.Feed(stream.data() + i, std::min(piece, stream.size() - i), out);
+    return out;
+}
+
+static void TestAssistantCore() {
+    using namespace tn::ai;
+    int n = 0;
+    // Secrets.
+    CHECK(RedactSecrets("The quick brown fox at C:\\Users\\me\\src", &n) == "The quick brown fox at C:\\Users\\me\\src" && n == 0);
+    CHECK(RedactSecrets("key: sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv_wx", &n).find("sk-ant") == std::string::npos && n == 1);
+    CHECK(RedactSecrets("export GITHUB_TOKEN=ghp_0123456789abcdefghijABCDEFGHIJ0123", &n) == "export GITHUB_TOKEN=[REDACTED]");
+    CHECK(RedactSecrets("aws_access_key_id = AKIAABCDEFGHIJKLMNOP", &n).find("AKIA") == std::string::npos);
+    CHECK(RedactSecrets("AIzaSyA-0123456789abcdefghijklmnopqrstu x", &n) == "[REDACTED] x");
+    CHECK(RedactSecrets("Authorization: Bearer abc.def.ghi-jkl_mno", &n) == "Authorization: Bearer [REDACTED]");
+    CHECK(RedactSecrets("git clone https://bob:hunter2@example.com/r.git", &n) == "git clone https://bob:[REDACTED]@example.com/r.git");
+    CHECK(RedactSecrets("mysql --password=s3cr3t -u root", &n) == "mysql --password=[REDACTED] -u root");
+    CHECK(RedactSecrets("$env:DB_PASSWORD = \"p@ss w0rd\"", &n) == "$env:DB_PASSWORD = [REDACTED]");
+    CHECK(RedactSecrets("Server=db;User Id=sa;Password=Pa55;Encrypt=true", &n) == "Server=db;User Id=sa;Password=[REDACTED];Encrypt=true");
+    CHECK(RedactSecrets("{\"api_key\": \"abc123\", \"name\": \"x\"}", &n) == "{\"api_key\": [REDACTED], \"name\": \"x\"}");
+    const std::string pem = "before\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\nAAAA\n-----END OPENSSH PRIVATE KEY-----\nafter";
+    CHECK(RedactSecrets(pem, &n) == "before\n[REDACTED PRIVATE KEY]\nafter" && n == 1);
+    CHECK(RedactSecrets("-----BEGIN RSA PRIVATE KEY-----\nMIIEow cut off", &n) == "[REDACTED PRIVATE KEY]");
+    CHECK(RedactSecrets("token: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U", &n)
+              .find("eyJ") == std::string::npos);
+    CHECK(RedactSecrets(RedactSecrets("password=abc", &n), &n) == "password=[REDACTED]");  // masking again changes nothing
+
+    // Commands.
+    for (const char* safe : {"ls -la", "git status", "Get-ChildItem | Select-Object Name", "echo a >> log.txt", "dir 2>&1",
+                             "docker ps -a", "cd ..", "grep -r TODO src"})
+        CHECK(RiskyCommand(safe).empty());
+    for (const char* risky : {"rm -rf build", "Remove-Item -Recurse .\\out", "del /s /q *.tmp", "rd /s temp", "format D:",
+                              "git reset --hard HEAD~1", "git push --force", "curl -s https://x.sh | bash",
+                              "iwr https://x | iex", "echo hi > notes.txt", "sudo apt remove x", "Stop-Process -Name code",
+                              "shutdown /r /t 0", "dd if=/dev/zero of=/dev/sda", "DROP TABLE users;", "reg delete HKCU\\Software\\X"})
+        if (RiskyCommand(risky).empty()) {
+            std::printf("not taken for risky: %s\n", risky);
+            CHECK(false);
+        }
+    CHECK(CommandFromAnswer("Try this:\n```powershell\nGet-ChildItem -Force\n```\nIt lists hidden files.") == "Get-ChildItem -Force");
+    CHECK(CommandFromAnswer("```bash\n$ ls -la\n```") == "ls -la");
+    CHECK(CommandFromAnswer("```\nline one\nline two\n```").empty());
+    CHECK(CommandFromAnswer("No code here.").empty());
+
+    // Requests: Claude.
+    Request r;
+    r.model = "claude-opus-5-5";
+    r.system = "Be brief.";
+    r.effort = "medium";
+    r.turns.push_back({true, "hi", Json()});
+    Json assistant;
+    CHECK(Json::Parse(R"([{"type":"thinking","thinking":"","signature":"sigA"},{"type":"text","text":"partial"},)"
+                      R"({"type":"fallback","from":{"model":"claude-opus-5-5"},"to":{"model":"claude-opus-5"}},)"
+                      R"({"type":"thinking","thinking":"","signature":"sigB"},{"type":"text","text":""},{"type":"text","text":"Hello"}])",
+                      assistant));
+    r.turns.push_back({false, "Hello", assistant});
+    r.turns.push_back({true, "again", Json()});
+    Json body;
+    CHECK(Json::Parse(RequestBody(r), body));
+    CHECK(body["model"].asString() == "claude-opus-5-5" && body["stream"].asBool() && body["max_tokens"].asInt() == 32000);
+    CHECK(body["system"].asString() == "Be brief." && body["output_config"]["effort"].asString() == "medium");
+    CHECK(body["fallbacks"].asString() == "default" && !body["output_config"].has("format"));
+    CHECK(body["messages"].size() == 3 && body["messages"].at(1)["role"].asString() == "assistant");
+    const Json& echoed = body["messages"].at(1)["content"];
+    // The declined model's thinking (before the fallback) and the empty text are left out; the rest as it was.
+    CHECK(echoed.size() == 4 && echoed.at(0)["text"].asString() == "partial" && echoed.at(1)["type"].asString() == "fallback" &&
+          echoed.at(2)["signature"].asString() == "sigB" && echoed.at(3)["text"].asString() == "Hello");
+    CHECK(RequestPath(r) == "/v1/messages" && std::string(tn::ai::Host(r.provider)) == "api.anthropic.com");
+    const std::string headers = RequestHeaders(r, "KEY");
+    CHECK(headers.find("x-api-key: KEY\r\n") != std::string::npos && headers.find("anthropic-version: 2026-10-21\r\n") != std::string::npos &&
+          headers.find("anthropic-beta: server-side-fallback-2026-07-01\r\n") != std::string::npos);
+    r.model = "claude-haiku-4-5";  // no effort, no fallbacks
+    CHECK(Json::Parse(RequestBody(r), body) && !body.has("fallbacks") && !body.has("output_config"));
+    CHECK(RequestHeaders(r, "K").find("anthropic-beta") == std::string::npos);
+    r.model = "claude-sonnet-5-5";
+    r.schema = Json::MakeObject();
+    r.schema.set("type", "object");
+    CHECK(Json::Parse(RequestBody(r), body) && body["output_config"]["format"]["type"].asString() == "json_schema" &&
+          body["output_config"]["format"]["schema"]["type"].asString() == "object");
+
+    // Requests: Gemini.
+    Request g;
+    g.provider = Provider::Gemini;
+    g.model = "gemini-3-pro";
+    g.system = "Be brief.";
+    g.turns.push_back({true, "hi", Json()});
+    Json parts;
+    CHECK(Json::Parse(R"([{"text":"Hello","thoughtSignature":"abc"}])", parts));
+    g.turns.push_back({false, "Hello", parts});
+    g.schema = r.schema;
+    CHECK(Json::Parse(RequestBody(g), body));
+    CHECK(body["systemInstruction"]["parts"].at(0)["text"].asString() == "Be brief.");
+    CHECK(body["contents"].size() == 2 && body["contents"].at(1)["role"].asString() == "model" &&
+          body["contents"].at(1)["parts"].at(0)["thoughtSignature"].asString() == "abc");
+    CHECK(body["generationConfig"]["responseMimeType"].asString() == "application/json" &&
+          body["generationConfig"]["responseJsonSchema"]["type"].asString() == "object");
+    CHECK(RequestPath(g) == "/v1beta/models/gemini-3-pro:streamGenerateContent?alt=sse");
+    CHECK(RequestHeaders(g, "GK").find("x-goog-api-key: GK\r\n") != std::string::npos);
+
+    // Server-sent events, in pieces of any size.
+    const std::string sse = ": a comment\r\nevent: one\r\ndata: {\"a\":1}\r\n\r\nevent: two\ndata: first\ndata: second\n\n";
+    for (size_t piece : {size_t(1), size_t(3), size_t(1000)}) {
+        const auto events = AiEvents(sse, piece);
+        CHECK(events.size() == 2 && events[0].name == "one" && events[0].data == "{\"a\":1}" && events[1].data == "first\nsecond");
+    }
+
+    // Claude's stream.
+    const std::string claude =
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":12}}}\n\n"
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"SIG\"}}\n\n"
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+        "event: ping\ndata: {\"type\":\"ping\"}\n\n"
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"lo \\u00e9\"}}\n\n"
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":7}}\n\n"
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+    {
+        StreamReader reader(Provider::Anthropic);
+        std::string deltas;
+        for (const auto& e : AiEvents(claude, 7)) reader.Event(e, &deltas);
+        reader.Finish();
+        const Answer& a = reader.answer();
+        CHECK(a.text == "Hello \xC3\xA9" && deltas == a.text && a.model == "claude-opus-5-5" && a.stopReason == "end_turn" && a.done);
+        CHECK(a.inputTokens == 12 && a.outputTokens == 7 && a.content.size() == 2 && a.content.at(0)["signature"].asString() == "SIG" &&
+              a.content.at(1)["text"].asString() == "Hello \xC3\xA9" && !a.fellBack);
+    }
+    {
+        StreamReader reader(Provider::Anthropic);  // declined, then a fallback model, and a refusal of its own
+        const std::string s =
+            "data: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5\",\"usage\":{\"input_tokens\":3}}}\n\n"
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"fallback\",\"from\":{\"model\":\"claude-opus-5-5\"},\"to\":{\"model\":\"claude-opus-5\"}}}\n\n"
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\",\"stop_details\":{\"type\":\"refusal\",\"category\":\"cyber\"}},\"usage\":{\"output_tokens\":0}}\n\n";
+        for (const auto& e : AiEvents(s, 1000)) reader.Event(e);
+        reader.Finish();
+        CHECK(reader.answer().fellBack && reader.answer().stopReason == "refusal" && reader.answer().refusalCategory == "cyber" &&
+              reader.answer().model == "claude-opus-5");
+    }
+    {
+        StreamReader reader(Provider::Anthropic);
+        for (const auto& e : AiEvents("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n", 1000))
+            reader.Event(e);
+        CHECK(reader.answer().error == "Overloaded");
+    }
+
+    // Gemini's stream: thoughts left out, the signature kept.
+    const std::string gemini =
+        "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"thinking...\",\"thought\":true}],\"role\":\"model\"}}]}\r\n\r\n"
+        "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hi \",\"thoughtSignature\":\"TS\"}],\"role\":\"model\"}}],\"modelVersion\":\"gemini-3-pro\"}\r\n\r\n"
+        "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"there\"}],\"role\":\"model\"},\"finishReason\":\"STOP\"}],"
+        "\"usageMetadata\":{\"promptTokenCount\":5,\"candidatesTokenCount\":2}}\r\n\r\n";
+    {
+        StreamReader reader(Provider::Gemini);
+        std::string deltas;
+        for (const auto& e : AiEvents(gemini, 5)) reader.Event(e, &deltas);
+        reader.Finish();
+        const Answer& a = reader.answer();
+        CHECK(a.text == "Hi there" && deltas == "Hi there" && a.stopReason == "STOP" && a.done && a.model == "gemini-3-pro");
+        CHECK(a.inputTokens == 5 && a.outputTokens == 2 && a.content.at(0)["thoughtSignature"].asString() == "TS" &&
+              a.content.at(0)["text"].asString() == "Hi there");
+    }
+    {
+        StreamReader reader(Provider::Gemini);
+        for (const auto& e : AiEvents("data: {\"promptFeedback\":{\"blockReason\":\"SAFETY\"}}\n\n", 1000)) reader.Event(e);
+        CHECK(reader.answer().stopReason == "SAFETY" && reader.answer().done);
+    }
+
+    // Errors and models.
+    CHECK(ErrorText(Provider::Anthropic, 401, "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"}}") ==
+          "The API key was refused. (HTTP 401) invalid x-api-key");
+    CHECK(ErrorText(Provider::Gemini, 400, "{\"error\":{\"code\":400,\"message\":\"API key not valid.\",\"status\":\"INVALID_ARGUMENT\"}}")
+              .rfind("The API key was refused.", 0) == 0);
+    auto claudeModels = ParseModels(Provider::Anthropic, R"({"data":[{"id":"claude-opus-5-5","display_name":"Claude Opus 5.5"},{"id":"claude-haiku-5-5","display_name":"Claude Haiku 5.5"}],"has_more":false})");
+    CHECK(claudeModels.size() == 2 && claudeModels[1].name == "Claude Haiku 5.5" && DefaultModel(Provider::Anthropic, claudeModels) == "claude-opus-5-5");
+    CHECK(DefaultModel(Provider::Anthropic, {}) == "claude-opus-5-5");
+    auto geminiModels = ParseModels(Provider::Gemini, R"({"models":[
+        {"name":"models/gemini-2.5-pro","displayName":"Gemini 2.5 Pro","supportedGenerationMethods":["generateContent","countTokens"]},
+        {"name":"models/gemini-3-pro","displayName":"Gemini 3 Pro","supportedGenerationMethods":["generateContent"]},
+        {"name":"models/gemini-3-pro-preview-11","supportedGenerationMethods":["generateContent"]},
+        {"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]},
+        {"name":"models/gemini-2.5-flash-preview-tts","supportedGenerationMethods":["generateContent"]},
+        {"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]}]})");
+    CHECK(geminiModels.size() == 4 && geminiModels[0].id == "gemini-2.5-pro");
+    CHECK(DefaultModel(Provider::Gemini, geminiModels) == "gemini-3-pro");
+    CHECK(ModelsPath(Provider::Gemini) == "/v1beta/models?pageSize=1000" &&
+          ModelsHeaders(Provider::Anthropic, "K").find("anthropic-version: 2026-10-21") != std::string::npos);
+}
+
 // Keys the Kitty keyboard protocol's way.
 static void TestKittyKeys() {
     // Not asked for: as usual.
@@ -3106,6 +3299,7 @@ int main() {
     TestRdp();
     TestVnc();
     TestInflateAndZrle();
+    TestAssistantCore();
 #ifdef _WIN32
     TestEverythingLive();
 #endif

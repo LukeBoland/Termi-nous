@@ -32,6 +32,8 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rdp", "plugins\rdp\rdp.vcxp
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "vnc", "plugins\vnc\vnc.vcxproj", "{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0D}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "assistant", "plugins\assistant\assistant.vcxproj", "{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0E}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -94,6 +96,10 @@ Global
 		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0D}.Debug|x64.Build.0 = Debug|x64
 		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0D}.Release|x64.ActiveCfg = Release|x64
 		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0D}.Release|x64.Build.0 = Release|x64
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0E}.Debug|x64.ActiveCfg = Debug|x64
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0E}.Debug|x64.Build.0 = Debug|x64
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0E}.Release|x64.ActiveCfg = Release|x64
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0E}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -112,5 +118,6 @@ Global
 		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0B} = {5E0D4A2B-1C3F-4B6A-8E9D-0F1A2B3C4D50}
 		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0C} = {5E0D4A2B-1C3F-4B6A-8E9D-0F1A2B3C4D50}
 		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0D} = {5E0D4A2B-1C3F-4B6A-8E9D-0F1A2B3C4D50}
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0E} = {5E0D4A2B-1C3F-4B6A-8E9D-0F1A2B3C4D50}
 	EndGlobalSection
 EndGlobal

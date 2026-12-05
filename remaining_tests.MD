@@ -25,6 +25,7 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 
 ## Can be done here
 
+- [ ] **AI Assistant with real accounts:** the settings (a key saved and forgotten, *List models* for Claude and Gemini); a chat streamed from each, several turns, *Stop*, *New chat*; the session's output included (and what was masked); *Explain the Last Command's Output*; *Suggest a Command...* and *Type it*, the warning for a risky command; a refusal and a fallback (Claude); a wrong key; no network. Needs the user's Anthropic and Gemini API keys, entered by the user.
 - [ ] **AI Agents:** starting an agent in each kind of folder offered (the session's folder, a recent one, home, *Choose a folder...*), the session's name ("GitHub Copilot CLI - folder"), and the folder being remembered. Starting the VS Code Copilot shim may download the Copilot CLI, so this needs a go-ahead or another agent.
 - [ ] **AI Agents:** a WSL session's folder offered through `\\wsl.localhost`, and a Windows agent starting there.
 - [ ] **DOSBox:** an emulator started in the session's folder and with *Choose a folder...*, and the folder remembered (a recent folder is tested); *Add a game...* and the game it saves; the plugin unloaded while DOSBox runs.
