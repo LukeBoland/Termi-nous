@@ -623,9 +623,22 @@ void PaneSession::Resize(int cols, int rows) {
     cols = std::max(2, cols);
     rows = std::max(1, rows);
     if (cols == term_.cols() && rows == term_.rows()) return;
+    const auto rangesBefore = Ranges();
+    const int64_t totalBefore = ViewLineCount(term_.firstLine(), term_.endLine(), rangesBefore);
+    const int oldMax = MaxScroll();
+    const bool atBottom = scrollOffset_ <= 0 || scrollOffset_ >= oldMax;
+
     term_.Resize(cols, rows);
     if (session_) session_->Resize(cols, rows);
-    scrollOffset_ = std::clamp(scrollOffset_, 0, MaxScroll());
+
+    const auto rangesAfter = Ranges();
+    const int64_t totalAfter = ViewLineCount(term_.firstLine(), term_.endLine(), rangesAfter);
+
+    if (atBottom) {
+        scrollOffset_ = 0;
+    } else {
+        scrollOffset_ = std::clamp(scrollOffset_ + static_cast<int>(totalAfter - totalBefore), 0, MaxScroll());
+    }
 }
 
 void PaneSession::ScrollBy(int deltaLines) { scrollOffset_ = std::clamp(scrollOffset_ + deltaLines, 0, MaxScroll()); }
