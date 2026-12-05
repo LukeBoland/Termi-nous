@@ -79,6 +79,8 @@ struct RenderState {
     std::string launcherFilterCategory;  // "", "local", "wsl", "ssh", "serial"
 
     std::string statusBanner;
+    // Where the mouse is over the terminals' window (DIPs), or -1 when it isn't: the status message fades under it.
+    float mouseX = -1.0f, mouseY = -1.0f;
 
     // Marks at the end of the tab bar, from plugins, such as a server that is running. LayoutBar sets their rects.
     struct BarMark {
@@ -145,6 +147,8 @@ public:
     // kOverlayInside for the rest of the box, or kOverlayOutside.
     static constexpr int kOverlayInside = -1, kOverlayOutside = -2;
     int OverlayHit(const RenderState& state, float x, float y) const;
+    // Where the floating status message was last drawn (window DIPs); empty when none is shown.
+    const RectF& bannerRect() const { return bannerRect_; }
 
 private:
     bool EnsureDeviceResources();
@@ -174,7 +178,11 @@ private:
     ComPtr<IWICImagingFactory> wic_;
     uint64_t frame_ = 0;
     void DrawOverlay(const RenderState& state, float width, float height);
-    void DrawStatusBanner(const std::string& msg, float width, float height);
+    // The status message in `area` (the terminals' part of the window), out of the way of the active cursor's line.
+    void DrawStatusBanner(const RenderState& state, const RectF& area);
+    RectF bannerRect_{};
+    RectF cursorLine_{};  // the active pane's cursor line and the one after it, in window DIPs, this frame
+    bool haveCursorLine_ = false;
 
     HWND hwnd_ = nullptr;
     ComPtr<ID2D1Factory> d2dFactory_;

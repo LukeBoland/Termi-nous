@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <regex>
 
+#include "BannerLayout.h"
 #include "Utf.h"
 
 namespace tn {
@@ -310,6 +311,7 @@ void Renderer::Render(RenderState& state) {
     rt_->SetTransform(D2D1::Matrix3x2F::Translation(0.0f, -state.paneShift));
 
     RectF workArea{0.0f, 0.0f, width - state.reservedRight, height};
+    haveCursorLine_ = false;
     state.paneLayouts.clear();
     state.dividerHits.clear();
 
@@ -337,9 +339,8 @@ void Renderer::Render(RenderState& state) {
         DrawOverlay(state, width, height);
     }
 
-    if (!state.statusBanner.empty()) {
-        DrawStatusBanner(state.statusBanner, width, height);
-    }
+    if (!state.statusBanner.empty()) DrawStatusBanner(state, RectF{0.0f, 0.0f, width - state.reservedRight, height});
+    else bannerRect_ = RectF{};
 
     if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
         DiscardDeviceResources();
@@ -895,6 +896,13 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
 
     DrawImages(term, view, content, state.privacyMode);
 
+    // The line being typed on, and the one after it (a long command wraps), kept clear of the status message.
+    if (isActive && pane->scrollOffset() == 0 && cursorRow >= 0) {
+        const float top = content.top + cursorRow * cellHeight_ - state.paneShift;
+        cursorLine_ = RectF{content.left, top, content.right, top + 2.0f * cellHeight_};
+        haveCursorLine_ = true;
+    }
+
     // Cursor (drawn when at bottom of scrollback and cursor is visible), on the row its line is shown on.
     if (pane->scrollOffset() == 0 && cursorRow >= 0 && term.cursorVisible() && (!isActive || state.cursorBlinkOn)) {
         float cx = content.left + term.cursorX() * cellWidth_;
@@ -1016,18 +1024,47 @@ int Renderer::OverlayHit(const RenderState& state, float x, float y) const {
     return index < state.overlayItems.size() ? static_cast<int>(index) : kOverlayInside;
 }
 
-void Renderer::DrawStatusBanner(const std::string& msg, float width, float height) {
-    if (!uiSmallFormat_) return;
-    float bw = std::min(520.0f, width - 24.0f);
-    RectF r{width - bw - 12.0f, height - 36.0f, width - 12.0f, height - 8.0f};
-    brush_->SetColor(RgbToD2D(0x1E293B, 0.95f));
-    rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left, r.top, r.right, r.bottom), 5.0f, 5.0f),
-                              brush_.Get());
-    brush_->SetColor(RgbToD2D(0x38BDF8));
-    std::wstring w = Utf8ToWide(msg);
-    rt_->DrawText(w.c_str(), static_cast<UINT32>(w.size()), uiSmallFormat_.Get(),
-                  D2D1::RectF(r.left + 10.0f, r.top + 6.0f, r.right - 10.0f, r.bottom), brush_.Get(),
-                  D2D1_DRAW_TEXT_OPTIONS_CLIP);
+void Renderer::DrawStatusBanner(const RenderState& state, const RectF& area) {
+    bannerRect_ = RectF{};
+    if (!uiSmallFormat_ || !dwFactory_) return;
+    const float pad = 10.0f, maxWidth = std::min(520.0f, area.width() - 24.0f);
+    if (maxWidth < 2.0f * pad + 20.0f) return;
+    // Wrapped onto up to three lines; past that, the rest cut, ending in "...".
+    const std::wstring text = Utf8ToWide(state.statusBanner);
+    ComPtr<IDWriteTextLayout> layout;
+    if (FAILED(dwFactory_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), uiSmallFormat_.Get(), maxWidth - 2.0f * pad,
+                                            10000.0f, layout.GetAddressOf())))
+        return;
+    layout->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+    DWRITE_TEXT_METRICS m{};
+    layout->GetMetrics(&m);
+    const UINT32 lineCount = std::max<UINT32>(1, m.lineCount);
+    const float lineHeight = m.height > 0.0f ? m.height / static_cast<float>(lineCount) : 15.0f;
+    const UINT32 lines = std::min<UINT32>(lineCount, 3);
+    if (lineCount > 3) {
+        layout->SetMaxHeight(lineHeight * 3.0f);
+        const DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_WORD, 0, 0};
+        ComPtr<IDWriteInlineObject> ellipsis;
+        if (SUCCEEDED(dwFactory_->CreateEllipsisTrimmingSign(layout.Get(), ellipsis.GetAddressOf())))
+            layout->SetTrimming(&trimming, ellipsis.Get());
+    }
+    // As wide as a short message needs, so it covers no more than it has to.
+    const float boxW = lineCount > 1 ? maxWidth : std::min(maxWidth, m.widthIncludingTrailingWhitespace + 2.0f * pad + 2.0f);
+    const float boxH = static_cast<float>(lines) * lineHeight + 12.0f;
+    const RectF r = PlaceBanner(area, boxW, boxH, haveCursorLine_ ? &cursorLine_ : nullptr);
+    // Faded while the mouse is over it, to show what is underneath; a click there closes it.
+    const float alpha = r.contains(state.mouseX, state.mouseY) ? 0.18f : 1.0f;
+    D2D1_MATRIX_3X2_F saved{};
+    rt_->GetTransform(&saved);
+    rt_->SetTransform(D2D1::Matrix3x2F::Identity());
+    brush_->SetColor(RgbToD2D(0x1E293B, 0.95f * alpha));
+    rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left, r.top, r.right, r.bottom), 5.0f, 5.0f), brush_.Get());
+    brush_->SetColor(RgbToD2D(0x38BDF8, alpha));
+    rt_->PushAxisAlignedClip(D2D1::RectF(r.left, r.top, r.right, r.bottom), D2D1_ANTIALIAS_MODE_ALIASED);
+    rt_->DrawTextLayout(D2D1::Point2F(r.left + pad, r.top + 6.0f), layout.Get(), brush_.Get());
+    rt_->PopAxisAlignedClip();
+    rt_->SetTransform(saved);
+    bannerRect_ = r;
 }
 
 }  // namespace tn

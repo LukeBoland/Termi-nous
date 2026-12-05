@@ -28,6 +28,7 @@ add_library(terminous_core STATIC
     src/Folds.cpp
     src/Elevated.cpp
     src/Workspace.cpp
+    src/BannerLayout.cpp
 )
 target_include_directories(terminous_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 terminous_warnings(terminous_core)

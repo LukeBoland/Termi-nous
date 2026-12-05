@@ -39,6 +39,7 @@
 #include "../plugins/vnc/Rfb.h"
 #include "../plugins/vnc/VncHosts.h"
 #include "../plugins/assistant/AiCore.h"
+#include "../src/BannerLayout.h"
 #ifdef _WIN32
 #include "../plugins/assistant/AiHttp.h"
 #endif
@@ -3216,6 +3217,44 @@ static void TestAssistantCore() {
     }
 }
 
+// The floating status message: kept in the terminals' part of the window, off the line being typed on, and up long
+// enough to read.
+static void TestBannerLayout() {
+    using tn::BannerDuration;
+    using tn::Overlaps;
+    using tn::PlaceBanner;
+    const RectF area{0.0f, 0.0f, 1000.0f, 600.0f};
+    // Nothing to avoid: bottom right, inside the margins.
+    RectF r = PlaceBanner(area, 300.0f, 28.0f, nullptr);
+    CHECK(r.right == 988.0f && r.left == 688.0f && r.bottom == 592.0f && r.top == 564.0f);
+    // A side panel takes the right of the window: the terminals' area ends before it, and so does the message.
+    const RectF besidePanel{0.0f, 0.0f, 640.0f, 600.0f};
+    r = PlaceBanner(besidePanel, 520.0f, 28.0f, nullptr);
+    CHECK(r.right == 628.0f && r.left == 108.0f);
+    // The cursor's line at the bottom: the message goes to the top instead.
+    const RectF typing{0.0f, 560.0f, 1000.0f, 600.0f};
+    r = PlaceBanner(area, 300.0f, 28.0f, &typing);
+    CHECK(r.top == 8.0f && r.bottom == 36.0f && r.right == 988.0f && !Overlaps(r, typing));
+    // The cursor's line elsewhere: left at the bottom.
+    const RectF middle{0.0f, 300.0f, 1000.0f, 340.0f};
+    r = PlaceBanner(area, 300.0f, 28.0f, &middle);
+    CHECK(r.bottom == 592.0f);
+    // Cursor at the top as well as the bottom (a pane two lines high): whichever covers less.
+    const RectF shortPane{0.0f, 0.0f, 400.0f, 60.0f};  // not "small": a macro in Windows' headers
+    const RectF line{0.0f, 30.0f, 400.0f, 60.0f};
+    r = PlaceBanner(shortPane, 200.0f, 28.0f, &line);
+    CHECK(r.top == 8.0f);
+    // Wider or taller than the area: narrowed to fit it.
+    r = PlaceBanner(RectF{0.0f, 0.0f, 200.0f, 30.0f}, 520.0f, 80.0f, nullptr);
+    CHECK(r.left == 12.0f && r.right == 188.0f && r.height() == 14.0f && r.bottom == 22.0f);
+    CHECK(Overlaps(RectF{0, 0, 10, 10}, RectF{5, 5, 15, 15}) && !Overlaps(RectF{0, 0, 10, 10}, RectF{10, 0, 20, 10}));
+    // Long enough to read: at least what was asked, 2 s and 60 ms a character, up to 15 s.
+    CHECK(BannerDuration(10, 3500) == 3500);
+    CHECK(BannerDuration(100, 3500) == 8000);
+    CHECK(BannerDuration(100, 9000) == 9000);
+    CHECK(BannerDuration(5000, 3500) == 15000 && BannerDuration(0, 60000) == 15000);
+}
+
 #ifdef _WIN32
 // A stand-in for a local model's server (Ollama's or LM Studio's OpenAI-compatible API) on loopback, answering each
 // connection with the next response given; what each request was is kept.
@@ -3806,6 +3845,7 @@ int main() {
     TestVnc();
     TestInflateAndZrle();
     TestAssistantCore();
+    TestBannerLayout();
 #ifdef _WIN32
     TestLocalModelServer();
     TestEverythingLive();

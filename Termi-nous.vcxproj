@@ -94,6 +94,7 @@
     <ClCompile Include="src\Elevated.cpp" />
     <ClCompile Include="src\Terminal.cpp" />
     <ClCompile Include="src\Workspace.cpp" />
+    <ClCompile Include="src\BannerLayout.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\AppWindow.h" />
@@ -117,6 +118,7 @@
     <ClInclude Include="src\Utf.h" />
     <ClInclude Include="src\Win32Common.h" />
     <ClInclude Include="src\Workspace.h" />
+    <ClInclude Include="src\BannerLayout.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

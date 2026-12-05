@@ -121,6 +121,9 @@ private:
             BuildSections(settings_.profiles, tabs_, settings_.sectionOrder, settings_.hiddenSections, PluginSections());
     }
     void ShowStatusBanner(const std::string& msg, UINT durationMs = 3500);
+    void DismissStatusBanner();
+    void TrackBannerHover(float x, float y);
+    bool mouseTracked_ = false;  // TrackMouseEvent asked for WM_MOUSELEAVE
     void ShowToastNotification(const std::string& title, const std::string& body);
     void HandleFileDrop(HDROP hDrop);
     // Plugins (Plugins.cpp does the loading).

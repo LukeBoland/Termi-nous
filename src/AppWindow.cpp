@@ -11,6 +11,7 @@
 #include <shlobj.h>
 #include <sstream>
 
+#include "BannerLayout.h"
 #include "Elevated.h"
 #include "Utf.h"
 
@@ -340,20 +341,35 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (HandleChar(static_cast<wchar_t>(wParam))) return 0;
             break;
 
-        case WM_LBUTTONDOWN:
+        case WM_LBUTTONDOWN: {
             SetFocus(hwnd_);
-            OnMouseDown(static_cast<float>(GET_X_LPARAM(lParam)) / renderer_.dpiScale(),
-                        static_cast<float>(GET_Y_LPARAM(lParam)) / renderer_.dpiScale(), false);
+            const float x = static_cast<float>(GET_X_LPARAM(lParam)) / renderer_.dpiScale();
+            const float y = static_cast<float>(GET_Y_LPARAM(lParam)) / renderer_.dpiScale();
+            // A click on the status message closes it, and goes no further.
+            if (!renderState_.statusBanner.empty() && renderer_.bannerRect().contains(x, y)) {
+                DismissStatusBanner();
+                return 0;
+            }
+            OnMouseDown(x, y, false);
             return 0;
+        }
 
         case WM_RBUTTONDOWN:
             OnMouseDown(static_cast<float>(GET_X_LPARAM(lParam)) / renderer_.dpiScale(),
                         static_cast<float>(GET_Y_LPARAM(lParam)) / renderer_.dpiScale(), true);
             return 0;
 
-        case WM_MOUSEMOVE:
-            OnMouseMove(static_cast<float>(GET_X_LPARAM(lParam)) / renderer_.dpiScale(),
-                        static_cast<float>(GET_Y_LPARAM(lParam)) / renderer_.dpiScale());
+        case WM_MOUSEMOVE: {
+            const float x = static_cast<float>(GET_X_LPARAM(lParam)) / renderer_.dpiScale();
+            const float y = static_cast<float>(GET_Y_LPARAM(lParam)) / renderer_.dpiScale();
+            TrackBannerHover(x, y);
+            OnMouseMove(x, y);
+            return 0;
+        }
+
+        case WM_MOUSELEAVE:
+            mouseTracked_ = false;
+            TrackBannerHover(-1.0f, -1.0f);
             return 0;
 
         case WM_LBUTTONUP:
@@ -1118,6 +1134,8 @@ bool AppWindow::OnKeyMessage(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {
     (void)lParam;
     uint8_t mods = CurrentModifiers();
+    // Esc closes the status message, and still does whatever else it does (a program in the terminal may want it).
+    if (vk == VK_ESCAPE && !renderState_.statusBanner.empty()) DismissStatusBanner();
 
     // F1..F12 open a section's submenu, also while another section's submenu is open.
     if (settings_.tabSwitchFKeys && vk >= VK_F1 && vk <= VK_F12 && mods == settings_.tabSwitchMods &&
@@ -1733,8 +1751,28 @@ void AppWindow::CycleTab(int direction) {
 
 void AppWindow::ShowStatusBanner(const std::string& msg, UINT durationMs) {
     renderState_.statusBanner = msg;
-    SetTimer(hwnd_, kTimerStatus, durationMs, nullptr);
+    // Long enough to read, however long the caller asked for.
+    SetTimer(hwnd_, kTimerStatus, BannerDuration(Utf8ToWide(msg).size(), durationMs), nullptr);
     InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void AppWindow::DismissStatusBanner() {
+    KillTimer(hwnd_, kTimerStatus);
+    renderState_.statusBanner.clear();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+// The status message fades while the mouse is over it: redrawn when the mouse goes onto it or off it.
+void AppWindow::TrackBannerHover(float x, float y) {
+    const RectF& r = renderer_.bannerRect();
+    const bool was = r.contains(renderState_.mouseX, renderState_.mouseY);
+    renderState_.mouseX = x;
+    renderState_.mouseY = y;
+    if (x >= 0.0f && !mouseTracked_) {
+        TRACKMOUSEEVENT t{sizeof(t), TME_LEAVE, hwnd_, 0};
+        mouseTracked_ = TrackMouseEvent(&t) != FALSE;
+    }
+    if (!renderState_.statusBanner.empty() && was != r.contains(x, y)) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 // The panel has no taskbar button or title bar, so the notification area icon is how to find and exit it by mouse.
