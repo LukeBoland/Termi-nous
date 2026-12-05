@@ -124,6 +124,9 @@ public:
     bool Initialize(HWND hwnd);
     void Resize(UINT width, UINT height);
     void SetFont(const std::string& fontFace, float fontSizeDip);
+    // The font a pane is drawn in: its profile's (or else the settings'), at its size plus the zoom (Ctrl + and -).
+    // Set before measuring a pane as well as before drawing it, so that its rows and columns fit the font it shows.
+    void SetPaneFont(const Settings& cfg, const Profile& prof, double zoomDelta);
 
     void Render(RenderState& state);
 

@@ -602,6 +602,9 @@ void AppWindow::ResizeAllPanesToLayout() {
         std::vector<DividerHit> divs;
         ComputePaneLayout(tab->root.get(), tab->zoomedPane, area, Renderer::kPaneGap, layouts, divs);
         for (const auto& pl : layouts) {
+            // Measured in the font it will be drawn in: after Ctrl + or -, the new size, not the one last drawn (which
+            // left too many rows for a bigger font, the prompt below the bottom of the pane where it couldn't be seen).
+            renderer_.SetPaneFont(settings_, pl.pane->profile(), renderState_.fontZoomDelta);
             RectF content = renderer_.PaneContentRect(pl.bounds, static_cast<float>(settings_.padding));
             int cols = std::max(10, static_cast<int>(std::floor(content.width() / renderer_.cellWidth())));
             int rows = std::max(2, static_cast<int>(std::floor(content.height() / renderer_.cellHeight())));

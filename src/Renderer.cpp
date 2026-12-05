@@ -74,6 +74,12 @@ void Renderer::SetFont(const std::string& fontFace, float fontSizeDip) {
     UpdateTextFormat();
 }
 
+void Renderer::SetPaneFont(const Settings& cfg, const Profile& prof, double zoomDelta) {
+    const std::string& face = prof.fontFace.empty() ? cfg.fontFace : prof.fontFace;
+    const double base = prof.fontSize > 0 ? prof.fontSize : cfg.fontSize;
+    SetFont(face, static_cast<float>(base + zoomDelta));
+}
+
 void Renderer::UpdateTextFormat() {
     if (!dwFactory_) return;
     termFormat_.Reset();
@@ -712,9 +718,7 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
     const Profile& prof = pane->profile();
     const ColorScheme& scheme = cfg.SchemeFor(prof);
 
-    std::string fontFace = prof.fontFace.empty() ? cfg.fontFace : prof.fontFace;
-    double baseSize = prof.fontSize > 0 ? prof.fontSize : cfg.fontSize;
-    SetFont(fontFace, static_cast<float>(baseSize + state.fontZoomDelta));
+    SetPaneFont(cfg, prof, state.fontZoomDelta);
 
     // Pane background.
     float bgAlpha = static_cast<float>(cfg.opacity);
