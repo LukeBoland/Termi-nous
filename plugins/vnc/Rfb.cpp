@@ -14,7 +14,7 @@ namespace tn {
 namespace {
 
 enum : int32_t {
-    kRaw = 0, kCopyRect = 1, kRre = 2, kHextile = 5,
+    kRaw = 0, kCopyRect = 1, kRre = 2, kHextile = 5, kZrle = 16,
     kDesktopSize = -223, kLastRect = -224,
 };
 
@@ -126,6 +126,124 @@ bool Hextile(RfbReader& in, RfbScreen& screen, int x, int y, int w, int h, std::
                     return false;
                 }
                 Fill(screen, tx + sx, ty + sy, sw, sh, colour);
+            }
+        }
+    }
+    return true;
+}
+
+
+// ZRLE: the rectangle's zlib data, decompressed, as 64x64 tiles of 3-byte pixels.
+class ZrleData {
+public:
+    ZrleData(const std::vector<uint8_t>& d) : d_(d) {}
+    bool Byte(uint8_t& v) {
+        if (at_ >= d_.size()) return false;
+        v = d_[at_++];
+        return true;
+    }
+    bool Pixel(uint32_t& v) {  // the pixel's three low bytes, least significant first
+        if (d_.size() - at_ < 3) return false;
+        v = static_cast<uint32_t>(d_[at_ + 2]) << 16 | static_cast<uint32_t>(d_[at_ + 1]) << 8 | d_[at_];
+        at_ += 3;
+        return true;
+    }
+    bool Run(size_t& length) {  // 1 + the bytes, while they are 255
+        length = 1;
+        uint8_t b = 0;
+        do {
+            if (!Byte(b)) return false;
+            length += b;
+        } while (b == 255);
+        return true;
+    }
+
+private:
+    const std::vector<uint8_t>& d_;
+    size_t at_ = 0;
+};
+
+bool Zrle(RfbReader& in, RfbScreen& screen, int x, int y, int w, int h, Inflater* zlib, std::string& error) {
+    uint32_t length = 0;
+    if (!ReadU32(in, length)) return false;
+    if (length > (64u << 20)) {
+        error = "The server sent a ZRLE rectangle too big to take.";
+        return false;
+    }
+    std::vector<uint8_t> packed(length), data;
+    if (length && !in.Read(packed.data(), length)) return false;
+    if (!zlib) {
+        error = "ZRLE was sent without a zlib stream to read it with.";
+        return false;
+    }
+    if (!zlib->Feed(packed.data(), packed.size(), data, error)) {
+        error = "The server's ZRLE data couldn't be decompressed: " + error;
+        return false;
+    }
+    ZrleData z(data);
+    const auto bad = [&] {
+        error = "The server's ZRLE data is cut short or invalid.";
+        return false;
+    };
+    uint32_t palette[128];
+    for (int ty = y; ty < y + h; ty += 64) {
+        const int th = std::min(64, y + h - ty);
+        for (int tx = x; tx < x + w; tx += 64) {
+            const int tw = std::min(64, x + w - tx);
+            const size_t count = static_cast<size_t>(tw) * th;
+            const auto at = [&](size_t i) -> uint32_t& {
+                return screen.pixels[static_cast<size_t>(ty + static_cast<int>(i) / tw) * screen.width + tx + static_cast<int>(i) % tw];
+            };
+            uint8_t sub = 0;
+            if (!z.Byte(sub)) return bad();
+            if (sub == 0) {  // raw
+                for (size_t i = 0; i < count; ++i)
+                    if (!z.Pixel(at(i))) return bad();
+            } else if (sub == 1) {  // one colour
+                uint32_t c = 0;
+                if (!z.Pixel(c)) return bad();
+                Fill(screen, tx, ty, tw, th, c);
+            } else if (sub <= 16) {  // a palette, and packed indexes
+                for (int i = 0; i < sub; ++i)
+                    if (!z.Pixel(palette[i])) return bad();
+                const int bits = sub == 2 ? 1 : sub <= 4 ? 2 : 4;
+                for (int row = 0; row < th; ++row) {
+                    uint8_t b = 0;
+                    int left = 0;
+                    for (int col = 0; col < tw; ++col) {
+                        if (left == 0) {
+                            if (!z.Byte(b)) return bad();
+                            left = 8;
+                        }
+                        left -= bits;
+                        const int index = (b >> left) & ((1 << bits) - 1);
+                        if (index >= sub) return bad();
+                        at(static_cast<size_t>(row) * tw + col) = palette[index];
+                    }
+                }
+            } else if (sub == 128) {  // runs of colours
+                for (size_t i = 0; i < count;) {
+                    uint32_t c = 0;
+                    size_t run = 0;
+                    if (!z.Pixel(c) || !z.Run(run) || run > count - i) return bad();
+                    while (run--) at(i++) = c;
+                }
+            } else if (sub >= 130) {  // a palette, and runs of its colours
+                const int n = sub - 128;
+                for (int i = 0; i < n; ++i)
+                    if (!z.Pixel(palette[i])) return bad();
+                for (size_t i = 0; i < count;) {
+                    uint8_t index = 0;
+                    if (!z.Byte(index)) return bad();
+                    size_t run = 1;
+                    if ((index & 128) && !z.Run(run)) return bad();
+                    index &= 127;
+                    if (index >= n || run > count - i) return bad();
+                    while (run--) at(i++) = palette[index];
+                }
+            } else {
+                error = "The server's ZRLE data has a tile of a kind that isn't defined (" + std::to_string(sub) + ").";
+                return false;
             }
         }
     }
@@ -312,7 +430,7 @@ RfbHandshakeResult RfbHandshake(RfbReader& in, RfbWriter& out, const RfbPassword
     return RfbHandshakeResult::Ok;
 }
 
-bool RfbReadServerMessage(RfbReader& in, RfbScreen& screen, RfbServerEvent& event, std::string& error) {
+bool RfbReadServerMessage(RfbReader& in, RfbScreen& screen, RfbServerEvent& event, std::string& error, Inflater* zlib) {
     event = RfbServerEvent{};
     uint8_t type = 0;
     if (!ReadU8(in, type)) {
@@ -388,6 +506,12 @@ bool RfbReadServerMessage(RfbReader& in, RfbScreen& screen, RfbServerEvent& even
                         }
                         break;
                     }
+                    case kZrle:
+                        if (!Zrle(in, screen, x, y, w, h, zlib, error)) {
+                            if (error.empty()) error = "The connection ended.";
+                            return false;
+                        }
+                        break;
                     case kHextile:
                         if (!Hextile(in, screen, x, y, w, h, error)) {
                             if (error.empty()) error = "The connection ended.";
@@ -443,7 +567,7 @@ std::string RfbSetPixelFormat() {
 }
 
 std::string RfbSetEncodings() {
-    const int32_t encodings[] = {kCopyRect, kHextile, kRre, kRaw, kDesktopSize, kLastRect};
+    const int32_t encodings[] = {kZrle, kCopyRect, kHextile, kRre, kRaw, kDesktopSize, kLastRect};
     std::string s;
     s += '\2';
     s += '\0';

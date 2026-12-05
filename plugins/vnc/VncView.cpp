@@ -290,6 +290,7 @@ void VncView::Run() {
         {
             std::lock_guard<std::mutex> hold(lock_);
             screen_.Resize(info.width, info.height);
+            zlib_.Reset();
         }
         live_ = true;
         Status("Connected to " + (info.name.empty() ? address : info.name) + " (" + std::to_string(info.width) + " x " +
@@ -305,7 +306,7 @@ void VncView::Run() {
             bool ok;
             {
                 std::lock_guard<std::mutex> hold(lock_);
-                ok = RfbReadServerMessage(reader, screen_, event, error);
+                ok = RfbReadServerMessage(reader, screen_, event, error, &zlib_);
                 if (ok && event.type == RfbServerEvent::CutText) serverClipboard_.push_back(event.cutText);
             }
             if (!ok) break;
@@ -418,6 +419,11 @@ void VncView::Key(UINT msg, WPARAM vk, LPARAM lParam) {
     else if (vk == VK_CONTROL) key = extended ? VK_RCONTROL : VK_LCONTROL;
     else if (vk == VK_MENU) key = extended ? VK_RMENU : VK_LMENU;
     if (!down) {
+        if (afterDead_ && key == afterDead_) {  // its characters have come
+            afterDead_ = 0;
+            deadKey_ = false;
+            return;
+        }
         const auto it = keysDown_.find(key);
         if (it == keysDown_.end()) return;
         Send(RfbKeyEvent(false, it->second));
@@ -425,6 +431,12 @@ void VncView::Key(UINT msg, WPARAM vk, LPARAM lParam) {
         return;
     }
     uint32_t keysym = KeysymForVirtualKey(static_cast<unsigned>(key), extended);
+    if (keysym == 0 && deadKey_) {
+        // After a dead key (such as ´ on many European layouts), Windows composes the character (é) and sends it as
+        // WM_CHAR, or both characters (´x) when they don't combine: those go. Nothing for this key, down or up.
+        afterDead_ = key;
+        return;
+    }
     if (keysym == 0) {
         // A character key: the character it makes with Shift (and Caps Lock) as they are, Ctrl and Alt left out, so
         // that Ctrl+C is Control and "c". With Ctrl and Alt both down (AltGr), the character AltGr makes, if any.
@@ -612,8 +624,24 @@ LRESULT VncView::OnMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_KEYUP: case WM_SYSKEYUP:
             Key(msg, wParam, lParam);
             return 0;
-        case WM_CHAR: case WM_SYSCHAR: case WM_DEADCHAR: case WM_SYSDEADCHAR: return 0;
-        case WM_KILLFOCUS: ReleaseKeys(); return 0;
+        case WM_DEADCHAR: case WM_SYSDEADCHAR:
+            deadKey_ = true;
+            return 0;
+        case WM_CHAR: case WM_SYSCHAR:
+            // The character a dead key and the key after it made (or the dead key's own, after a space or a key it
+            // doesn't combine with), pressed and let go at once.
+            if (deadKey_ && afterDead_) {
+                if (!connection_.viewOnly && live_) {
+                    if (const uint32_t keysym = KeysymForChar(static_cast<char32_t>(wParam)))
+                        Send(RfbKeyEvent(true, keysym) + RfbKeyEvent(false, keysym));
+                }
+            }
+            return 0;
+        case WM_KILLFOCUS:
+            deadKey_ = false;
+            afterDead_ = 0;
+            ReleaseKeys();
+            return 0;
         case WM_CLOSE:
             // Popped out and closed: disconnect, as the tab closing would.
             stopping_ = true;

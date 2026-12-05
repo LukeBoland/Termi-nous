@@ -84,6 +84,7 @@ private:
     // Shared between the threads, under lock_.
     mutable std::mutex lock_;
     RfbScreen screen_;
+    Inflater zlib_;  // ZRLE's stream, for the connection
     std::deque<std::string> statusLines_;
     std::deque<std::string> serverClipboard_;
     int endCode_ = -1;
@@ -98,6 +99,8 @@ private:
     int buttons_ = 0;
     std::map<WPARAM, uint32_t> keysDown_;  // virtual key to the keysym sent for it
     bool listening_ = false;               // to the clipboard
+    bool deadKey_ = false;                 // a dead key was pressed: the next character comes composed, as WM_CHAR
+    WPARAM afterDead_ = 0;                 // the key pressed after it, whose characters come as WM_CHAR
 };
 
 }  // namespace tn

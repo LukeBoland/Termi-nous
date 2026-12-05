@@ -312,11 +312,11 @@ It is Windows' own Remote Desktop control (`mstscax.dll`, what Remote Desktop Co
 The *VNC* tab (`Ctrl+Alt+F12`) opens VNC sessions in panes, with a VNC client of Termi-nous's own. *VNC Connection* asks for a computer, written as VNC writes it: `name` (display 0, port 5900), `name:1` (display 1, port 5901), `name::5999` (a port), and IPv6 in brackets (`[fe80::1]:1`). *Add a host...* and *VNC Hosts...* in the command palette keep hosts with a name, the port, and whether to only view the screen.
 
 - The remote screen is scaled to fit the pane, keeping its shape, with black bands around it where the shapes differ. *Pop Out or Put Back the Window in This Pane* makes it a window of its own, which can be resized or maximized.
-- The keyboard and mouse go to the remote computer while its pane is the active one: Ctrl and Alt shortcuts as they are, AltGr characters, and the mouse wheel. *VNC: Send Ctrl+Alt+Del* in the command palette sends that. A host marked *view only* gets neither.
+- The keyboard and mouse go to the remote computer while its pane is the active one: Ctrl and Alt shortcuts as they are, AltGr characters, characters made with dead keys (such as ´ then e for é, composed by Windows), and the mouse wheel. *VNC: Send Ctrl+Alt+Del* in the command palette sends that. A host marked *view only* gets neither.
 - The clipboard is shared both ways. VNC's clipboard carries Latin-1 only, so characters outside it (such as `€`) arrive as `?`.
 - When the server wants a password, a box asks for it, and *Remember it* keeps it in Windows Credential Manager (as `Termi-nous VNC host:port`) so it isn't asked for again. A password that is refused is asked for again, up to three times, and a remembered one that is refused is forgotten. VNC passwords are 8 characters at most.
 - Sign-in is VNC's password or none. Servers that insist on another kind (VeNCrypt or TLS, as TigerVNC does by default, or Apple's) say so when connecting; set them to allow a VNC password (TigerVNC: `-SecurityTypes VncAuth`). VNC's password sign-in doesn't encrypt the session, so outside your own network use it through an SSH tunnel (see [SSH](#ssh-tunnels)).
-- The screen comes as Raw, CopyRect, RRE or Hextile, which keeps it simple and quick on a local network; there is no compression (ZRLE or Tight) yet.
+- The screen comes compressed with ZRLE where the server offers it (as TigerVNC, x11vnc, RealVNC and most others do), with a zlib decompressor of Termi-nous's own, and otherwise as Hextile, RRE, CopyRect or Raw. Tight isn't supported.
 - Closing the tab disconnects. When the server ends the session or the connection fails, the pane says why.
 
 ```jsonc
@@ -508,7 +508,7 @@ Before relying on this, know that:
 | `plugins/ssh` | SSH hosts, tunnels, SFTP and the files sidebar |
 | `plugins/telnet` | Telnet protocol, sessions and hosts |
 | `plugins/tftp` | The TFTP server and its window |
-| `plugins/vnc` | VNC: the RFB protocol (sign-in, screen updates, keys), hosts and addresses, and the session's window |
+| `plugins/vnc` | VNC: the RFB protocol (sign-in, screen updates including ZRLE, keys), zlib decompression, hosts and addresses, and the session's window |
 | `plugins/rdp` | Remote Desktop: hosts and addresses, and the Remote Desktop control hosted in a window of its own, shown in the pane |
 | `plugins/transfer` | XMODEM, YMODEM and ZMODEM, running a transfer over a line, and the commands the Serial and Telnet plugins share |
 | `tests/core_tests.cpp` | Unit tests |

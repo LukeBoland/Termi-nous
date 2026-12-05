@@ -1,5 +1,5 @@
 // The VNC protocol (RFB, RFC 6143), without the network: the handshake and sign-in, the screen updates the client
-// understands (Raw, CopyRect, RRE, Hextile, and the screen changing size), the messages it sends, and keys as X keysyms.
+// understands (ZRLE, Raw, CopyRect, RRE, Hextile, and the screen changing size), the messages it sends, and keys as X keysyms.
 // Bytes come from an RfbReader and go to an RfbWriter, so that all of it can be tested without a server.
 #pragma once
 
@@ -7,6 +7,8 @@
 #include <functional>
 #include <string>
 #include <vector>
+
+#include "Inflate.h"
 
 namespace tn {
 
@@ -68,13 +70,15 @@ struct RfbServerEvent {
     std::string cutText;           // for CutText: the server's clipboard, in Latin-1 as the protocol has it
 };
 
-// Reads one message from the server, applying a screen update to `screen` (kept as big as the server's screen). False
-// with why if it can't be read or makes no sense.
-bool RfbReadServerMessage(RfbReader& in, RfbScreen& screen, RfbServerEvent& event, std::string& error);
+// Reads one message from the server, applying a screen update to `screen` (kept as big as the server's screen). ZRLE
+// needs the connection's zlib stream, `zlib`, kept from one message to the next (and reset for a new connection).
+// False with why if it can't be read or makes no sense.
+bool RfbReadServerMessage(RfbReader& in, RfbScreen& screen, RfbServerEvent& event, std::string& error,
+                          Inflater* zlib = nullptr);
 
 // The client's messages.
 std::string RfbSetPixelFormat();  // 32 bits a pixel, true colour, 0x00RRGGBB little-endian
-std::string RfbSetEncodings();    // CopyRect, Hextile, RRE, Raw, and the screen changing size
+std::string RfbSetEncodings();    // ZRLE, CopyRect, Hextile, RRE, Raw, and the screen changing size
 std::string RfbUpdateRequest(bool incremental, int x, int y, int width, int height);
 std::string RfbKeyEvent(bool down, uint32_t keysym);
 std::string RfbPointerEvent(int buttons, int x, int y);  // buttons: 1 left, 2 middle, 4 right, 8 wheel up, 16 down

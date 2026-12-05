@@ -33,6 +33,7 @@
     <ClCompile Include="VncView.cpp" />
     <ClCompile Include="VncHosts.cpp" />
     <ClCompile Include="Rfb.cpp" />
+    <ClCompile Include="Inflate.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -40,6 +41,7 @@
     <ClInclude Include="VncDialog.h" />
     <ClInclude Include="VncView.h" />
     <ClInclude Include="Rfb.h" />
+    <ClInclude Include="Inflate.h" />
     <ClInclude Include="..\PluginKit.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

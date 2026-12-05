@@ -94,7 +94,7 @@ target_include_directories(tn_rdp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/rdp
 target_link_libraries(tn_rdp PUBLIC terminous_core)
 terminous_warnings(tn_rdp)
 
-add_library(tn_vnc STATIC plugins/vnc/Rfb.cpp plugins/vnc/VncHosts.cpp)
+add_library(tn_vnc STATIC plugins/vnc/Rfb.cpp plugins/vnc/Inflate.cpp plugins/vnc/VncHosts.cpp)
 target_include_directories(tn_vnc PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/vnc)
 target_link_libraries(tn_vnc PUBLIC terminous_core bcrypt)
 terminous_warnings(tn_vnc)
