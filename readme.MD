@@ -393,7 +393,7 @@ Each new connection asks again: a tunnel that reconnects, or the sidebar for ano
 
 ## AI agents
 
-The *AI Agents* tab lists the AI coding agents that run in a terminal and are installed: Claude Code (`claude`), OpenAI Codex CLI (`codex`), Gemini CLI (`gemini`), GitHub Copilot CLI (`copilot`), Aider (`aider`), OpenCode (`opencode`), Hermes (`hermes`) and OpenClaw (`openclaw`). In Windows they are found on the `PATH` and where their installers put them, such as `%APPDATA%\npm` and `%USERPROFILE%\.local\bin`.
+The *AI Agents* tab lists the AI coding agents that run in a terminal and are installed: Claude Code (`claude`), OpenAI Codex CLI (`codex`), Gemini CLI (`gemini`), Google's Antigravity CLI (`agy`), GitHub Copilot CLI (`copilot`), Aider (`aider`), OpenCode (`opencode`), Hermes (`hermes`) and OpenClaw (`openclaw`). In Windows they are found on the `PATH` and where their installers put them, such as `%APPDATA%\npm`, `%USERPROFILE%\.local\bin` and `%LOCALAPPDATA%\agy\bin` (where Antigravity CLI's installer puts it, before a new sign-in has it on the `PATH`).
 
 Starting one asks where: the folder of the session you are in, a folder you used recently, your home folder, or *Choose a folder...*. Its sessions are named after the agent and the folder, such as *Claude Code - shop*. A session in WSL can start a Windows agent in its folder, through `\\wsl.localhost`.
 

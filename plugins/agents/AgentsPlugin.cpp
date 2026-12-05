@@ -70,7 +70,8 @@ std::vector<std::wstring> SearchFolders() {
         start = end + 1;
     }
     for (const wchar_t* extra : {L"%USERPROFILE%\\.local\\bin", L"%APPDATA%\\npm", L"%USERPROFILE%\\.bun\\bin",
-                                 L"%LOCALAPPDATA%\\Microsoft\\WinGet\\Links", L"%USERPROFILE%\\.cargo\\bin"})
+                                 L"%LOCALAPPDATA%\\Microsoft\\WinGet\\Links", L"%USERPROFILE%\\.cargo\\bin",
+                                 L"%LOCALAPPDATA%\\agy\\bin"})  // Antigravity CLI's own installer
         folders.push_back(Expand(extra));
     return folders;
 }

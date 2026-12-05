@@ -11,6 +11,7 @@ const std::vector<Agent>& KnownAgents() {
         {"claude", "Claude Code", "claude", 0xD97757},
         {"codex", "Codex CLI", "codex", 0x10A37F},
         {"gemini", "Gemini CLI", "gemini", 0x4285F4},
+        {"antigravity", "Antigravity CLI", "agy", 0x34A853},
         {"copilot", "GitHub Copilot CLI", "copilot", 0x8957E5},
         {"aider", "Aider", "aider", 0x14B8A6},
         {"opencode", "OpenCode", "opencode", 0xF59E0B},

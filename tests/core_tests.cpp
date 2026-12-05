@@ -1681,7 +1681,10 @@ static void TestSerialPresets() {
 
 static void TestAgents() {
     using namespace tn::agents;
-    CHECK(KnownAgents().size() == 8 && FindAgent("claude") && FindAgent("openclaw") && !FindAgent("nonsense"));
+    CHECK(KnownAgents().size() == 9 && FindAgent("claude") && FindAgent("openclaw") && !FindAgent("nonsense"));
+    CHECK(FindAgent("antigravity") && std::string(FindAgent("antigravity")->command) == "agy" &&
+          WslProbeCommand().find(" agy ") != std::string::npos &&
+          ParseProbe("tn-agent:agy\n") == std::vector<std::string>{"antigravity"});
     // Where a terminal says it is, as a Windows folder to start in.
     CHECK(WindowsFolder("C:\\work\\app", "") == "C:\\work\\app");
     CHECK(WindowsFolder("/C:/work/my%20app", "") == "C:\\work\\my app");
