@@ -135,7 +135,7 @@ struct ListDialog {
     }
     void OnInit() {
         CenterOnOwner(hwnd);
-        SetColumns(List(), {{L"Name", 45}, {L"Computer", 40}, {L"", 15}});
+        SetColumns(List(), {{L"Name", 40}, {L"Computer", 36}, {L"", 24}});
         Fill(0);
         if (startEditing != -2) PostMessageW(hwnd, kMsgStart, 0, 0);
     }

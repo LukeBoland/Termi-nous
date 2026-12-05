@@ -129,6 +129,7 @@ bool VncView::Start(HWND over, std::string& error) {
         wc.lpszClassName = kClass;
         RegisterClassExW(&wc);
     }
+    owner_ = over;
     cursor_ = DotCursor(module);
     RECT around{};
     GetWindowRect(over, &around);
@@ -567,7 +568,9 @@ LRESULT VncView::OnMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             std::string password;
             bool remember = false;
-            HWND owner = GetAncestor(hwnd_, GA_ROOT);
+            // Owned by Termi-nous's window, not this one's top level: until the pane has taken this window in, that
+            // is this (hidden) window itself, and closing the box would then leave nothing active.
+            HWND owner = owner_ && IsWindow(owner_) ? owner_ : GetAncestor(hwnd_, GA_ROOT);
             const bool given = askPassword_ && askPassword_(owner, connection_.host + ":" + std::to_string(connection_.port),
                                                             retry, password, remember);
             {
@@ -578,6 +581,7 @@ LRESULT VncView::OnMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 passwordAnswered_ = true;
             }
             SecureZeroMemory(password.data(), password.size());
+            if (owner && IsWindowVisible(owner)) SetForegroundWindow(owner);
             answered_.notify_all();
             return 0;
         }

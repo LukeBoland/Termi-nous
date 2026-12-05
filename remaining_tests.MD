@@ -21,7 +21,7 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **PowerShell 7 installed under Program Files** (only the Microsoft Store one is installed), also as administrator, and a 32-bit or side-by-side one (such as `6` or `7-preview`) there.
 - [ ] **PowerShell as a .NET tool or from Scoop**, as administrator (neither is installed), including Scoop in a folder set by `SCOOP`, and when the administrator is another account (the helper then looks in that account's folders and won't find it).
 
-- [ ] **Remote Desktop with a Windows computer:** Windows' sign-in before connecting (NLA: the password box, and the password saved), the administrative session, a Remote Desktop Gateway, full screen from the popped-out window, zooming a pane, and a computer that can't be reached. Tested with xrdp only, as Windows Home can't be connected to. Also: opening the RDP menu with `Ctrl+Alt+F11` while the RDP tab's only session has ended didn't show the menu in the test (closing the pane first did).
+- [ ] **Remote Desktop with a Windows computer:** Windows' sign-in before connecting (NLA: the password box, and the password saved), the administrative session, a Remote Desktop Gateway, full screen from the popped-out window, zooming a pane, and a computer that can't be reached. Tested with xrdp only, as Windows Home can't be connected to.
 
 ## Can be done here
 
@@ -43,7 +43,6 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **The TFTP server's firewall button**, which changes the system's firewall settings, so only with a go-ahead.
 - [ ] **The Session Finished notification** seen on screen.
 - [ ] **Keyboard navigation** in the Settings dialog.
-- [ ] **The Remote Desktop Hosts window:** adding, editing and removing hosts, and what it refuses; Remote Desktop's recent computers offered under *Remote Desktop Connection*.
-- [ ] **VNC, the rest:** the VNC Hosts window (adding, editing, removing, what it refuses); *Another computer...*; a view-only host; the mouse wheel, right and middle buttons, dragging; AltGr characters on a layout that has them, and dead keys (not sent yet); *VNC: Send Ctrl+Alt+Del*; servers other than TigerVNC (x11vnc, RealVNC, UltraVNC, macOS Screen Sharing with a VNC password); a server with no password; a slow network (the window waits for a message being read before it paints); a server that changes its screen size.
+- [ ] **VNC, the rest:** AltGr characters on a keyboard layout that has them, and dead keys (not sent yet); servers other than TigerVNC and x11vnc (RealVNC, UltraVNC, macOS Screen Sharing with a VNC password); a slow network (the window waits for a message being read before it paints).
 - [ ] **Light and high contrast themes, and backdrops** (Mica, Acrylic), including the files sidebar and the tab bar's switches in the light theme.
 - [ ] **Dragging and dropping files** onto a terminal pane, with WSL path translation.

@@ -72,6 +72,7 @@ private:
     std::function<void(int)> ended_;
     AskPassword askPassword_;
     HWND hwnd_ = nullptr;
+    HWND owner_ = nullptr;  // Termi-nous's window, which owns the password box
     HCURSOR cursor_ = nullptr;
     std::thread thread_;
     std::atomic<bool> stopping_{false};
