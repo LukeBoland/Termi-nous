@@ -85,38 +85,55 @@ public:
             cwd = (n > 0 && n <= std::size(expanded)) ? expanded : raw;
         }
 
-        // Build custom environment block if the profile specifies extra variables.
-        std::vector<wchar_t> envBlock;
-        DWORD createFlags = EXTENDED_STARTUPINFO_PRESENT;
-        if (!profile_.environment.empty()) {
-            LPWCH baseEnv = GetEnvironmentStringsW();
-            if (baseEnv) {
-                // What the profile sets replaces what is inherited: with both, the first would count.
-                auto overridden = [&](const wchar_t* entry) {
-                    const wchar_t* eq = wcschr(entry + 1, L'=');  // names like "=C:" start with '='
-                    const size_t nameLen = eq ? static_cast<size_t>(eq - entry) : wcslen(entry);
-                    for (const auto& kv : profile_.environment) {
-                        const std::wstring name = Utf8ToWide(kv.first);
-                        if (name.size() == nameLen && _wcsnicmp(name.c_str(), entry, nameLen) == 0) return true;
-                    }
-                    return false;
-                };
-                const wchar_t* p = baseEnv;
-                while (*p) {
-                    size_t len = wcslen(p) + 1;
-                    if (!overridden(p)) envBlock.insert(envBlock.end(), p, p + len);
-                    p += len;
-                }
-                FreeEnvironmentStringsW(baseEnv);
-            }
-            for (const auto& kv : profile_.environment) {
-                std::wstring entry = Utf8ToWide(kv.first + "=" + kv.second);
-                envBlock.insert(envBlock.end(), entry.begin(), entry.end());
-                envBlock.push_back(L'\0');
-            }
-            envBlock.push_back(L'\0');
-            createFlags |= CREATE_UNICODE_ENVIRONMENT;
+        // The environment: Termi-nous's own, with what every session gets from its terminal (that it has true colour,
+        // and which terminal it is, as programs such as Gemini CLI look for) and then what the profile sets.
+        std::vector<std::pair<std::string, std::string>> vars = {{"COLORTERM", "truecolor"}, {"TERM_PROGRAM", "Termi-nous"}};
+        {
+            // Into WSL too: WSLENV lists the variables that cross over.
+            wchar_t wslenv[2048];
+            const DWORD n = GetEnvironmentVariableW(L"WSLENV", wslenv, static_cast<DWORD>(std::size(wslenv)));
+            std::string list = n > 0 && n < std::size(wslenv) ? WideToUtf8(std::wstring(wslenv, n)) : std::string();
+            for (const char* name : {"COLORTERM", "TERM_PROGRAM"})
+                if ((":" + list + ":").find(std::string(":") + name + ":") == std::string::npos)
+                    list += (list.empty() ? "" : ":") + std::string(name);
+            vars.push_back({"WSLENV", list});
         }
+        for (const auto& kv : profile_.environment) {
+            bool replaced = false;
+            for (auto& v : vars)
+                if (_stricmp(v.first.c_str(), kv.first.c_str()) == 0) {
+                    v.second = kv.second;
+                    replaced = true;
+                }
+            if (!replaced) vars.push_back(kv);
+        }
+        std::vector<wchar_t> envBlock;
+        DWORD createFlags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT;
+        if (LPWCH baseEnv = GetEnvironmentStringsW()) {
+            // What is set here replaces what is inherited: with both, the first would count.
+            auto overridden = [&](const wchar_t* entry) {
+                const wchar_t* eq = wcschr(entry + 1, L'=');  // names like "=C:" start with '='
+                const size_t nameLen = eq ? static_cast<size_t>(eq - entry) : wcslen(entry);
+                for (const auto& kv : vars) {
+                    const std::wstring name = Utf8ToWide(kv.first);
+                    if (name.size() == nameLen && _wcsnicmp(name.c_str(), entry, nameLen) == 0) return true;
+                }
+                return false;
+            };
+            const wchar_t* p = baseEnv;
+            while (*p) {
+                size_t len = wcslen(p) + 1;
+                if (!overridden(p)) envBlock.insert(envBlock.end(), p, p + len);
+                p += len;
+            }
+            FreeEnvironmentStringsW(baseEnv);
+        }
+        for (const auto& kv : vars) {
+            std::wstring entry = Utf8ToWide(kv.first + "=" + kv.second);
+            envBlock.insert(envBlock.end(), entry.begin(), entry.end());
+            envBlock.push_back(L'\0');
+        }
+        envBlock.push_back(L'\0');
 
         BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, createFlags,
                                  envBlock.empty() ? nullptr : envBlock.data(),

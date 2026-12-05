@@ -239,6 +239,8 @@ A profile of your own gets its own tab if it doesn't belong to one of the built-
 ]
 ```
 
+Every session also gets `COLORTERM=truecolor` and `TERM_PROGRAM=Termi-nous`, so that programs that look for them (such as Gemini CLI) know they can use full colour; both are added to `WSLENV` so that WSL sessions get them too. A profile's `environment` can set them otherwise.
+
 ## PowerShell versions
 
 The PowerShell submenu offers every version Termi-nous finds:
