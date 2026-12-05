@@ -29,7 +29,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - **One tab per kind of session**, each with a submenu of its open sessions and the new ones you can start. You can reorder tabs and hide the ones you don't use.
 - **Shells:** Command Prompt, every installed WSL distribution, and every version of PowerShell are found automatically. See [PowerShell versions](#powershell-versions).
 - **Git Bash** (plugin), found where Git for Windows puts it.
-- **AI agents** (plugin): Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, Aider, OpenCode, Hermes and OpenClaw, installed in Windows or in WSL, each started in the folder you choose. See [AI agents](#ai-agents).
+- **AI agents** (plugin): Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, Aider, OpenCode, Hermes, OpenClaw, Goose, OpenHands, Crush, Amp, Kimi CLI, Qwen Code and DeepSeek, installed in Windows or in WSL, each started in the folder you choose. See [AI agents](#ai-agents).
 - **File search** (plugin): `Ctrl+Shift+J` finds files and folders by name across all drives with [Everything](https://www.voidtools.com/), then puts the path in the terminal (translated for WSL and Git Bash, and quoted as the shell needs), changes to the folder, opens a new session there, opens the file, or shows it in Explorer. Everything must be running; the window offers to start it.
 - **Passwords** (plugin): `Ctrl+Shift+U` types a password or user name from a password manager into the session in use, such as at a login or `sudo` prompt. See [Password managers](#password-managers).
 - **DOSBox** (plugin): DOSBox, DOSBox-X and DOSBox Staging in a pane of their own, with a folder of your choice, or a saved game's, as `C:`. See [DOSBox](#dosbox).
@@ -393,7 +393,7 @@ Each new connection asks again: a tunnel that reconnects, or the sidebar for ano
 
 ## AI agents
 
-The *AI Agents* tab lists the AI coding agents that run in a terminal and are installed: Claude Code (`claude`), OpenAI Codex CLI (`codex`), Gemini CLI (`gemini`), Google's Antigravity CLI (`agy`), GitHub Copilot CLI (`copilot`), Aider (`aider`), OpenCode (`opencode`), Hermes (`hermes`) and OpenClaw (`openclaw`). In Windows they are found on the `PATH` and where their installers put them, such as `%APPDATA%\npm`, `%USERPROFILE%\.local\bin` and `%LOCALAPPDATA%\agy\bin` (where Antigravity CLI's installer puts it, before a new sign-in has it on the `PATH`).
+The *AI Agents* tab lists the AI coding agents and terminal harnesses that are installed: Claude Code (`claude`), OpenAI Codex CLI (`codex`), Gemini CLI (`gemini`), Google's Antigravity CLI (`agy`), GitHub Copilot CLI (`copilot`), Aider (`aider`), OpenCode (`opencode`), Hermes (`hermes`), OpenClaw (`openclaw`), Goose (`goose`), OpenHands (`openhands`), Crush (`crush`), Amp (`amp`), Kimi CLI (`kimi`), Qwen Code (`qwen`) and DeepSeek (`deepseek`). In Windows they are found on the `PATH` and where their installers put them, such as `%APPDATA%\npm`, `%USERPROFILE%\.local\bin` and `%LOCALAPPDATA%\agy\bin` (where Antigravity CLI's installer puts it), and on the `PATH` as Windows has it now, so that one installed with winget while Termi-nous runs is found too. The tab's menu looks again each time it opens.
 
 Starting one asks where: the folder of the session you are in, a folder you used recently, your home folder, or *Choose a folder...*. Its sessions are named after the agent and the folder, such as *Claude Code - shop*. A session in WSL can start a Windows agent in its folder, through `\\wsl.localhost`.
 

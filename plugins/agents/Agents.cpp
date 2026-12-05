@@ -17,6 +17,13 @@ const std::vector<Agent>& KnownAgents() {
         {"opencode", "OpenCode", "opencode", 0xF59E0B},
         {"hermes", "Hermes", "hermes", 0xEAB308},
         {"openclaw", "OpenClaw", "openclaw", 0xEF4444},
+        {"goose", "Goose", "goose", 0x6B7280},
+        {"openhands", "OpenHands", "openhands", 0x2563EB},
+        {"crush", "Crush", "crush", 0xEC4899},
+        {"amp", "Amp", "amp", 0x8B5CF6},
+        {"kimi", "Kimi CLI", "kimi", 0x06B6D4},
+        {"qwen", "Qwen Code", "qwen", 0xF97316},
+        {"deepseek", "DeepSeek", "deepseek", 0x4F46E5},
     };
     return agents;
 }

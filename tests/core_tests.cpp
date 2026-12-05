@@ -1681,10 +1681,21 @@ static void TestSerialPresets() {
 
 static void TestAgents() {
     using namespace tn::agents;
-    CHECK(KnownAgents().size() == 9 && FindAgent("claude") && FindAgent("openclaw") && !FindAgent("nonsense"));
+    CHECK(KnownAgents().size() == 16 && FindAgent("claude") && FindAgent("codex") && FindAgent("openclaw") &&
+          FindAgent("goose") && FindAgent("openhands") && FindAgent("crush") && FindAgent("amp") &&
+          FindAgent("kimi") && FindAgent("qwen") && FindAgent("deepseek") && !FindAgent("nonsense"));
     CHECK(FindAgent("antigravity") && std::string(FindAgent("antigravity")->command) == "agy" &&
           WslProbeCommand().find(" agy ") != std::string::npos &&
           ParseProbe("tn-agent:agy\n") == std::vector<std::string>{"antigravity"});
+    CHECK(std::string(FindAgent("openclaw")->command) == "openclaw" &&
+          WslProbeCommand().find(" openclaw ") != std::string::npos &&
+          ParseProbe("tn-agent:openclaw\n") == std::vector<std::string>{"openclaw"});
+    CHECK(std::string(FindAgent("codex")->command) == "codex" &&
+          WslProbeCommand().find(" codex ") != std::string::npos &&
+          ParseProbe("tn-agent:codex\n") == std::vector<std::string>{"codex"});
+    CHECK(std::string(FindAgent("deepseek")->command) == "deepseek" &&
+          WslProbeCommand().find("deepseek") != std::string::npos &&
+          ParseProbe("tn-agent:deepseek\n") == std::vector<std::string>{"deepseek"});
     // Where a terminal says it is, as a Windows folder to start in.
     CHECK(WindowsFolder("C:\\work\\app", "") == "C:\\work\\app");
     CHECK(WindowsFolder("/C:/work/my%20app", "") == "C:\\work\\my app");

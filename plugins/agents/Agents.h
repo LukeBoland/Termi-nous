@@ -15,8 +15,8 @@ struct Agent {
     unsigned color;       // 0xRRGGBB
 };
 
-// Claude Code, OpenAI Codex CLI, Gemini CLI, Google's Antigravity CLI, GitHub Copilot CLI, Aider, OpenCode, Hermes and
-// OpenClaw.
+// Claude Code, OpenAI Codex CLI, Gemini CLI, Google's Antigravity CLI, GitHub Copilot CLI, Aider, OpenCode, Hermes,
+// OpenClaw and other terminal AI harnesses.
 const std::vector<Agent>& KnownAgents();
 const Agent* FindAgent(const std::string& id);
 

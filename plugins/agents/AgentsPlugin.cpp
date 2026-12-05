@@ -32,6 +32,7 @@ std::vector<Install> g_installs;
 std::vector<std::string> g_recent;                       // folders agents were started in, latest first
 std::map<std::string, std::vector<std::string>> g_wsl;   // distribution -> agents found there
 plugin::Mailbox g_mailbox;
+constexpr WPARAM kAgentsChanged = 1;  // in the mailbox: the agents found changed (0: a WSL scan finished)
 
 // Looking in WSL, on a thread of its own: starting a distribution can take a while.
 std::thread g_scanner;
@@ -58,16 +59,39 @@ bool IsFolder(const std::string& p) {
 
 // Where installers put agents: the PATH, and the folders their installers use even when the PATH this program started
 // with doesn't have them yet.
+// A PATH as the registry keeps it now (an installer may have changed it since this program started), expanded.
+std::wstring RegistryPath(HKEY root, const wchar_t* key) {
+    DWORD size = 0;
+    if (RegGetValueW(root, key, L"Path", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, nullptr, nullptr, &size) !=
+            ERROR_SUCCESS ||
+        size == 0)
+        return {};
+    std::wstring raw(size / sizeof(wchar_t) + 1, L'\0');
+    if (RegGetValueW(root, key, L"Path", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, nullptr, raw.data(), &size) !=
+        ERROR_SUCCESS)
+        return {};
+    raw.resize(wcslen(raw.c_str()));
+    return Expand(raw.c_str());
+}
+
 std::vector<std::wstring> SearchFolders() {
     std::vector<std::wstring> folders;
-    const std::wstring path = Expand(L"%PATH%");
-    size_t start = 0;
-    while (start <= path.size()) {
-        const size_t end = path.find(L';', start);
-        std::wstring part = path.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
-        if (!part.empty()) folders.push_back(part);
-        if (end == std::wstring::npos) break;
-        start = end + 1;
+    // The PATH this program has, then the user's and the system's as they are now: winget's portable packages (such
+    // as Antigravity CLI) go on the user's PATH, which a program started before the install doesn't have.
+    const std::wstring paths[] = {Expand(L"%PATH%"), RegistryPath(HKEY_CURRENT_USER, L"Environment"),
+                                  RegistryPath(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment")};
+    for (const std::wstring& path : paths) {
+        size_t start = 0;
+        while (start <= path.size()) {
+            const size_t end = path.find(L';', start);
+            std::wstring part = path.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
+            if (!part.empty() && std::none_of(folders.begin(), folders.end(), [&](const std::wstring& f) {
+                    return _wcsicmp(f.c_str(), part.c_str()) == 0;
+                }))
+                folders.push_back(part);
+            if (end == std::wstring::npos) break;
+            start = end + 1;
+        }
     }
     for (const wchar_t* extra : {L"%USERPROFILE%\\.local\\bin", L"%APPDATA%\\npm", L"%USERPROFILE%\\.bun\\bin",
                                  L"%LOCALAPPDATA%\\Microsoft\\WinGet\\Links", L"%USERPROFILE%\\.cargo\\bin",
@@ -236,7 +260,10 @@ std::string ActiveFolder() {
 
 int Load(const TnHostApi* host, char* error, size_t errorSize) {
     plugin::Host() = host;
-    if (!g_mailbox.Open(L"TermiNousAgentsPlugin", [](WPARAM, LPARAM) { ScanFinished(); })) {
+    if (!g_mailbox.Open(L"TermiNousAgentsPlugin", [](WPARAM what, LPARAM) {
+            if (what == kAgentsChanged) plugin::Host()->ContributionsChanged(plugin::Host()->host, "agents");
+            else ScanFinished();
+        })) {
         plugin::CopyOut("Its window couldn't be made.", error, errorSize);
         plugin::Host() = nullptr;
         return 0;
@@ -286,6 +313,14 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
 
 void SectionMenu(const char* section, void* context, void (*add)(void*, const TnMenuItem*)) {
     if (std::string(section) != kSection) return;
+    // Looked for again each time the menu opens, so that an agent installed while Termi-nous runs shows up. A change
+    // is reported a moment later, not from inside the host's building of this menu.
+    std::vector<std::string> before;
+    for (const Install& i : g_installs) before.push_back(i.profileId + "\n" + i.commandLine);
+    Discover();
+    std::vector<std::string> after;
+    for (const Install& i : g_installs) after.push_back(i.profileId + "\n" + i.commandLine);
+    if (after != before) g_mailbox.Post(kAgentsChanged);
     const TnMenuItem item{"scanWsl", g_scanning ? "Looking for agents in WSL..." : "Look for agents in WSL", nullptr};
     add(context, &item);
 }
@@ -340,7 +375,8 @@ const TnPlugin kPlugin = {
     "agents",
     "AI Agents",
     "AI coding agents that run in a terminal (Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, Aider, OpenCode, "
-    "Hermes and OpenClaw), installed in Windows or in WSL, each started in the project folder you choose.",
+    "Hermes, OpenClaw, Goose, OpenHands, Crush, Amp, Kimi CLI, Qwen Code and DeepSeek), installed in Windows or in WSL, each "
+    "started in the project folder you choose.",
     "1.0",
     Load,
     CanUnload,
