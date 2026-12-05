@@ -44,5 +44,6 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **The Session Finished notification** seen on screen.
 - [ ] **Keyboard navigation** in the Settings dialog.
 - [ ] **The Remote Desktop Hosts window:** adding, editing and removing hosts, and what it refuses; Remote Desktop's recent computers offered under *Remote Desktop Connection*.
+- [ ] **VNC, the rest:** the VNC Hosts window (adding, editing, removing, what it refuses); *Another computer...*; a view-only host; the mouse wheel, right and middle buttons, dragging; AltGr characters on a layout that has them, and dead keys (not sent yet); *VNC: Send Ctrl+Alt+Del*; servers other than TigerVNC (x11vnc, RealVNC, UltraVNC, macOS Screen Sharing with a VNC password); a server with no password; a slow network (the window waits for a message being read before it paints); a server that changes its screen size.
 - [ ] **Light and high contrast themes, and backdrops** (Mica, Acrylic), including the files sidebar and the tab bar's switches in the light theme.
 - [ ] **Dragging and dropping files** onto a terminal pane, with WSL path translation.

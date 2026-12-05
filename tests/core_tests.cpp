@@ -36,6 +36,8 @@
 #include "../plugins/inspector/Structured.h"
 #include "../plugins/transfer/FileTransfer.h"
 #include "../plugins/rdp/RdpHosts.h"
+#include "../plugins/vnc/Rfb.h"
+#include "../plugins/vnc/VncHosts.h"
 #include "../src/Utf.h"
 #include "../src/Workspace.h"
 
@@ -2355,6 +2357,245 @@ static void TestRdp() {
     CHECK(LoadRdpHosts(one, nullptr).size() == 1 && !LoadRdpHosts(one, nullptr)[0].nla);
 }
 
+// VNC: addresses, saved hosts, and the RFB protocol against bytes written out by hand.
+struct VncMemReader : RfbReader {
+    std::string data;
+    size_t at = 0;
+    bool Read(void* p, size_t n) override {
+        if (at + n > data.size()) return false;
+        std::memcpy(p, data.data() + at, n);
+        at += n;
+        return true;
+    }
+};
+struct VncMemWriter : RfbWriter {
+    std::string data;
+    bool Write(const void* p, size_t n) override {
+        data.append(static_cast<const char*>(p), n);
+        return true;
+    }
+};
+static std::string VncU16(int v) { return std::string{static_cast<char>((v >> 8) & 0xFF), static_cast<char>(v & 0xFF)}; }
+static std::string VncU32(uint32_t v) {
+    return std::string{static_cast<char>(v >> 24), static_cast<char>((v >> 16) & 0xFF), static_cast<char>((v >> 8) & 0xFF),
+                       static_cast<char>(v & 0xFF)};
+}
+static std::string VncPx(uint32_t rgb) {  // the 32-bit little-endian pixel asked for
+    return std::string{static_cast<char>(rgb & 0xFF), static_cast<char>((rgb >> 8) & 0xFF),
+                       static_cast<char>((rgb >> 16) & 0xFF), '\0'};
+}
+static std::string VncServerInit(int w, int h, const std::string& name) {
+    return VncU16(w) + VncU16(h) + std::string(16, '\0') + VncU32(static_cast<uint32_t>(name.size())) + name;
+}
+static std::string VncRect(int x, int y, int w, int h, int32_t encoding) {
+    return VncU16(x) + VncU16(y) + VncU16(w) + VncU16(h) + VncU32(static_cast<uint32_t>(encoding));
+}
+
+static void TestVnc() {
+    std::string host;
+    int port = 0;
+    CHECK(ParseVncAddress("pc", host, port) && host == "pc" && port == 5900);
+    CHECK(ParseVncAddress(" pc:1 ", host, port) && host == "pc" && port == 5901);
+    CHECK(ParseVncAddress("10.0.0.9::5999", host, port) && host == "10.0.0.9" && port == 5999);
+    CHECK(ParseVncAddress("[::1]:2", host, port) && host == "[::1]" && port == 5902);
+    CHECK(ParseVncAddress("[::1]::6000", host, port) && host == "[::1]" && port == 6000);
+    for (const char* bad : {"", "pc:", "pc:100", "pc::0", "pc::70000", "pc:::1", "pc:x", "a b", "-x", "[::1]x"})
+        CHECK(!ParseVncAddress(bad, host, port));
+    // A bare IPv6 address reads as VNC's host::port, as other VNC clients read it: IPv6 goes in brackets.
+    CHECK(ParseVncAddress("fe80::1", host, port) && host == "fe80" && port == 1);
+    for (const char* bad : {"fe80:::1"})
+        CHECK(!ParseVncAddress(bad, host, port));
+    CHECK(VncAddress("pc", 5900) == "pc" && VncAddress("pc", 5901) == "pc:1" && VncAddress("pc", 6000) == "pc::6000" &&
+          VncAddress("pc", 5800) == "pc::5800");
+
+    VncHost h;
+    h.name = "Lab";
+    h.host = "lab.example.com";
+    h.port = 5901;
+    h.viewOnly = true;
+    CHECK(ValidateVncHost(h).empty());
+    Json list = Json::MakeArray();
+    list.push(VncHostToJson(h));
+    list.push(VncHostToJson(h));  // the same name again: skipped
+    std::vector<std::string> warnings;
+    const auto hosts = LoadVncHosts(list, &warnings);
+    CHECK(hosts.size() == 1 && hosts[0] == h && warnings.size() == 1);
+    h.port = 5900;
+    h.viewOnly = false;
+    CHECK(!VncHostToJson(h).has("port") && !VncHostToJson(h).has("viewOnly"));
+    h.host = "a b";
+    CHECK(!ValidateVncHost(h).empty());
+
+    int minor = 0;
+    CHECK(RfbClientVersion("RFB 003.008\n", &minor) == "RFB 003.008\n" && minor == 8);
+    CHECK(RfbClientVersion("RFB 003.007\n", &minor) == "RFB 003.007\n" && minor == 7);
+    CHECK(RfbClientVersion("RFB 003.003\n", &minor) == "RFB 003.003\n" && minor == 3);
+    CHECK(RfbClientVersion("RFB 003.005\n", &minor) == "RFB 003.003\n" && minor == 3);
+    CHECK(RfbClientVersion("RFB 003.889\n", &minor) == "RFB 003.008\n" && minor == 8);
+    CHECK(RfbClientVersion("RFB 004.001\n", &minor) == "RFB 003.008\n");
+    CHECK(RfbClientVersion("HTTP/1.1 200", &minor).empty());
+
+    // DES: the textbook vector (key 133457799BBCDFF1), the key given as VNC gives it, each byte's bits reversed.
+    {
+        const uint8_t challenge[16] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF,
+                                       0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF};
+        const std::string key = "\xC8\x2C\xEA\x9E\xD9\x3D\xFB\x8F";
+        uint8_t response[16] = {};
+        CHECK(VncAuthResponse(challenge, key, response));
+        const uint8_t expect[8] = {0x85, 0xE8, 0x13, 0x54, 0x0F, 0x0A, 0xB4, 0x05};
+        CHECK(std::memcmp(response, expect, 8) == 0 && std::memcmp(response + 8, expect, 8) == 0);
+        // Only the first 8 characters count.
+        uint8_t a[16] = {}, b[16] = {};
+        CHECK(VncAuthResponse(challenge, "password", a) && VncAuthResponse(challenge, "password123", b) &&
+              std::memcmp(a, b, 16) == 0);
+    }
+
+    // Handshakes.
+    {
+        VncMemReader in;
+        in.data = std::string("RFB 003.008\n") + '\x01' + '\x01' + VncU32(0) + VncServerInit(4, 2, "test");
+        VncMemWriter out;
+        RfbServerInfo info;
+        std::string error;
+        bool asked = false;
+        CHECK(RfbHandshake(in, out, [&](std::string&) { return asked = true; }, info, error) == RfbHandshakeResult::Ok);
+        CHECK(!asked && info.width == 4 && info.height == 2 && info.name == "test");
+        CHECK(out.data.compare(0, 14, std::string("RFB 003.008\n") + '\x01' + '\x01') == 0);
+        CHECK(out.data.size() == 14 + RfbSetPixelFormat().size() + RfbSetEncodings().size() + 10);
+    }
+    {
+        std::string challenge;
+        for (int i = 0; i < 16; ++i) challenge += static_cast<char>(i * 7);
+        VncMemReader in;
+        in.data = std::string("RFB 003.008\n") + '\x02' + '\x13' + '\x02' + challenge + VncU32(0) + VncServerInit(8, 8, "");
+        VncMemWriter out;
+        RfbServerInfo info;
+        std::string error;
+        CHECK(RfbHandshake(in, out, [](std::string& p) { p = "pw"; return true; }, info, error) == RfbHandshakeResult::Ok);
+        uint8_t expect[16];
+        CHECK(VncAuthResponse(reinterpret_cast<const uint8_t*>(challenge.data()), "pw", expect));
+        CHECK(out.data[12] == '\x02' && out.data.compare(13, 16, std::string(reinterpret_cast<char*>(expect), 16)) == 0);
+    }
+    {
+        VncMemReader in;
+        in.data = std::string("RFB 003.008\n") + '\x01' + '\x02' + std::string(16, 'c') + VncU32(1) + VncU32(3) + "bad";
+        VncMemWriter out;
+        RfbServerInfo info;
+        std::string error;
+        CHECK(RfbHandshake(in, out, [](std::string& p) { p = "no"; return true; }, info, error) ==
+              RfbHandshakeResult::WrongPassword);
+        CHECK(error.find("bad") != std::string::npos);
+    }
+    {
+        VncMemReader in;  // 3.3: the server picks; no result after "none"
+        in.data = std::string("RFB 003.003\n") + VncU32(1) + VncServerInit(2, 2, "old");
+        VncMemWriter out;
+        RfbServerInfo info;
+        std::string error;
+        CHECK(RfbHandshake(in, out, nullptr, info, error) == RfbHandshakeResult::Ok && info.name == "old");
+    }
+    {
+        VncMemReader in;
+        in.data = std::string("RFB 003.008\n") + '\x01' + '\x13';
+        VncMemWriter out;
+        RfbServerInfo info;
+        std::string error;
+        CHECK(RfbHandshake(in, out, nullptr, info, error) == RfbHandshakeResult::Failed &&
+              error.find("VeNCrypt") != std::string::npos);
+    }
+    {
+        VncMemReader in;
+        in.data = std::string("RFB 003.008\n") + '\x00' + VncU32(4) + "busy";
+        VncMemWriter out;
+        RfbServerInfo info;
+        std::string error;
+        CHECK(RfbHandshake(in, out, nullptr, info, error) == RfbHandshakeResult::Failed && error.find("busy") != std::string::npos);
+    }
+    {
+        VncMemReader in;
+        in.data = std::string("RFB 003.008\n") + '\x01' + '\x02' + std::string(16, 'c');
+        VncMemWriter out;
+        RfbServerInfo info;
+        std::string error;
+        CHECK(RfbHandshake(in, out, [](std::string&) { return false; }, info, error) == RfbHandshakeResult::Cancelled);
+    }
+
+    // Screen updates.
+    RfbScreen screen;
+    screen.Resize(4, 4);
+    RfbServerEvent event;
+    std::string error;
+    const auto at = [&](int x, int y) { return screen.pixels[static_cast<size_t>(y) * screen.width + x]; };
+    {
+        VncMemReader in;
+        in.data = std::string("\x00\x00", 2) + VncU16(1) + VncRect(1, 1, 2, 1, 0) + VncPx(0x112233) + VncPx(0x445566);
+        CHECK(RfbReadServerMessage(in, screen, event, error) && event.type == RfbServerEvent::Update);
+        CHECK(at(1, 1) == 0x112233 && at(2, 1) == 0x445566 && at(0, 1) == 0 && event.changed.size() == 1);
+    }
+    {
+        VncMemReader in;  // CopyRect from (1,1) to (0,3)
+        in.data = std::string("\x00\x00", 2) + VncU16(1) + VncRect(0, 3, 2, 1, 1) + VncU16(1) + VncU16(1);
+        CHECK(RfbReadServerMessage(in, screen, event, error) && at(0, 3) == 0x112233 && at(1, 3) == 0x445566);
+    }
+    {
+        VncMemReader in;  // RRE: a background and one piece
+        in.data = std::string("\x00\x00", 2) + VncU16(1) + VncRect(0, 0, 4, 1, 2) + VncU32(1) + VncPx(0x0000AA) +
+                  VncPx(0x00BB00) + VncU16(2) + VncU16(0) + VncU16(1) + VncU16(1);
+        CHECK(RfbReadServerMessage(in, screen, event, error) && at(0, 0) == 0x0000AA && at(2, 0) == 0x00BB00 &&
+              at(3, 0) == 0x0000AA);
+    }
+    {
+        VncMemReader in;  // Hextile: one tile with a background, a foreground and a 2x1 piece at (1,2)
+        in.data = std::string("\x00\x00", 2) + VncU16(1) + VncRect(0, 0, 4, 4, 5) + '\x0E' + VncPx(0x101010) +
+                  VncPx(0xF0F0F0) + '\x01' + '\x12' + '\x10';
+        CHECK(RfbReadServerMessage(in, screen, event, error));
+        CHECK(at(0, 0) == 0x101010 && at(1, 2) == 0xF0F0F0 && at(2, 2) == 0xF0F0F0 && at(3, 2) == 0x101010);
+    }
+    {
+        VncMemReader in;  // Hextile, a raw tile
+        in.data = std::string("\x00\x00", 2) + VncU16(1) + VncRect(2, 2, 2, 1, 5) + '\x01' + VncPx(0x01) + VncPx(0x02);
+        CHECK(RfbReadServerMessage(in, screen, event, error) && at(2, 2) == 0x01 && at(3, 2) == 0x02);
+    }
+    {
+        VncMemReader in;  // outside the screen: refused
+        in.data = std::string("\x00\x00", 2) + VncU16(1) + VncRect(3, 3, 2, 1, 0) + VncPx(1) + VncPx(2);
+        CHECK(!RfbReadServerMessage(in, screen, event, error) && !error.empty());
+    }
+    {
+        VncMemReader in;  // the screen changing size, then LastRect ending a list of unknown length
+        in.data = std::string("\x00\x00", 2) + VncU16(0xFFFF) + VncRect(0, 0, 8, 6, -223) + VncRect(0, 0, 0, 0, -224);
+        CHECK(RfbReadServerMessage(in, screen, event, error) && event.resized && screen.width == 8 && screen.height == 6 &&
+              screen.pixels.size() == 48 && in.at == in.data.size());
+    }
+    {
+        VncMemReader in;
+        in.data = std::string("\x03\x00\x00\x00", 4) + VncU32(2) + "hi" + '\x02';
+        CHECK(RfbReadServerMessage(in, screen, event, error) && event.type == RfbServerEvent::CutText && event.cutText == "hi");
+        CHECK(RfbReadServerMessage(in, screen, event, error) && event.type == RfbServerEvent::Bell);
+    }
+    {
+        VncMemReader in;
+        in.data = "\x09";
+        CHECK(!RfbReadServerMessage(in, screen, event, error));
+    }
+
+    // What the client sends.
+    CHECK(RfbKeyEvent(true, 0xFF0D) == std::string("\x04\x01\x00\x00\x00\x00\xFF\x0D", 8));
+    CHECK(RfbPointerEvent(5, 300, 2) == std::string("\x05\x05\x01\x2C\x00\x02", 6));
+    CHECK(RfbUpdateRequest(true, 0, 0, 640, 480) == std::string("\x03\x01\x00\x00\x00\x00\x02\x80\x01\xE0", 10));
+    CHECK(RfbSetPixelFormat().size() == 20 && RfbSetPixelFormat()[4] == 32 && RfbSetPixelFormat()[7] == 1);
+    CHECK(RfbSetEncodings().size() == 4 + 6 * 4);
+    CHECK(RfbClientCutText("ab") == std::string("\x06\x00\x00\x00\x00\x00\x00\x02" "ab", 10));
+    CHECK(KeysymForVirtualKey(VK_RETURN, false) == 0xFF0D && KeysymForVirtualKey(VK_RETURN, true) == 0xFF8D);
+    CHECK(KeysymForVirtualKey(VK_F1, false) == 0xFFBE && KeysymForVirtualKey(VK_F12, false) == 0xFFC9);
+    CHECK(KeysymForVirtualKey(VK_RCONTROL, false) == 0xFFE4 && KeysymForVirtualKey(VK_DELETE, false) == 0xFFFF);
+    CHECK(KeysymForVirtualKey('A', false) == 0);
+    CHECK(KeysymForChar(U'a') == 0x61 && KeysymForChar(0xE9) == 0xE9 && KeysymForChar(0x20AC) == 0x010020AC &&
+          KeysymForChar(3) == 0);
+    CHECK(Utf16ToRfbText(L"a\r\nb\u20ACc\u00E9") == "a\nb?c\xE9");
+    CHECK(RfbTextToUtf16("x\ny\r\nz\xE9") == L"x\r\ny\r\nz\u00E9");
+}
+
 // Keys the Kitty keyboard protocol's way.
 static void TestKittyKeys() {
     // Not asked for: as usual.
@@ -2783,6 +3024,7 @@ int main() {
     TestFileTransfer();
     TestFolds();
     TestRdp();
+    TestVnc();
 #ifdef _WIN32
     TestEverythingLive();
 #endif

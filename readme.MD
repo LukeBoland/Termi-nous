@@ -13,6 +13,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - [AI agents](#ai-agents)
 - [Password managers](#password-managers)
 - [Remote Desktop](#remote-desktop)
+- [VNC](#vnc)
 - [File transfers over serial and telnet](#file-transfers-over-serial-and-telnet)
 - [Output Inspector](#output-inspector)
 - [DOSBox](#dosbox)
@@ -38,6 +39,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - **TFTP server** (plugin) for loading firmware and configurations onto network devices and saving them back, with a live list of transfers. See [TFTP server](#tftp-server).
 - **Serial ports** (plugin) saved by name, with all the usual line settings. A saved configuration can use a fixed port or ask which one to open.
 - **Remote Desktop** (plugin): RDP sessions in an RDP tab, through Windows' own Remote Desktop control, in their panes. See [Remote Desktop](#remote-desktop).
+- **VNC** (plugin): VNC sessions in a VNC tab, with a client of its own, in their panes. See [VNC](#vnc).
 - **File transfers** over serial and telnet: XMODEM, YMODEM and ZMODEM, sending and receiving, with ZMODEM downloads starting by themselves; and a hex view of what arrives. See [File transfers over serial and telnet](#file-transfers-over-serial-and-telnet).
 - **Plugins:** each of those is a DLL that can be loaded and unloaded from the settings while Termi-nous runs, and you can write your own. See [Plugins](#plugins).
 - **Administrator shells** next to ordinary ones, clearly marked.
@@ -305,6 +307,25 @@ It is Windows' own Remote Desktop control (`mstscax.dll`, what Remote Desktop Co
 ]
 ```
 
+## VNC
+
+The *VNC* tab (`Ctrl+Alt+F12`) opens VNC sessions in panes, with a VNC client of Termi-nous's own. *VNC Connection* asks for a computer, written as VNC writes it: `name` (display 0, port 5900), `name:1` (display 1, port 5901), `name::5999` (a port), and IPv6 in brackets (`[fe80::1]:1`). *Add a host...* and *VNC Hosts...* in the command palette keep hosts with a name, the port, and whether to only view the screen.
+
+- The remote screen is scaled to fit the pane, keeping its shape, with black bands around it where the shapes differ. *Pop Out or Put Back the Window in This Pane* makes it a window of its own, which can be resized or maximized.
+- The keyboard and mouse go to the remote computer while its pane is the active one: Ctrl and Alt shortcuts as they are, AltGr characters, and the mouse wheel. *VNC: Send Ctrl+Alt+Del* in the command palette sends that. A host marked *view only* gets neither.
+- The clipboard is shared both ways. VNC's clipboard carries Latin-1 only, so characters outside it (such as `€`) arrive as `?`.
+- When the server wants a password, a box asks for it, and *Remember it* keeps it in Windows Credential Manager (as `Termi-nous VNC host:port`) so it isn't asked for again. A password that is refused is asked for again, up to three times, and a remembered one that is refused is forgotten. VNC passwords are 8 characters at most.
+- Sign-in is VNC's password or none. Servers that insist on another kind (VeNCrypt or TLS, as TigerVNC does by default, or Apple's) say so when connecting; set them to allow a VNC password (TigerVNC: `-SecurityTypes VncAuth`). VNC's password sign-in doesn't encrypt the session, so outside your own network use it through an SSH tunnel (see [SSH](#ssh-tunnels)).
+- The screen comes as Raw, CopyRect, RRE or Hextile, which keeps it simple and quick on a local network; there is no compression (ZRLE or Tight) yet.
+- Closing the tab disconnects. When the server ends the session or the connection fails, the pane says why.
+
+```jsonc
+"vncHosts": [
+  { "name": "Lab Linux", "host": "10.0.0.30", "port": 5901 },
+  { "name": "Kiosk", "host": "kiosk.example.com", "viewOnly": true }
+]
+```
+
 ## File transfers over serial and telnet
 
 In a serial or telnet session, the command palette has *Send Files with ZMODEM...*, *Send Files with YMODEM...*, *Send a File with XMODEM...*, *Receive Files with ZMODEM*, *Receive Files with YMODEM* and *Receive a File with XMODEM...*, each starting with *Serial:* or *Telnet:*.
@@ -414,6 +435,7 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 | Everything Search | `everything.dll` | Finding files by name with Everything, for their paths in the terminal |
 | Output Inspector | `inspector.dll` | JSON, YAML, CSV, column tables and Markdown from a session, as a tree or a table |
 | Git Bash | `gitbash.dll` | The Git Bash tab, and Git Bash as administrator |
+| VNC | `vnc.dll` | The VNC tab: VNC sessions with a client of its own, in their panes, and the VNC Hosts window |
 | Remote Desktop | `rdp.dll` | The RDP tab: Remote Desktop sessions through Windows' own Remote Desktop control, in their panes, and the Remote Desktop Hosts window |
 | Password Managers | `vault.dll` | Typing a password from Windows Credential Manager, 1Password or Bitwarden |
 | Serial | `serial.dll` | The Serial tab, saved serial configurations, the Serial Ports window, file transfers and the hex view |
@@ -486,6 +508,7 @@ Before relying on this, know that:
 | `plugins/ssh` | SSH hosts, tunnels, SFTP and the files sidebar |
 | `plugins/telnet` | Telnet protocol, sessions and hosts |
 | `plugins/tftp` | The TFTP server and its window |
+| `plugins/vnc` | VNC: the RFB protocol (sign-in, screen updates, keys), hosts and addresses, and the session's window |
 | `plugins/rdp` | Remote Desktop: hosts and addresses, and the Remote Desktop control hosted in a window of its own, shown in the pane |
 | `plugins/transfer` | XMODEM, YMODEM and ZMODEM, running a transfer over a line, and the commands the Serial and Telnet plugins share |
 | `tests/core_tests.cpp` | Unit tests |
