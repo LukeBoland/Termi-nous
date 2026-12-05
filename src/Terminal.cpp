@@ -1051,15 +1051,25 @@ void Terminal::OscDispatch() {
             marks_.back().outputLine = std::min(marks_.back().commandLine + 1, line);
         switch (arg[0]) {
             case 'A': {
+                ++promptCount_;
+                lastExitCode_ = pendingExitCode_;
+                pendingExitCode_ = -1;
                 CommandMark m;
                 m.promptLine = line;
                 marks_.push_back(m);
                 if (marks_.size() > 5000) marks_.erase(marks_.begin());
                 break;
             }
-            case 'B': if (!marks_.empty()) marks_.back().commandLine = line; break;
+            case 'B':
+                if (!marks_.empty()) {
+                    marks_.back().commandLine = line;
+                    marks_.back().commandColumn = cx_;
+                }
+                break;
             case 'C': if (!marks_.empty()) marks_.back().outputLine = line; break;
             case 'D':
+                // The exit code counts even when the command's mark has gone (cleared with the screen).
+                pendingExitCode_ = arg.size() > 2 ? std::atoi(arg.c_str() + 2) : -1;
                 if (!marks_.empty() && marks_.back().endLine < 0) {  // only a command still open
                     marks_.back().endLine = line;
                     if (arg.size() > 2) marks_.back().exitCode = std::atoi(arg.c_str() + 2);

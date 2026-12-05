@@ -168,7 +168,8 @@ TnHostApi PluginManager::MakeApi(PluginManager* self) {
         PluginHost::ActiveSession s;
         if (!got || !Self(h)->host_.ActiveSessionForPlugins(s)) return 0;
         TnActiveSession out{s.pluginId.c_str(),    s.profileId.c_str(),        s.profileName.c_str(), s.kind.c_str(),
-                            s.commandLine.c_str(), s.workingDirectory.c_str(), s.title.c_str(),       s.sessionContext};
+                            s.commandLine.c_str(), s.workingDirectory.c_str(), s.title.c_str(),       s.sessionContext,
+                            s.sessionId};
         got(context, &out);
         return 1;
     };
@@ -203,6 +204,34 @@ TnHostApi PluginManager::MakeApi(PluginManager* self) {
         std::string text;
         int which = 0;
         if (!got || !Self(h)->host_.SessionTextForPlugins(what, text, which)) return 0;
+        got(context, text.c_str(), text.size(), which);
+        return 1;
+    };
+    api.GetSessionState = [](void* h, uint64_t id, void* context, void (*got)(void*, const TnSessionState*)) -> int {
+        PluginHost::SessionState s;
+        if (!got || !Self(h)->host_.SessionStateForPlugins(id, s)) return 0;
+        TnSessionState out{};
+        out.sessionId = id;
+        out.profileName = s.profileName.c_str();
+        out.kind = s.kind.c_str();
+        out.workingDirectory = s.workingDirectory.c_str();
+        out.title = s.title.c_str();
+        out.alive = s.alive ? 1 : 0;
+        out.shellIntegration = s.shellIntegration ? 1 : 0;
+        out.prompts = s.prompts;
+        out.lastExitCode = s.lastExitCode;
+        out.broadcast = s.broadcast ? 1 : 0;
+        out.atPrompt = s.atPrompt;
+        got(context, &out);
+        return 1;
+    };
+    api.TypeIntoSession = [](void* h, uint64_t id, const char* text, int pressEnter) -> int {
+        return Self(h)->host_.TypeIntoSession(id, Str(text), pressEnter != 0) ? 1 : 0;
+    };
+    api.GetSessionTextOf = [](void* h, uint64_t id, int what, void* context, void (*got)(void*, const char*, size_t, int)) -> int {
+        std::string text;
+        int which = 0;
+        if (!got || !Self(h)->host_.SessionTextOfForPlugins(id, what, text, which)) return 0;
         got(context, text.c_str(), text.size(), which);
         return 1;
     };

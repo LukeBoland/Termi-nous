@@ -63,6 +63,7 @@ struct CommandMark {
     int64_t outputLine = -1;   // absolute line where output began (C)
     int64_t endLine = -1;      // absolute line where command finished (D)
     int exitCode = -1;
+    int commandColumn = -1;    // the column command input began at (B); last, as marks are made in order elsewhere
 };
 
 struct SearchMatch {
@@ -140,6 +141,11 @@ public:
     const std::string& title() const { return title_; }
     const std::string& workingDirectory() const { return cwd_; }
     const std::vector<CommandMark>& commandMarks() const { return marks_; }
+    // How many prompts the shell has marked (OSC 133 A), ever: not reset when marks are cleared with the screen.
+    uint32_t promptCount() const { return promptCount_; }
+    // The exit code of the command that finished just before the latest prompt (OSC 133 D with one, then A), or -1 if
+    // it gave none.
+    int lastExitCode() const { return lastExitCode_; }
     uint64_t version() const { return version_; }
 
     // Text extraction. Columns are inclusive start, exclusive end.
@@ -248,6 +254,9 @@ private:
     std::string title_;
     std::string cwd_;
     std::vector<CommandMark> marks_;
+    uint32_t promptCount_ = 0;
+    int lastExitCode_ = -1;
+    int pendingExitCode_ = -1;  // from the latest D, until the prompt after it
     uint64_t version_ = 0;
     std::vector<bool> tabStops_;
 };

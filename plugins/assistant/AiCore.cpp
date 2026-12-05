@@ -323,12 +323,49 @@ std::string RequestBody(const Request& r) {
             messages.push(std::move(m));
         }
         for (const Turn& t : r.turns) {
+            // What the calls came to: a message for each, then any text.
+            for (const ToolResult& result : t.results) {
+                Json m = Json::MakeObject();
+                m.set("role", "tool");
+                m.set("tool_call_id", result.id);
+                m.set("content", result.error ? "Error: " + result.content : result.content);
+                messages.push(std::move(m));
+            }
+            if (t.user && !t.results.empty() && t.text.empty()) continue;
             Json m = Json::MakeObject();
             m.set("role", t.user ? "user" : "assistant");
             m.set("content", t.text);
+            if (!t.user && !t.calls.empty()) {
+                Json calls = Json::MakeArray();
+                for (const ToolCall& call : t.calls) {
+                    Json function = Json::MakeObject();
+                    function.set("name", call.name);
+                    function.set("arguments", call.input.isObject() ? call.input.Dump(0) : std::string("{}"));
+                    Json c = Json::MakeObject();
+                    c.set("id", call.id);
+                    c.set("type", "function");
+                    c.set("function", std::move(function));
+                    calls.push(std::move(c));
+                }
+                m.set("tool_calls", std::move(calls));
+            }
             messages.push(std::move(m));
         }
         body.set("messages", std::move(messages));
+        if (!r.tools.empty()) {
+            Json tools = Json::MakeArray();
+            for (const Tool& tool : r.tools) {
+                Json function = Json::MakeObject();
+                function.set("name", tool.name);
+                function.set("description", tool.description);
+                function.set("parameters", tool.schema);
+                Json t = Json::MakeObject();
+                t.set("type", "function");
+                t.set("function", std::move(function));
+                tools.push(std::move(t));
+            }
+            body.set("tools", std::move(tools));
+        }
         if (!r.schema.isNull()) {
             Json schema = Json::MakeObject();
             schema.set("name", "answer");
@@ -350,11 +387,43 @@ std::string RequestBody(const Request& r) {
         for (const Turn& t : r.turns) {
             Json m = Json::MakeObject();
             m.set("role", t.user ? "user" : "assistant");
-            if (!t.user && t.content.isArray()) m.set("content", EchoContent(t.content));
-            else m.set("content", t.text);
+            if (!t.user && t.content.isArray()) {
+                m.set("content", EchoContent(t.content));
+            } else if (t.user && !t.results.empty()) {
+                // What the calls came to, then any text.
+                Json content = Json::MakeArray();
+                for (const ToolResult& result : t.results) {
+                    Json block = Json::MakeObject();
+                    block.set("type", "tool_result");
+                    block.set("tool_use_id", result.id);
+                    block.set("content", result.content);
+                    if (result.error) block.set("is_error", true);
+                    content.push(std::move(block));
+                }
+                if (!t.text.empty()) {
+                    Json block = Json::MakeObject();
+                    block.set("type", "text");
+                    block.set("text", t.text);
+                    content.push(std::move(block));
+                }
+                m.set("content", std::move(content));
+            } else {
+                m.set("content", t.text);
+            }
             messages.push(std::move(m));
         }
         body.set("messages", std::move(messages));
+        if (!r.tools.empty()) {
+            Json tools = Json::MakeArray();
+            for (const Tool& tool : r.tools) {
+                Json t = Json::MakeObject();
+                t.set("name", tool.name);
+                t.set("description", tool.description);
+                t.set("input_schema", tool.schema);
+                tools.push(std::move(t));
+            }
+            body.set("tools", std::move(tools));
+        }
         Json config = Json::MakeObject();
         if (!r.effort.empty() && AnthropicTakesEffort(r.model)) config.set("effort", r.effort);
         if (!r.schema.isNull()) {
@@ -384,15 +453,44 @@ std::string RequestBody(const Request& r) {
         if (!t.user && t.content.isArray() && t.content.size()) {
             c.set("parts", t.content);
         } else {
-            Json part = Json::MakeObject();
-            part.set("text", t.text);
             Json parts = Json::MakeArray();
-            parts.push(std::move(part));
+            // What the calls came to, then any text.
+            for (const ToolResult& result : t.results) {
+                Json response = Json::MakeObject();
+                response.set(result.error ? "error" : "output", result.content);
+                Json fr = Json::MakeObject();
+                fr.set("name", result.name);
+                if (!StartsWith(result.id, "call_")) fr.set("id", result.id);  // an id Gemini gave
+                fr.set("response", std::move(response));
+                Json part = Json::MakeObject();
+                part.set("functionResponse", std::move(fr));
+                parts.push(std::move(part));
+            }
+            if (t.results.empty() || !t.text.empty()) {
+                Json part = Json::MakeObject();
+                part.set("text", t.text);
+                parts.push(std::move(part));
+            }
             c.set("parts", std::move(parts));
         }
         contents.push(std::move(c));
     }
     body.set("contents", std::move(contents));
+    if (!r.tools.empty()) {
+        Json declarations = Json::MakeArray();
+        for (const Tool& tool : r.tools) {
+            Json f = Json::MakeObject();
+            f.set("name", tool.name);
+            f.set("description", tool.description);
+            f.set("parameters", tool.schema);
+            declarations.push(std::move(f));
+        }
+        Json t = Json::MakeObject();
+        t.set("functionDeclarations", std::move(declarations));
+        Json tools = Json::MakeArray();
+        tools.push(std::move(t));
+        body.set("tools", std::move(tools));
+    }
     if (!r.schema.isNull()) {
         Json config = Json::MakeObject();
         config.set("responseMimeType", "application/json");
@@ -499,6 +597,22 @@ void StreamReader::Event(const SseParser::Event& e, std::string* delta) {
         const Json& choice = d["choices"].at(0);
         // The reasoning of models that think (reasoning_content, reasoning) isn't shown.
         if (choice["delta"]["content"].isString()) LocalText(choice["delta"]["content"].asString(), delta);
+        // Tool calls, in pieces by index (LM Studio) or whole (Ollama).
+        const Json& calls = choice["delta"]["tool_calls"];
+        for (size_t i = 0; i < calls.size(); ++i) {
+            const Json& c = calls.at(i);
+            const size_t index = c.has("index") ? static_cast<size_t>(c["index"].asInt()) : localCalls_.size();
+            if (index > 64) continue;
+            if (index >= localCalls_.size()) localCalls_.resize(index + 1);
+            LocalCall& call = localCalls_[index];
+            if (c["id"].isString() && !c["id"].asString().empty()) call.id = c["id"].asString();
+            // A name in pieces is joined; one sent whole again in each piece isn't doubled.
+            const std::string name = c["function"]["name"].asString();
+            if (!name.empty() && name != call.name) call.name += name;
+            const Json& arguments = c["function"]["arguments"];
+            if (arguments.isString()) call.arguments += arguments.asString();
+            else if (arguments.isObject()) call.object = arguments;
+        }
         if (choice["finish_reason"].isString()) answer_.stopReason = choice["finish_reason"].asString();
         if (d["usage"].isObject()) {
             answer_.inputTokens = d["usage"]["prompt_tokens"].asInt(answer_.inputTokens);
@@ -556,6 +670,10 @@ void StreamReader::Event(const SseParser::Event& e, std::string* delta) {
     const Json& parts = candidate["content"]["parts"];
     for (size_t i = 0; i < parts.size(); ++i) {
         const Json& p = parts.at(i);
+        if (p.has("functionCall")) {  // kept as it came, signature and all
+            geminiCalls_.push(p);
+            continue;
+        }
         if (p.has("thoughtSignature")) signature_ = p["thoughtSignature"].asString();
         if (p["thought"].asBool(false)) continue;
         if (p.has("text")) add(p["text"].asString());
@@ -590,6 +708,17 @@ void StreamReader::Finish(std::string* delta) {
                                 ? "The model was still reasoning when it reached its length limit, so there is no answer."
                                 : "The model wrote only its reasoning, with no answer.";
         if (!answer_.stopReason.empty()) answer_.done = true;
+        for (size_t i = 0; i < localCalls_.size(); ++i) {
+            const LocalCall& c = localCalls_[i];
+            if (c.name.empty()) continue;
+            ToolCall call;
+            call.id = c.id.empty() ? "call_" + std::to_string(i + 1) : c.id;
+            call.name = c.name;
+            if (c.object.isObject()) call.input = c.object;
+            else if (!Json::Parse(c.arguments.empty() ? std::string("{}") : c.arguments, call.input) || !call.input.isObject())
+                call.input = Json::MakeObject();
+            answer_.toolCalls.push_back(std::move(call));
+        }
         Json part = Json::MakeObject();
         part.set("text", answer_.text);
         content.push(std::move(part));
@@ -609,14 +738,35 @@ void StreamReader::Finish(std::string* delta) {
             } else if (type == "tool_use" || type == "server_tool_use") {
                 Json input;
                 if (!b.json.empty() && Json::Parse(b.json, input)) block.set("input", std::move(input));
+            } else if (type == "fallback") {
+                answer_.toolCalls.clear();  // calls before a fallback aren't sent back, so aren't answered
+            }
+            if (type == "tool_use") {
+                ToolCall call;
+                call.id = block["id"].asString();
+                call.name = block["name"].asString();
+                call.input = block["input"].isObject() ? block["input"] : Json::MakeObject();
+                answer_.toolCalls.push_back(std::move(call));
             }
             content.push(std::move(block));
         }
     } else {
-        Json part = Json::MakeObject();
-        part.set("text", answer_.text);
-        if (!signature_.empty()) part.set("thoughtSignature", signature_);
-        content.push(std::move(part));
+        if (!answer_.text.empty() || geminiCalls_.size() == 0) {
+            Json part = Json::MakeObject();
+            part.set("text", answer_.text);
+            if (!signature_.empty()) part.set("thoughtSignature", signature_);
+            content.push(std::move(part));
+        }
+        for (size_t i = 0; i < geminiCalls_.size(); ++i) {
+            const Json& p = geminiCalls_.at(i);
+            content.push(p);
+            ToolCall call;
+            const std::string id = p["functionCall"]["id"].asString();
+            call.id = id.empty() ? "call_" + std::to_string(i + 1) : id;
+            call.name = p["functionCall"]["name"].asString();
+            call.input = p["functionCall"]["args"].isObject() ? p["functionCall"]["args"] : Json::MakeObject();
+            answer_.toolCalls.push_back(std::move(call));
+        }
     }
     answer_.content = std::move(content);
 }

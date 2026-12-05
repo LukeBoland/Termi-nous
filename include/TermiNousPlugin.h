@@ -27,7 +27,7 @@
 extern "C" {
 #endif
 
-#define TN_PLUGIN_API_VERSION 3
+#define TN_PLUGIN_API_VERSION 4
 
 #ifdef _WIN32
 #define TN_PLUGIN_EXPORT __declspec(dllexport)
@@ -105,7 +105,24 @@ typedef struct TnActiveSession {
     const char* workingDirectory;  /* as the shell last said (OSC 7), or "" */
     const char* title;             /* as the shell last set it */
     void* sessionContext;          /* for the plugin's own sessions: the TnSessionIo context it was opened with */
+    uint64_t sessionId;            /* the session's own number, kept while it is open (API 4) */
 } TnActiveSession;
+
+/* A session's state, for GetSessionState (API 4). */
+typedef struct TnSessionState {
+    uint64_t sessionId;
+    const char* profileName;
+    const char* kind;
+    const char* workingDirectory;  /* as the shell last said (OSC 7), or "" */
+    const char* title;
+    int alive;                     /* 0 once what runs in it has ended */
+    int shellIntegration;          /* 1 once the shell has marked a prompt (OSC 133 A) */
+    uint32_t prompts;              /* how many prompts it has marked so far: one more means a command has finished */
+    int lastExitCode;              /* the exit code of the command that finished before the latest prompt, or -1 */
+    int broadcast;                 /* 1 while typing in its tab goes to all of its panes */
+    int atPrompt;                  /* 1: at an empty prompt; 0: not (a command running, or something typed); -1: can't
+                                    * tell (the shell doesn't mark where its command starts, OSC 133 B) */
+} TnSessionState;
 
 /* Which text GetSessionText reads, and which it read. */
 #define TN_TEXT_AUTO 0         /* the selection; else the last command's output; else the screen */
@@ -168,6 +185,17 @@ typedef struct TnHostApi {
      * command output marked). In privacy mode it still reads what the session holds: only the screen hides it. */
     int (*GetSessionText)(void* host, int what, void* context,
                           void (*got)(void* context, const char* text, size_t size, int which));
+
+    /* API 4: any open session, by its TnActiveSession.sessionId, whether or not it is the one in use. */
+    /* Calls `got` with the session's state and returns 1, or returns 0 if there is no such session (it has closed). */
+    int (*GetSessionState)(void* host, uint64_t sessionId, void* context, void (*got)(void* context, const TnSessionState* state));
+    /* Types `text` into that session alone, as a paste (bracketed, if the program there asked for that; any ESC in it
+     * left out), then Enter if `pressEnter`. It doesn't bring the terminal forward or change the session in use.
+     * Returns 0 if there is none. */
+    int (*TypeIntoSession)(void* host, uint64_t sessionId, const char* text, int pressEnter);
+    /* GetSessionText for that session. TN_TEXT_SELECTION reads its selection, if it has one. */
+    int (*GetSessionTextOf)(void* host, uint64_t sessionId, int what, void* context,
+                            void (*got)(void* context, const char* text, size_t size, int which));
 } TnHostApi;
 
 /* A plugin: what TnGetPlugin returns. It must stay valid while the DLL is loaded. */

@@ -31,8 +31,20 @@ public:
     struct ActiveSession {
         std::string pluginId, profileId, profileName, kind, commandLine, workingDirectory, title;
         void* sessionContext = nullptr;
+        uint64_t sessionId = 0;
     };
     virtual bool ActiveSessionForPlugins(ActiveSession& out) = 0;
+    // Any open session, by its id (API 4): its state, typing into it alone, and its text. False if it has closed.
+    struct SessionState {
+        std::string profileName, kind, workingDirectory, title;
+        bool alive = false, shellIntegration = false, broadcast = false;
+        uint32_t prompts = 0;
+        int lastExitCode = -1;
+        int atPrompt = -1;
+    };
+    virtual bool SessionStateForPlugins(uint64_t sessionId, SessionState& out) = 0;
+    virtual bool TypeIntoSession(uint64_t sessionId, const std::string& text, bool pressEnter) = 0;
+    virtual bool SessionTextOfForPlugins(uint64_t sessionId, int what, std::string& text, int& which) = 0;
     virtual void OpenPluginProfile(const std::string& pluginId, const std::string& profileId, const std::string& variant) = 0;
     virtual void OpenPluginProfileElevated(const std::string& pluginId, const std::string& profileId) = 0;
     virtual bool TypeIntoActiveSession(const std::string& text, bool pressEnter) = 0;

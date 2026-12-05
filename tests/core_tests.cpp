@@ -239,6 +239,11 @@ static void TestOscAndMarks() {
     t.Feed("\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07out\r\n\x1b]133;D;2\x07");
     CHECK(t.commandMarks().size() == 1);
     CHECK(t.commandMarks()[0].exitCode == 2);
+    CHECK(t.promptCount() == 1 && t.lastExitCode() == -1);  // the code counts once the next prompt comes
+    t.Feed("\x1b]133;A\x07$ \x1b]133;B\x07");
+    CHECK(t.promptCount() == 2 && t.lastExitCode() == 2 && t.commandMarks().back().commandColumn == 2);
+    t.Feed("x\r\n\x1b]133;D\x07\x1b]133;A\x07");  // finished without a code: not the one before
+    CHECK(t.promptCount() == 3 && t.lastExitCode() == -1);
     t.Feed("\x1b]9;9;\"C:\\Users\\me\"\x1b\\");
     CHECK(t.workingDirectory() == "C:\\Users\\me");
 }
@@ -2302,6 +2307,8 @@ static void TestFolds() {
     t.Feed("cls; x\r\n\x1b[2J\x1b[H1\r\n2\r\n3\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ");
     CHECK(t.commandMarks().size() == 1 && t.commandMarks()[0].promptLine >= t.screenTop());
     CHECK(t.commandMarks().size() == 1 && t.commandMarks()[0].commandLine < 0 && t.commandMarks()[0].endLine < 0);
+    // Prompts are counted all the same, for telling when a command typed by the assistant has finished.
+    CHECK(t.promptCount() == 3 && t.lastExitCode() == 0);
 
     // Shell integration: PowerShell's prompt wrapped, Command Prompt's PROMPT, and nothing for anything else.
     Profile p;
@@ -3051,6 +3058,162 @@ static void TestAssistantCore() {
           "The local server wants an API key: enter the one it was given in Settings. (HTTP 401) Unauthorized");
     CHECK(ErrorText(Provider::Local, 500, R"({"error":{"message":"out of memory"}})").find("(HTTP 500) out of memory") != std::string::npos);
     CHECK(ErrorText(Provider::Local, 400, R"({"error":{"message":"bad"}})") == "(HTTP 400) bad");
+
+    // Tools: a command run in a session the user granted, offered to each provider, called, and answered.
+    Tool run;
+    run.name = "run_command";
+    run.description = "Runs a command.";
+    CHECK(Json::Parse(R"({"type":"object","properties":{"command":{"type":"string"},"why":{"type":"string"}},"required":["command","why"]})",
+                      run.schema));
+    ToolResult ran;
+    ran.name = "run_command";
+    ran.content = "file.txt";
+    ToolResult refused = ran;
+    refused.content = "The user declined to run it.";
+    refused.error = true;
+    {
+        // Anthropic: tools, tool_use blocks streamed, and tool_result blocks back.
+        const std::string stream =
+            "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":9}}}\n\n"
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Looking.\"}}\n\n"
+            "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"run_command\",\"input\":{}}}\n\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"command\\\": \\\"di\"}}\n\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"r\\\", \\\"why\\\": \\\"see\\\"}\"}}\n\n"
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":30}}\n\n"
+            "data: {\"type\":\"message_stop\"}\n\n";
+        StreamReader reader(Provider::Anthropic);
+        for (const auto& e : AiEvents(stream, 7)) reader.Event(e);
+        reader.Finish();
+        const Answer& a = reader.answer();
+        CHECK(a.text == "Looking." && a.stopReason == "tool_use" && a.toolCalls.size() == 1);
+        if (a.toolCalls.size() == 1)
+            CHECK(a.toolCalls[0].id == "toolu_1" && a.toolCalls[0].name == "run_command" && a.toolCalls[0].input["command"].asString() == "dir" &&
+                  a.toolCalls[0].input["why"].asString() == "see");
+        Request q;
+        q.provider = Provider::Anthropic;
+        q.model = "claude-opus-5-5";
+        q.tools.push_back(run);
+        q.turns.push_back({true, "list files", Json()});
+        q.turns.push_back({false, a.text, a.content, {}, a.toolCalls});
+        Turn back{true, "", Json()};
+        ran.id = "toolu_1";
+        back.results.push_back(ran);
+        q.turns.push_back(back);
+        Json sent;
+        CHECK(Json::Parse(RequestBody(q), sent));
+        CHECK(sent["tools"].size() == 1 && sent["tools"].at(0)["name"].asString() == "run_command" &&
+              sent["tools"].at(0)["input_schema"]["required"].size() == 2);
+        CHECK(sent["messages"].at(1)["content"].at(1)["type"].asString() == "tool_use" &&
+              sent["messages"].at(1)["content"].at(1)["input"]["command"].asString() == "dir");
+        const Json& results = sent["messages"].at(2)["content"];
+        CHECK(results.size() == 1 && results.at(0)["type"].asString() == "tool_result" && results.at(0)["tool_use_id"].asString() == "toolu_1" &&
+              results.at(0)["content"].asString() == "file.txt" && !results.at(0).has("is_error"));
+        // Declined, with words from the user as well.
+        q.turns.back().results[0] = refused;
+        q.turns.back().results[0].id = "toolu_1";
+        q.turns.back().text = "not that one";
+        CHECK(Json::Parse(RequestBody(q), sent) && sent["messages"].at(2)["content"].at(0)["is_error"].asBool() &&
+              sent["messages"].at(2)["content"].at(1)["text"].asString() == "not that one");
+        // No tools when none are offered.
+        q.tools.clear();
+        CHECK(Json::Parse(RequestBody(q), sent) && !sent.has("tools"));
+    }
+    {
+        // Gemini: functionDeclarations, a functionCall part kept with its signature, and functionResponse back.
+        const std::string stream =
+            "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"run_command\",\"args\":{\"command\":\"ls\",\"why\":\"see\"}},\"thoughtSignature\":\"sig1\"}]},\"finishReason\":\"STOP\"}],\"modelVersion\":\"gemini-3.8-flash\"}\n\n";
+        StreamReader reader(Provider::Gemini);
+        for (const auto& e : AiEvents(stream, 5)) reader.Event(e);
+        reader.Finish();
+        const Answer& a = reader.answer();
+        CHECK(a.text.empty() && a.toolCalls.size() == 1 && a.content.size() == 1);
+        if (a.toolCalls.size() == 1)
+            CHECK(a.toolCalls[0].id == "call_1" && a.toolCalls[0].name == "run_command" && a.toolCalls[0].input["command"].asString() == "ls");
+        CHECK(a.content.at(0)["thoughtSignature"].asString() == "sig1" && a.content.at(0)["functionCall"]["name"].asString() == "run_command");
+        Request q;
+        q.provider = Provider::Gemini;
+        q.model = "gemini-3.8-flash";
+        q.tools.push_back(run);
+        q.turns.push_back({true, "list files", Json()});
+        q.turns.push_back({false, a.text, a.content, {}, a.toolCalls});
+        Turn back{true, "", Json()};
+        ran.id = "call_1";
+        back.results.push_back(ran);
+        q.turns.push_back(back);
+        Json sent;
+        CHECK(Json::Parse(RequestBody(q), sent));
+        const Json& f = sent["tools"].at(0)["functionDeclarations"].at(0);
+        CHECK(f["name"].asString() == "run_command" && f["parameters"]["type"].asString() == "object");
+        CHECK(sent["contents"].at(1)["parts"].at(0)["thoughtSignature"].asString() == "sig1");
+        const Json& part = sent["contents"].at(2)["parts"];
+        CHECK(sent["contents"].at(2)["role"].asString() == "user" && part.size() == 1 &&
+              part.at(0)["functionResponse"]["name"].asString() == "run_command" && !part.at(0)["functionResponse"].has("id") &&
+              part.at(0)["functionResponse"]["response"]["output"].asString() == "file.txt");
+        q.turns.back().results[0] = refused;
+        q.turns.back().results[0].id = "fc-7";  // an id Gemini gave goes back
+        CHECK(Json::Parse(RequestBody(q), sent) && sent["contents"].at(2)["parts"].at(0)["functionResponse"]["id"].asString() == "fc-7" &&
+              sent["contents"].at(2)["parts"].at(0)["functionResponse"]["response"]["error"].asString() == "The user declined to run it.");
+        // Text and a call together: the text part first, then the call.
+        StreamReader both(Provider::Gemini);
+        for (const auto& e : AiEvents("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Checking.\"},{\"functionCall\":{\"id\":\"fc-9\",\"name\":\"run_command\",\"args\":{\"command\":\"pwd\"}}}]}}]}\n\n", 1000))
+            both.Event(e);
+        both.Finish();
+        CHECK(both.answer().text == "Checking." && both.answer().content.size() == 2 && both.answer().toolCalls.size() == 1 &&
+              both.answer().toolCalls[0].id == "fc-9");
+    }
+    {
+        // Local: tools as functions, tool_calls in pieces (LM Studio) or whole (Ollama), and tool messages back.
+        const std::string pieces =
+            "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":\"c-1\",\"type\":\"function\",\"function\":{\"name\":\"run_command\",\"arguments\":\"\"}}]}}]}\n\n"
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"command\\\":\"}}]}}]}\n\n"
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"uname -a\\\",\\\"why\\\":\\\"os\\\"}\"}}]}}]}\n\n"
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n";
+        StreamReader reader(Provider::Local);
+        for (const auto& e : AiEvents(pieces, 3)) reader.Event(e);
+        reader.Finish();
+        const Answer& a = reader.answer();
+        CHECK(a.stopReason == "tool_calls" && a.toolCalls.size() == 1 && a.text.empty());
+        if (a.toolCalls.size() == 1)
+            CHECK(a.toolCalls[0].id == "c-1" && a.toolCalls[0].name == "run_command" && a.toolCalls[0].input["command"].asString() == "uname -a");
+        StreamReader whole(Provider::Local);  // Ollama: whole, no index or id, arguments as an object
+        for (const auto& e : AiEvents("data: {\"choices\":[{\"delta\":{\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"run_command\",\"arguments\":{\"command\":\"ver\"}}},{\"function\":{\"name\":\"run_command\",\"arguments\":\"not json\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n", 1000))
+            whole.Event(e);
+        whole.Finish();
+        CHECK(whole.answer().toolCalls.size() == 2);
+        if (whole.answer().toolCalls.size() == 2)
+            CHECK(whole.answer().toolCalls[0].id == "call_1" && whole.answer().toolCalls[0].input["command"].asString() == "ver" &&
+                  whole.answer().toolCalls[1].id == "call_2" && whole.answer().toolCalls[1].input.isObject() &&
+                  !whole.answer().toolCalls[1].input.has("command"));
+        Request q;
+        q.provider = Provider::Local;
+        q.model = "qwen3:8b";
+        q.system = "S";
+        q.tools.push_back(run);
+        q.turns.push_back({true, "what OS?", Json()});
+        q.turns.push_back({false, a.text, a.content, {}, a.toolCalls});
+        Turn back{true, "", Json()};
+        ran.id = "c-1";
+        back.results.push_back(ran);
+        q.turns.push_back(back);
+        Json sent;
+        CHECK(Json::Parse(RequestBody(q), sent));
+        CHECK(sent["tools"].at(0)["type"].asString() == "function" && sent["tools"].at(0)["function"]["name"].asString() == "run_command" &&
+              sent["tools"].at(0)["function"]["parameters"]["type"].asString() == "object");
+        const Json& m = sent["messages"];
+        CHECK(m.size() == 4 && m.at(2)["role"].asString() == "assistant" && m.at(2)["tool_calls"].at(0)["id"].asString() == "c-1" &&
+              m.at(2)["tool_calls"].at(0)["type"].asString() == "function");
+        Json arguments;
+        CHECK(Json::Parse(m.at(2)["tool_calls"].at(0)["function"]["arguments"].asString(), arguments) &&
+              arguments["command"].asString() == "uname -a");
+        CHECK(m.at(3)["role"].asString() == "tool" && m.at(3)["tool_call_id"].asString() == "c-1" && m.at(3)["content"].asString() == "file.txt");
+        q.turns.back().results[0] = refused;
+        q.turns.back().results[0].id = "c-1";
+        q.turns.back().text = "try another way";
+        CHECK(Json::Parse(RequestBody(q), sent) && sent["messages"].size() == 5 &&
+              sent["messages"].at(3)["content"].asString() == "Error: The user declined to run it." &&
+              sent["messages"].at(4)["role"].asString() == "user" && sent["messages"].at(4)["content"].asString() == "try another way");
+    }
 }
 
 #ifdef _WIN32

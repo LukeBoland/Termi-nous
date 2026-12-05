@@ -136,6 +136,11 @@ private:
     void PluginMarksChanged() override;
     bool ActiveSessionForPlugins(ActiveSession& out) override;
     bool SessionTextForPlugins(int what, std::string& text, int& which) override;
+    bool SessionStateForPlugins(uint64_t sessionId, SessionState& out) override;
+    bool TypeIntoSession(uint64_t sessionId, const std::string& text, bool pressEnter) override;
+    bool SessionTextOfForPlugins(uint64_t sessionId, int what, std::string& text, int& which) override;
+    PaneSession* FindPaneById(uint64_t sessionId, Tab** tab = nullptr);
+    bool PaneTextForPlugins(PaneSession* pane, int what, std::string& text, int& which);
     void OpenPluginProfile(const std::string& pluginId, const std::string& profileId, const std::string& variant) override;
     void OpenPluginProfileElevated(const std::string& pluginId, const std::string& profileId) override;
     bool TypeIntoActiveSession(const std::string& text, bool pressEnter) override;

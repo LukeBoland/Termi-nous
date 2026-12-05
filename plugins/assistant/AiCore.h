@@ -52,10 +52,34 @@ std::vector<std::string> LocalServers();
 // localhost, an IPv4 address 127.x.x.x (also written ::ffff:127.x.x.x) or ::1. Not names such as 127.example.com.
 bool IsLoopback(const std::string& host);
 
+// --- Tools
+
+// A tool the model may call, such as running a command in a session the user has granted.
+struct Tool {
+    std::string name;
+    std::string description;
+    Json schema;  // a JSON schema for its input: an object with string properties
+};
+// A call the model made: `id` matches the result to it (made up when the provider gives none).
+struct ToolCall {
+    std::string id;
+    std::string name;
+    Json input;
+};
+// What a call came to, sent back in the next user turn.
+struct ToolResult {
+    std::string id;
+    std::string name;
+    std::string content;
+    bool error = false;
+};
+
 struct Turn {
     bool user = true;
     std::string text;  // what was said (for an answer, its text)
     Json content;      // an answer's content as the provider sent it, sent back as it was; null for the user's turns
+    std::vector<ToolResult> results;  // a user turn: what the calls of the answer before came to (sent before the text)
+    std::vector<ToolCall> calls;      // an answer: the tools it called (a local model's go back from here)
 };
 
 struct Request {
@@ -67,6 +91,7 @@ struct Request {
     std::string effort;      // Anthropic: low, medium, high...; empty leaves it to the model
     Json schema;             // a JSON schema the answer must follow; null for free text
     std::string base;        // a local server's path in front of /v1 (Server::base)
+    std::vector<Tool> tools; // tools the model may call
 };
 
 // The request's body, and the URL path (after the host) it goes to.
@@ -111,6 +136,7 @@ struct Answer {
     bool done = false;
     std::string error;        // what went wrong, as the provider put it
     int inputTokens = 0, outputTokens = 0;
+    std::vector<ToolCall> toolCalls;  // the tools it called, to be answered with results
 };
 
 // Reads one provider's events into an Answer. `delta` gets the text each event added.
@@ -131,6 +157,13 @@ private:
     Answer answer_;
     std::vector<Block> blocks_;
     std::string signature_;  // Gemini: the last thought signature, sent back with the text
+    Json geminiCalls_ = Json::MakeArray();  // Gemini: the functionCall parts, as they came (with their signatures)
+    // Local: tool calls as they stream in, by index: their pieces of arguments joined.
+    struct LocalCall {
+        std::string id, name, arguments;
+        Json object;  // arguments sent as an object rather than text (some servers)
+    };
+    std::vector<LocalCall> localCalls_;
     // Local: a model that writes its reasoning into the answer between <think> and </think> has that left out.
     // AfterClose: the blank lines after </think> are left out too, even when they come in chunks of their own.
     enum class Think { Undecided, Inside, AfterClose, Outside } think_ = Think::Undecided;

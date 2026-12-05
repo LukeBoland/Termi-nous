@@ -330,11 +330,69 @@ bool AppWindow::ActiveSessionForPlugins(ActiveSession& out) {
     out.workingDirectory = pane->terminal().workingDirectory();
     out.title = pane->terminal().title();
     out.sessionContext = pane->pluginContext();
+    out.sessionId = pane->id();
+    return true;
+}
+
+PaneSession* AppWindow::FindPaneById(uint64_t sessionId, Tab** tabOut) {
+    if (!sessionId) return nullptr;
+    for (const auto& tab : tabs_) {
+        std::vector<PaneSession*> panes;
+        CollectPanes(tab->root.get(), panes);
+        for (PaneSession* p : panes)
+            if (p->id() == sessionId) {
+                if (tabOut) *tabOut = tab.get();
+                return p;
+            }
+    }
+    return nullptr;
+}
+
+bool AppWindow::SessionStateForPlugins(uint64_t sessionId, SessionState& out) {
+    Tab* tab = nullptr;
+    PaneSession* pane = FindPaneById(sessionId, &tab);
+    if (!pane) return false;
+    const Terminal& term = pane->terminal();
+    out.profileName = pane->profile().name;
+    out.kind = pane->profile().kind;
+    out.workingDirectory = term.workingDirectory();
+    out.title = term.title();
+    out.alive = pane->isAlive();
+    out.prompts = term.promptCount();
+    out.shellIntegration = out.prompts > 0;
+    out.lastExitCode = term.lastExitCode();
+    out.broadcast = tab && tab->broadcastInput;
+    // At an empty prompt: the last mark's command hasn't started, and the cursor is where it would begin.
+    const auto& marks = term.commandMarks();
+    if (marks.empty() || marks.back().commandLine < 0) out.atPrompt = -1;
+    else
+        out.atPrompt = marks.back().outputLine < 0 && marks.back().endLine < 0 && marks.back().commandLine == term.screenTop() + term.cursorY() &&
+                       marks.back().commandColumn == term.cursorX();
+    return true;
+}
+
+bool AppWindow::TypeIntoSession(uint64_t sessionId, const std::string& text, bool pressEnter) {
+    PaneSession* pane = FindPaneById(sessionId);
+    if (!pane || !pane->isAlive()) return false;
+    // No ESC: it could end a bracketed paste early, or type keys the text doesn't show.
+    std::string clean;
+    for (char c : text)
+        if (c != '\x1b') clean += c;
+    std::string bytes = pane->terminal().bracketedPaste() ? "\x1b[200~" + clean + "\x1b[201~" : clean;
+    if (pressEnter) bytes += "\r";
+    pane->SendInput(bytes);  // that pane alone, even while typing goes to all of its tab's panes
     return true;
 }
 
 bool AppWindow::SessionTextForPlugins(int what, std::string& text, int& which) {
-    PaneSession* pane = ActivePane();
+    return PaneTextForPlugins(ActivePane(), what, text, which);
+}
+
+bool AppWindow::SessionTextOfForPlugins(uint64_t sessionId, int what, std::string& text, int& which) {
+    return PaneTextForPlugins(FindPaneById(sessionId), what, text, which);
+}
+
+bool AppWindow::PaneTextForPlugins(PaneSession* pane, int what, std::string& text, int& which) {
     if (!pane) return false;
     const Terminal& term = pane->terminal();
     // The last command that has output, finished or still running; nothing without shell integration. With
