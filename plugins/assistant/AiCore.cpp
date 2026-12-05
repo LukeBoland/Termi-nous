@@ -1,6 +1,7 @@
 #include "AiCore.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <regex>
 
@@ -27,6 +28,23 @@ std::string Replace(const std::string& text, const std::regex& re, int keep, con
 }
 
 bool StartsWith(const std::string& s, const char* prefix) { return s.rfind(prefix, 0) == 0; }
+
+std::string Lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::string Trim(const std::string& s) {
+    const size_t first = s.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return {};
+    return s.substr(first, s.find_last_not_of(" \t\r\n") - first + 1);
+}
+
+// A local server's error: {"error":{"message":...}} (Ollama, LM Studio) or {"error":"..."} (older servers).
+std::string LocalError(const Json& d) {
+    if (d["error"].isString()) return d["error"].asString();
+    return d["error"]["message"].asString();
+}
 
 // An answer's content blocks as they go back: after a fallback part-way through, the thinking and tool calls of the
 // model that declined are left out (the fallback block stays where it was); empty text blocks are left out.
@@ -137,12 +155,133 @@ bool AnthropicTakesFallbacks(const std::string& m) {
 }
 
 const char* Host(Provider p) {
-    return p == Provider::Anthropic ? "api.anthropic.com" : "generativelanguage.googleapis.com";
+    switch (p) {
+        case Provider::Anthropic: return "api.anthropic.com";
+        case Provider::Gemini: return "generativelanguage.googleapis.com";
+        default: return "127.0.0.1";
+    }
+}
+
+bool IsLoopback(const std::string& host) {
+    std::string h = Lower(host);
+    if (h.size() > 2 && h.front() == '[' && h.back() == ']') h = h.substr(1, h.size() - 2);
+    if (h == "localhost" || h == "localhost." || h == "::1" || h == "0:0:0:0:0:0:0:1") return true;
+    if (StartsWith(h, "::ffff:")) h.erase(0, 7);
+    // Four numbers from 0 to 255, the first 127.
+    int parts = 0;
+    size_t at = 0;
+    while (at <= h.size()) {
+        const size_t dot = std::min(h.find('.', at), h.size());
+        const std::string part = h.substr(at, dot - at);
+        if (part.empty() || part.size() > 3 || part.find_first_not_of("0123456789") != std::string::npos || std::atoi(part.c_str()) > 255)
+            return false;
+        if (parts == 0 && part != "127") return false;
+        ++parts;
+        at = dot + 1;
+    }
+    return parts == 4;
+}
+
+bool ParseServer(const std::string& text, Server& out, std::string* error) {
+    const auto fail = [&](const char* why) {
+        if (error) *error = why;
+        return false;
+    };
+    std::string s = Trim(text);
+    if (s.empty()) return fail("No server address was given.");
+    Server v;
+    v.secure = false;
+    const std::string lower = Lower(s);
+    if (StartsWith(lower, "http://")) {
+        s.erase(0, 7);
+    } else if (StartsWith(lower, "https://")) {
+        s.erase(0, 8);
+        v.secure = true;
+    } else if (lower.find("://") != std::string::npos) {
+        return fail("Only http:// and https:// addresses can be used.");
+    }
+    const size_t slash = s.find('/');
+    const std::string authority = s.substr(0, slash);
+    std::string path = slash == std::string::npos ? std::string() : s.substr(slash);
+    if (authority.find('@') != std::string::npos) return fail("Leave any user name and password out of the address.");
+    std::string host, port;
+    if (!authority.empty() && authority[0] == '[') {
+        const size_t close = authority.find(']');
+        if (close == std::string::npos) return fail("The IPv6 address has no closing ].");
+        host = authority.substr(1, close - 1);
+        const std::string rest = authority.substr(close + 1);
+        if (!rest.empty()) {
+            if (rest[0] != ':') return fail("Only a port can follow the IPv6 address, after a colon.");
+            port = rest.substr(1);
+            if (port.empty()) return fail("The port must be a number from 1 to 65535.");
+        }
+        for (char c : host)
+            if (!std::isxdigit(static_cast<unsigned char>(c)) && c != ':' && c != '.') return fail("That isn't an IPv6 address.");
+    } else {
+        const size_t colon = authority.rfind(':');
+        if (colon != std::string::npos && authority.find(':') != colon)
+            return fail("Put an IPv6 address in brackets, such as [::1]:11434.");
+        host = authority.substr(0, colon);
+        if (colon != std::string::npos) {
+            port = authority.substr(colon + 1);
+            if (port.empty()) return fail("The port must be a number from 1 to 65535.");
+        }
+        for (char c : host)
+            if (!std::isalnum(static_cast<unsigned char>(c)) && c != '.' && c != '-' && c != '_')
+                return fail("The computer's name has characters an address can't have.");
+    }
+    if (host.empty()) return fail("The address has no computer name.");
+    v.port = v.secure ? 443 : 80;
+    if (!port.empty()) {
+        if (port.size() > 5 || port.find_first_not_of("0123456789") != std::string::npos) return fail("The port must be a number from 1 to 65535.");
+        const int n = std::atoi(port.c_str());
+        if (n < 1 || n > 65535) return fail("The port must be a number from 1 to 65535.");
+        v.port = n;
+    }
+    if (path.find_first_of("?# \t") != std::string::npos) return fail("The address can't have a query, a # or spaces.");
+    while (!path.empty() && path.back() == '/') path.pop_back();
+    // The part each request adds, if it was typed or pasted: a whole endpoint, or /v1.
+    for (const char* tail : {"/v1/chat/completions", "/v1/models", "/v1"}) {
+        const size_t n = std::char_traits<char>::length(tail);
+        if (path.size() >= n && Lower(path.substr(path.size() - n)) == tail) {
+            path.erase(path.size() - n);
+            break;
+        }
+    }
+    while (!path.empty() && path.back() == '/') path.pop_back();
+    v.host = host;
+    v.base = path;
+    out = v;
+    return true;
+}
+
+std::string ServerText(const Server& s) {
+    const bool v6 = s.host.find(':') != std::string::npos;
+    std::string text = (s.secure ? "https://" : "http://") + (v6 ? "[" + s.host + "]" : s.host);
+    if (s.port != (s.secure ? 443 : 80)) text += ":" + std::to_string(s.port);
+    return text + s.base;
+}
+
+std::vector<std::string> LocalServers() {
+    // Ollama's, then LM Studio's. 127.0.0.1 rather than localhost: both listen on IPv4 only unless told otherwise.
+    return {"http://127.0.0.1:11434", "http://127.0.0.1:1234"};
+}
+
+Server ServerFor(Provider p, const std::string& local) {
+    Server s;
+    if (p != Provider::Local) {
+        s.host = Host(p);
+        return s;
+    }
+    if (local.empty() || !ParseServer(local, s)) ParseServer(LocalServers().front(), s);
+    return s;
 }
 
 std::string RequestHeaders(const Request& r, const std::string& key) {
     std::string h = "Content-Type: application/json\r\n";
-    if (r.provider == Provider::Anthropic) {
+    if (r.provider == Provider::Local) {
+        if (!key.empty()) h += "Authorization: Bearer " + key + "\r\n";
+    } else if (r.provider == Provider::Anthropic) {
         h += "x-api-key: " + key + "\r\nanthropic-version: 2026-10-21\r\n";
         if (AnthropicTakesFallbacks(r.model)) h += "anthropic-beta: server-side-fallback-2026-07-01\r\n";
     } else {
@@ -152,17 +291,56 @@ std::string RequestHeaders(const Request& r, const std::string& key) {
 }
 
 std::string ModelsHeaders(Provider p, const std::string& key) {
+    if (p == Provider::Local) return key.empty() ? std::string() : "Authorization: Bearer " + key + "\r\n";
     return p == Provider::Anthropic ? "x-api-key: " + key + "\r\nanthropic-version: 2026-10-21\r\n"
                                     : "x-goog-api-key: " + key + "\r\n";
 }
 
 std::string RequestPath(const Request& r) {
     if (r.provider == Provider::Anthropic) return "/v1/messages";
+    if (r.provider == Provider::Local) return r.base + "/v1/chat/completions";
     return "/v1beta/models/" + r.model + ":streamGenerateContent?alt=sse";
 }
 
 std::string RequestBody(const Request& r) {
     Json body = Json::MakeObject();
+    if (r.provider == Provider::Local) {
+        // OpenAI's chat completions, as Ollama and LM Studio take them: the system prompt as the first message, and the
+        // answers sent back as their text.
+        body.set("model", r.model);
+        body.set("stream", true);
+        Json options = Json::MakeObject();
+        options.set("include_usage", true);
+        body.set("stream_options", std::move(options));
+        // The server's own limit, unless asked for less: a large max_tokens can be refused by a model loaded with a smaller
+        // context, or clamped.
+        if (r.maxTokens > 0 && r.maxTokens < 32000) body.set("max_tokens", r.maxTokens);
+        Json messages = Json::MakeArray();
+        if (!r.system.empty()) {
+            Json m = Json::MakeObject();
+            m.set("role", "system");
+            m.set("content", r.system);
+            messages.push(std::move(m));
+        }
+        for (const Turn& t : r.turns) {
+            Json m = Json::MakeObject();
+            m.set("role", t.user ? "user" : "assistant");
+            m.set("content", t.text);
+            messages.push(std::move(m));
+        }
+        body.set("messages", std::move(messages));
+        if (!r.schema.isNull()) {
+            Json schema = Json::MakeObject();
+            schema.set("name", "answer");
+            schema.set("strict", true);
+            schema.set("schema", r.schema);
+            Json format = Json::MakeObject();
+            format.set("type", "json_schema");
+            format.set("json_schema", std::move(schema));
+            body.set("response_format", std::move(format));
+        }
+        return body.Dump(0);
+    }
     if (r.provider == Provider::Anthropic) {
         body.set("model", r.model);
         body.set("max_tokens", r.maxTokens);
@@ -255,13 +433,79 @@ void SseParser::Feed(const char* data, size_t size, std::vector<Event>& out) {
 
 StreamReader::StreamReader(Provider p) : provider_(p) {}
 
+void StreamReader::LocalText(const std::string& text, std::string* delta) {
+    const auto add = [&](const std::string& t) {
+        answer_.text += t;
+        if (delta) *delta += t;
+    };
+    static const std::string open = "<think>", close = "</think>";
+    if (think_ == Think::Outside) {
+        add(text);
+        return;
+    }
+    if (think_ == Think::AfterClose) {
+        const size_t first = text.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) return;
+        think_ = Think::Outside;
+        add(text.substr(first));
+        return;
+    }
+    thinkBuffer_ += text;
+    if (think_ == Think::Undecided) {
+        // Whether the answer starts with <think>: wait while what has come could still be its start.
+        const size_t first = thinkBuffer_.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) return;
+        const std::string start = thinkBuffer_.substr(first, open.size());
+        if (start.size() < open.size() && open.compare(0, start.size(), start) == 0) return;
+        if (start != open) {
+            think_ = Think::Outside;
+            add(thinkBuffer_.substr(first));
+            thinkBuffer_.clear();
+            return;
+        }
+        think_ = Think::Inside;
+        thinkBuffer_.erase(0, first + open.size());
+    }
+    const size_t end = thinkBuffer_.find(close);
+    if (end == std::string::npos) {
+        // Only the end could be the start of </think>.
+        if (thinkBuffer_.size() > close.size()) thinkBuffer_.erase(0, thinkBuffer_.size() - close.size());
+        return;
+    }
+    const std::string rest = thinkBuffer_.substr(end + close.size());
+    thinkBuffer_.clear();
+    think_ = Think::AfterClose;
+    LocalText(rest, delta);
+}
+
 void StreamReader::Event(const SseParser::Event& e, std::string* delta) {
+    if (provider_ == Provider::Local && Trim(e.data) == "[DONE]") {
+        answer_.done = true;
+        return;
+    }
     Json d;
     if (!Json::Parse(e.data, d)) return;
     auto add = [&](const std::string& text) {
         answer_.text += text;
         if (delta) *delta += text;
     };
+    if (provider_ == Provider::Local) {
+        if (d.has("error")) {
+            answer_.error = LocalError(d);
+            if (answer_.error.empty()) answer_.error = "The local server reported an error.";
+            return;
+        }
+        if (d.has("model")) answer_.model = d["model"].asString(answer_.model);
+        const Json& choice = d["choices"].at(0);
+        // The reasoning of models that think (reasoning_content, reasoning) isn't shown.
+        if (choice["delta"]["content"].isString()) LocalText(choice["delta"]["content"].asString(), delta);
+        if (choice["finish_reason"].isString()) answer_.stopReason = choice["finish_reason"].asString();
+        if (d["usage"].isObject()) {
+            answer_.inputTokens = d["usage"]["prompt_tokens"].asInt(answer_.inputTokens);
+            answer_.outputTokens = d["usage"]["completion_tokens"].asInt(answer_.outputTokens);
+        }
+        return;
+    }
     if (provider_ == Provider::Anthropic) {
         const std::string type = d["type"].asString();
         if (type == "message_start") {
@@ -330,8 +574,28 @@ void StreamReader::Event(const SseParser::Event& e, std::string* delta) {
     answer_.outputTokens = d["usageMetadata"]["candidatesTokenCount"].asInt(answer_.outputTokens);
 }
 
-void StreamReader::Finish() {
+void StreamReader::Finish(std::string* delta) {
     Json content = Json::MakeArray();
+    if (provider_ == Provider::Local) {
+        // A short answer that could have been the start of <think>, such as "<th", is shown after all.
+        if (think_ == Think::Undecided && !thinkBuffer_.empty()) {
+            const std::string held = Trim(thinkBuffer_);
+            answer_.text += held;
+            if (delta) *delta += held;
+            thinkBuffer_.clear();
+        }
+        // Reasoning that never ended: no answer came.
+        if (think_ == Think::Inside && answer_.error.empty())
+            answer_.error = answer_.stopReason == "length"
+                                ? "The model was still reasoning when it reached its length limit, so there is no answer."
+                                : "The model wrote only its reasoning, with no answer.";
+        if (!answer_.stopReason.empty()) answer_.done = true;
+        Json part = Json::MakeObject();
+        part.set("text", answer_.text);
+        content.push(std::move(part));
+        answer_.content = std::move(content);
+        return;
+    }
     if (provider_ == Provider::Anthropic) {
         for (const Block& b : blocks_) {
             if (!b.start.isObject()) continue;
@@ -360,9 +624,21 @@ void StreamReader::Finish() {
 std::string ErrorText(Provider p, int status, const std::string& body) {
     Json d;
     std::string message;
-    if (Json::Parse(body, d)) message = d["error"]["message"].asString();
+    if (Json::Parse(body, d)) message = p == Provider::Local ? LocalError(d) : d["error"]["message"].asString();
     if (message.empty()) message = body.substr(0, 300);
     std::string lead;
+    if (p == Provider::Local) {
+        if (status == 401 || status == 403)
+            lead = "The local server wants an API key: enter the one it was given in Settings. ";
+        else if (status == 404 && Lower(message).find("model") != std::string::npos)
+            lead = "The local server doesn't have that model (for Ollama, `ollama pull` and its name fetches it). ";
+        else if (status == 404)
+            lead = "Nothing at that address takes chat requests: is it Ollama's or LM Studio's server? ";
+        else if (status >= 500)
+            lead = "The local server had a problem (it may be out of memory for that model). ";
+        if (message.size() > 400) message = message.substr(0, 400) + "...";
+        return lead + "(HTTP " + std::to_string(status) + ") " + message;
+    }
     if (status == 401 || (p == Provider::Gemini && status == 400 && message.find("API key") != std::string::npos))
         lead = "The API key was refused. ";
     else if (status == 429 && p == Provider::Gemini && message.find("free_tier") != std::string::npos)
@@ -379,7 +655,8 @@ std::string ErrorText(Provider p, int status, const std::string& body) {
     return lead + "(HTTP " + std::to_string(status) + ") " + message;
 }
 
-std::string ModelsPath(Provider p) {
+std::string ModelsPath(Provider p, const std::string& base) {
+    if (p == Provider::Local) return base + "/v1/models";
     return p == Provider::Anthropic ? "/v1/models?limit=1000" : "/v1beta/models?pageSize=1000";
 }
 
@@ -387,6 +664,19 @@ std::vector<Model> ParseModels(Provider p, const std::string& body) {
     std::vector<Model> out;
     Json d;
     if (!Json::Parse(body, d)) return out;
+    if (p == Provider::Local) {
+        // OpenAI's list: {"data":[{"id":...}]}. LM Studio lists its embedding models too, which can't chat.
+        const Json& list = d["data"];
+        for (size_t i = 0; i < list.size(); ++i) {
+            const std::string id = list.at(i)["id"].asString();
+            const std::string lower = Lower(id);
+            if (id.empty() || lower.find("embedding") != std::string::npos || lower.find("embed-") != std::string::npos ||
+                lower.find("-embed") != std::string::npos)
+                continue;
+            out.push_back({id, id});
+        }
+        return out;
+    }
     if (p == Provider::Anthropic) {
         const Json& list = d["data"];
         for (size_t i = 0; i < list.size(); ++i)
@@ -413,6 +703,7 @@ std::vector<Model> ParseModels(Provider p, const std::string& body) {
 }
 
 std::string DefaultModel(Provider p, const std::vector<Model>& available) {
+    if (p == Provider::Local) return available.empty() ? std::string() : available.front().id;
     if (p == Provider::Anthropic) {
         const std::string preferred = "claude-opus-5-5";
         if (available.empty() || std::any_of(available.begin(), available.end(), [&](const Model& m) { return m.id == preferred; }))

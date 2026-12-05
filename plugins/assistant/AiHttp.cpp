@@ -1,5 +1,6 @@
 #include "AiHttp.h"
 
+#include "AiCore.h"
 #include "Utf.h"
 #include "Win32Common.h"
 
@@ -20,43 +21,63 @@ struct Handle {
 
 std::string WinHttpError(DWORD code) {
     switch (code) {
-        case ERROR_WINHTTP_NAME_NOT_RESOLVED: return "The provider's server wasn't found (is the computer online?).";
-        case ERROR_WINHTTP_CANNOT_CONNECT: return "The provider's server couldn't be reached.";
-        case ERROR_WINHTTP_TIMEOUT: return "The provider took too long to answer.";
-        case ERROR_WINHTTP_SECURE_FAILURE: return "The secure connection to the provider failed.";
-        case ERROR_WINHTTP_CONNECTION_ERROR: return "The connection to the provider was lost.";
+        case ERROR_WINHTTP_NAME_NOT_RESOLVED: return "The server wasn't found (is the computer online?).";
+        case ERROR_WINHTTP_CANNOT_CONNECT: return "The server couldn't be reached.";
+        case ERROR_WINHTTP_TIMEOUT: return "The server took too long to answer.";
+        case ERROR_WINHTTP_SECURE_FAILURE: return "The secure connection to the server failed.";
+        case ERROR_WINHTTP_CONNECTION_ERROR: return "The connection to the server was lost.";
         default: return "The request failed (WinHTTP error " + std::to_string(code) + ").";
     }
 }
 
 }  // namespace
 
-bool HttpCall::Run(const std::string& host, const std::string& method, const std::string& path, const std::string& headers,
-                   const std::string& body, const std::function<bool(const char*, size_t)>& chunk, int& status,
-                   std::string& error) {
-    stopped_ = false;
+bool HttpCall::Run(const std::string& host, int port, bool secure, const std::string& method, const std::string& path,
+                   const std::string& headers, const std::string& body, const std::function<bool(const char*, size_t)>& chunk,
+                   int& status, std::string& error) {
     status = 0;
-    Handle session, connection, request;
-    session.h = WinHttpOpen(L"Termi-nous", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session.h) {
-        error = WinHttpError(GetLastError());
+    unreachable_ = false;
+    if (stopped_) {
+        error = "Stopped.";
         return false;
     }
-    // Answers can take a while to begin while the model thinks; the stream keeps itself alive after that.
+    const auto failed = [&](DWORD code) {
+        unreachable_ = code == ERROR_WINHTTP_CANNOT_CONNECT || code == ERROR_WINHTTP_NAME_NOT_RESOLVED;
+        error = WinHttpError(code);
+    };
+    Handle session, connection, request;
+    // A server on this computer, or a local model's anywhere, is reached directly: a proxy (or a PAC script) would have
+    // no way to the first, and would see the second's traffic in the clear.
+    session.h = WinHttpOpen(L"Termi-nous", direct_ || IsLoopback(host) ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                            WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session.h) {
+        failed(GetLastError());
+        return false;
+    }
+    // Answers can take a while to begin while the model thinks (or a local server loads it); the stream keeps itself
+    // alive after that.
     WinHttpSetTimeouts(session.h, 30000, 30000, 30000, 300000);
-    connection.h = WinHttpConnect(session.h, Utf8ToWide(host).c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
+    connection.h = WinHttpConnect(session.h, Utf8ToWide(host).c_str(), static_cast<INTERNET_PORT>(port), 0);
     if (!connection.h) {
-        error = WinHttpError(GetLastError());
+        failed(GetLastError());
         return false;
     }
     request.h = WinHttpOpenRequest(connection.h, Utf8ToWide(method).c_str(), Utf8ToWide(path).c_str(), nullptr,
-                                   WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+                                   WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, secure ? WINHTTP_FLAG_SECURE : 0);
     if (!request.h) {
-        error = WinHttpError(GetLastError());
+        failed(GetLastError());
         return false;
+    }
+    if (direct_) {
+        DWORD feature = WINHTTP_DISABLE_REDIRECTS;
+        WinHttpSetOption(request.h, WINHTTP_OPTION_DISABLE_FEATURE, &feature, sizeof(feature));
     }
     {
         std::lock_guard<std::mutex> hold(lock_);
+        if (stopped_) {  // stopped while it was being set up
+            error = "Stopped.";
+            return false;
+        }
         request_ = request.h;
     }
     const auto done = [&](bool ok) {
@@ -73,7 +94,7 @@ bool HttpCall::Run(const std::string& host, const std::string& method, const std
     if (!WinHttpSendRequest(request.h, wideHeaders.c_str(), static_cast<DWORD>(wideHeaders.size()),
                             const_cast<char*>(body.data()), static_cast<DWORD>(body.size()), static_cast<DWORD>(body.size()), 0) ||
         !WinHttpReceiveResponse(request.h, nullptr)) {
-        error = WinHttpError(GetLastError());
+        failed(GetLastError());
         return done(false);
     }
     DWORD code = 0, size = sizeof(code);
@@ -84,7 +105,7 @@ bool HttpCall::Run(const std::string& host, const std::string& method, const std
     for (;;) {
         DWORD got = 0;
         if (!WinHttpReadData(request.h, buffer, sizeof(buffer), &got)) {
-            error = WinHttpError(GetLastError());
+            failed(GetLastError());
             return done(false);
         }
         if (got == 0) break;

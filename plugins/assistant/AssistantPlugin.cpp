@@ -1,7 +1,7 @@
-// The AI Assistant plugin: a chat with Claude (Anthropic) or Gemini (Google) in a panel beside the terminal, that can
-// be shown the active session's output with secrets masked; commands suggested from a description, typed at the
-// prompt for the user to run (never run by the assistant); and its settings, with the API key kept in Windows
-// Credential Manager.
+// The AI Assistant plugin: a chat with Claude (Anthropic), Gemini (Google) or a local model (Ollama, LM Studio) in a
+// panel beside the terminal, that can be shown the active session's output with secrets masked; commands suggested
+// from a description, typed at the prompt for the user to run (never run by the assistant); and its settings, with the
+// API key kept in Windows Credential Manager.
 #include <algorithm>
 #include <memory>
 #include <mutex>
@@ -33,6 +33,9 @@ constexpr wchar_t kClassName[] = L"TermiNousAssistantPanel";
 constexpr float kMaxWidth = 560.0f;
 constexpr UINT kMsgUpdate = WM_APP + 60;
 constexpr size_t kMaxContext = 24000;  // characters of session output sent at most (the end of it)
+// Less for a local model: Ollama's default context is a few thousand tokens, and what doesn't fit is cut from the front,
+// system prompt and all.
+constexpr size_t kMaxLocalContext = 8000;
 
 enum : int {
     kIdTranscript = 100, kIdInput, kIdSend, kIdStop, kIdNew, kIdType, kIdSettings, kIdClose, kIdContext, kIdStatus, kIdModel,
@@ -42,34 +45,45 @@ enum : int {
 
 struct Settings {
     Provider provider = Provider::Anthropic;
-    std::string anthropicModel, geminiModel;
-    std::string& model() { return provider == Provider::Anthropic ? anthropicModel : geminiModel; }
+    std::string anthropicModel, geminiModel, localModel;
+    std::string localServer;  // empty: Ollama's or LM Studio's, whichever answers
+    std::string& model() { return ModelFor(provider); }
+    std::string& ModelFor(Provider p) {
+        return p == Provider::Anthropic ? anthropicModel : p == Provider::Gemini ? geminiModel : localModel;
+    }
 };
+
+const char* ProviderId(Provider p) { return p == Provider::Gemini ? "gemini" : p == Provider::Local ? "local" : "anthropic"; }
 
 Settings LoadSettings() {
     Settings s;
     const Json j = plugin::Setting("assistant");
-    s.provider = j["provider"].asString() == "gemini" ? Provider::Gemini : Provider::Anthropic;
+    const std::string provider = j["provider"].asString();
+    s.provider = provider == "gemini" ? Provider::Gemini : provider == "local" ? Provider::Local : Provider::Anthropic;
     s.anthropicModel = j["anthropicModel"].asString();
     s.geminiModel = j["geminiModel"].asString();
+    s.localModel = j["localModel"].asString();
+    s.localServer = j["localServer"].asString();
     return s;
 }
 
 bool SaveSettings(const Settings& s) {
     Json j = Json::MakeObject();
-    j.set("provider", s.provider == Provider::Gemini ? "gemini" : "anthropic");
+    j.set("provider", ProviderId(s.provider));
     if (!s.anthropicModel.empty()) j.set("anthropicModel", s.anthropicModel);
     if (!s.geminiModel.empty()) j.set("geminiModel", s.geminiModel);
+    if (!s.localModel.empty()) j.set("localModel", s.localModel);
+    if (!s.localServer.empty()) j.set("localServer", s.localServer);
     std::string error;
     if (plugin::SaveSetting("assistant", j, &error)) return true;
     plugin::Banner("The assistant's settings couldn't be saved: " + error, 6000);
     return false;
 }
 
-const char* ProviderName(Provider p) { return p == Provider::Anthropic ? "Claude" : "Gemini"; }
+const char* ProviderName(Provider p) { return p == Provider::Anthropic ? "Claude" : p == Provider::Gemini ? "Gemini" : "Local model"; }
 
 std::wstring KeyTarget(Provider p) {
-    return p == Provider::Anthropic ? L"Termi-nous AI Anthropic" : L"Termi-nous AI Gemini";
+    return p == Provider::Anthropic ? L"Termi-nous AI Anthropic" : p == Provider::Gemini ? L"Termi-nous AI Gemini" : L"Termi-nous AI Local";
 }
 
 std::string EnvValue(const wchar_t* name) {
@@ -94,6 +108,8 @@ bool GetKey(Provider p, std::string& key, std::string* source = nullptr) {
     if (p == Provider::Gemini) {
         names[0] = L"GEMINI_API_KEY";
         names[1] = L"GOOGLE_API_KEY";
+    } else if (p == Provider::Local) {
+        return false;  // a local server needs none, unless one is saved
     }
     for (const wchar_t* name : names) {
         if (!name) continue;
@@ -114,7 +130,9 @@ bool SaveKey(Provider p, const std::string& key) {
     cred.CredentialBlobSize = static_cast<DWORD>(key.size());
     cred.CredentialBlob = reinterpret_cast<LPBYTE>(const_cast<char*>(key.data()));
     cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
-    cred.UserName = const_cast<wchar_t*>(p == Provider::Anthropic ? L"Anthropic API key" : L"Gemini API key");
+    cred.UserName = const_cast<wchar_t*>(p == Provider::Anthropic ? L"Anthropic API key"
+                                         : p == Provider::Gemini  ? L"Gemini API key"
+                                                                  : L"Local model server key");
     return CredWriteW(&cred, 0) != FALSE;
 }
 
@@ -134,8 +152,10 @@ std::string g_command;      // the last command suggested, for "Type it"
 struct Job {
     Request request;
     std::string key;
+    Server server;            // where the request goes
     bool suggestion = false;  // a command from a description, not part of the conversation
-    bool pickModel = false;   // Gemini with no model chosen: the newest Pro, from the list
+    bool pickModel = false;   // Gemini or a local model with no model chosen: one from the list
+    bool findServer = false;  // a local model with no server set: Ollama's or LM Studio's, whichever answers now
     HttpCall http;
     std::thread thread;
     // Shared with the thread, under `lock`.
@@ -182,7 +202,10 @@ void UpdateButtons() {
 void ShowModel() {
     Settings s = LoadSettings();
     std::string model = s.model();
-    if (model.empty()) model = s.provider == Provider::Anthropic ? DefaultModel(Provider::Anthropic, {}) : "Gemini Flash, latest";
+    if (model.empty())
+        model = s.provider == Provider::Anthropic ? DefaultModel(Provider::Anthropic, {})
+                : s.provider == Provider::Gemini  ? "Gemini Flash, latest"
+                                                  : "the server's first model";
     SetWindowTextW(g_model, Utf8ToWide(std::string(ProviderName(s.provider)) + " - " + model).c_str());
 }
 
@@ -318,7 +341,8 @@ bool SessionOutput(std::string& text, int& masked, std::string& what) {
     else if (read(TN_TEXT_LAST_COMMAND) && got.which == TN_TEXT_LAST_COMMAND) what = "the last command and its output";
     else if (read(TN_TEXT_SCREEN)) what = "the screen";
     else return false;
-    if (got.text.size() > kMaxContext) got.text = got.text.substr(got.text.size() - kMaxContext);
+    const size_t most = LoadSettings().provider == Provider::Local ? kMaxLocalContext : kMaxContext;
+    if (got.text.size() > most) got.text = got.text.substr(got.text.size() - most);
     text = RedactSecrets(got.text, &masked);
     return true;
 }
@@ -332,39 +356,90 @@ std::string ChatSystem() {
            SessionLine(ActiveSession());
 }
 
+// A provider's list of models, from `server`.
+// A provider's list of models, from `server`, through `call` (so that Stop can end it).
+bool FetchModels(HttpCall& call, const Server& server, Provider p, const std::string& key, std::string& body, int& status,
+                 std::string& error) {
+    call.SetDirect(p == Provider::Local);
+    return call.Run(server.host, server.port, server.secure, "GET", ModelsPath(p, server.base), ModelsHeaders(p, key), "",
+                    [&](const char* d, size_t n) {
+                        if (body.size() < (4u << 20)) body.append(d, n);
+                        return true;
+                    },
+                    status, error);
+}
+
+// Why no local server could be used: none of Ollama's and LM Studio's answered, or the one set didn't.
+std::string NoLocalServer(bool searched, const Server& server, const std::string& error) {
+    if (searched)
+        return "Neither Ollama (127.0.0.1:11434) nor LM Studio (127.0.0.1:1234) answered. Start one of them (in LM Studio, "
+               "turn on its server under Developer), or enter the server's address in Settings.";
+    return "Nothing answered at " + ServerText(server) + ": is the local model's server running? (" + error + ")";
+}
+
 void RunJob(Job* job) {
     Answer& answer = job->answer;
-    // Gemini with no model chosen: the newest Pro the key can use.
-    if (job->pickModel) {
+    const Provider provider = job->request.provider;
+    const auto fail = [&](const std::string& why) {
+        std::lock_guard<std::mutex> hold(job->lock);
+        job->error = why;
+        job->finished = true;
+        SecureZeroMemory(job->key.data(), job->key.size());
+        PostMessageW(g_panel, kMsgUpdate, 0, 0);
+    };
+    // Gemini with no model chosen: Google's current Flash the key can use. A local model: the server, if none is set
+    // (Ollama's, then LM Studio's), and its first model, if none is chosen.
+    if (job->pickModel || job->findServer) {
+        std::vector<Server> servers{job->server};
+        if (job->findServer) {
+            servers.clear();
+            for (const std::string& text : LocalServers()) {
+                Server s;
+                if (ParseServer(text, s)) servers.push_back(s);
+            }
+        }
         std::string body, error;
         int status = 0;
-        HttpCall list;
-        if (list.Run(Host(Provider::Gemini), "GET", ModelsPath(Provider::Gemini), ModelsHeaders(Provider::Gemini, job->key), "",
-                     [&](const char* d, size_t n) {
-                         body.append(d, n);
-                         return true;
-                     },
-                     status, error) &&
-            status == 200) {
-            job->request.model = DefaultModel(Provider::Gemini, ParseModels(Provider::Gemini, body));
+        bool found = false;
+        for (const Server& s : servers) {
+            body.clear();
+            error.clear();
+            status = 0;
+            if (job->http.stopped()) break;
+            if (FetchModels(job->http, s, provider, job->key, body, status, error) && status == 200) {
+                job->server = s;
+                found = true;
+                break;
+            }
+            if (status != 0) break;  // a server answered, with an error: that one is the one
         }
-        if (job->request.model.empty()) {
-            std::lock_guard<std::mutex> hold(job->lock);
-            job->error = status && status != 200 ? ErrorText(Provider::Gemini, status, body)
-                                                 : (error.empty() ? "No Gemini model could be found for this key." : error);
-            job->finished = true;
-            SecureZeroMemory(job->key.data(), job->key.size());
-            PostMessageW(g_panel, kMsgUpdate, 0, 0);
-            return;
+        if (job->http.stopped()) return fail("Stopped.");
+        if (!found) {
+            if (status != 0) return fail(ErrorText(provider, status, body));
+            if (provider == Provider::Local && job->http.unreachable()) return fail(NoLocalServer(job->findServer, job->server, error));
+            if (provider == Provider::Local) return fail(error);
+            return fail(error.empty() ? "No Gemini model could be found for this key." : error);
         }
-        job->chosenModel = job->request.model;
+        if (job->pickModel) {
+            job->request.model = DefaultModel(provider, ParseModels(provider, body));
+            if (job->request.model.empty())
+                return fail(provider == Provider::Local
+                                ? "The local server at " + ServerText(job->server) +
+                                      " has no models yet. With Ollama, `ollama pull` and a model's name (such as "
+                                      "llama3.2) fetches one; in LM Studio, download one and load it."
+                                : std::string("No Gemini model could be found for this key."));
+            job->chosenModel = job->request.model;
+        }
     }
+    job->request.base = job->server.base;
     SseParser parser;
-    StreamReader reader(job->request.provider);
+    StreamReader reader(provider);
     std::string errorBody, error;
     int status = 0;
     const std::string headers = RequestHeaders(job->request, job->key);
-    const bool sent = job->http.Run(Host(job->request.provider), "POST", RequestPath(job->request), headers, RequestBody(job->request),
+    job->http.SetDirect(provider == Provider::Local);
+    const bool sent = job->http.Run(job->server.host, job->server.port, job->server.secure, "POST", RequestPath(job->request), headers,
+                                    RequestBody(job->request),
                                     [&](const char* d, size_t n) {
                                         if (status != 200) {
                                             if (errorBody.size() < 65536) errorBody.append(d, n);
@@ -383,11 +458,19 @@ void RunJob(Job* job) {
                                     },
                                     status, error);
     SecureZeroMemory(job->key.data(), job->key.size());
-    reader.Finish();
+    {
+        std::string held;  // text the reader kept back until the end
+        reader.Finish(&held);
+        if (!held.empty() && status == 200) {
+            std::lock_guard<std::mutex> hold(job->lock);
+            job->pending += held;
+        }
+    }
     std::lock_guard<std::mutex> hold(job->lock);
     job->answer = reader.answer();
-    if (!sent) job->error = error;
-    else if (status != 200) job->error = ErrorText(job->request.provider, status, errorBody);
+    if (!sent && provider == Provider::Local && job->http.unreachable()) job->error = NoLocalServer(false, job->server, error);
+    else if (!sent) job->error = error;
+    else if (status != 200) job->error = ErrorText(provider, status, errorBody);
     else if (!answer.error.empty()) job->error = answer.error;
     job->finished = true;
     PostMessageW(g_panel, kMsgUpdate, 0, 0);
@@ -396,12 +479,25 @@ void RunJob(Job* job) {
 bool StartJob(Request request, bool suggestion) {
     if (g_job) return false;
     auto job = std::make_unique<Job>();
-    if (!GetKey(request.provider, job->key)) {
+    const bool local = request.provider == Provider::Local;
+    if (!GetKey(request.provider, job->key) && !local) {
         Append(std::string("[No API key for ") + ProviderName(request.provider) +
                " yet. Choose Settings to enter one; it is kept in Windows Credential Manager.]\n\n");
         return false;
     }
-    job->pickModel = request.provider == Provider::Gemini && request.model.empty();
+    if (local) {
+        const Settings s = LoadSettings();
+        std::string why;
+        if (!s.localServer.empty() && !ParseServer(s.localServer, job->server, &why)) {
+            Append("[The local server's address in Settings can't be used: " + why + "]\n\n");
+            return false;
+        }
+        job->findServer = s.localServer.empty();
+        if (job->findServer) job->server = ServerFor(Provider::Local, "");
+    } else {
+        job->server = ServerFor(request.provider, "");
+    }
+    job->pickModel = request.provider != Provider::Anthropic && request.model.empty();
     job->request = std::move(request);
     job->suggestion = suggestion;
     Job* raw = job.get();
@@ -501,8 +597,13 @@ void Finished() {
     if (job->thread.joinable()) job->thread.join();
     const Answer& a = job->answer;
     Settings s = LoadSettings();
-    if (!job->chosenModel.empty() && s.model().empty()) {
+    // What was found is kept, so the next request goes straight there.
+    bool changed = false;
+    if (!job->chosenModel.empty() && s.provider == job->request.provider && s.model().empty()) {
         s.model() = job->chosenModel;
+        changed = true;
+    }
+    if (changed) {
         SaveSettings(s);
         ShowModel();
     }
@@ -516,7 +617,7 @@ void Finished() {
         ok = false;
         Append("\n[The model declined to answer this" + (a.refusalCategory.empty() ? std::string() : " (" + a.refusalCategory + ")") +
                ". Try putting it another way.]\n\n");
-    } else if (a.stopReason == "max_tokens" || a.stopReason == "MAX_TOKENS") {
+    } else if (a.stopReason == "max_tokens" || a.stopReason == "MAX_TOKENS" || a.stopReason == "length") {
         Append("\n[The answer reached its length limit and was cut off.]\n\n");
     }
     if (job->suggestion) {
@@ -594,21 +695,26 @@ void NewChat() {
 
 // --- Settings dialog
 
-enum : WORD { kIdProvider = 200, kIdModelBox, kIdList, kIdKey, kIdKeyState, kIdForget };
+enum : WORD { kIdProvider = 200, kIdModelBox, kIdList, kIdKey, kIdKeyState, kIdForget, kIdServer, kIdServerLabel };
+
+Provider ProviderAt(LRESULT index) { return index == 1 ? Provider::Gemini : index == 2 ? Provider::Local : Provider::Anthropic; }
+int ProviderIndex(Provider p) { return p == Provider::Gemini ? 1 : p == Provider::Local ? 2 : 0; }
 
 struct SettingsDialog {
     Settings settings;
     HWND hwnd = nullptr;
     std::vector<Model> listed;
 
-    Provider Chosen() const {
-        return SendDlgItemMessageW(hwnd, kIdProvider, CB_GETCURSEL, 0, 0) == 1 ? Provider::Gemini : Provider::Anthropic;
-    }
+    Provider shown = Provider::Anthropic;  // the provider whose model is in the box
+
+    Provider Chosen() const { return ProviderAt(SendDlgItemMessageW(hwnd, kIdProvider, CB_GETCURSEL, 0, 0)); }
     void ShowKeyState() {
         std::string key, source;
         const bool have = GetKey(Chosen(), key, &source);
         SecureZeroMemory(key.data(), key.size());
-        SetText(hwnd, kIdKeyState, have ? "A key is " + source + "." : std::string("No key yet."));
+        SetText(hwnd, kIdKeyState, have ? "A key is " + source + "."
+                                   : Chosen() == Provider::Local ? std::string("No key: a server on this computer usually needs none.")
+                                                                 : std::string("No key yet."));
         PCREDENTIALW cred = nullptr;
         const bool saved = CredReadW(KeyTarget(Chosen()).c_str(), CRED_TYPE_GENERIC, 0, &cred) != FALSE;
         if (saved) {
@@ -621,36 +727,80 @@ struct SettingsDialog {
         SendDlgItemMessageW(hwnd, kIdModelBox, CB_RESETCONTENT, 0, 0);
         listed.clear();
         const Provider p = Chosen();
-        const std::string model = p == Provider::Anthropic ? settings.anthropicModel : settings.geminiModel;
+        shown = p;
+        const std::string model = settings.ModelFor(p);
         SetText(hwnd, kIdModelBox, model.empty() ? (p == Provider::Anthropic ? DefaultModel(p, {}) : std::string()) : model);
         SendDlgItemMessageW(hwnd, kIdModelBox, CB_SETCUEBANNER, 0,
-                            reinterpret_cast<LPARAM>(p == Provider::Gemini ? L"(the latest Gemini Flash)" : L""));
+                            reinterpret_cast<LPARAM>(p == Provider::Gemini ? L"(the latest Gemini Flash)"
+                                                     : p == Provider::Local ? L"(the server's first model)"
+                                                                            : L""));
+        // The server is a local model's alone.
+        EnableWindow(GetDlgItem(hwnd, kIdServer), p == Provider::Local);
+        EnableWindow(GetDlgItem(hwnd, kIdServerLabel), p == Provider::Local);
+        SetText(hwnd, kIdKey, "");
         ShowKeyState();
     }
     void ListModels() {
         const Provider p = Chosen();
         std::string key = GetText(hwnd, kIdKey);
-        if (key.empty() && !GetKey(p, key)) {
+        if (key.empty() && !GetKey(p, key) && p != Provider::Local) {
             MessageBoxW(hwnd, L"Enter an API key first.", L"Termi-nous", MB_ICONINFORMATION);
             return;
+        }
+        // Where to ask: the provider's server; for a local model, the address given, or else Ollama's and LM Studio's.
+        std::vector<Server> servers;
+        const std::string serverText = GetText(hwnd, kIdServer);
+        if (p != Provider::Local) {
+            servers.push_back(ServerFor(p, ""));
+        } else if (!serverText.empty()) {
+            Server s;
+            std::string why;
+            if (!ParseServer(serverText, s, &why)) {
+                SecureZeroMemory(key.data(), key.size());
+                MessageBoxW(hwnd, Utf8ToWide("The server's address can't be used: " + why).c_str(), L"Termi-nous", MB_ICONWARNING);
+                return;
+            }
+            servers.push_back(s);
+        } else {
+            for (const std::string& text : LocalServers()) {
+                Server s;
+                if (ParseServer(text, s)) servers.push_back(s);
+            }
         }
         HCURSOR old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
         std::string body, error;
         int status = 0;
-        HttpCall call;
-        const bool ok = call.Run(Host(p), "GET", ModelsPath(p), ModelsHeaders(p, key), "",
-                                 [&](const char* d, size_t n) {
-                                     body.append(d, n);
-                                     return true;
-                                 },
-                                 status, error);
+        bool ok = false, unreachable = false;
+        const Server* used = nullptr;
+        for (const Server& s : servers) {
+            body.clear();
+            error.clear();
+            status = 0;
+            HttpCall call;
+            ok = FetchModels(call, s, p, key, body, status, error);
+            unreachable = call.unreachable();
+            if (!ok && !unreachable) break;  // reached, then failed: that server's error
+            used = &s;
+            if (ok) break;  // it answered, well or not
+        }
         SecureZeroMemory(key.data(), key.size());
         SetCursor(old);
         if (!ok || status != 200) {
-            MessageBoxW(hwnd, Utf8ToWide(ok ? ErrorText(p, status, body) : error).c_str(), L"Termi-nous", MB_ICONWARNING);
+            const std::string why = ok                                       ? ErrorText(p, status, body)
+                                    : p == Provider::Local && unreachable ? NoLocalServer(serverText.empty(), servers.front(), error)
+                                                                          : error;
+            MessageBoxW(hwnd, Utf8ToWide(why).c_str(), L"Termi-nous", MB_ICONWARNING);
             return;
         }
+        if (p == Provider::Local && serverText.empty() && used) SetText(hwnd, kIdServer, ServerText(*used));
         listed = ParseModels(p, body);
+        if (listed.empty() && p == Provider::Local) {
+            MessageBoxW(hwnd,
+                        L"The server has no models yet. With Ollama, \"ollama pull\" and a model's name (such as llama3.2) "
+                        L"fetches one; in LM Studio, download one and load it.",
+                        L"Termi-nous", MB_ICONINFORMATION);
+            return;
+        }
         const std::string current = GetText(hwnd, kIdModelBox);
         SendDlgItemMessageW(hwnd, kIdModelBox, CB_RESETCONTENT, 0, 0);
         for (const Model& m : listed)
@@ -665,6 +815,16 @@ struct SettingsDialog {
     }
     void OnOk() {
         const Provider p = Chosen();
+        const std::string server = GetText(hwnd, kIdServer);
+        if (!server.empty() && p == Provider::Local) {  // kept as it is for the others, where it isn't used
+            Server s;
+            std::string why;
+            if (!ParseServer(server, s, &why)) {
+                MessageBoxW(hwnd, Utf8ToWide("The server's address can't be used: " + why).c_str(), L"Termi-nous", MB_ICONWARNING);
+                SetFocus(GetDlgItem(hwnd, kIdServer));
+                return;
+            }
+        }
         std::string key = GetText(hwnd, kIdKey);
         if (!key.empty()) {
             while (!key.empty() && (key.back() == ' ' || key.back() == '\r' || key.back() == '\n')) key.pop_back();
@@ -678,6 +838,7 @@ struct SettingsDialog {
         }
         settings.provider = p;
         settings.model() = GetText(hwnd, kIdModelBox);
+        settings.localServer = server;
         EndDialog(hwnd, IDOK);
     }
     static INT_PTR CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -686,9 +847,12 @@ struct SettingsDialog {
             auto* self = reinterpret_cast<SettingsDialog*>(lParam);
             self->hwnd = hwnd;
             CenterOnOwner(hwnd);
-            for (const wchar_t* p : {L"Claude (Anthropic)", L"Gemini (Google)"})
+            for (const wchar_t* p : {L"Claude (Anthropic)", L"Gemini (Google)", L"Local model (Ollama, LM Studio)"})
                 SendDlgItemMessageW(hwnd, kIdProvider, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(p));
-            SendDlgItemMessageW(hwnd, kIdProvider, CB_SETCURSEL, self->settings.provider == Provider::Gemini ? 1 : 0, 0);
+            SendDlgItemMessageW(hwnd, kIdProvider, CB_SETCURSEL, static_cast<WPARAM>(ProviderIndex(self->settings.provider)), 0);
+            SetText(hwnd, kIdServer, self->settings.localServer);
+            SendDlgItemMessageW(hwnd, kIdServer, EM_SETCUEBANNER, TRUE,
+                                reinterpret_cast<LPARAM>(L"Ollama's or LM Studio's, whichever answers"));
             self->ShowProvider();
             return TRUE;
         }
@@ -697,9 +861,8 @@ struct SettingsDialog {
         switch (LOWORD(wParam)) {
             case kIdProvider:
                 if (HIWORD(wParam) == CBN_SELCHANGE) {
-                    // What was typed for the other provider is kept until OK.
-                    const Provider other = self->Chosen() == Provider::Gemini ? Provider::Anthropic : Provider::Gemini;
-                    (other == Provider::Anthropic ? self->settings.anthropicModel : self->settings.geminiModel) = GetText(hwnd, kIdModelBox);
+                    // What was typed for the provider shown before is kept until OK.
+                    self->settings.ModelFor(self->shown) = GetText(hwnd, kIdModelBox);
                     self->ShowProvider();
                 }
                 return TRUE;
@@ -721,23 +884,25 @@ struct SettingsDialog {
 void EditSettings() {
     SettingsDialog d;
     d.settings = LoadSettings();
-    TemplateBuilder t(L"AI Assistant Settings", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 270, 168);
+    TemplateBuilder t(L"AI Assistant Settings", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 270, 196);
     t.Add(kStatic, L"&Provider:", kNoId, SS_LEFT, 10, 12, 50, 9);
     t.Add(kComboBox, L"", kIdProvider, WS_TABSTOP | CBS_DROPDOWNLIST, 64, 10, 196, 60);
-    t.Add(kStatic, L"&Model:", kNoId, SS_LEFT, 10, 31, 50, 9);
-    t.Add(kComboBox, L"", kIdModelBox, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, 64, 29, 136, 160);
-    t.Add(kButton, L"&List models", kIdList, WS_TABSTOP | BS_PUSHBUTTON, 204, 28, 56, 14);
-    t.Add(kStatic, L"API &key:", kNoId, SS_LEFT, 10, 52, 50, 9);
-    t.Add(kEditBox, L"", kIdKey, WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD, 64, 50, 196, 13, WS_EX_CLIENTEDGE);
-    t.Add(kStatic, L"", kIdKeyState, SS_LEFT, 64, 66, 196, 18);
-    t.Add(kButton, L"&Forget the saved key", kIdForget, WS_TABSTOP | BS_PUSHBUTTON, 64, 86, 90, 14);
+    t.Add(kStatic, L"Se&rver:", kIdServerLabel, SS_LEFT, 10, 31, 50, 9);
+    t.Add(kEditBox, L"", kIdServer, WS_TABSTOP | ES_AUTOHSCROLL, 64, 29, 196, 13, WS_EX_CLIENTEDGE);
+    t.Add(kStatic, L"&Model:", kNoId, SS_LEFT, 10, 50, 50, 9);
+    t.Add(kComboBox, L"", kIdModelBox, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, 64, 48, 136, 160);
+    t.Add(kButton, L"&List models", kIdList, WS_TABSTOP | BS_PUSHBUTTON, 204, 47, 56, 14);
+    t.Add(kStatic, L"API &key:", kNoId, SS_LEFT, 10, 71, 50, 9);
+    t.Add(kEditBox, L"", kIdKey, WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD, 64, 69, 196, 13, WS_EX_CLIENTEDGE);
+    t.Add(kStatic, L"", kIdKeyState, SS_LEFT, 64, 85, 196, 18);
+    t.Add(kButton, L"&Forget the saved key", kIdForget, WS_TABSTOP | BS_PUSHBUTTON, 64, 105, 90, 14);
     t.Add(kStatic,
           L"A key entered here is kept in Windows Credential Manager, never in settings.json. Without one, "
           L"ANTHROPIC_API_KEY or GEMINI_API_KEY is used if set. What you send, and any terminal output you include "
-          L"(secrets masked), goes to the provider.",
-          kNoId, SS_LEFT, 10, 106, 250, 36);
-    t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 148, 146, 54, 15);
-    t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 206, 146, 54, 15);
+          L"(secrets masked), goes to the provider. With a local model, it goes only to the server named above.",
+          kNoId, SS_LEFT, 10, 125, 250, 45);
+    t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 148, 174, 54, 15);
+    t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 206, 174, 54, 15);
     if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), plugin::MainWindow(), SettingsDialog::Proc,
                                 reinterpret_cast<LPARAM>(&d)) != IDOK)
         return;
@@ -979,8 +1144,8 @@ const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "assistant",
     "AI Assistant",
-    "A chat with Claude or Gemini beside the terminal, that can be shown the session's output with secrets masked, and "
-    "commands suggested from a description and typed at the prompt for you to run.",
+    "A chat with Claude, Gemini or a local model (Ollama, LM Studio) beside the terminal, that can be shown the session's "
+    "output with secrets masked, and commands suggested from a description and typed at the prompt for you to run.",
     "1.0",
     Load,
     nullptr,

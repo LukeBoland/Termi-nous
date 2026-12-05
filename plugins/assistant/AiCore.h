@@ -1,6 +1,6 @@
 // The AI assistant's parts that don't need a window or the network: masking secrets in text sent to a provider, the
-// requests for Anthropic's Messages API and Google's Gemini API, reading their streamed answers (server-sent events),
-// and their lists of models.
+// requests for Anthropic's Messages API, Google's Gemini API and local models (Ollama, LM Studio and other servers that
+// speak OpenAI's chat completions API), reading their streamed answers (server-sent events), and their lists of models.
 #pragma once
 
 #include <cstddef>
@@ -27,7 +27,30 @@ std::string CommandFromAnswer(const std::string& answer);
 
 // --- Conversations
 
-enum class Provider { Anthropic, Gemini };
+enum class Provider { Anthropic, Gemini, Local };
+
+// --- Servers
+
+// Where requests go: Anthropic's or Google's server, or a local one.
+struct Server {
+    std::string host;
+    int port = 443;
+    bool secure = true;
+    std::string base;  // the path in front of /v1/..., without a slash at the end ("" for most)
+};
+
+// A local server's address as typed: "http://127.0.0.1:11434", "localhost:1234", "https://box.lan/ollama/v1" or
+// "[::1]:11434". Without http:// or https://, http. A /v1 at the end is left out (each request adds it), and so is a
+// whole endpoint pasted in (/v1/chat/completions, /v1/models). false with why if it can't be one.
+bool ParseServer(const std::string& text, Server& out, std::string* error = nullptr);
+// The address as it is shown: "http://127.0.0.1:11434".
+std::string ServerText(const Server& s);
+// The provider's own server; for a local model, the one in `local` (or Ollama's, if that is empty or unusable).
+Server ServerFor(Provider p, const std::string& local);
+// Where Ollama and LM Studio listen unless told otherwise, in the order they are tried.
+std::vector<std::string> LocalServers();
+// localhost, an IPv4 address 127.x.x.x (also written ::ffff:127.x.x.x) or ::1. Not names such as 127.example.com.
+bool IsLoopback(const std::string& host);
 
 struct Turn {
     bool user = true;
@@ -40,15 +63,17 @@ struct Request {
     std::string model;
     std::string system;
     std::vector<Turn> turns;
-    int maxTokens = 32000;
+    int maxTokens = 32000;   // local models: sent only when smaller (the server's own limit otherwise)
     std::string effort;      // Anthropic: low, medium, high...; empty leaves it to the model
     Json schema;             // a JSON schema the answer must follow; null for free text
+    std::string base;        // a local server's path in front of /v1 (Server::base)
 };
 
 // The request's body, and the URL path (after the host) it goes to.
 std::string RequestBody(const Request& r);
 std::string RequestPath(const Request& r);
 // The request's headers, CRLF after each, with the API key: Anthropic's version, and the beta that the fallbacks need.
+// A local server needs no key; one given goes as a bearer token (LM Studio's, or a server behind a proxy).
 std::string RequestHeaders(const Request& r, const std::string& key);
 std::string ModelsHeaders(Provider p, const std::string& key);
 const char* Host(Provider p);
@@ -94,7 +119,8 @@ public:
     explicit StreamReader(Provider p);
     void Event(const SseParser::Event& e, std::string* delta = nullptr);
     Answer& answer() { return answer_; }
-    void Finish();  // puts the content together, once the stream has ended
+    // Puts the content together, once the stream has ended. `delta` gets any text held back until then.
+    void Finish(std::string* delta = nullptr);
 
 private:
     struct Block {
@@ -105,6 +131,11 @@ private:
     Answer answer_;
     std::vector<Block> blocks_;
     std::string signature_;  // Gemini: the last thought signature, sent back with the text
+    // Local: a model that writes its reasoning into the answer between <think> and </think> has that left out.
+    // AfterClose: the blank lines after </think> are left out too, even when they come in chunks of their own.
+    enum class Think { Undecided, Inside, AfterClose, Outside } think_ = Think::Undecided;
+    std::string thinkBuffer_;
+    void LocalText(const std::string& text, std::string* delta);
 };
 
 // An error body (not a stream) turned into words.
@@ -118,8 +149,10 @@ struct Model {
 };
 // The models a provider's list endpoint returned that can hold a conversation.
 std::vector<Model> ParseModels(Provider p, const std::string& body);
-std::string ModelsPath(Provider p);
-// The model to start with when none is chosen: Anthropic's default, or Google's current Flash (or else Pro) in the list.
+// `base`: a local server's path in front of /v1.
+std::string ModelsPath(Provider p, const std::string& base = std::string());
+// The model to start with when none is chosen: Anthropic's default, Google's current Flash (or else Pro) in the list,
+// or the first one a local server has.
 std::string DefaultModel(Provider p, const std::vector<Model>& available);
 
 }  // namespace tn::ai

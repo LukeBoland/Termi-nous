@@ -39,6 +39,9 @@
 #include "../plugins/vnc/Rfb.h"
 #include "../plugins/vnc/VncHosts.h"
 #include "../plugins/assistant/AiCore.h"
+#ifdef _WIN32
+#include "../plugins/assistant/AiHttp.h"
+#endif
 #include "../src/Utf.h"
 #include "../src/Workspace.h"
 
@@ -2892,7 +2895,322 @@ static void TestAssistantCore() {
     CHECK(ErrorText(Provider::Anthropic, 429, "{\"error\":{\"message\":\"rate limited\"}}").rfind("Too many requests", 0) == 0);
     CHECK(ModelsPath(Provider::Gemini) == "/v1beta/models?pageSize=1000" &&
           ModelsHeaders(Provider::Anthropic, "K").find("anthropic-version: 2026-10-21") != std::string::npos);
+
+    // Local models: servers' addresses.
+    Server s;
+    std::string why;
+    CHECK(ParseServer("http://127.0.0.1:11434", s) && s.host == "127.0.0.1" && s.port == 11434 && !s.secure && s.base.empty());
+    CHECK(ParseServer("  localhost:1234/v1/ ", s) && s.host == "localhost" && s.port == 1234 && !s.secure && s.base.empty());
+    CHECK(ParseServer("HTTPS://box.lan/ollama/V1", s) && s.host == "box.lan" && s.port == 443 && s.secure && s.base == "/ollama");
+    CHECK(ParseServer("http://gpu-box", s) && s.port == 80 && ServerText(s) == "http://gpu-box");
+    CHECK(ParseServer("[::1]:11434", s) && s.host == "::1" && s.port == 11434 && ServerText(s) == "http://[::1]:11434");
+    CHECK(ParseServer("https://h:8443/api", s) && ServerText(s) == "https://h:8443/api");
+    // A whole endpoint pasted in: the part each request adds is left out.
+    CHECK(ParseServer("http://localhost:11434/v1/chat/completions", s) && s.base.empty() && s.port == 11434);
+    CHECK(ParseServer("http://localhost:1234/v1/models/", s) && s.base.empty());
+    CHECK(ParseServer("https://box/proxy/V1/Chat/Completions", s) && s.base == "/proxy");
+    for (const char* bad : {"", "   ", "ftp://x", "http://", "http://user:pw@x:1", "x:0", "x:65536", "x:12ab", "x:", "::1:11434",
+                            "[::1", "[::1]x", "ho st:1", "x/a?b=1", "http://x/#y", "[zz]:1"}) {
+        if (ParseServer(bad, s, &why) || why.empty()) {
+            std::printf("taken for a server: '%s'\n", bad);
+            CHECK(false);
+        }
+        why.clear();
+    }
+    CHECK(LocalServers().size() == 2 && LocalServers()[0] == "http://127.0.0.1:11434" && LocalServers()[1] == "http://127.0.0.1:1234");
+    CHECK(ServerFor(Provider::Local, "").port == 11434 && ServerFor(Provider::Local, "nonsense:x").port == 11434);
+    CHECK(ServerFor(Provider::Local, "http://10.0.0.5:1234").host == "10.0.0.5");
+    CHECK(ServerFor(Provider::Anthropic, "ignored").host == "api.anthropic.com" && ServerFor(Provider::Gemini, "").secure);
+    CHECK(IsLoopback("localhost") && IsLoopback("LocalHost.") && IsLoopback("127.0.0.1") && IsLoopback("127.1.2.3") && IsLoopback("::1") &&
+          IsLoopback("[::1]") && IsLoopback("::ffff:127.0.0.1") && !IsLoopback("10.0.0.1") && !IsLoopback("api.anthropic.com"));
+    for (const char* not_ : {"127.example.com", "127.0.0", "127.0.0.1.5", "127.0.0.256", "127..0.1", "1270.0.0.1", "128.0.0.1", ""})
+        if (IsLoopback(not_)) {
+            std::printf("taken for loopback: '%s'\n", not_);
+            CHECK(false);
+        }
+
+    // Local models: the request, OpenAI's chat completions.
+    Request l;
+    l.provider = Provider::Local;
+    l.model = "llama3.2:latest";
+    l.system = "Be brief.";
+    l.effort = "medium";  // not for local models
+    l.base = "/ollama";
+    l.turns.push_back({true, "hi", Json()});
+    Json localContent;
+    CHECK(Json::Parse(R"([{"text":"Hello"}])", localContent));
+    l.turns.push_back({false, "Hello", localContent});
+    l.turns.push_back({true, "again", Json()});
+    CHECK(Json::Parse(RequestBody(l), body));
+    CHECK(body["model"].asString() == "llama3.2:latest" && body["stream"].asBool() && body["stream_options"]["include_usage"].asBool() &&
+          !body.has("max_tokens") && !body.has("output_config") && !body.has("response_format"));  // the server's own limit
+    CHECK(body["messages"].size() == 4 && body["messages"].at(0)["role"].asString() == "system" &&
+          body["messages"].at(0)["content"].asString() == "Be brief." && body["messages"].at(2)["role"].asString() == "assistant" &&
+          body["messages"].at(2)["content"].asString() == "Hello" && body["messages"].at(3)["content"].asString() == "again");
+    CHECK(RequestPath(l) == "/ollama/v1/chat/completions" && ModelsPath(Provider::Local, "/ollama") == "/ollama/v1/models" &&
+          ModelsPath(Provider::Local) == "/v1/models");
+    CHECK(RequestHeaders(l, "") == "Content-Type: application/json\r\n" &&
+          RequestHeaders(l, "lm-key").find("Authorization: Bearer lm-key\r\n") != std::string::npos);
+    CHECK(ModelsHeaders(Provider::Local, "").empty() && ModelsHeaders(Provider::Local, "K") == "Authorization: Bearer K\r\n");
+    l.system.clear();
+    l.schema = r.schema;
+    l.maxTokens = 4000;  // a smaller cap is sent
+    CHECK(Json::Parse(RequestBody(l), body) && body["max_tokens"].asInt() == 4000 && body["messages"].at(0)["role"].asString() == "user" &&
+          body["response_format"]["type"].asString() == "json_schema" && body["response_format"]["json_schema"]["strict"].asBool() &&
+          body["response_format"]["json_schema"]["name"].asString() == "answer" &&
+          body["response_format"]["json_schema"]["schema"]["type"].asString() == "object");
+
+    // Local models: the stream, in pieces of any size; reasoning left out, usage in its own last chunk, then [DONE].
+    const std::string local =
+        "data: {\"id\":\"c1\",\"model\":\"qwen3:8b\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n"
+        "data: {\"model\":\"qwen3:8b\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"Let me think\"},\"finish_reason\":null}]}\n\n"
+        "data: {\"model\":\"qwen3:8b\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Use \"},\"finish_reason\":null}]}\n\n"
+        "data: {\"model\":\"qwen3:8b\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"`ls -la` \\u00e9\"},\"finish_reason\":null}]}\n\n"
+        "data: {\"model\":\"qwen3:8b\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+        "data: {\"model\":\"qwen3:8b\",\"choices\":[],\"usage\":{\"prompt_tokens\":21,\"completion_tokens\":9,\"total_tokens\":30}}\n\n"
+        "data: [DONE]\n\n";
+    for (size_t piece : {size_t(1), size_t(4), size_t(4096)}) {
+        StreamReader reader(Provider::Local);
+        std::string deltas;
+        for (const auto& e : AiEvents(local, piece)) reader.Event(e, &deltas);
+        reader.Finish();
+        const Answer& a = reader.answer();
+        CHECK(a.text == "Use `ls -la` \xC3\xA9" && deltas == a.text && a.model == "qwen3:8b" && a.stopReason == "stop" && a.done);
+        CHECK(a.inputTokens == 21 && a.outputTokens == 9 && a.content.at(0)["text"].asString() == a.text && a.error.empty());
+    }
+    // A model that writes its reasoning into the answer between <think> and </think>, the tags split across chunks.
+    const auto localText = [](const std::vector<std::string>& pieces, std::string* deltas) {
+        std::string s;
+        for (const std::string& p : pieces) {
+            Json chunk = Json::MakeObject(), choices = Json::MakeArray(), choice = Json::MakeObject(), delta = Json::MakeObject();
+            delta.set("content", p);
+            choice.set("delta", std::move(delta));
+            choices.push(std::move(choice));
+            chunk.set("choices", std::move(choices));
+            s += "data: " + chunk.Dump(0) + "\n\n";
+        }
+        StreamReader reader(Provider::Local);
+        for (const auto& e : AiEvents(s + "data: [DONE]\n\n", 1000)) reader.Event(e, deltas);
+        reader.Finish();
+        return reader.answer().text;
+    };
+    std::string deltas;
+    CHECK(localText({"\n<thi", "nk>\nThe user wants", " files.</th", "ink>\n\nRun ", "`dir`."}, &deltas) == "Run `dir`." && deltas == "Run `dir`.");
+    CHECK(localText({"<think>", "", "</think>", "Done"}, nullptr) == "Done");
+    deltas.clear();  // the closing tag and the blank lines after it in chunks of their own
+    CHECK(localText({"<think>x</think>", "\n\n", " ", "Run", " it"}, &deltas) == "Run it" && deltas == "Run it");
+    CHECK(localText({"<think>never closed"}, nullptr).empty());
+    {
+        StreamReader reader(Provider::Local);  // reasoning that never ended is no answer
+        for (const auto& e : AiEvents("data: {\"choices\":[{\"delta\":{\"content\":\"<think>still going\"},\"finish_reason\":\"length\"}]}\n\n", 1000))
+            reader.Event(e);
+        reader.Finish();
+        CHECK(reader.answer().text.empty() && reader.answer().error.find("length limit") != std::string::npos);
+    }
+    {
+        StreamReader reader(Provider::Local);  // a short answer held back is given as a delta at the end
+        for (const auto& e : AiEvents("data: {\"choices\":[{\"delta\":{\"content\":\"<th\"},\"finish_reason\":\"stop\"}]}\n\n", 1000))
+            reader.Event(e);
+        std::string held;
+        reader.Finish(&held);
+        CHECK(held == "<th" && reader.answer().text == "<th" && reader.answer().error.empty());
+    }
+    CHECK(localText({"<th"}, nullptr) == "<th");                  // a short answer that only looked like the start
+    CHECK(localText({"<thick> skin"}, nullptr) == "<thick> skin");
+    CHECK(localText({"Say <think> later"}, nullptr) == "Say <think> later");  // only at the start
+    CHECK(localText({"  ", "Hi"}, nullptr) == "Hi");
+    {
+        StreamReader reader(Provider::Local);  // cut off at the length limit
+        for (const auto& e : AiEvents("data: {\"choices\":[{\"delta\":{\"content\":\"abc\"},\"finish_reason\":\"length\"}]}\n\n", 1000))
+            reader.Event(e);
+        reader.Finish();
+        CHECK(reader.answer().stopReason == "length" && reader.answer().done && reader.answer().text == "abc");
+    }
+    {
+        StreamReader reader(Provider::Local);  // an error mid-stream, in both forms
+        for (const auto& e : AiEvents("data: {\"error\":{\"message\":\"model requires more system memory\"}}\n\n", 1000)) reader.Event(e);
+        CHECK(reader.answer().error == "model requires more system memory");
+        StreamReader older(Provider::Local);
+        for (const auto& e : AiEvents("data: {\"error\":\"unexpected EOF\"}\n\n", 1000)) older.Event(e);
+        CHECK(older.answer().error == "unexpected EOF");
+    }
+
+    // Local models: lists, defaults and errors.
+    const auto localModels = ParseModels(Provider::Local, R"({"object":"list","data":[
+        {"id":"qwen3:8b","object":"model","owned_by":"library"},
+        {"id":"text-embedding-nomic-embed-text-v1.5","object":"model"},
+        {"id":"llama3.2:latest","object":"model"},{"object":"model"},{"id":"mxbai-embed-large:latest"},{"id":"embedder-chat"}]})");
+    CHECK(localModels.size() == 3 && localModels[0].id == "qwen3:8b" && localModels[1].name == "llama3.2:latest" &&
+          localModels[2].id == "embedder-chat");
+    CHECK(DefaultModel(Provider::Local, localModels) == "qwen3:8b" && DefaultModel(Provider::Local, {}).empty());
+    CHECK(ParseModels(Provider::Local, R"({"object":"list","data":[]})").empty() && ParseModels(Provider::Local, "not json").empty());
+    CHECK(ErrorText(Provider::Local, 404, R"({"error":{"message":"model \"mistral\" not found, try pulling it first","type":"api_error"}})")
+              .rfind("The local server doesn't have that model (for Ollama, `ollama pull`", 0) == 0);
+    CHECK(ErrorText(Provider::Local, 404, "404 page not found").rfind("Nothing at that address takes chat requests", 0) == 0);
+    CHECK(ErrorText(Provider::Local, 401, R"({"error":"Unauthorized"})") ==
+          "The local server wants an API key: enter the one it was given in Settings. (HTTP 401) Unauthorized");
+    CHECK(ErrorText(Provider::Local, 500, R"({"error":{"message":"out of memory"}})").find("(HTTP 500) out of memory") != std::string::npos);
+    CHECK(ErrorText(Provider::Local, 400, R"({"error":{"message":"bad"}})") == "(HTTP 400) bad");
 }
+
+#ifdef _WIN32
+// A stand-in for a local model's server (Ollama's or LM Studio's OpenAI-compatible API) on loopback, answering each
+// connection with the next response given; what each request was is kept.
+struct FakeModelServer {
+    SOCKET listener = INVALID_SOCKET;
+    int port = 0;
+    std::vector<std::string> responses, requests;
+    std::thread thread;
+
+    bool Start(std::vector<std::string> answers) {
+        responses = std::move(answers);
+        WSADATA wsa;
+        WSAStartup(MAKEWORD(2, 2), &wsa);
+        listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (bind(listener, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 || listen(listener, 4) != 0) return false;
+        int len = sizeof(a);
+        getsockname(listener, reinterpret_cast<sockaddr*>(&a), &len);
+        port = ntohs(a.sin_port);
+        thread = std::thread([this] {
+            for (const std::string& response : responses) {
+                SOCKET c = accept(listener, nullptr, nullptr);
+                if (c == INVALID_SOCKET) return;
+                // The headers, then as much body as Content-Length says.
+                std::string request;
+                char buffer[4096];
+                size_t need = std::string::npos;
+                while (need == std::string::npos || request.size() < need) {
+                    const int got = recv(c, buffer, sizeof(buffer), 0);
+                    if (got <= 0) break;
+                    request.append(buffer, static_cast<size_t>(got));
+                    const size_t end = request.find("\r\n\r\n");
+                    if (need == std::string::npos && end != std::string::npos) {
+                        size_t length = 0;
+                        const size_t at = request.find("Content-Length: ");
+                        if (at != std::string::npos && at < end) length = std::strtoul(request.c_str() + at + 16, nullptr, 10);
+                        need = end + 4 + length;
+                    }
+                }
+                requests.push_back(request);
+                // Sent in small pieces, as a model streams.
+                for (size_t i = 0; i < response.size(); i += 37) {
+                    send(c, response.data() + i, static_cast<int>(std::min<size_t>(37, response.size() - i)), 0);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                shutdown(c, SD_SEND);
+                closesocket(c);
+            }
+        });
+        return true;
+    }
+    // Closing the listener first ends an accept still waiting, if a request never came.
+    void Stop() {
+        if (listener != INVALID_SOCKET) closesocket(listener);
+        listener = INVALID_SOCKET;
+        if (thread.joinable()) thread.join();
+    }
+};
+
+static std::string HttpResponse(int status, const std::string& type, const std::string& body) {
+    return "HTTP/1.1 " + std::to_string(status) + (status == 200 ? " OK" : " Error") + "\r\nContent-Type: " + type +
+           "\r\nContent-Length: " + std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+}
+
+// The assistant's HTTP and a local model's answer read from it, over plain HTTP on loopback.
+static void TestLocalModelServer() {
+    using namespace tn::ai;
+    const std::string stream =
+        "data: {\"model\":\"llama3.2:latest\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"<think>hm</think>Hello\"},\"finish_reason\":null}]}\n\n"
+        "data: {\"model\":\"llama3.2:latest\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" from a local model.\"},\"finish_reason\":\"stop\"}]}\n\n"
+        "data: {\"model\":\"llama3.2:latest\",\"choices\":[],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":6}}\n\n"
+        "data: [DONE]\n\n";
+    FakeModelServer server;
+    CHECK(server.Start({HttpResponse(200, "application/json", R"({"object":"list","data":[{"id":"llama3.2:latest"},{"id":"nomic-embed-text"}]})"),
+                        HttpResponse(200, "text/event-stream", stream),
+                        HttpResponse(404, "application/json", R"({"error":{"message":"model \"nope\" not found, try pulling it first"}})")}));
+    Server where;
+    CHECK(ParseServer("http://127.0.0.1:" + std::to_string(server.port), where));
+
+    // The list of models.
+    HttpCall call;
+    std::string body, error;
+    int status = 0;
+    CHECK(call.Run(where.host, where.port, where.secure, "GET", ModelsPath(Provider::Local, where.base), ModelsHeaders(Provider::Local, ""), "",
+                   [&](const char* d, size_t n) {
+                       body.append(d, n);
+                       return true;
+                   },
+                   status, error));
+    const auto models = ParseModels(Provider::Local, body);
+    CHECK(status == 200 && models.size() == 1 && DefaultModel(Provider::Local, models) == "llama3.2:latest");
+
+    // A chat, streamed.
+    Request r;
+    r.provider = Provider::Local;
+    r.model = DefaultModel(Provider::Local, models);
+    r.system = "Be brief.";
+    r.turns.push_back({true, "Say hello", Json()});
+    SseParser parser;
+    StreamReader reader(Provider::Local);
+    std::string deltas;
+    status = 0;
+    CHECK(call.Run(where.host, where.port, where.secure, "POST", RequestPath(r), RequestHeaders(r, ""), RequestBody(r),
+                   [&](const char* d, size_t n) {
+                       std::vector<SseParser::Event> events;
+                       parser.Feed(d, n, events);
+                       for (const auto& e : events) reader.Event(e, &deltas);
+                       return true;
+                   },
+                   status, error));
+    reader.Finish();
+    CHECK(status == 200 && reader.answer().text == "Hello from a local model." && deltas == reader.answer().text &&
+          reader.answer().inputTokens == 11 && reader.answer().outputTokens == 6 && reader.answer().done);
+
+    // A model the server doesn't have.
+    r.model = "nope";
+    body.clear();
+    status = 0;
+    CHECK(call.Run(where.host, where.port, where.secure, "POST", RequestPath(r), RequestHeaders(r, ""), RequestBody(r),
+                   [&](const char* d, size_t n) {
+                       body.append(d, n);
+                       return true;
+                   },
+                   status, error));
+    CHECK(status == 404 && ErrorText(Provider::Local, status, body).rfind("The local server doesn't have that model", 0) == 0);
+    server.Stop();
+
+    // What the server was sent: the paths, no key, and the chat as OpenAI's API has it.
+    CHECK(server.requests.size() == 3);
+    if (server.requests.size() == 3) {
+        CHECK(server.requests[0].rfind("GET /v1/models HTTP/1.1\r\n", 0) == 0);
+        CHECK(server.requests[1].rfind("POST /v1/chat/completions HTTP/1.1\r\n", 0) == 0 &&
+              server.requests[1].find("Authorization") == std::string::npos);
+        Json sent;
+        const std::string& req = server.requests[1];
+        CHECK(Json::Parse(req.substr(req.find("\r\n\r\n") + 4), sent) && sent["model"].asString() == "llama3.2:latest" &&
+              sent["messages"].at(0)["role"].asString() == "system" && sent["messages"].at(1)["content"].asString() == "Say hello");
+    }
+
+    // Nothing listening: refused at once, with an error, not a hang.
+    const int closedPort = server.port;
+    status = 0;
+    error.clear();
+    const auto started = std::chrono::steady_clock::now();
+    CHECK(!call.Run("127.0.0.1", closedPort, false, "GET", "/v1/models", "", "", [](const char*, size_t) { return true; }, status, error) &&
+          status == 0 && !error.empty());
+    CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(10) && call.unreachable());
+
+    // Stopped between two requests: the next one doesn't go.
+    HttpCall stopped;
+    stopped.Stop();
+    error.clear();
+    CHECK(!stopped.Run("127.0.0.1", closedPort, false, "GET", "/v1/models", "", "", [](const char*, size_t) { return true; }, status, error) &&
+          error == "Stopped." && !stopped.unreachable());
+}
+#endif
 
 // Keys the Kitty keyboard protocol's way.
 static void TestKittyKeys() {
@@ -3326,6 +3644,7 @@ int main() {
     TestInflateAndZrle();
     TestAssistantCore();
 #ifdef _WIN32
+    TestLocalModelServer();
     TestEverythingLive();
 #endif
     TestTelnetCodec();
