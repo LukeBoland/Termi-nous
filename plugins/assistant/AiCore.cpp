@@ -365,10 +365,17 @@ std::string ErrorText(Provider p, int status, const std::string& body) {
     std::string lead;
     if (status == 401 || (p == Provider::Gemini && status == 400 && message.find("API key") != std::string::npos))
         lead = "The API key was refused. ";
+    else if (status == 429 && p == Provider::Gemini && message.find("free_tier") != std::string::npos)
+        lead = "This model's free-tier quota is used up, or the free tier doesn't include it: choose a Flash model in "
+               "Settings, or turn on billing for the key. ";
+    else if (status == 429) lead = "Too many requests, or the account's quota is used up. ";
+    else if (message.find("credit balance") != std::string::npos)
+        lead = "The account has no credit left for the API. ";
     else if (status == 403) lead = "This key isn't allowed to do that. ";
     else if (status == 404) lead = "The model wasn't found. ";
-    else if (status == 429) lead = "Too many requests, or the account's limit is reached. ";
     else if (status >= 500) lead = "The provider had a problem. ";
+    // Long explanations (Gemini lists every quota) are cut to their start.
+    if (message.size() > 400) message = message.substr(0, 400) + "...";
     return lead + "(HTTP " + std::to_string(status) + ") " + message;
 }
 
@@ -412,7 +419,11 @@ std::string DefaultModel(Provider p, const std::vector<Model>& available) {
             return preferred;
         return available.front().id;
     }
-    // The highest version of gemini-N[.M]-pro, without preview or experimental suffixes.
+    // Google's name for its current Flash model, which the free tier includes (it has no Pro); then its current Pro;
+    // else the highest version of gemini-N[.M]-pro, without preview or experimental suffixes.
+    for (const char* alias : {"gemini-flash-latest", "gemini-pro-latest"})
+        for (const Model& m : available)
+            if (m.id == alias) return m.id;
     static const std::regex pro(R"(^gemini-(\d+(?:\.\d+)?)-pro$)");
     std::string best;
     double bestVersion = -1;

@@ -182,7 +182,7 @@ void UpdateButtons() {
 void ShowModel() {
     Settings s = LoadSettings();
     std::string model = s.model();
-    if (model.empty()) model = s.provider == Provider::Anthropic ? DefaultModel(Provider::Anthropic, {}) : "newest Gemini Pro";
+    if (model.empty()) model = s.provider == Provider::Anthropic ? DefaultModel(Provider::Anthropic, {}) : "Gemini Flash, latest";
     SetWindowTextW(g_model, Utf8ToWide(std::string(ProviderName(s.provider)) + " - " + model).c_str());
 }
 
@@ -446,7 +446,8 @@ void Send(const std::string& given = std::string(), bool withOutput = false) {
     if (!StartJob(r, false)) return;
     g_turns.push_back({true, message, Json()});
     SetWindowTextW(g_input, L"");
-    SetStatus(note.empty() ? "Waiting for the answer..." : note);
+    // Some models think a while before the first word: the status says it is coming.
+    SetStatus(note.empty() ? "Waiting for the answer..." : note + " Waiting for the answer...");
 }
 
 // A command from a description, typed by "Type it".
@@ -617,7 +618,7 @@ struct SettingsDialog {
         const std::string model = p == Provider::Anthropic ? settings.anthropicModel : settings.geminiModel;
         SetText(hwnd, kIdModelBox, model.empty() ? (p == Provider::Anthropic ? DefaultModel(p, {}) : std::string()) : model);
         SendDlgItemMessageW(hwnd, kIdModelBox, CB_SETCUEBANNER, 0,
-                            reinterpret_cast<LPARAM>(p == Provider::Gemini ? L"(the newest Gemini Pro)" : L""));
+                            reinterpret_cast<LPARAM>(p == Provider::Gemini ? L"(the latest Gemini Flash)" : L""));
         ShowKeyState();
     }
     void ListModels() {
@@ -648,7 +649,12 @@ struct SettingsDialog {
         SendDlgItemMessageW(hwnd, kIdModelBox, CB_RESETCONTENT, 0, 0);
         for (const Model& m : listed)
             SendDlgItemMessageW(hwnd, kIdModelBox, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(m.id).c_str()));
-        SetText(hwnd, kIdModelBox, current.empty() ? DefaultModel(p, listed) : current);
+        // The model in use (or the one to start with) chosen in the list, so the box and the list agree.
+        const std::wstring chosen = Utf8ToWide(current.empty() ? DefaultModel(p, listed) : current);
+        const LRESULT at = SendDlgItemMessageW(hwnd, kIdModelBox, CB_FINDSTRINGEXACT, static_cast<WPARAM>(-1),
+                                               reinterpret_cast<LPARAM>(chosen.c_str()));
+        if (at != CB_ERR) SendDlgItemMessageW(hwnd, kIdModelBox, CB_SETCURSEL, static_cast<WPARAM>(at), 0);
+        else SetWindowTextW(GetDlgItem(hwnd, kIdModelBox), chosen.c_str());
         SendDlgItemMessageW(hwnd, kIdModelBox, CB_SHOWDROPDOWN, TRUE, 0);
     }
     void OnOk() {

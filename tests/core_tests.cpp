@@ -2865,6 +2865,17 @@ static void TestAssistantCore() {
         {"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]}]})");
     CHECK(geminiModels.size() == 4 && geminiModels[0].id == "gemini-2.5-pro");
     CHECK(DefaultModel(Provider::Gemini, geminiModels) == "gemini-3-pro");
+    geminiModels.push_back({"gemini-pro-latest", "Gemini Pro Latest"});  // Google's name for its current Pro
+    CHECK(DefaultModel(Provider::Gemini, geminiModels) == "gemini-pro-latest");
+    geminiModels.push_back({"gemini-flash-latest", "Gemini Flash Latest"});  // its current Flash, in the free tier: first
+    CHECK(DefaultModel(Provider::Gemini, geminiModels) == "gemini-flash-latest");
+    CHECK(ErrorText(Provider::Anthropic, 400, "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Your credit balance is too low to access the Anthropic API.\"}}")
+              .rfind("The account has no credit left for the API. (HTTP 400)", 0) == 0);
+    const std::string quota = ErrorText(Provider::Gemini, 429, "{\"error\":{\"code\":429,\"message\":\"You exceeded your current quota, please check your plan and billing details. "
+                                                               "* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0" +
+                                                               std::string(500, 'x') + "\"}}");
+    CHECK(quota.rfind("This model's free-tier quota is used up", 0) == 0 && quota.size() < 700 && quota.substr(quota.size() - 3) == "...");
+    CHECK(ErrorText(Provider::Anthropic, 429, "{\"error\":{\"message\":\"rate limited\"}}").rfind("Too many requests", 0) == 0);
     CHECK(ModelsPath(Provider::Gemini) == "/v1beta/models?pageSize=1000" &&
           ModelsHeaders(Provider::Anthropic, "K").find("anthropic-version: 2026-10-21") != std::string::npos);
 }

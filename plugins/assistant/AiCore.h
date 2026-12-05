@@ -119,7 +119,7 @@ struct Model {
 // The models a provider's list endpoint returned that can hold a conversation.
 std::vector<Model> ParseModels(Provider p, const std::string& body);
 std::string ModelsPath(Provider p);
-// The model to start with when none is chosen: Anthropic's default, or the newest Gemini Pro in the list.
+// The model to start with when none is chosen: Anthropic's default, or Google's current Flash (or else Pro) in the list.
 std::string DefaultModel(Provider p, const std::vector<Model>& available);
 
 }  // namespace tn::ai

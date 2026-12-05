@@ -1102,13 +1102,17 @@ void AppWindow::ActivateOverlaySelection() {
 
 // Handles a key press in the terminal window or the tab bar. Returns false to leave it to the system.
 bool AppWindow::OnKeyMessage(HWND hwnd, WPARAM wParam, LPARAM lParam) {
-    if (!HandleKeyDown(static_cast<UINT>(wParam), lParam)) return false;
-    // TranslateMessage has already queued this key's character. Drop it, so that for example Enter in a menu isn't
-    // also typed into the shell.
-    MSG queued;
-    PeekMessageW(&queued, hwnd, WM_CHAR, WM_CHAR, PM_REMOVE);
-    PeekMessageW(&queued, hwnd, WM_SYSCHAR, WM_SYSCHAR, PM_REMOVE);
-    return true;
+    // TranslateMessage has already queued this key's character. It is taken out before the key is acted on, so that
+    // for example Enter in a menu isn't also typed into the shell, even when what Enter chose opens a dialog (whose
+    // own message loop would otherwise deliver it to the terminal while the dialog is up).
+    MSG ch{}, sys{};
+    const bool hasChar = PeekMessageW(&ch, hwnd, WM_CHAR, WM_CHAR, PM_REMOVE) != FALSE;
+    const bool hasSysChar = PeekMessageW(&sys, hwnd, WM_SYSCHAR, WM_SYSCHAR, PM_REMOVE) != FALSE;
+    if (HandleKeyDown(static_cast<UINT>(wParam), lParam)) return true;
+    // Not a key of Termi-nous's own: its character goes on, at once, as it would have.
+    if (hasChar) DispatchMessageW(&ch);
+    if (hasSysChar) DispatchMessageW(&sys);
+    return false;
 }
 
 bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {
