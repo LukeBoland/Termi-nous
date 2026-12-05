@@ -266,17 +266,19 @@ void AppWindow::PlacePanel() {
         if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
     } else {
         const int region = paneHidden > 0 ? paneVisible : 0;
-        if (region != paneRegion_) {
+        const bool uncovered = region != paneRegion_;
+        if (uncovered) {
             paneRegion_ = region;
             // The window owns the region from here.
             SetWindowRgn(hwnd_, region > 0 ? CreateRectRgn(0, 0, w, region) : nullptr, FALSE);
         }
         const bool appeared = !IsWindowVisible(hwnd_);
         if (appeared) SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        if (appeared || paneShift != renderState_.paneShift) {
+        if (appeared || uncovered || paneShift != renderState_.paneShift) {
             renderState_.paneShift = paneShift;
-            InvalidateRect(hwnd_, nullptr, FALSE);
-            UpdateWindow(hwnd_);
+            // Child windows too (a plugin's side panel): what the region newly shows of them was never painted, and
+            // would stay see-through until something in them happened to redraw.
+            RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | ((appeared || uncovered) ? RDW_ERASE | RDW_ALLCHILDREN : 0));
         }
     }
     PlaceBar(paneVisible > 0 ? w : 0, stripH, hidden);

@@ -27,6 +27,8 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 
 ## Can be done here
 
+- [ ] **The AI Assistant panel after the terminal slides in:** with the panel open, hide the terminal and bring it back (hotkey, tray, and with the bar auto-hiding), then take a screenshot. The whole panel should be drawn: its background, *Type it*, the status line, *Stop* and *Send*, with no desktop showing through. Before the fix, the parts the slide uncovered were never painted until something in them redrew. Built, but not yet tried in the running program.
+
 - [ ] **The bundled ConPTY and reflow in the running program, by hand:** apt's real progress bar in a WSL tab while resizing and zooming; PowerShell (PSReadLine), Command Prompt and WSL bash with long wrapped commands and output, narrowed and widened; a selection (cleared when the width changes) and folded output (kept) across a resize; an image in the scrollback; `vim` or `less` on the alternate screen through a resize; SSH, telnet and serial sessions (reflowed too, without ConPTY); a pane made taller (rows now added below rather than history pulled back); and the fallback to Windows' ConPTY with the two files removed.
 - [ ] **The input box through the text sizes with Claude Code, Gemini CLI and Codex themselves** (the stand-in agent passed in [tests/live_visual_test.py](tests/live_visual_test.py)), and that test once in full with the real keyboard (`--keyboard`; it got to +12 and back to +6).
 - [ ] **Clicking in the other lists drawn over the terminal:** the session launcher, clipboard history and command history, and a list scrolled down with the arrow keys before the click (the rows clicked follow the scroll).
