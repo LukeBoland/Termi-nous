@@ -6,6 +6,7 @@
 #include <regex>
 
 #include "BannerLayout.h"
+#include "PaneGrid.h"
 #include "Utf.h"
 
 namespace tn {
@@ -75,9 +76,8 @@ void Renderer::SetFont(const std::string& fontFace, float fontSizeDip) {
 }
 
 void Renderer::SetPaneFont(const Settings& cfg, const Profile& prof, double zoomDelta) {
-    const std::string& face = prof.fontFace.empty() ? cfg.fontFace : prof.fontFace;
-    const double base = prof.fontSize > 0 ? prof.fontSize : cfg.fontSize;
-    SetFont(face, static_cast<float>(base + zoomDelta));
+    const PaneFont font = FontForPane(cfg, prof, zoomDelta);
+    SetFont(font.face, font.size);
 }
 
 void Renderer::UpdateTextFormat() {
@@ -291,9 +291,7 @@ D2D1_COLOR_F Renderer::ResolveColor(Color c, const ColorScheme& scheme, bool isF
 }
 
 RectF Renderer::PaneContentRect(const RectF& paneBounds, float padding) const {
-    return RectF{paneBounds.left + padding, paneBounds.top + kPaneHeaderHeight + padding,
-                 std::max(paneBounds.left + padding + cellWidth_, paneBounds.right - padding - 6.0f),
-                 std::max(paneBounds.top + kPaneHeaderHeight + padding + cellHeight_, paneBounds.bottom - padding)};
+    return GridContentRect(paneBounds, padding, kPaneHeaderHeight, cellWidth_, cellHeight_);
 }
 
 void Renderer::Render(RenderState& state) {
@@ -778,9 +776,10 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
     int cols = term.cols();
     int cursorRow = -1;
 
-    for (int row = 0; row < static_cast<int>(view.size()); ++row) {
+    // Only rows that fit are drawn; the panes are sized so that that is all of them (see PaneGrid.h).
+    const int drawnRows = DrawnRows(content, cellHeight_, static_cast<int>(view.size()));
+    for (int row = 0; row < drawnRows; ++row) {
         float y = content.top + row * cellHeight_;
-        if (y + cellHeight_ > content.bottom + 1.0f) break;
         if (view[static_cast<size_t>(row)].hidden > 0) {
             // A folded command's output: one row saying so.
             brush_->SetColor(RgbToD2D(scheme.foreground, 0.07f));

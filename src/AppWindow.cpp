@@ -12,6 +12,7 @@
 #include <sstream>
 
 #include "BannerLayout.h"
+#include "PaneGrid.h"
 #include "Elevated.h"
 #include "Utf.h"
 
@@ -601,16 +602,13 @@ void AppWindow::ResizeAllPanesToLayout() {
         std::vector<PaneLayout> layouts;
         std::vector<DividerHit> divs;
         ComputePaneLayout(tab->root.get(), tab->zoomedPane, area, Renderer::kPaneGap, layouts, divs);
-        for (const auto& pl : layouts) {
-            // Measured in the font it will be drawn in: after Ctrl + or -, the new size, not the one last drawn (which
-            // left too many rows for a bigger font, the prompt below the bottom of the pane where it couldn't be seen).
-            renderer_.SetPaneFont(settings_, pl.pane->profile(), renderState_.fontZoomDelta);
-            RectF content = renderer_.PaneContentRect(pl.bounds, static_cast<float>(settings_.padding));
-            int cols = std::max(10, static_cast<int>(std::floor(content.width() / renderer_.cellWidth())));
-            int rows = std::max(2, static_cast<int>(std::floor(content.height() / renderer_.cellHeight())));
-            pl.pane->SetCellSize(renderer_.cellWidth(), renderer_.cellHeight());  // what images are measured against
-            pl.pane->Resize(cols, rows);
-        }
+        // Each measured in the font it will be drawn in: after Ctrl + or -, the new size, not the one last drawn (which
+        // left too many rows for a bigger font, the prompt below the bottom of the pane where it couldn't be seen).
+        FitPanesToLayout(layouts, settings_, renderState_.fontZoomDelta, Renderer::kPaneHeaderHeight,
+                         [this](const PaneFont& font) {
+                             renderer_.SetFont(font.face, font.size);
+                             return CellMetrics{renderer_.cellWidth(), renderer_.cellHeight()};
+                         });
     }
 }
 

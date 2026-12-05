@@ -29,6 +29,7 @@ add_library(terminous_core STATIC
     src/Elevated.cpp
     src/Workspace.cpp
     src/BannerLayout.cpp
+    src/PaneGrid.cpp
 )
 target_include_directories(terminous_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 terminous_warnings(terminous_core)
@@ -199,3 +200,11 @@ if(WIN32)
 endif()
 terminous_warnings(core_tests)
 add_test(NAME core_tests COMMAND core_tests)
+
+# Visual tests: that what a pane shows keeps the prompt and an AI agent's input box in view, through text sizes,
+# scrolling and splits, checked without drawing.
+add_executable(visual_tests tests/visual_tests.cpp)
+target_link_libraries(visual_tests PRIVATE terminous_core)
+target_compile_definitions(visual_tests PRIVATE TN_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")  # for tests/fake_agent.ps1
+terminous_warnings(visual_tests)
+add_test(NAME visual_tests COMMAND visual_tests)

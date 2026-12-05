@@ -27,6 +27,7 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 
 ## Can be done here
 
+- [ ] **The input box through the text sizes with Claude Code, Gemini CLI and Codex themselves** (the stand-in agent passed in [tests/live_visual_test.py](tests/live_visual_test.py)), and that test once in full with the real keyboard (`--keyboard`; it got to +12 and back to +6).
 - [ ] **Clicking in the other lists drawn over the terminal:** the session launcher, clipboard history and command history, and a list scrolled down with the arrow keys before the click (the rows clicked follow the scroll).
 - [ ] **AI Assistant, the rest:** a refusal and the server-side fallback (Claude), which ordinary requests don't bring about; a wrong or revoked key; no network; *Forget the saved key* in the settings dialog; *Type it* with broadcast input on (refused); the light and high contrast themes; `TN_TEXT_LAST_COMMAND` in PowerShell and WSL (tried in Command Prompt).
 - [ ] **AI Agents, the rest:** an agent given a prompt and working (Claude Code's weekly limit was nearly used up; Gemini CLI needs the user's key typed into it, as Google sign-in is no longer offered to it for individuals); *Choose a folder...*; the folder remembered across restarts; the VS Code Copilot shim (it may download the Copilot CLI).

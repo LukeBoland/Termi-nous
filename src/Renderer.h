@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Config.h"
+#include "PaneGrid.h"
 #include "Win32Common.h"
 #include "Workspace.h"
 
@@ -141,8 +142,8 @@ public:
     float dpiScale() const { return dpiX_ / 96.0f; }
 
     static constexpr float kTabBarHeight = 36.0f;
-    static constexpr float kPaneHeaderHeight = 24.0f;
-    static constexpr float kPaneGap = 4.0f;
+    static constexpr float kPaneHeaderHeight = kGridHeaderHeight;
+    static constexpr float kPaneGap = kGridPaneGap;
 
     // Compute terminal content rect inside a pane's outer bounds.
     RectF PaneContentRect(const RectF& paneBounds, float padding) const;
