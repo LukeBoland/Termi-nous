@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cwctype>
+#include <iterator>
 
 #include "Images.h"
 #include "Utf.h"
@@ -1085,45 +1086,47 @@ void Terminal::Resize(int cols, int rows) {
     cols = std::max(1, cols);
     rows = std::max(1, rows);
     if (cols == cols_ && rows == rows_) return;
+    remap_.clear();
 
     auto resizeLines = [&](std::vector<Line>& lines) {
         for (auto& l : lines) l.cells.resize(static_cast<size_t>(cols), Cell());
     };
-    resizeLines(screen_);
-    resizeLines(altScreen_);
+    Line blank;
+    blank.cells.assign(static_cast<size_t>(cols), Cell());
 
-    // Height change: shrink pushes lines above the cursor into scrollback; grow pulls them back.
-    if (rows < rows_) {
-        int excess = rows_ - rows;
-        int pushable = std::max(0, std::min(excess, cy_ - (rows - 1)));
-        for (int i = 0; i < pushable; ++i) {
-            if (!usingAlt_) {
-                scrollback_.push_back(std::move(screen_.front()));
-                if (scrollback_.size() > maxScrollback_) {
-                    scrollback_.pop_front();
-                    ++dropped_;
-                    if (!images_.empty()) PruneImages();
+    if (cols != cols_ && !usingAlt_) {
+        ReflowMain(cols, rows);  // the main screen's rows and columns
+        resizeLines(altScreen_);
+        altScreen_.resize(static_cast<size_t>(rows), blank);
+    } else {
+        resizeLines(screen_);
+        resizeLines(altScreen_);
+
+        // Height change: shrink pushes lines above the cursor into scrollback; grow adds rows below, leaving the
+        // cursor on its row. The pseudoconsole does the same with its copy of the screen and then writes to rows by
+        // number (Command Prompt redraws what is being typed at its cursor's row), so pulling lines back out of the
+        // scrollback would put that on the wrong row.
+        if (rows < rows_) {
+            int excess = rows_ - rows;
+            int pushable = std::max(0, std::min(excess, cy_ - (rows - 1)));
+            for (int i = 0; i < pushable; ++i) {
+                if (!usingAlt_) {
+                    scrollback_.push_back(std::move(screen_.front()));
+                    if (scrollback_.size() > maxScrollback_) {
+                        scrollback_.pop_front();
+                        ++dropped_;
+                        if (!images_.empty()) PruneImages();
+                    }
                 }
+                screen_.erase(screen_.begin());
             }
-            screen_.erase(screen_.begin());
+            cy_ -= pushable;
+            screen_.resize(static_cast<size_t>(rows));
+            altScreen_.resize(static_cast<size_t>(rows));
+        } else if (rows > rows_) {
+            while (static_cast<int>(screen_.size()) < rows) screen_.push_back(blank);
+            while (static_cast<int>(altScreen_.size()) < rows) altScreen_.push_back(blank);
         }
-        cy_ -= pushable;
-        screen_.resize(static_cast<size_t>(rows));
-        altScreen_.resize(static_cast<size_t>(rows));
-    } else if (rows > rows_) {
-        int extra = rows - rows_;
-        int pull = usingAlt_ ? 0 : std::min<int>(extra, static_cast<int>(scrollback_.size()));
-        for (int i = 0; i < pull; ++i) {
-            Line l = std::move(scrollback_.back());
-            scrollback_.pop_back();
-            l.cells.resize(static_cast<size_t>(cols), Cell());
-            screen_.insert(screen_.begin(), std::move(l));
-        }
-        cy_ += pull;
-        Line blank;
-        blank.cells.assign(static_cast<size_t>(cols), Cell());
-        while (static_cast<int>(screen_.size()) < rows) screen_.push_back(blank);
-        while (static_cast<int>(altScreen_.size()) < rows) altScreen_.push_back(blank);
     }
 
     cols_ = cols;
@@ -1135,6 +1138,178 @@ void Terminal::Resize(int cols, int rows) {
     pendingWrap_ = false;
     ClampCursor();
     Touch();
+}
+
+namespace {
+
+// Text, or something drawn without text (inverse, underline, a link): what a line's length is measured to.
+bool HasContent(const Cell& c) {
+    return (c.ch != U' ' && c.ch != 0) || (c.attrs & (kInverse | kAnyUnderline | kStrike)) || c.link != 0;
+}
+
+// Nothing on it at all, not even a background colour.
+bool IsEmptyLine(const Line& l) {
+    for (const Cell& c : l.cells)
+        if (HasContent(c) || c.bg != kDefaultColor) return false;
+    return true;
+}
+
+}  // namespace
+
+// The main screen and its scrollback as logical lines (rows joined where the terminal wrapped them), each wrapped
+// again at the new width. A line whose content fits is cut or padded, keeping its colours, as without reflow: so a
+// program's full-width row, ended by moving the cursor rather than by wrapping, stays one row. A wide character
+// that would be split goes to the next row. Rows below both the cursor and the last with anything on them are
+// dropped, and the screen starts where its old top row went (see below).
+void Terminal::ReflowMain(int cols, int rows) {
+    const size_t newCols = static_cast<size_t>(cols);
+    const int64_t base = dropped_;
+    std::vector<Line> all;
+    all.reserve(scrollback_.size() + screen_.size());
+    for (Line& l : scrollback_) all.push_back(std::move(l));
+    const int64_t oldCursor = static_cast<int64_t>(all.size()) + cy_;
+    int64_t savedLine = static_cast<int64_t>(all.size()) + saved_.y;
+    for (Line& l : screen_) all.push_back(std::move(l));
+    scrollback_.clear();
+    screen_.clear();
+
+    int64_t end = oldCursor + 1;
+    for (int64_t i = static_cast<int64_t>(all.size()); i > end; --i)
+        if (!IsEmptyLine(all[static_cast<size_t>(i - 1)])) {
+            end = i;
+            break;
+        }
+
+    // Each logical line: its first old row, its rows' starting offsets in it (old rows can differ in width, as
+    // scrollback keeps the width a line had), and its first new row with the offsets the new rows start at.
+    struct Logical {
+        int64_t oldFirst = 0;
+        std::vector<size_t> oldStarts, newStarts;
+        int64_t newFirst = 0;
+    };
+    std::vector<Logical> logicals;
+    std::vector<int32_t> logicalOf(all.size(), -1);
+    std::vector<Line> out;
+    out.reserve(static_cast<size_t>(end));
+    std::vector<Cell> cells;
+    int64_t newCursor = 0;
+    int newCx = 0;
+
+    for (int64_t i = 0; i < end;) {
+        int64_t j = i;
+        while (j + 1 < end && all[static_cast<size_t>(j)].wrapped) ++j;
+        Logical lg;
+        lg.oldFirst = i;
+        lg.newFirst = static_cast<int64_t>(out.size());
+        cells.clear();
+        for (int64_t k = i; k <= j; ++k) {
+            lg.oldStarts.push_back(cells.size());
+            logicalOf[static_cast<size_t>(k)] = static_cast<int32_t>(logicals.size());
+            auto& rowCells = all[static_cast<size_t>(k)].cells;
+            cells.insert(cells.end(), std::make_move_iterator(rowCells.begin()), std::make_move_iterator(rowCells.end()));
+        }
+        size_t content = 0;
+        for (size_t c = cells.size(); c > 0; --c)
+            if (HasContent(cells[c - 1])) {
+                content = c;
+                break;
+            }
+        size_t cursorOffset = 0;
+        const bool hasCursor = oldCursor >= i && oldCursor <= j;
+        if (hasCursor) {
+            cursorOffset = lg.oldStarts[static_cast<size_t>(oldCursor - i)] + static_cast<size_t>(cx_);
+            content = std::max(content, cursorOffset + 1);  // the cursor stays on a row of its line
+        }
+
+        size_t pos = 0;
+        do {
+            lg.newStarts.push_back(pos);
+            size_t take = pos < cells.size() ? std::min(newCols, cells.size() - pos) : 0;
+            if (take == newCols && take > 1 && pos + take < content && (cells[pos + take - 1].attrs & kWide)) --take;
+            Line row;
+            row.cells.reserve(newCols);
+            for (size_t t = 0; t < take; ++t) row.cells.push_back(cells[pos + t]);
+            row.cells.resize(newCols, Cell());
+            pos += std::max<size_t>(take, 1);
+            row.wrapped = pos < content;
+            out.push_back(std::move(row));
+        } while (pos < content);
+
+        if (hasCursor) {
+            const size_t r = static_cast<size_t>(std::upper_bound(lg.newStarts.begin(), lg.newStarts.end(), cursorOffset) -
+                                                 lg.newStarts.begin()) - 1;
+            newCursor = lg.newFirst + static_cast<int64_t>(r);
+            newCx = static_cast<int>(std::min(cursorOffset - lg.newStarts[r], newCols - 1));
+        }
+        logicals.push_back(std::move(lg));
+        i = j + 1;
+    }
+
+    // Where an old position is now, as an index into `out` and a column. Rows that were dropped (blank, below the
+    // content) follow on after it.
+    auto mapPos = [&](int64_t oldIdx, int col) -> std::pair<int64_t, int> {
+        if (oldIdx < 0) return {oldIdx, col};
+        if (oldIdx >= end) return {static_cast<int64_t>(out.size()) + (oldIdx - end), col};
+        const Logical& lg = logicals[static_cast<size_t>(logicalOf[static_cast<size_t>(oldIdx)])];
+        const size_t offset = lg.oldStarts[static_cast<size_t>(oldIdx - lg.oldFirst)] + static_cast<size_t>(std::max(0, col));
+        const size_t r = static_cast<size_t>(std::upper_bound(lg.newStarts.begin(), lg.newStarts.end(), offset) -
+                                             lg.newStarts.begin()) - 1;
+        return {lg.newFirst + static_cast<int64_t>(r), static_cast<int>(std::min(offset - lg.newStarts[r], newCols - 1))};
+    };
+
+    // The screen starts where its old top row went, as the pseudoconsole's copy of it does (it has no scrollback to
+    // bring back); further down only if the cursor would be below the bottom.
+    const int64_t total = static_cast<int64_t>(out.size());
+    const int64_t oldTop = oldCursor - cy_;
+    int64_t top = oldTop < end ? mapPos(oldTop, 0).first : std::max<int64_t>(0, newCursor - cy_);
+    if (newCursor - top >= rows) top = newCursor - rows + 1;
+    top = std::clamp<int64_t>(top, 0, std::max<int64_t>(0, total - 1));
+    for (int64_t k = 0; k < total; ++k) {
+        Line& l = out[static_cast<size_t>(k)];
+        if (k < top) scrollback_.push_back(std::move(l));
+        else if (k < top + rows) screen_.push_back(std::move(l));
+    }
+    Line blank;
+    blank.cells.assign(newCols, Cell());
+    while (static_cast<int>(screen_.size()) < rows) screen_.push_back(blank);
+    cy_ = static_cast<int>(newCursor - top);
+    cx_ = newCx;
+    saved_.y = static_cast<int>(std::clamp<int64_t>(mapPos(savedLine, 0).first - top, 0, rows - 1));
+
+    // Lines, marks and images keep their absolute numbers' base: line `base + k` is out[k].
+    remapBase_ = base;
+    remap_.resize(all.size());
+    for (size_t k = 0; k < all.size(); ++k) remap_[k] = base + mapPos(static_cast<int64_t>(k), 0).first;
+    auto remapLine = [&](int64_t& line, int col = 0) -> int {
+        if (line < base) return col;
+        auto p = mapPos(line - base, col);
+        line = base + p.first;
+        return p.second;
+    };
+    for (CommandMark& m : marks_) {
+        if (m.promptLine >= 0) remapLine(m.promptLine);
+        if (m.commandLine >= 0) {
+            const int col = remapLine(m.commandLine, std::max(0, m.commandColumn));
+            if (m.commandColumn >= 0) m.commandColumn = col;
+        }
+        if (m.outputLine >= 0) remapLine(m.outputLine);
+        if (m.endLine >= 0) remapLine(m.endLine);
+    }
+    for (ImagePlacement& p : images_)
+        if (!p.alt) p.col = remapLine(p.line, p.col);
+
+    while (scrollback_.size() > maxScrollback_) {
+        scrollback_.pop_front();
+        ++dropped_;
+    }
+    if (!images_.empty()) PruneImages();
+}
+
+int64_t Terminal::RemapLine(int64_t oldAbsLine) const {
+    if (remap_.empty() || oldAbsLine < remapBase_) return oldAbsLine;
+    const int64_t k = oldAbsLine - remapBase_;
+    if (k >= static_cast<int64_t>(remap_.size())) return remap_.back() + (k - static_cast<int64_t>(remap_.size()) + 1);
+    return remap_[static_cast<size_t>(k)];
 }
 
 std::u32string Terminal::GetText(int64_t startLine, int startCol, int64_t endLine, int endCol, bool block) const {

@@ -58,6 +58,9 @@ Profile WithShellIntegration(Profile profile, const std::string& inheritedPrompt
 // A shell in a pseudoconsole of this process.
 std::unique_ptr<ISession> CreateLocalSession(const Profile& profile, std::function<void(const char*, size_t)> onData,
                                              std::function<void(int)> onExit);
+// Whether local sessions use Microsoft's pseudoconsole next to the program (conpty.dll and OpenConsole.exe) rather
+// than the older one in Windows.
+bool BundledConPtyInUse();
 #endif
 
 struct CompiledTrigger {

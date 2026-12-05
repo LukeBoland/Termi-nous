@@ -102,7 +102,12 @@ public:
     void Feed(const char* data, size_t len);
     void Feed(const std::string& s) { Feed(s.data(), s.size()); }
 
+    // A change of width re-wraps the main screen and its scrollback (reflow): lines the terminal wrapped are joined
+    // and wrapped again at the new width, the cursor, marks and images following their text. Lines that fit are cut
+    // or padded, as are those of the alternate screen (and the main one while it is shown).
     void Resize(int cols, int rows);
+    // Where a line (absolute) before the last Resize is after it; unchanged when it didn't reflow.
+    int64_t RemapLine(int64_t oldAbsLine) const;
     void Reset();
 
     int cols() const { return cols_; }
@@ -182,6 +187,7 @@ private:
     void ScrollUp(int top, int bottom, int n);
     void ScrollDown(int top, int bottom, int n);
     void ClampCursor();
+    void ReflowMain(int cols, int rows);  // the main screen and scrollback re-wrapped at a new width (see Resize)
     void EraseInDisplay(int mode);
     void EraseInLine(int mode);
     void InsertChars(int n);
@@ -202,6 +208,9 @@ private:
     std::deque<Line> scrollback_;
     std::deque<Line> altScrollback_;  // always empty; keeps accessor simple
     int64_t dropped_ = 0;
+    // The last reflow: from the absolute line remapBase_ on, where each line went (absolute); empty if none.
+    int64_t remapBase_ = 0;
+    std::vector<int64_t> remap_;
 
     int cx_ = 0, cy_ = 0;
     bool pendingWrap_ = false;

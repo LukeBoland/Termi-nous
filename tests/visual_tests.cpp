@@ -198,8 +198,20 @@ static void TestSplitPanesKeepThePrompt() {
                 CHECK_AT(static_cast<int>(view.size()) == t.rows(), where);
                 const int row = DrawnRowOf(view, CursorLine(t));
                 CHECK_AT(row >= 0, where);
-                // The prompt, or as much of it as a narrow pane left (lines are cut to the width, not rewrapped).
-                const std::string prompt = row >= 0 ? Text(t, view[static_cast<size_t>(row)].line) : std::string();
+                // The prompt: in a narrow pane wrapped onto rows above the cursor's (lines are reflowed), or, where the
+                // width left too little of it, as much as there is.
+                std::string prompt;
+                if (row >= 0) {
+                    int64_t first = view[static_cast<size_t>(row)].line;
+                    while (first > t.firstLine() && t.GetLine(first - 1).wrapped) --first;
+                    for (int64_t l = first; l <= view[static_cast<size_t>(row)].line; ++l) {
+                        std::string part;
+                        for (const Cell& c : t.GetLine(l).cells)
+                            if (c.ch != 0) AppendUtf8(part, c.ch);
+                        prompt += part;
+                    }
+                    while (!prompt.empty() && prompt.back() == ' ') prompt.pop_back();
+                }
                 CHECK_AT(!prompt.empty() && std::string("PS C:\\>").rfind(prompt, 0) == 0, where + ": " + prompt);
             }
         }

@@ -30,6 +30,48 @@ uint64_t NowMs() {
 
 namespace {
 
+// The pseudoconsole: Microsoft's own build of it (conpty.dll, with OpenConsole.exe beside it) when it is next to the
+// program, or else the one in Windows. Windows' older one keeps its own copy of the screen, re-wraps it on a resize
+// and paints it again, joining rows it took as wrapped (any full-width row, such as an AI agent's input box or apt's
+// progress bar) into bars across the screen; the newer one leaves that to the terminal, which reflows its lines.
+struct ConPtyApi {
+    using CreateFn = HRESULT(WINAPI*)(COORD, HANDLE, HANDLE, DWORD, HPCON*);
+    using ResizeFn = HRESULT(WINAPI*)(HPCON, COORD);
+    using CloseFn = void(WINAPI*)(HPCON);
+    CreateFn create = CreatePseudoConsole;
+    ResizeFn resize = ResizePseudoConsole;
+    CloseFn close = ClosePseudoConsole;
+    bool bundled = false;
+
+    static const ConPtyApi& Get() {
+        static const ConPtyApi api = Load();
+        return api;
+    }
+
+private:
+    static ConPtyApi Load() {
+        ConPtyApi api;
+        wchar_t exe[MAX_PATH]{};
+        const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        if (n == 0 || n >= MAX_PATH) return api;
+        std::wstring dir(exe, n);
+        dir.resize(dir.find_last_of(L"\\/") + 1);
+        if (GetFileAttributesW((dir + L"OpenConsole.exe").c_str()) == INVALID_FILE_ATTRIBUTES) return api;
+        // From the program's folder only, by its full path.
+        HMODULE dll = LoadLibraryExW((dir + L"conpty.dll").c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        if (!dll) return api;
+        auto create = reinterpret_cast<CreateFn>(GetProcAddress(dll, "ConptyCreatePseudoConsole"));
+        auto resize = reinterpret_cast<ResizeFn>(GetProcAddress(dll, "ConptyResizePseudoConsole"));
+        auto close = reinterpret_cast<CloseFn>(GetProcAddress(dll, "ConptyClosePseudoConsole"));
+        if (!create || !resize || !close) return api;
+        api.create = create;
+        api.resize = resize;
+        api.close = close;
+        api.bundled = true;
+        return api;
+    }
+};
+
 // ConPTY local shell implementation using Windows Pseudo Console API.
 class ConPtySession : public ISession {
 public:
@@ -53,7 +95,7 @@ public:
         SetHandleInformation(outRead_, HANDLE_FLAG_INHERIT, 0);
 
         COORD size{static_cast<SHORT>(std::max(1, cols)), static_cast<SHORT>(std::max(1, rows))};
-        HRESULT hr = CreatePseudoConsole(size, inRead, outWrite, 0, &hpc_);
+        HRESULT hr = ConPtyApi::Get().create(size, inRead, outWrite, 0, &hpc_);
         CloseHandle(inRead);
         CloseHandle(outWrite);
         if (FAILED(hr)) {
@@ -165,7 +207,7 @@ public:
         std::lock_guard<std::mutex> lock(hpcMutex_);
         if (!hpc_) return;
         COORD size{static_cast<SHORT>(std::max(1, cols)), static_cast<SHORT>(std::max(1, rows))};
-        ResizePseudoConsole(hpc_, size);
+        ConPtyApi::Get().resize(hpc_, size);
     }
 
     void Terminate() override {
@@ -210,7 +252,7 @@ private:
             std::lock_guard<std::mutex> lock(hpcMutex_);
             std::swap(hpc, hpc_);
         }
-        if (hpc) ClosePseudoConsole(hpc);
+        if (hpc) ConPtyApi::Get().close(hpc);
     }
 
     // ConPTY keeps the output pipe open after the shell exits, so the reader would wait forever. Closing the
@@ -360,6 +402,8 @@ std::unique_ptr<ISession> CreateLocalSession(const Profile& profile, std::functi
                                              std::function<void(int)> onExit) {
     return std::make_unique<ConPtySession>(profile, std::move(onData), std::move(onExit));
 }
+
+bool BundledConPtyInUse() { return ConPtyApi::Get().bundled; }
 #endif
 
 PaneSession::PaneSession(uint64_t id, const Profile& profile, int cols, int rows, int scrollback,
@@ -628,8 +672,16 @@ void PaneSession::Resize(int cols, int rows) {
     const int oldMax = MaxScroll();
     const bool atBottom = scrollOffset_ <= 0 || scrollOffset_ >= oldMax;
 
+    const bool widthChanged = cols != term_.cols();
     term_.Resize(cols, rows);
     if (session_) session_->Resize(cols, rows);
+    if (widthChanged) {
+        // The lines were re-wrapped: folds follow their prompts; a selection's columns no longer mean the same text.
+        std::set<int64_t> folded;
+        for (int64_t prompt : folded_) folded.insert(term_.RemapLine(prompt));
+        folded_.swap(folded);
+        hasSelection_ = false;
+    }
 
     const auto rangesAfter = Ranges();
     const int64_t totalAfter = ViewLineCount(term_.firstLine(), term_.endLine(), rangesAfter);

@@ -189,6 +189,19 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     target_link_libraries(plugin_dosbox PRIVATE tn_dosbox advapi32)
 endif()
 
+# Microsoft's pseudoconsole next to the programs, used for local sessions instead of Windows' older one when it is
+# there (see third_party/conpty/README.md). x64 only, as that is all that is checked in.
+if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64")
+    set(TERMINOUS_CONPTY_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/conpty/x64)
+    add_custom_target(conpty_files ALL
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${TERMINOUS_CONPTY_DIR}/conpty.dll ${TERMINOUS_CONPTY_DIR}/OpenConsole.exe
+                ${CMAKE_BINARY_DIR}
+        COMMENT "Copying ConPTY (conpty.dll, OpenConsole.exe)")
+    if(TARGET Termi-nous)
+        add_dependencies(Termi-nous conpty_files)
+    endif()
+endif()
+
 # Unit test suite.
 enable_testing()
 add_executable(core_tests tests/core_tests.cpp)
@@ -208,3 +221,7 @@ target_link_libraries(visual_tests PRIVATE terminous_core)
 target_compile_definitions(visual_tests PRIVATE TN_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")  # for tests/fake_agent.ps1
 terminous_warnings(visual_tests)
 add_test(NAME visual_tests COMMAND visual_tests)
+if(TARGET conpty_files)
+    add_dependencies(core_tests conpty_files)
+    add_dependencies(visual_tests conpty_files)
+endif()

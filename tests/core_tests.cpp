@@ -285,9 +285,80 @@ static void TestResize() {
     t.Resize(8, 2);
     CHECK(Row(t, 0) == "c");
     CHECK(Row(t, 1) == "d");
+    // Taller: rows added below, the cursor on its row, as the pseudoconsole does (it writes to rows by number).
     t.Resize(8, 4);
-    CHECK(Row(t, 0) == "a");
-    CHECK(t.cursorY() == 3);
+    CHECK(Row(t, 0) == "c" && Row(t, 1) == "d" && Row(t, 2).empty());
+    CHECK(t.cursorY() == 1);
+    CHECK(t.LineText(t.firstLine()) == U"a");  // still in the scrollback
+}
+
+// A change of width re-wraps what the terminal wrapped, and nothing else.
+static void TestReflow() {
+    {  // a long line, narrower and wider again, the prompt after it following
+        Terminal t(10, 5, 100);
+        t.Feed("abcdefghijKLMNO\r\n\x1b]133;A\x07$ ");
+        CHECK(Row(t, 0) == "abcdefghij" && Row(t, 1) == "KLMNO" && t.cursorY() == 2);
+        CHECK(t.commandMarks().size() == 1 && t.commandMarks()[0].promptLine == 2);
+        t.Resize(20, 5);
+        CHECK(Row(t, 0) == "abcdefghijKLMNO" && Row(t, 1) == "$" && Row(t, 2).empty());
+        CHECK(t.cursorX() == 2 && t.cursorY() == 1);
+        CHECK(t.commandMarks()[0].promptLine == 1 && t.RemapLine(2) == 1);
+        t.Resize(5, 5);
+        CHECK(Row(t, 0) == "abcde" && Row(t, 1) == "fghij" && Row(t, 2) == "KLMNO" && Row(t, 3) == "$");
+        CHECK(t.cursorX() == 2 && t.cursorY() == 3 && t.commandMarks()[0].promptLine == 3);
+        t.Resize(10, 5);
+        CHECK(Row(t, 0) == "abcdefghij" && Row(t, 1) == "KLMNO" && Row(t, 2) == "$");
+        CHECK(t.cursorX() == 2 && t.cursorY() == 2);
+        t.Feed("ok");  // and output goes on where the cursor is
+        CHECK(Row(t, 2) == "$ ok");
+    }
+    {  // a command being typed: the cursor stays at the same character
+        Terminal t(10, 4);
+        t.Feed("$ 12345678901234");
+        CHECK(Row(t, 0) == "$ 12345678" && Row(t, 1) == "901234" && t.cursorX() == 6 && t.cursorY() == 1);
+        t.Resize(20, 4);
+        CHECK(Row(t, 0) == "$ 12345678901234" && t.cursorX() == 16 && t.cursorY() == 0);
+        t.Resize(8, 4);
+        CHECK(Row(t, 0) == "$ 123456" && Row(t, 1) == "78901234" && t.cursorX() == 0 && t.cursorY() == 2);
+    }
+    {  // a full-width coloured bar, ended by moving the cursor: one row however wide, never joined to the next
+        Terminal t(10, 4);
+        t.Feed("\x1b[1;1H\x1b[46m          \x1b[0m\x1b[2;1H\x1b[45m          \x1b[0m\x1b[3;1Hx");
+        const Color cyan = t.GetLine(t.screenTop()).cells[0].bg;
+        int narrowest = 10;  // cut cells don't come back (the program draws its bar again)
+        for (int width : {20, 6, 14, 10}) {
+            t.Resize(width, 4);
+            narrowest = std::min(narrowest, width);
+            const Line& bar = t.GetLine(t.screenTop());
+            const Line& next = t.GetLine(t.screenTop() + 1);
+            CHECK(bar.cells[0].bg == cyan && bar.cells[static_cast<size_t>(narrowest - 1)].bg == cyan);
+            CHECK(width <= narrowest || bar.cells[static_cast<size_t>(narrowest)].bg == kDefaultColor);
+            CHECK(next.cells[0].bg != cyan && next.cells[0].bg != kDefaultColor);
+            CHECK(Row(t, 2) == "x" && t.cursorY() == 2);
+        }
+    }
+    {  // a wide character isn't split between rows
+        Terminal t(10, 3);
+        t.Feed("abcd\xE4\xB8\xAD" "ef");  // U+4E2D at columns 4 and 5
+        t.Resize(5, 3);
+        CHECK(Row(t, 0) == "abcd");
+        CHECK(t.GetLine(t.screenTop() + 1).cells[0].ch == U'\x4E2D' && (t.GetLine(t.screenTop() + 1).cells[0].attrs & kWide));
+        CHECK(t.GetLine(t.screenTop() + 1).cells[2].ch == U'e');
+    }
+    {  // lines in the scrollback are joined again too
+        Terminal t(10, 2, 100);
+        t.Feed("abcdefghijKLMNO\r\nx\r\ny\r\nz");
+        CHECK(t.LineText(t.firstLine()) == U"abcdefghij");
+        t.Resize(20, 2);
+        CHECK(t.LineText(t.firstLine()) == U"abcdefghijKLMNO" && t.LineText(t.firstLine() + 1) == U"x");
+        CHECK(Row(t, 0) == "y" && Row(t, 1) == "z" && t.cursorY() == 1);
+    }
+    {  // the alternate screen is cut, not reflowed
+        Terminal t(10, 3);
+        t.Feed("\x1b[?1049habcdefghijKL");
+        t.Resize(20, 3);
+        CHECK(Row(t, 0) == "abcdefghij" && Row(t, 1) == "KL");
+    }
 }
 
 static void TestJson() {
@@ -3811,6 +3882,7 @@ int main() {
     TestWideAndSearch();
     TestScrollRegion();
     TestResize();
+    TestReflow();
     TestJson();
     TestParseColor();
     TestConfigInheritanceAndConflicts();

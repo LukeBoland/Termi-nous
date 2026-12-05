@@ -122,5 +122,14 @@
     <ClInclude Include="src\BannerLayout.h" />
     <ClInclude Include="src\PaneGrid.h" />
   </ItemGroup>
+  <!-- Microsoft's pseudoconsole next to the program (see third_party\conpty\README.md). -->
+  <ItemGroup>
+    <CopyFileToFolders Include="third_party\conpty\x64\conpty.dll">
+      <DestinationFolders>$(OutDir)</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="third_party\conpty\x64\OpenConsole.exe">
+      <DestinationFolders>$(OutDir)</DestinationFolders>
+    </CopyFileToFolders>
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
