@@ -998,6 +998,24 @@ void Renderer::DrawOverlay(const RenderState& state, float width, float height) 
     (void)height;
 }
 
+int Renderer::OverlayHit(const RenderState& state, float x, float y) const {
+    if (!rt_) return kOverlayOutside;
+    const float width = rt_->GetSize().width;
+    // As DrawOverlay lays it out.
+    const float boxW = std::min(620.0f, width - 40.0f), boxX = (width - boxW) * 0.5f, boxY = 48.0f;
+    const size_t maxRows = (state.overlay == OverlayMode::SearchBar || state.overlay == OverlayMode::RenameTab) ? 0 : 10;
+    const size_t shown = std::min(maxRows, state.overlayItems.size());
+    const float boxH = 44.0f + shown * 28.0f + (shown > 0 ? 8.0f : 0.0f);
+    if (x < boxX || x > boxX + boxW || y < boxY || y > boxY + boxH) return kOverlayOutside;
+    const float rowsTop = boxY + 42.0f;
+    if (y < rowsTop || x < boxX + 6.0f || x > boxX + boxW - 6.0f) return kOverlayInside;
+    const size_t row = static_cast<size_t>((y - rowsTop) / 28.0f);
+    if (row >= shown) return kOverlayInside;
+    const int startIdx = std::max(0, state.overlaySelected - static_cast<int>(maxRows) + 1);
+    const size_t index = static_cast<size_t>(startIdx) + row;
+    return index < state.overlayItems.size() ? static_cast<int>(index) : kOverlayInside;
+}
+
 void Renderer::DrawStatusBanner(const std::string& msg, float width, float height) {
     if (!uiSmallFormat_) return;
     float bw = std::min(520.0f, width - 24.0f);

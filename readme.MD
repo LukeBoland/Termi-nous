@@ -127,7 +127,7 @@ All of these can be changed under **Settings > Shortcuts**, or in `keybindings`.
 | `Ctrl+Alt+~` | Show or hide the terminal |
 | `Ctrl+Alt+Space` | Settings |
 | `Ctrl+Alt+F1` to `F12` | Open a tab's submenu |
-| `Ctrl+Shift+P` | Command palette |
+| `Ctrl+Shift+P` | Command palette (type to filter; Enter or a click runs a command, Esc or a click outside closes it) |
 | `Ctrl+Shift+T` | Session launcher |
 | `Ctrl+Shift+N` | New session of the default shell |
 | `Ctrl+Shift+A` / `S` / `G` | New Command Prompt / Windows PowerShell / Git Bash (plugin) as administrator |

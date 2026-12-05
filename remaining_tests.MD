@@ -25,6 +25,7 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 
 ## Can be done here
 
+- [ ] **Clicking in the other lists drawn over the terminal:** the session launcher, clipboard history and command history, and a list scrolled down with the arrow keys before the click (the rows clicked follow the scroll).
 - [ ] **AI Assistant, the rest:** a chat answered by Claude (the Anthropic account had no credit), with thinking blocks sent back on the next turn; a refusal and a server-side fallback (Claude); a wrong or revoked key; no network; a key entered and forgotten in the settings dialog (the user entered theirs; *Forget* not tried); *Type it* with broadcast input on (refused); the light and high contrast themes. Needs credit on the Anthropic account for the Claude parts.
 - [ ] **AI Agents:** starting an agent in each kind of folder offered (the session's folder, a recent one, home, *Choose a folder...*), the session's name ("GitHub Copilot CLI - folder"), and the folder being remembered. Starting the VS Code Copilot shim may download the Copilot CLI, so this needs a go-ahead or another agent.
 - [ ] **AI Agents:** a WSL session's folder offered through `\\wsl.localhost`, and a Windows agent starting there.

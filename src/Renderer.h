@@ -141,6 +141,10 @@ public:
 
     // Compute terminal content rect inside a pane's outer bounds.
     RectF PaneContentRect(const RectF& paneBounds, float padding) const;
+    // What is under a point in the palette (or another list overlay) drawn as DrawOverlay draws it: the item's index,
+    // kOverlayInside for the rest of the box, or kOverlayOutside.
+    static constexpr int kOverlayInside = -1, kOverlayOutside = -2;
+    int OverlayHit(const RenderState& state, float x, float y) const;
 
 private:
     bool EnsureDeviceResources();

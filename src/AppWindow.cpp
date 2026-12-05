@@ -1435,6 +1435,19 @@ int64_t AppWindow::FoldAt(PaneSession* pane, const RectF& paneBounds, float y) c
 
 void AppWindow::OnMouseDown(float x, float y, bool rightButton) {
     if (renderState_.overlay != OverlayMode::None) {
+        // The palette and the other lists drawn over the terminal: a click on an item chooses it, as Enter does; one
+        // elsewhere in the box leaves it open; one outside closes it. (Section menus are the tab bar's.)
+        const int hit = renderState_.overlay == OverlayMode::SectionMenu ? Renderer::kOverlayOutside
+                                                                         : renderer_.OverlayHit(renderState_, x, y);
+        if (hit >= 0) {
+            if (!rightButton) {
+                renderState_.overlaySelected = hit;
+                InvalidateRect(hwnd_, nullptr, FALSE);
+                ActivateOverlaySelection();
+            }
+            return;
+        }
+        if (hit == Renderer::kOverlayInside) return;
         CloseOverlay();
         return;
     }
