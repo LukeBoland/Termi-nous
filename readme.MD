@@ -332,7 +332,7 @@ The *VNC* tab (`Ctrl+Alt+F12`) opens VNC sessions in panes, with a VNC client of
 
 `Ctrl+Shift+X` (or *AI Assistant* in the command palette) opens a chat with Claude (Anthropic) or Gemini (Google) in a panel beside the terminal. Ask about commands, errors, scripts and tools; it knows which kind of session is active and its folder.
 
-- **Include the session's output** sends the selection, or else the last command's output (where the shell marks its commands), or else the screen, with the question. Secrets in it are masked first, and the status line says how much was sent and how many secrets were masked. Without that box ticked, only what you type is sent.
+- **Include the session's output** sends the selection, or else the last command as typed at its prompt and its output (where the shell marks its commands), or else the screen, with the question. Secrets in it are masked first, and the status line says how much was sent and how many secrets were masked. Without that box ticked, only what you type is sent.
 - *AI: Explain the Last Command's Output* in the command palette sends the session's output, masked, and asks what it means and how to fix any error.
 - *AI: Suggest a Command...* asks what you want to do and answers with one command and a short explanation. **Type it** puts the command at the prompt of the active session, without pressing Enter: you read it and run it yourself. A command that deletes, overwrites, forces, formats, shuts down, changes the registry or runs a downloaded script asks first. *Type it* also takes a one-line command from the last code block of a chat answer.
 - The assistant never runs anything itself.

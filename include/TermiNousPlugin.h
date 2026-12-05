@@ -113,6 +113,8 @@ typedef struct TnActiveSession {
 #define TN_TEXT_LAST_OUTPUT 2  /* the output of the last command, where the shell marks commands (OSC 133) */
 #define TN_TEXT_SCREEN 3       /* what is on the screen */
 #define TN_TEXT_ALL 4          /* the scrollback and the screen */
+#define TN_TEXT_LAST_COMMAND 5 /* the last command as typed at its prompt, and its output (OSC 133); hosts before it
+                                  treat it as TN_TEXT_AUTO */
 
 /* What Termi-nous offers plugins. Every function takes `host` first. */
 typedef struct TnHostApi {

@@ -337,8 +337,9 @@ bool AppWindow::SessionTextForPlugins(int what, std::string& text, int& which) {
     PaneSession* pane = ActivePane();
     if (!pane) return false;
     const Terminal& term = pane->terminal();
-    auto lastOutput = [&]() -> std::u32string {
-        // The last command that has output, finished or still running; nothing without shell integration.
+    // The last command that has output, finished or still running; nothing without shell integration. With
+    // `withCommand`, from the line where it was typed (its prompt and the command) rather than where its output began.
+    auto lastCommand = [&](bool withCommand) -> std::u32string {
         const auto& marks = term.commandMarks();
         for (auto it = marks.rbegin(); it != marks.rend(); ++it) {
             if (it->outputLine < 0) continue;
@@ -347,10 +348,13 @@ bool AppWindow::SessionTextForPlugins(int what, std::string& text, int& which) {
             int64_t last = end - 1;
             while (last >= it->outputLine && term.LineText(last).empty()) --last;
             if (last < it->outputLine) return {};
-            return term.GetText(std::max(it->outputLine, term.firstLine()), 0, last, term.cols(), false);
+            int64_t first = it->outputLine;
+            if (withCommand) first = it->commandLine >= 0 ? it->commandLine : it->promptLine >= 0 ? it->promptLine : first;
+            return term.GetText(std::max(first, term.firstLine()), 0, last, term.cols(), false);
         }
         return {};
     };
+    auto lastOutput = [&] { return lastCommand(false); };
     auto screen = [&] {
         int64_t last = term.screenTop() + term.rows() - 1;
         while (last > term.screenTop() && term.LineText(last).empty()) --last;
@@ -363,6 +367,7 @@ bool AppWindow::SessionTextForPlugins(int what, std::string& text, int& which) {
         case TN_TEXT_LAST_OUTPUT: got = lastOutput(); break;
         case TN_TEXT_SCREEN: got = screen(); break;
         case TN_TEXT_ALL: got = term.GetAllText(); break;
+        case TN_TEXT_LAST_COMMAND: got = lastCommand(true); break;
         default:
             got = pane->SelectedText();
             which = TN_TEXT_SELECTION;

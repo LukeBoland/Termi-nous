@@ -298,22 +298,28 @@ std::string SessionLine(const SessionInfo& s) {
     return line + ".";
 }
 
-// The active session's output (the selection, else the last command's output, else the screen), secrets masked.
+// The active session's text, secrets masked: the selection; else the last command as typed and its output (where the
+// shell marks its commands); else the screen.
 bool SessionOutput(std::string& text, int& masked, std::string& what) {
     struct Got {
         std::string text;
         int which = 0;
     } got;
-    if (!plugin::Host()->GetSessionText(plugin::Host()->host, TN_TEXT_AUTO, &got, [](void* c, const char* t, size_t n, int which) {
-            auto* g = static_cast<Got*>(c);
-            g->text.assign(t, n);
-            g->which = which;
-        }))
-        return false;
+    const auto read = [&](int kind) {
+        got = Got();
+        return plugin::Host()->GetSessionText(plugin::Host()->host, kind, &got, [](void* c, const char* t, size_t n, int which) {
+                   auto* g = static_cast<Got*>(c);
+                   g->text.assign(t, n);
+                   g->which = which;
+               }) != 0 &&
+               !got.text.empty();
+    };
+    if (read(TN_TEXT_SELECTION)) what = "the selection";
+    else if (read(TN_TEXT_LAST_COMMAND) && got.which == TN_TEXT_LAST_COMMAND) what = "the last command and its output";
+    else if (read(TN_TEXT_SCREEN)) what = "the screen";
+    else return false;
     if (got.text.size() > kMaxContext) got.text = got.text.substr(got.text.size() - kMaxContext);
     text = RedactSecrets(got.text, &masked);
-    what = got.which == TN_TEXT_SELECTION ? "the selection" : got.which == TN_TEXT_LAST_OUTPUT ? "the last command's output"
-                                                                                               : "the screen";
     return true;
 }
 
