@@ -86,6 +86,9 @@ private:
     void ExportSessionText(bool allSessions, bool redact = false);
     void ToggleSessionRecording();
     void OpenLogsFolder();
+    void ExportConnectionBook();
+    void ImportConnectionBook();
+    void SyncConnectionBooks();
     void SaveWorkspaceState() const;
     bool RestoreWorkspaceState();
     // Adds the tabs of a layout from SerializeWorkspace, after those open, and switches to the layout's active one;

@@ -70,6 +70,9 @@ const ShortcutInfo kShortcuts[] = {
     {"toggleRecording", "none", "Toggle session recording (asciicast)"},
     {"openLogsFolder", "none", "Open session logs folder"},
     {"secretVault", "none", "Secret Vault"},
+    {"exportConnectionBook", "none", "Export connection book to a file"},
+    {"importConnectionBook", "none", "Import connection book from a file"},
+    {"syncConnectionBooks", "none", "Sync shared connection books"},
     {"scrollUpPage", "shift+pgup", "Scroll up a page"},
     {"scrollDownPage", "shift+pgdn", "Scroll down a page"},
     {"scrollToTop", "ctrl+shift+home", "Scroll to the top"},
@@ -531,6 +534,7 @@ Settings ParseSettings(const Json& root) {
     s.editorCommand = root["editorCommand"].asString(s.editorCommand);
     s.logDirectory = root["logDirectory"].asString();
     s.auditLogging = root["auditLogging"].asBool(false);
+    s.connectionBooks = ParseConnectionBookRefs(root["connectionBooks"]);
 
     // Schemes: built-ins, overridden/extended by user schemes.
     s.schemes = BuiltinSchemes();

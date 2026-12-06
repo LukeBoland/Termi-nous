@@ -22,6 +22,7 @@
 #include "../plugins/telnet/Telnet.h"
 #include "../plugins/telnet/TelnetHosts.h"
 #include "../src/AuditLog.h"
+#include "../src/ConnectionBook.h"
 #include "../src/SecretVault.h"
 #include "../src/Terminal.h"
 #include "../src/KittyKeys.h"
@@ -2296,6 +2297,105 @@ static void TestTunnels() {
 
     CHECK(RetryDelayMs(1) == 2000 && RetryDelayMs(2) == 4000 && RetryDelayMs(5) == 32000);
     CHECK(RetryDelayMs(6) == 60000 && RetryDelayMs(100) == 60000);
+}
+
+static void TestConnectionBook() {
+    // Parse connectionBooks setting (strings and {path, overwrite} objects).
+    {
+        Json root;
+        CHECK(Json::Parse(R"({
+            "connectionBooks": [
+                "C:\\Team\\ops.jsonc",
+                {"path": "%USERPROFILE%\\repo\\shared.json", "overwrite": true},
+                {"path": ""}
+            ]
+        })", root));
+        const Settings cfg = ParseSettings(root);
+        CHECK(cfg.connectionBooks.size() == 2);
+        CHECK(cfg.connectionBooks[0].path == "C:\\Team\\ops.jsonc" && !cfg.connectionBooks[0].overwrite);
+        CHECK(cfg.connectionBooks[1].path == "%USERPROFILE%\\repo\\shared.json" && cfg.connectionBooks[1].overwrite);
+    }
+
+    // BuildConnectionBook strips secret-like fields and omits empty sections.
+    {
+        Json settings;
+        CHECK(Json::Parse(R"({
+            "hosts": [{"name": "Prod Web", "host": "web.example.com", "user": "ops", "password": "leak"}],
+            "rdpHosts": [{"name": "Jump", "host": "rdp.example.com"}],
+            "serialPorts": [],
+            "commands": [{"name": "Status", "command": "git status", "token": "bad"}]
+        })", settings));
+        const Json book = BuildConnectionBook(settings, "Platform");
+        CHECK(book["format"].asString() == "termi-nous-connection-book" && book["version"].asInt() == 1 &&
+              book["name"].asString() == "Platform");
+        CHECK(book["hosts"].size() == 1 && !book["hosts"].at(0).has("password") &&
+              book["hosts"].at(0)["host"].asString() == "web.example.com");
+        CHECK(book["rdpHosts"].size() == 1 && !book.has("serialPorts"));
+        CHECK(book["commands"].size() == 1 && !book["commands"].at(0).has("token"));
+        std::string err;
+        CHECK(ValidateConnectionBook(book, err));
+    }
+
+    // ValidateConnectionBook rejects malformed books.
+    {
+        std::string err;
+        Json bad;
+        CHECK(Json::Parse(R"({"format":"other","hosts":[]})", bad) && !ValidateConnectionBook(bad, err));
+        CHECK(Json::Parse(R"({"unrelated": 1})", bad) && !ValidateConnectionBook(bad, err));
+        CHECK(Json::Parse(R"({"hosts": "not-array"})", bad) && !ValidateConnectionBook(bad, err));
+        CHECK(Json::Parse(R"({"hosts": [{"host": "no-name.example"}]})", bad) && !ValidateConnectionBook(bad, err));
+    }
+
+    // MergeConnectionBook: non-overwrite preserves local entries; overwrite updates in place; idempotent when unchanged.
+    {
+        Json current, book;
+        CHECK(Json::Parse(R"({
+            "hosts": [{"name": "Prod Web", "host": "custom.local", "port": 22}],
+            "commands": [{"name": "Status", "command": "git status"}]
+        })", current));
+        CHECK(Json::Parse(R"({
+            // Team shared JSONC book with trailing commas
+            "format": "termi-nous-connection-book",
+            "version": 1,
+            "hosts": [
+                {"name": "prod web", "host": "web.team.internal", "port": 2222, "password": "strip"},
+                {"name": "Staging DB", "host": "db.team.internal", "port": 22},
+            ],
+            "serialPorts": [{"name": "Switch", "port": "COM3", "baud": 115200}],
+            "commands": [{"name": "Status", "command": "git status"}],
+        })", book));
+        std::string err;
+        CHECK(ValidateConnectionBook(book, err));
+
+        ConnectionBookSummary s1;
+        const auto c1 = MergeConnectionBook(current, book, false, s1);
+        CHECK(s1.added == 2 && s1.updated == 0 && s1.skipped == 2 && c1.size() == 2);
+        // Existing "Prod Web" kept its local host; "Staging DB" was appended; "serialPorts" added; unchanged "commands" omitted.
+        CHECK(c1[0].first == "hosts" && c1[0].second.size() == 2 &&
+              c1[0].second.at(0)["host"].asString() == "custom.local" &&
+              c1[0].second.at(1)["name"].asString() == "Staging DB");
+        CHECK(c1[1].first == "serialPorts" && c1[1].second.size() == 1);
+
+        // Apply changes and merge again with overwrite=true: updates "Prod Web" in place (stripping password).
+        Json after = current;
+        for (const auto& [k, v] : c1) after.set(k, v);
+        ConnectionBookSummary s2;
+        const auto c2 = MergeConnectionBook(after, book, true, s2);
+        CHECK(s2.added == 0 && s2.updated == 1 && s2.skipped == 3 && c2.size() == 1 && c2[0].first == "hosts");
+        CHECK(c2[0].second.at(0)["host"].asString() == "web.team.internal" &&
+              c2[0].second.at(0)["port"].asInt() == 2222 && !c2[0].second.at(0).has("password"));
+
+        // Second overwrite merge is completely idempotent (zero changes).
+        for (const auto& [k, v] : c2) after.set(k, v);
+        ConnectionBookSummary s3;
+        const auto c3 = MergeConnectionBook(after, book, true, s3);
+        CHECK(c3.empty() && !s3.changed() && s3.skipped == 4);
+    }
+
+#ifdef _WIN32
+    const std::wstring expanded = ResolveConnectionBookPath("%TEMP%\\book.jsonc");
+    CHECK(!expanded.empty() && expanded.find(L'%') == std::wstring::npos && expanded.rfind(L"\\book.jsonc") != std::wstring::npos);
+#endif
 }
 
 static void TestSecretVault() {
@@ -5323,6 +5423,7 @@ int main() {
     TestSshKeys();
     TestAuditLog();
     TestSecretVault();
+    TestConnectionBook();
     TestTunnels();
     TestPowerShellVersions();
     TestSftp();

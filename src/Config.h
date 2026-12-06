@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "ConnectionBook.h"
 #include "Json.h"
 
 namespace tn {
@@ -151,6 +152,7 @@ struct Settings {
     std::string editorCommand = "code -g \"{path}:{line}\"";
     std::string logDirectory;          // empty = %USERPROFILE%\Documents\Termi-nous Logs
     bool auditLogging = false;         // record all sessions' lifecycle & redacted commands to audit.jsonl
+    std::vector<ConnectionBookRef> connectionBooks;  // shared JSONC connection books synced into settings.json
 
     std::vector<std::string> disabledPlugins;  // plugins not to load
     std::vector<Trigger> triggers;

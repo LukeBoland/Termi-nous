@@ -34,6 +34,7 @@ add_library(terminous_core STATIC
     src/Secrets.cpp
     src/SecretVault.cpp
     src/AuditLog.cpp
+    src/ConnectionBook.cpp
     src/ShellIntegration.cpp
     src/WtImport.cpp
     src/Workspace.cpp

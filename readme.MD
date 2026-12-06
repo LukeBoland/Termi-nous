@@ -141,6 +141,14 @@ The name offered is `<tab name>_<section>_<YYYY-MM-DD>_<HH-MM-SS>.txt`, such as 
 
 *Secret Vault...* in the command palette manages named secrets stored encrypted in Windows Credential Manager (under `Termi-nous Secret: <name>`), never in `settings.json`. Reference a saved secret in any profile's `"environment"` as `"vault:<name>"` (for example, `"environment": { "API_KEY": "vault:openai_key" }`): Termi-nous resolves it into the child shell's environment when the session starts and wipes the temporary buffers afterwards. Missing references are omitted (never passed as literal `"vault:..."`) with a yellow notice in the terminal.
 
+## Shared connection books
+
+Share SSH hosts, SSH tunnels, RDP/VNC/Telnet hosts, serial ports, FTP sites and quick commands across a team as version-controlled JSONC files (comments and trailing commas supported, secret-like fields stripped automatically):
+
+- *Export Connection Book to File...* writes your current host inventories and quick commands to a `.json` / `.jsonc` file.
+- *Import Connection Book from File...* merges entries from a file into `settings.json` without overwriting existing local entries of the same name, and reloads every plugin immediately.
+- Set `"connectionBooks"` in `settings.json` to an array of file paths (plain strings, or `{ "path": "...", "overwrite": true }` to update existing entries of the same name; environment variables such as `%USERPROFILE%` are expanded) to sync automatically on startup and on demand via *Sync Shared Connection Books*.
+
 ## Comparing panes
 
 *Compare This Pane with Another...*, in the command palette, lists the other panes (this session's first) and opens a tab showing how the two differ: each pane's text line by line, as written (rows the terminal wrapped are joined again), the lines only in this pane red, those only in the other green, with three lines either side of each change in grey and a heading (`@@ -12,7 +12,7 @@`) giving where they are. Two command outputs, configurations printed from two servers, or a log before and after are quick to compare this way. The comparison is a snapshot: it doesn't follow the panes as they go on. Close its tab when done; it isn't saved with the sessions.
@@ -260,6 +268,7 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `editorCommand` | `code -g "{path}:{line}"` | Used to open files that are clicked |
 | `logDirectory` | `Documents\Termi-nous Logs` | Where asciicast recordings and `audit.jsonl` go |
 | `auditLogging` | `false` | Append timestamped session lifecycle and redacted command events to `audit.jsonl` (also per-profile) |
+| `connectionBooks` | `[]` | Shared JSONC connection book files synced on startup and via *Sync Shared Connection Books* |
 | `hosts`, `tunnels`, `telnetHosts`, `serialPorts`, `tftp` | | Written by the plugins' windows |
 | `disabledPlugins` | | Plugins not to load, by id, written by the Plugins page |
 | `profiles`, `defaults` | | Your own profiles, and settings they all share |

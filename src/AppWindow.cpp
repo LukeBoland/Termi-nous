@@ -1,5 +1,6 @@
 #include "AppWindow.h"
 #include "AuditLog.h"
+#include "ConnectionBook.h"
 #include "SecretVaultDialog.h"
 #include "KittyKeys.h"
 
@@ -114,6 +115,13 @@ AppWindow::~AppWindow() {
 
 bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const LaunchRequest& request) {
     settings_ = LoadSettings();
+    if (!settings_.connectionBooks.empty()) {
+        ConnectionBookSummary synced;
+        std::vector<std::string> bookWarnings;
+        SyncConnectionBookFiles(settings_.connectionBooks, synced, bookWarnings);
+        if (synced.changed()) settings_ = LoadSettings();
+        for (const std::string& w : bookWarnings) settings_.warnings.push_back(w);
+    }
     renderState_.settings = &settings_;
     renderState_.tabs = &tabs_;
     taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
@@ -740,6 +748,9 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "toggleRecording") { ToggleSessionRecording(); return true; }
     if (action == "openLogsFolder") { OpenLogsFolder(); return true; }
     if (action == "secretVault") { ShowSecretVaultDialog(hwnd_); return true; }
+    if (action == "exportConnectionBook") { ExportConnectionBook(); return true; }
+    if (action == "importConnectionBook") { ImportConnectionBook(); return true; }
+    if (action == "syncConnectionBooks") { SyncConnectionBooks(); return true; }
     if (action == "toggleTabBar") {
         settings_.tabBarAutoHide = !settings_.tabBarAutoHide;
         std::string error;
@@ -1019,6 +1030,9 @@ void AppWindow::RebuildOverlayItems() {
             {"Toggle Session Recording (Asciicast)", "toggleRecording"},
             {"Open Session Logs Folder", "openLogsFolder"},
             {"Secret Vault...", "secretVault"},
+            {"Export Connection Book to File...", "exportConnectionBook"},
+            {"Import Connection Book from File...", "importConnectionBook"},
+            {"Sync Shared Connection Books", "syncConnectionBooks"},
             {"Toggle Auto-Hide Tab Bar", "toggleTabBar"},
             {"Toggle Pin Panel to This Monitor", "togglePinMonitor"},
             {"Pop Out or Put Back the Window in This Pane", "togglePopOut"},
@@ -1995,6 +2009,67 @@ void AppWindow::OpenLogsFolder() {
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     ShellExecuteW(hwnd_, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void AppWindow::ExportConnectionBook() {
+    wchar_t fileBuf[MAX_PATH] = L"connection-book.json";
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd_;
+    ofn.lpstrFilter = L"Connection Books (*.json;*.jsonc)\0*.json;*.jsonc\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrDefExt = L"json";
+    ofn.lpstrTitle = L"Export Connection Book";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetSaveFileNameW(&ofn)) return;
+    size_t count = 0;
+    std::string error;
+    if (!ExportConnectionBookFile(fileBuf, "", count, error)) {
+        ShowStatusBanner("Couldn't export connection book: " + error, 6000);
+        return;
+    }
+    ShowStatusBanner("Exported " + std::to_string(count) + (count == 1 ? " entry to " : " entries to ") +
+                         WideToUtf8(fileBuf),
+                     5000);
+}
+
+void AppWindow::ImportConnectionBook() {
+    wchar_t fileBuf[MAX_PATH] = L"";
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd_;
+    ofn.lpstrFilter = L"Connection Books (*.json;*.jsonc)\0*.json;*.jsonc\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrTitle = L"Import Connection Book";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&ofn)) return;
+    ConnectionBookSummary summary;
+    std::string error;
+    if (!ImportConnectionBookFile(fileBuf, false, summary, error)) {
+        ShowStatusBanner("Couldn't import connection book: " + error, 6000);
+        return;
+    }
+    if (summary.changed()) ExecuteAction("reloadSettings");
+    ShowStatusBanner("Connection book: " + std::to_string(summary.added) + " added, " +
+                         std::to_string(summary.skipped) + " already present",
+                     5000);
+}
+
+void AppWindow::SyncConnectionBooks() {
+    if (settings_.connectionBooks.empty()) {
+        ShowStatusBanner("No connectionBooks configured in settings.json", 5000);
+        return;
+    }
+    ConnectionBookSummary summary;
+    std::vector<std::string> warnings;
+    SyncConnectionBookFiles(settings_.connectionBooks, summary, warnings);
+    if (summary.changed()) ExecuteAction("reloadSettings");
+    std::string msg = "Synced connection books: " + std::to_string(summary.added) + " added, " +
+                      std::to_string(summary.updated) + " updated, " + std::to_string(summary.skipped) + " unchanged";
+    if (!warnings.empty()) msg += " (" + warnings.front() + ")";
+    ShowStatusBanner(msg, 6000);
 }
 
 void AppWindow::ExportSessionText(bool allSessions, bool redact) {
