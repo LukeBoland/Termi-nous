@@ -109,6 +109,8 @@ public:
     std::vector<Command> Commands() const;
     void MenuItemChosen(const std::string& pluginId, const std::string& itemId);
     bool RunCommand(const std::string& action);  // "plugin.command"
+    bool InvokePluginAction(const std::string& pluginId, const std::string& actionId, const std::string& payload,
+                            std::string& error);
     void ShowSettings(const std::string& pluginId, HWND owner);
     void BarMarkClicked(const std::string& pluginId, const std::string& markId);
     void SettingsChanged();

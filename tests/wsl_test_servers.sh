@@ -36,6 +36,7 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 UsePAM no
 AllowUsers $USER
+Subsystem sftp internal-sftp
 EOF
     /usr/sbin/sshd -f "$dir/sshd_config" -E "$dir/sshd.log" || { cat "$dir/sshd.log"; exit 1; }
     setsid python3 "$here/fake_telnetd.py" 2323 > "$dir/telnetd.log" 2>&1 < /dev/null &

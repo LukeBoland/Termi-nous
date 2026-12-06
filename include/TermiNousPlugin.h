@@ -27,7 +27,7 @@
 extern "C" {
 #endif
 
-#define TN_PLUGIN_API_VERSION 4
+#define TN_PLUGIN_API_VERSION 5
 
 #ifdef _WIN32
 #define TN_PLUGIN_EXPORT __declspec(dllexport)
@@ -196,6 +196,11 @@ typedef struct TnHostApi {
     /* GetSessionText for that session. TN_TEXT_SELECTION reads its selection, if it has one. */
     int (*GetSessionTextOf)(void* host, uint64_t sessionId, int what, void* context,
                             void (*got)(void* context, const char* text, size_t size, int which));
+
+    /* API 5: asks another loaded plugin to perform a named action with a UTF-8 payload (such as "ssh" / "upload").
+     * Returns 1 if handled, or 0 with why. */
+    int (*InvokePluginAction)(void* host, const char* pluginId, const char* actionId, const char* payload,
+                              char* error, size_t errorSize);
 } TnHostApi;
 
 /* A plugin: what TnGetPlugin returns. It must stay valid while the DLL is loaded. */
@@ -234,6 +239,8 @@ typedef struct TnPlugin {
     /* One of Variants was chosen, before the session starts. Returns 0 to start nothing, or 1 with `variant` (which
      * holds the id chosen) set to what to start with, such as a folder the plugin asked for. NULL to take the id. */
     int (*VariantChosen)(const char* profileId, char* variant, size_t size);
+    /* API 5: handles a named action invoked by the host or another plugin. Returns 1 if handled, or 0 with error. */
+    int (*HandleAction)(const char* actionId, const char* payload, char* error, size_t errorSize);
 } TnPlugin;
 
 typedef const TnPlugin* (*TnGetPluginFunction)(void);

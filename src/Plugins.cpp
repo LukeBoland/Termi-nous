@@ -235,6 +235,13 @@ TnHostApi PluginManager::MakeApi(PluginManager* self) {
         got(context, text.c_str(), text.size(), which);
         return 1;
     };
+    api.InvokePluginAction = [](void* h, const char* pluginId, const char* actionId, const char* payload, char* error,
+                                size_t errorSize) -> int {
+        std::string err;
+        if (Self(h)->InvokePluginAction(Str(pluginId), Str(actionId), Str(payload), err)) return 1;
+        CopyOut(err, error, errorSize);
+        return 0;
+    };
     return api;
 }
 
@@ -491,6 +498,23 @@ bool PluginManager::RunCommand(const std::string& action) {
     if (!m || !m->plugin->RunCommand) return false;
     m->plugin->RunCommand(action.substr(dot + 1).c_str());
     return true;
+}
+
+bool PluginManager::InvokePluginAction(const std::string& pluginId, const std::string& actionId,
+                                       const std::string& payload, std::string& error) {
+    Module* m = LoadedModule(pluginId);
+    if (!m) {
+        error = "The " + pluginId + " plugin isn't loaded.";
+        return false;
+    }
+    if (!m->plugin->HandleAction) {
+        error = "The " + pluginId + " plugin doesn't support that action.";
+        return false;
+    }
+    char errBuf[512] = {};
+    if (m->plugin->HandleAction(actionId.c_str(), payload.c_str(), errBuf, sizeof(errBuf))) return true;
+    error = errBuf[0] ? errBuf : ("The " + pluginId + " plugin couldn't handle " + actionId + ".");
+    return false;
 }
 
 void PluginManager::ShowSettings(const std::string& pluginId, HWND owner) {

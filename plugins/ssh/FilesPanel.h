@@ -3,8 +3,10 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace tn::files {
 
@@ -15,6 +17,9 @@ bool Open(std::function<void()> wake);
 void Close();
 
 void Toggle();
+// Uploads local files and folders to the folder the sidebar shows for the active SSH session, showing the sidebar
+// first, and asking first as a drop on it does. False with why when there is nowhere to send them yet.
+bool UploadToActive(std::vector<std::filesystem::path> items, std::string& error);
 // Runs what finished SFTP jobs have left to do.
 void Poll();
 // Follows the active session and its folder; call it a few times a second.

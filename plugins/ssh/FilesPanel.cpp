@@ -1090,6 +1090,43 @@ void Toggle() {
     Update();
 }
 
+bool UploadToActive(std::vector<std::filesystem::path> items, std::string& error) {
+    const Active a = GetActive();
+    if (!a.any || a.kind != "ssh") {
+        error = "The active session isn't an SSH session. Switch to one, then send the files again.";
+        return false;
+    }
+    if (SftpCommandLine(a.commandLine).empty()) {
+        error = "This SSH session runs a command of its own, so files can't be sent to its host.";
+        return false;
+    }
+    if (items.empty()) {
+        error = "Nothing was chosen to upload.";
+        return false;
+    }
+    for (const auto& p : items) {
+        std::error_code ec;
+        if (!std::filesystem::exists(p, ec)) {
+            error = WideToUtf8(p.wstring()) + " isn't there.";
+            return false;
+        }
+    }
+    // The sidebar shows where they go, and what happens to them.
+    g_on = true;
+    RemoteBrowser* b = ActiveBrowser(a, true);
+    Update();
+    if (!b || b->folder.empty()) {
+        // Not connected (yet): why, when it failed; else that it is on its way.
+        if (b && b->error && !b->message.empty())
+            error = "The remote files sidebar couldn't connect to " + a.name + ": " + b->message;
+        else
+            error = "The remote files sidebar is still connecting to " + a.name + ". Send them again once it shows a folder.";
+        return false;
+    }
+    UploadFiles(*b, std::move(items));  // asks first, as a drop on the sidebar does
+    return true;
+}
+
 void Poll() {
     for (auto& [command, b] : g_browsers) b->connection->Poll();
     Update();

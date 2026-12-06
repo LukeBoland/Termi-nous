@@ -224,6 +224,29 @@ void RunCommand(const char* id) {
     }
 }
 
+// Actions other plugins ask for. "upload": the payload is local paths, one a line, uploaded to the remote files
+// sidebar's folder for the active SSH session (as Everything Search sends them).
+int HandleAction(const char* actionId, const char* payload, char* error, size_t errorSize) {
+    if (std::string(actionId) != "upload") {
+        plugin::CopyOut(std::string("The SSH plugin has no action called \"") + actionId + "\".", error, errorSize);
+        return 0;
+    }
+    std::vector<std::filesystem::path> items;
+    std::string list = payload ? payload : "", line;
+    for (size_t start = 0; start <= list.size();) {
+        const size_t end = list.find('\n', start);
+        line = list.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (!line.empty()) items.emplace_back(Utf8ToWide(line));
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    std::string problem;
+    if (files::UploadToActive(std::move(items), problem)) return 1;
+    plugin::CopyOut(problem, error, errorSize);
+    return 0;
+}
+
 void ShowSettings(void* owner) { EditSettings(static_cast<HWND>(owner), SshDialogStart::List); }
 
 void SettingsChanged() { Reload(true); }
@@ -249,6 +272,8 @@ const TnPlugin kPlugin = {
     ShowSettings,
     nullptr,
     SettingsChanged,
+    nullptr,
+    HandleAction,
 };
 
 }  // namespace

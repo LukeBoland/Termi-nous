@@ -27,7 +27,7 @@ using namespace tn;
 using namespace tn::everything;
 
 enum : WORD {
-    kIdQuery = 100, kIdResults, kIdStatus, kIdCd, kIdSession, kIdOpen, kIdShow, kIdCopy, kIdStart,
+    kIdQuery = 100, kIdResults, kIdStatus, kIdCd, kIdSession, kIdOpen, kIdShow, kIdCopy, kIdStart, kIdUpload,
 };
 constexpr UINT_PTR kTimerSearch = 1;
 constexpr UINT kMsgFallbackDone = WM_APP + 1;
@@ -38,6 +38,7 @@ std::vector<Hit> g_hits;
 ShellKind g_shell = ShellKind::Other;  // of the session in use when the window opened
 std::wstring g_cwd;                    // active session's local Windows folder, for fallback directory scanning
 bool g_haveSession = false;
+bool g_sshSession = false;  // the session in use is SSH: its remote files sidebar can take an upload
 
 // Background worker for Windows Search / folder scan fallback, cancelled on each keystroke and joined on Close/Unload.
 std::thread g_worker;
@@ -96,6 +97,7 @@ void UpdateButtons() {
         EnableWindow(Item(IDOK), FALSE);
         EnableWindow(Item(kIdCd), FALSE);
     }
+    EnableWindow(Item(kIdUpload), any && g_sshSession);
     const bool running = EverythingRunning();
     ShowWindow(Item(kIdStart), UseEverythingSetting() && !running && !EverythingProgram().empty() ? SW_SHOW : SW_HIDE);
 }
@@ -307,6 +309,15 @@ void Act(int id) {
             CopyText(hit.full());
             SetStatus(L"Copied " + hit.full());
             return;  // the window stays, for another
+        case kIdUpload: {
+            // To the SSH plugin's remote files sidebar, which asks first and shows the transfer.
+            char why[512] = {};
+            if (!host->InvokePluginAction || !host->InvokePluginAction(host->host, "ssh", "upload", full.c_str(), why, sizeof(why))) {
+                SetStatus(Utf8ToWide(why[0] ? why : "The SSH plugin couldn't take the upload."));
+                return;  // the window stays, saying why
+            }
+            break;
+        }
     }
     Close();
 }
@@ -350,7 +361,8 @@ INT_PTR CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 case kIdSession:
                 case kIdOpen:
                 case kIdShow:
-                case kIdCopy: Act(LOWORD(wParam)); return TRUE;
+                case kIdCopy:
+                case kIdUpload: Act(LOWORD(wParam)); return TRUE;
                 case kIdStart: {
                     const std::wstring program = EverythingProgram();
                     if (!program.empty()) ShellExecuteW(hwnd, L"open", program.c_str(), L"-startup", nullptr, SW_SHOWNORMAL);
@@ -369,7 +381,9 @@ INT_PTR CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 void Show() {
     // The session in use decides how paths are written into it, and which folder the fallback scan checks.
     g_cwd.clear();
+    g_sshSession = false;
     g_haveSession = plugin::Host()->GetActiveSession(plugin::Host()->host, nullptr, [](void*, const TnActiveSession* s) {
+        g_sshSession = s->kind && std::string(s->kind) == "ssh";
         g_shell = ShellOf(s->kind ? s->kind : "", s->commandLine ? s->commandLine : "");
         g_cwd = LocalFolderFromCwd(s->workingDirectory ? s->workingDirectory : "");
     }) != 0;
@@ -395,6 +409,7 @@ void Show() {
     t.Add(kButton, L"&Open", kIdOpen, WS_TABSTOP | BS_PUSHBUTTON, 8, 214, 64, 15);
     t.Add(kButton, L"Show in fo&lder", kIdShow, WS_TABSTOP | BS_PUSHBUTTON, 76, 214, 70, 15);
     t.Add(kButton, L"Co&py path", kIdCopy, WS_TABSTOP | BS_PUSHBUTTON, 150, 214, 66, 15);
+    t.Add(kButton, L"Upload to S&FTP", kIdUpload, WS_TABSTOP | BS_PUSHBUTTON, 220, 214, 74, 15);
     t.Add(kButton, L"Close", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 298, 214, 54, 15);
     g_window = CreateDialogIndirectParamW(plugin::Module(), t.get(), plugin::MainWindow(), DialogProc, 0);
     if (!g_window) return;
