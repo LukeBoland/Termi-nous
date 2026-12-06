@@ -251,25 +251,26 @@ bool Ready(const Site& site, const std::string& password, std::string& error) {
     return g_client->Connect(site, password, error);
 }
 
-// Lists `folder` and shows it, or says why not.
-void Open(const std::string& folder) {
+// Lists `folder` and shows it, or says why not. `after`, if given, is shown once it is listed, in place of how many
+// items there are: the result of what changed it.
+void Open(const std::string& folder, const std::string& after = std::string()) {
     if (g_site < 0) return;
     SetStatus("Reading " + folder + "...");
-    Run([site = g_sites[static_cast<size_t>(g_site)], password = g_password, folder]() mutable {
+    Run([site = g_sites[static_cast<size_t>(g_site)], password = g_password, folder, after]() mutable {
         std::string error;
         std::vector<Entry> entries;
         const bool ok = Ready(site, password, error) && g_client->List(folder, entries, error);
         SecureZeroMemory(password.data(), password.size());
-        Hand([ok, folder, entries = std::move(entries), error] {
+        Hand([ok, folder, entries = std::move(entries), error, after] {
             if (!ok) {
-                SetStatus(error);
+                SetStatus(after.empty() ? error : after + " " + error);
                 return;
             }
             g_folder = folder;
             g_entries = entries;
             FillList();
             const size_t n = entries.size();
-            SetStatus(std::to_string(n) + (n == 1 ? " item" : " items") + " in " + folder);
+            SetStatus(after.empty() ? std::to_string(n) + (n == 1 ? " item" : " items") + " in " + folder : after);
         });
     });
 }
@@ -496,8 +497,7 @@ void Upload(const std::vector<std::wstring>& paths) {
             std::string text = std::to_string(files) + (files == 1 ? " file" : " files") +
                                (folders ? " and " + std::to_string(folders) + (folders == 1 ? " folder" : " folders") : "") +
                                " uploaded" + (skipped ? " (" + std::to_string(skipped) + " links and others left out)" : "");
-            Open(to);
-            SetStatus(ok ? text : error + ". " + text);
+            Open(to, ok ? text : error + ". " + text);
         });
     });
 }
@@ -530,10 +530,7 @@ void Change(const std::string& doing, std::function<bool(std::string& error)> wh
         std::string error;
         const bool ok = Ready(site, password, error) && what(error);
         SecureZeroMemory(password.data(), password.size());
-        Hand([ok, error, folder] {
-            Open(folder);
-            if (!ok) SetStatus(error);
-        });
+        Hand([ok, error, folder] { Open(folder, ok ? std::string() : error); });
     });
 }
 
@@ -719,6 +716,13 @@ void Layout() {
     y += row + cw;
     const int bottom = c.bottom - pad - row - cw - ch * 2;
     put(Item(kIdList), pad, y, w, bottom - y);
+    // The columns share the list's width: name, size, modified.
+    HWND list = Item(kIdList);
+    RECT lc{};
+    GetClientRect(list, &lc);
+    const int width = lc.right - GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(list));
+    const int shares[] = {55, 18, 27};
+    for (int i = 0; i < 3; ++i) SendMessageW(list, LVM_SETCOLUMNWIDTH, static_cast<WPARAM>(i), width * shares[i] / 100);
     y = bottom + cw;
     x = pad;
     for (int id : {kIdDownload, kIdUpload, kIdNewFolder, kIdRename, kIdDelete}) {
@@ -879,7 +883,7 @@ void Show() {
     g_window = CreateDialogIndirectParamW(plugin::Module(), t.get(), nullptr, DialogProc, 0);
     if (!g_window) return;
     plugin::Host()->AddDialog(plugin::Host()->host, g_window);
-    SetColumns(Item(kIdList), {{L"Name", 55}, {L"Size", 18}, {L"Modified", 27}});
+    SetColumns(Item(kIdList), {{L"Name", 55}, {L"Size", 18}, {L"Modified", 27}});  // widths set by Layout
     SendMessageW(Item(kIdList), LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_FULLROWSELECT, LVS_EX_FULLROWSELECT);
     FillSites();
     Layout();
