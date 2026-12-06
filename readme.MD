@@ -214,6 +214,7 @@ Press `Ctrl+Alt+Space`.
 The plugins have windows of their own for what they keep, opened with *Settings...* on the Plugins page, from the command palette, or with *Add a host...* and the like in their tab's submenu:
 
 - **SSH Hosts and Tunnels:** SSH hosts, with an optional user name and key file, jump hosts to go through first (*Jump via*, as `ssh -J` takes them: `[user@]host[:port]`, several separated by commas) and agent forwarding, and port forwards through them. The jump hosts' keys come from `~/.ssh/config`, the SSH agent or the usual key files (`~/.ssh/id_*`), as ssh uses the key file for the host itself only. Tunnels and the files sidebar go through the jump hosts too. Passwords are never stored. See [SSH tunnels](#ssh-tunnels).
+- **SSH Keys & Known Hosts** (*SSH Keys & Known Hosts...* in the SSH menu or command palette): lists private keys in `~/.ssh` (or the folder named in `"sshDirectory"`) with their algorithm, passphrase protection, SHA-256 fingerprint and comment; generates Ed25519, RSA 4096, ECDSA 256, and FIDO2 (`ed25519-sk`, `ecdsa-sk`) keys through `ssh-keygen`; imports existing private keys with owner-only Windows file permissions (deriving `.pub` automatically when unencrypted); copies public keys to the clipboard; deletes keys after asking; and lists or removes entries from `known_hosts` without touching comments or other hosts.
 - **Telnet Hosts:** telnet hosts and their ports.
 - **Serial Ports:** named serial configurations, with a fixed port or *Ask each time*.
 - **TFTP Server:** see [TFTP server](#tftp-server).
@@ -583,7 +584,7 @@ Before relying on this, know that:
 | `plugins/gitbash` | Git Bash |
 | `plugins/vault` | Password managers: Credential Manager, 1Password, Bitwarden, KeePassXC and Dashlane |
 | `plugins/serial` | Serial ports: finding them, configurations, sessions and their window |
-| `plugins/ssh` | SSH hosts, tunnels, SFTP and the files sidebar |
+| `plugins/ssh` | SSH hosts, keys and known_hosts, tunnels, SFTP and the files sidebar |
 | `plugins/telnet` | Telnet protocol, sessions and hosts |
 | `plugins/ftp` | The FTP client (TLS through SChannel) and its window |
 | `plugins/tftp` | The TFTP server and its window |

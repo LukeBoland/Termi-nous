@@ -26,6 +26,7 @@
 #include "../src/Images.h"
 #include "../src/SyncGate.h"
 #include "../plugins/ssh/SshConfig.h"
+#include "../plugins/ssh/SshKeys.h"
 #include "../plugins/ssh/Tunnels.h"
 #include "../plugins/agents/Agents.h"
 #include "../plugins/containers/Containers.h"
@@ -2293,6 +2294,141 @@ static void TestTunnels() {
 
     CHECK(RetryDelayMs(1) == 2000 && RetryDelayMs(2) == 4000 && RetryDelayMs(5) == 32000);
     CHECK(RetryDelayMs(6) == 60000 && RetryDelayMs(100) == 60000);
+}
+
+static void TestSshKeys() {
+    // SHA-256 FIPS 180-4 vectors in OpenSSH SHA256:<base64-no-pad> format.
+    CHECK(Sha256Fingerprint({}) == "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU");
+    CHECK(Sha256Fingerprint({'a', 'b', 'c'}) == "SHA256:ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0");
+    std::vector<uint8_t> dec;
+    CHECK(DecodeBase64("YWJj", dec) && dec == std::vector<uint8_t>({'a', 'b', 'c'}));
+    CHECK(DecodeBase64("YWI=\r\n", dec) && dec == std::vector<uint8_t>({'a', 'b'}));
+    CHECK(!DecodeBase64("not!base64", dec) && !DecodeBase64("", dec));
+
+    // Public key parsing.
+    PublicKeyParsed pk;
+    CHECK(ParsePublicKeyLine("ssh-ed25519 YWJj user@host\r\n", pk) && pk.algorithm == "Ed25519" &&
+          pk.fingerprint == "SHA256:ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0" && pk.comment == "user@host");
+    CHECK(ParsePublicKeyLine("sk-ssh-ed25519@openssh.com YWJj yubikey", pk) && pk.algorithm == "Ed25519 (FIDO2)" &&
+          pk.comment == "yubikey");
+    CHECK(ParsePublicKeyLine("ecdsa-sha2-nistp256 YWJj", pk) && pk.algorithm == "ECDSA" && pk.comment.empty());
+    CHECK(!ParsePublicKeyLine("# comment", pk) && !ParsePublicKeyLine("", pk) && !ParsePublicKeyLine("bogus YWJj", pk) &&
+          !ParsePublicKeyLine("ssh-ed25519 !!!", pk));
+
+    // Private key detection and PEM encryption detection.
+    CHECK(LooksLikePrivateKey("-----BEGIN OPENSSH PRIVATE KEY-----\nAAA\n-----END OPENSSH PRIVATE KEY-----\n"));
+    CHECK(LooksLikePrivateKey("-----BEGIN RSA PRIVATE KEY-----\nAAA\n-----END RSA PRIVATE KEY-----\n"));
+    CHECK(!LooksLikePrivateKey("ssh-ed25519 AAAAC3Nza user@host\n"));
+    CHECK(IsEncryptedPrivateKey("-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAA\n-----END ENCRYPTED PRIVATE KEY-----\n"));
+    CHECK(IsEncryptedPrivateKey("-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n"));
+
+    // Key name and comment validation.
+    CHECK(ValidateKeyName("id_ed25519").empty() && ValidateKeyName("deploy-prod_2.pem").empty());
+    for (const char* bad : {"", "-flag", ".hidden", "trail.", "a..b", "a/b", "a\\b", "a:b", "key.pub", "config",
+                            "known_hosts", "authorized_keys", "CON", "nul.txt", "bad\nname"}) {
+        CHECK(!ValidateKeyName(bad).empty());
+    }
+    CHECK(ValidateKeyComment("me@laptop").empty() && ValidateKeyComment("").empty());
+    CHECK(!ValidateKeyComment("line1\nline2").empty());
+
+    // Keygen command line building.
+    {
+        SshKeySpec ed{"id_ed25519", SshKeyType::Ed25519, "dev box"};
+        const std::wstring cmd = BuildKeygenCommandLine(ed, L"C:\\My Keys\\id_ed25519", "");
+        CHECK(cmd.find(L"ssh-keygen.exe -q -t ed25519") == 0);
+        CHECK(cmd.find(L"-C \"dev box\"") != std::wstring::npos);
+        CHECK(cmd.find(L"-f \"C:\\My Keys\\id_ed25519\"") != std::wstring::npos);
+        CHECK(cmd.find(L"-N \"\"") != std::wstring::npos);
+        CHECK(cmd.find(L"-b ") == std::wstring::npos);
+
+        SshKeySpec rsa{"id_rsa", SshKeyType::Rsa4096, ""};
+        CHECK(BuildKeygenCommandLine(rsa, L"C:\\k\\id_rsa", "pw").find(L"-t rsa -b 4096") != std::wstring::npos);
+        SshKeySpec sk{"id_sk", SshKeyType::Ed25519Sk, ""};
+        CHECK(BuildKeygenCommandLine(sk, L"C:\\k\\id_sk", "").find(L"-t ed25519-sk") != std::wstring::npos);
+    }
+
+    // Known hosts parsing and surgical line removal.
+    {
+        const std::string kh =
+            "# Team hosts\r\n"
+            "example.com ssh-ed25519 YWJj\r\n"
+            "\r\n"
+            "|1|salt=|hash= ssh-rsa YWJj\r\n"
+            "@revoked bad.host ecdsa-sha2-nistp256 YWJj\r\n";
+        const auto entries = ParseKnownHosts(kh);
+        CHECK(entries.size() == 3);
+        if (entries.size() == 3) {
+            CHECK(entries[0].lineIndex == 1 && entries[0].hosts == "example.com" && entries[0].algorithm == "Ed25519" &&
+                  !entries[0].hashed && entries[0].marker.empty() &&
+                  entries[0].fingerprint == "SHA256:ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0");
+            CHECK(entries[1].lineIndex == 3 && entries[1].hashed && entries[1].algorithm == "RSA");
+            CHECK(entries[2].lineIndex == 4 && entries[2].marker == "@revoked" && entries[2].hosts == "bad.host" &&
+                  entries[2].algorithm == "ECDSA");
+        }
+        const std::string trimmed = RemoveKnownHostLine(kh, 3);
+        CHECK(trimmed.find("# Team hosts\r\n") == 0);
+        CHECK(trimmed.find("example.com") != std::string::npos);
+        CHECK(trimmed.find("|1|salt=") == std::string::npos);
+        CHECK(trimmed.find("@revoked bad.host") != std::string::npos);
+    }
+
+#ifdef _WIN32
+    // Real ssh-keygen.exe generation, passphrase detection, import, known_hosts file editing and deletion in temp dirs.
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / L"tn_ssh_keys_unit_test";
+    const fs::path dir2 = fs::temp_directory_path() / L"tn_ssh_keys_import_test";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::remove_all(dir2, ec);
+    std::string error;
+
+    // Generate an unencrypted Ed25519 key and an encrypted Ed25519 key.
+    CHECK(GenerateSshKey(dir.wstring(), {"id_plain", SshKeyType::Ed25519, "plain@test"}, "", error));
+    CHECK(GenerateSshKey(dir.wstring(), {"id_locked", SshKeyType::Ed25519, "locked@test"}, "secret-pass-42", error));
+    CHECK(!GenerateSshKey(dir.wstring(), {"id_plain", SshKeyType::Ed25519, "dup"}, "", error));  // no overwrite
+
+    const auto listed = ListSshKeys(dir.wstring());
+    CHECK(listed.size() == 2);
+    if (listed.size() == 2) {
+        CHECK(listed[0].name == "id_locked" && listed[0].algorithm == "Ed25519" && listed[0].encrypted &&
+              listed[0].hasPrivate && listed[0].hasPublic && listed[0].comment == "locked@test" &&
+              listed[0].fingerprint.rfind("SHA256:", 0) == 0);
+        CHECK(listed[1].name == "id_plain" && listed[1].algorithm == "Ed25519" && !listed[1].encrypted &&
+              listed[1].hasPrivate && listed[1].hasPublic && listed[1].comment == "plain@test" &&
+              listed[1].fingerprint.rfind("SHA256:", 0) == 0);
+
+        // Import id_plain (without copying its .pub first, into a separate source path) and verify .pub derivation + matching fingerprint.
+        const fs::path standalone = dir / L"export_plain";
+        fs::copy_file(dir / L"id_plain", standalone, ec);
+        CHECK(ImportSshKey(dir2.wstring(), standalone.wstring(), "imported_plain", error));
+        const auto imported = ListSshKeys(dir2.wstring());
+        CHECK(imported.size() == 1 && imported[0].name == "imported_plain" && imported[0].hasPublic &&
+              imported[0].fingerprint == listed[1].fingerprint);
+        // Reject importing a non-key file.
+        const fs::path notAKey = dir / L"readme.txt";
+        { std::ofstream(notAKey) << "hello world\n"; }
+        CHECK(!ImportSshKey(dir2.wstring(), notAKey.wstring(), "bad_key", error));
+
+        // Delete removes private and .pub files.
+        CHECK(DeleteSshKey(listed[0], error));
+        CHECK(!fs::exists(dir / L"id_locked", ec) && !fs::exists(dir / L"id_locked.pub", ec));
+    }
+
+    // Known hosts file read and removal on disk.
+    {
+        std::ofstream(dir / L"known_hosts", std::ios::binary)
+            << "# header\n"
+            << "host1.test ssh-ed25519 YWJj\n"
+            << "host2.test ssh-ed25519 YWJj\n";
+    }
+    std::vector<KnownHostEntry> khEntries;
+    CHECK(ReadKnownHostsFile(dir.wstring(), khEntries, error) && khEntries.size() == 2);
+    CHECK(RemoveKnownHostEntry(dir.wstring(), khEntries[0].lineIndex, error));
+    CHECK(ReadKnownHostsFile(dir.wstring(), khEntries, error) && khEntries.size() == 1 && khEntries[0].hosts == "host2.test");
+
+    fs::remove_all(dir, ec);
+    fs::remove_all(dir2, ec);
+#endif
 }
 
 static void TestHosts() {
@@ -4945,6 +5081,7 @@ int main() {
     TestScrolledViewStays();
     TestTabNumbers();
     TestHosts();
+    TestSshKeys();
     TestTunnels();
     TestPowerShellVersions();
     TestSftp();

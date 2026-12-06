@@ -29,13 +29,15 @@
   <Import Project="..\Plugin.props" />
   <ItemDefinitionGroup>
     <Link>
-      <AdditionalDependencies>comdlg32.lib;shell32.lib;ole32.lib;d2d1.lib;dwrite.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>comctl32.lib;comdlg32.lib;shell32.lib;ole32.lib;advapi32.lib;d2d1.lib;dwrite.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="SshPlugin.cpp" />
     <ClCompile Include="SshConfig.cpp" />
     <ClCompile Include="SshDialog.cpp" />
+    <ClCompile Include="SshKeys.cpp" />
+    <ClCompile Include="SshKeysDialog.cpp" />
     <ClCompile Include="Tunnels.cpp" />
     <ClCompile Include="FilesPanel.cpp" />
     <ClCompile Include="Sftp.cpp" />
@@ -46,6 +48,8 @@
   <ItemGroup>
     <ClInclude Include="SshConfig.h" />
     <ClInclude Include="SshDialog.h" />
+    <ClInclude Include="SshKeys.h" />
+    <ClInclude Include="SshKeysDialog.h" />
     <ClInclude Include="Tunnels.h" />
     <ClInclude Include="FilesPanel.h" />
     <ClInclude Include="Sftp.h" />

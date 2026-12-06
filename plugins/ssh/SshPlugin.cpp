@@ -13,6 +13,8 @@
 #include "FilesPanel.h"
 #include "SshConfig.h"
 #include "SshDialog.h"
+#include "SshKeys.h"
+#include "SshKeysDialog.h"
 #include "Tunnels.h"
 #include "Utf.h"
 
@@ -29,6 +31,12 @@ std::vector<std::string> g_configHosts;  // from ~/.ssh/config
 std::unique_ptr<TunnelManager> g_tunnels;
 std::string g_states;  // the tunnels' states as last shown
 plugin::Mailbox g_mailbox;
+
+std::wstring ConfiguredSshDirectory() {
+    const Json dir = plugin::Setting("sshDirectory");
+    const std::string text = dir.asString();
+    return text.empty() ? DefaultSshDirectory() : Utf8ToWide(text);
+}
 
 std::vector<std::string> ReadConfigHosts() {
     PWSTR home = nullptr;
@@ -174,6 +182,8 @@ void SectionMenu(const char* section, void* context, void (*add)(void*, const Tn
     add(context, &host);
     const TnMenuItem tunnel{"addTunnel", "Add a tunnel...", nullptr};
     add(context, &tunnel);
+    const TnMenuItem keys{"keys", "SSH Keys & Known Hosts...", nullptr};
+    add(context, &keys);
     // ssh.exe is Windows' OpenSSH client, added or removed among its optional features.
     const TnMenuItem windows{"windowsSettings", "OpenSSH Client in Optional Features...", "Windows"};
     add(context, &windows);
@@ -183,6 +193,7 @@ void MenuItemChosen(const char* id) {
     const std::string item = id;
     if (item == "addHost") EditSettings(plugin::MainWindow(), SshDialogStart::AddHost);
     else if (item == "addTunnel") EditSettings(plugin::MainWindow(), SshDialogStart::AddTunnel);
+    else if (item == "keys") ShowSshKeysDialog(plugin::MainWindow(), ConfiguredSshDirectory());
     else if (item.rfind("tunnel:", 0) == 0) ToggleTunnel(std::strtoul(item.c_str() + 7, nullptr, 10));
     else if (item == "windowsSettings") plugin::OpenWindowsSettings(L"ms-settings:optionalfeatures", "Optional Features");
 }
@@ -190,6 +201,8 @@ void MenuItemChosen(const char* id) {
 void Commands(void* context, void (*add)(void*, const TnCommand*)) {
     const TnCommand settings{"hosts", "SSH Hosts and Tunnels...", nullptr};
     add(context, &settings);
+    const TnCommand keys{"keys", "SSH Keys and Known Hosts...", nullptr};
+    add(context, &keys);
     const TnCommand stop{"stopTunnels", "Stop All SSH Tunnels", nullptr};
     add(context, &stop);
     const TnCommand files{"toggleFileSidebar", "Toggle Remote Files Sidebar (SFTP)", "ctrl+shift+l"};
@@ -202,6 +215,8 @@ void RunCommand(const char* id) {
         files::Toggle();
     } else if (command == "hosts") {
         EditSettings(plugin::MainWindow(), SshDialogStart::List);
+    } else if (command == "keys") {
+        ShowSshKeysDialog(plugin::MainWindow(), ConfiguredSshDirectory());
     } else if (command == "stopTunnels" && g_tunnels) {
         g_tunnels->StopAll();
         plugin::Banner("Stopped all tunnels", 4000);
