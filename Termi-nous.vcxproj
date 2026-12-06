@@ -95,6 +95,7 @@
     <ClCompile Include="src\Autostart.cpp" />
     <ClCompile Include="src\SearchAll.cpp" />
     <ClCompile Include="src\PaneDiff.cpp" />
+    <ClCompile Include="src\Theme.cpp" />
     <ClCompile Include="src\ShellIntegration.cpp" />
     <ClCompile Include="src\WtImport.cpp" />
     <ClCompile Include="src\Terminal.cpp" />
@@ -123,6 +124,7 @@
     <ClInclude Include="src\Autostart.h" />
     <ClInclude Include="src\SearchAll.h" />
     <ClInclude Include="src\PaneDiff.h" />
+    <ClInclude Include="src\Theme.h" />
     <ClInclude Include="src\ShellIntegration.h" />
     <ClInclude Include="src\WtImport.h" />
     <ClInclude Include="src\Terminal.h" />

@@ -45,6 +45,7 @@
 #include "../src/Folds.h"
 #include "../src/SearchAll.h"
 #include "../src/PaneDiff.h"
+#include "../src/Theme.h"
 #include "../src/ShellIntegration.h"
 #include "../src/WtImport.h"
 #ifdef _WIN32
@@ -406,6 +407,97 @@ static void TestPaneDiff() {
     Terminal shown(60, 10);
     shown.Feed(RenderDiff(DiffLines(x, y), "a", "b"));
     CHECK(LogicalLines(shown).front() == U"Comparing two panes");
+}
+
+// Looks: the background picture's settings and where it goes, and colour schemes to and from files.
+static void TestTheme() {
+    Json root;
+    const bool parsed = Json::Parse(R"({
+        "backgroundImage": "%USERPROFILE%\\Pictures\\sea.jpg",
+        "backgroundImageOpacity": 1.7,
+        "profiles": [
+            {"name": "Plain", "commandline": "cmd.exe"},
+            {"name": "Off", "commandline": "cmd.exe", "backgroundImage": "none"},
+            {"name": "Own", "commandline": "cmd.exe", "backgroundImage": "C:\\a.png",
+             "backgroundImageOpacity": 0.5, "backgroundImageStretch": "uniform"}
+        ]
+    })", root);
+    CHECK(parsed);
+    const Settings s = ParseSettings(root);
+    CHECK(s.backgroundImageOpacity == 1.0 && s.backgroundImageStretch == "fill");  // kept within 0..1
+    const BackgroundImage plain = BackgroundFor(s, *s.FindProfile("Plain"));
+    CHECK(plain.path == "%USERPROFILE%\\Pictures\\sea.jpg" && plain.opacity == 1.0 && plain.stretch == "fill");
+    CHECK(BackgroundFor(s, *s.FindProfile("Off")).path.empty());
+    const BackgroundImage own = BackgroundFor(s, *s.FindProfile("Own"));
+    CHECK(own.path == "C:\\a.png" && own.opacity == 0.5 && own.stretch == "uniform");
+    CHECK(BackgroundFor(Settings(), Profile()).path.empty() && Settings().backgroundImageOpacity == 0.3);
+
+    // A 200x100 picture in a 100x100 area.
+    const RectF area{0, 0, 100, 100};
+    auto same = [](const RectF& r, float l, float t, float rr, float b) {
+        return std::abs(r.left - l) < 0.01f && std::abs(r.top - t) < 0.01f && std::abs(r.right - rr) < 0.01f &&
+               std::abs(r.bottom - b) < 0.01f;
+    };
+    CHECK(same(BackgroundImageRect(area, 200, 100, "fill"), -50, 0, 150, 100));      // covers, cut at the sides
+    CHECK(same(BackgroundImageRect(area, 200, 100, "uniform"), 0, 25, 100, 75));     // all of it, bars above and below
+    CHECK(same(BackgroundImageRect(area, 200, 100, "stretch"), 0, 0, 100, 100));
+    CHECK(same(BackgroundImageRect(area, 200, 100, "none"), -50, 0, 150, 100));      // as it is, centred
+    CHECK(same(BackgroundImageRect(area, 40, 20, "none"), 30, 40, 70, 60));
+    CHECK(same(BackgroundImageRect(RectF{10, 20, 110, 70}, 50, 50, "fill"), 10, -5, 110, 95));
+    CHECK(same(BackgroundImageRect(area, 0, 0, "fill"), 0, 0, 100, 100));
+
+    // Exported as settings.json and Windows Terminal have them, and read back the same.
+    const ColorScheme campbell = BuiltinSchemes()[0];
+    const Json exported = SchemeToJson(campbell);
+    CHECK(exported["name"].asString() == campbell.name && exported["brightWhite"].asString().size() == 7 &&
+          exported["background"].asString()[0] == '#' && exported["cursorColor"].isString());
+    std::string error;
+    const auto back = ParseSchemeFile(exported.Dump(2), "file", &error);
+    CHECK(back.size() == 1 && back[0].Dump(0) == exported.Dump(0));
+    Json withScheme;
+    Json schemes = Json::MakeArray();
+    schemes.push(exported);
+    withScheme.set("schemes", schemes);
+    Json theirs;
+    CHECK(Json::Parse(withScheme.Dump(2), theirs));
+    // A scheme by a built-in's name takes its place: found by name.
+    Profile usingIt;
+    usingIt.colorScheme = campbell.name;
+    const Settings withIt = ParseSettings(theirs);
+    const ColorScheme roundTrip = withIt.SchemeFor(usingIt);
+    bool samePalette = roundTrip.name == campbell.name && roundTrip.background == campbell.background &&
+                       roundTrip.cursor == campbell.cursor && roundTrip.selection == campbell.selection;
+    for (int i = 0; i < 16; ++i) samePalette = samePalette && roundTrip.palette[i] == campbell.palette[i];
+    CHECK(samePalette);
+
+    // Lists, settings files with "schemes" (profiles there aren't schemes), comments, nothing usable.
+    CHECK(ParseSchemeFile(R"([{"name": "A", "red": "#FF0000"}, {"name": "B"}, 3])", "f").size() == 2);
+    const auto fromSettings = ParseSchemeFile(R"({
+        // a settings file
+        "profiles": {"list": []},
+        "schemes": [{"name": "Night", "background": "#000010", "unknownKey": 1}],
+    })", "f");
+    CHECK(fromSettings.size() == 1 && fromSettings[0]["name"].asString() == "Night" &&
+          fromSettings[0]["unknownKey"].isNull());
+    CHECK(ParseSchemeFile(R"({"background": "#123456"})", "Unnamed File")[0]["name"].asString() == "Unnamed File");
+    CHECK(ParseSchemeFile(R"({"profiles": []})", "f", &error).empty() && !error.empty());
+    CHECK(ParseSchemeFile("not json", "f", &error).empty() && !error.empty());
+
+    // iTerm2's .itermcolors: named after the file; components 0..1 to #RRGGBB; other keys left alone.
+    const std::string iterm = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n\t<key>Ansi 0 Color</key>\n\t<dict>\n\t\t<key>Blue Component</key>\n\t\t<real>0.0</real>\n\t\t<key>Color Space</key>\n\t\t<string>sRGB</string>\n\t\t<key>Green Component</key>\n\t\t<real>0.0</real>\n\t\t<key>Red Component</key>\n\t\t<real>0.0</real>\n\t</dict>\n\t<key>Ansi 9 Color</key>\n\t<dict>\n\t\t<key>Red Component</key><real>1</real><key>Green Component</key><real>0.5</real><key>Blue Component</key><real>0.25</real>\n\t</dict>\n\t<key>Background Color</key>\n\t<dict>\n\t\t<key>Red Component</key><real>0.0039215688</real><key>Green Component</key><real>0.0862745</real><key>Blue Component</key><real>0.15294118</real>\n\t</dict>\n\t<key>Selection Color</key>\n\t<dict>\n\t\t<key>Red Component</key><real>0.2</real><key>Green Component</key><real>0.2</real><key>Blue Component</key><real>0.2</real>\n\t</dict>\n\t<key>Some Other Key</key>\n\t<string>x</string>\n</dict>\n</plist>\n";
+    const auto it = ParseSchemeFile(iterm, "Deep Sea", &error);
+    CHECK(it.size() == 1);
+    if (!it.empty()) {
+        CHECK(it[0]["name"].asString() == "Deep Sea" && it[0]["black"].asString() == "#000000" &&
+              it[0]["brightRed"].asString() == "#FF8040" && it[0]["background"].asString() == "#011627" &&
+              it[0]["selectionBackground"].asString() == "#333333" && it[0]["foreground"].isNull());
+        Json holder = Json::MakeObject();
+        Json list = Json::MakeArray();
+        list.push(it[0]);
+        holder.set("schemes", list);
+        CHECK(ParseSettings(holder).schemes.back().palette[9] == 0xFF8040);
+    }
+    CHECK(ParseSchemeFile("<plist><dict></dict></plist>", "x", &error).empty() && !error.empty());
 }
 
 static void TestDsr() {
@@ -4455,6 +4547,7 @@ int main() {
     TestCommandBlocks();
     TestSearchAll();
     TestPaneDiff();
+    TestTheme();
     TestDsr();
     TestWideAndSearch();
     TestScrollRegion();

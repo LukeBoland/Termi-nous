@@ -219,6 +219,9 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `cursorBlink` | `true` | Blinking cursor |
 | `theme` | `"dark"` | `dark`, `light` or `highContrast` |
 | `backdrop`, `opacity` | `"none"`, `1.0` | `none`, `mica` or `acrylic`; 0.2 to 1 |
+| `backgroundImage` | | A picture behind every pane's text (a path; `%USERPROFILE%` and the like work). A profile's own, or `"none"`, takes its place there |
+| `backgroundImageOpacity` | `0.3` | How much of it shows over the scheme's background, 0 to 1 (a profile may have its own) |
+| `backgroundImageStretch` | `"fill"` | `fill` (covers the pane, cut to fit), `uniform` (all of it), `stretch` or `none` (its own size), centred |
 | `copyOnSelect` | `false` | Copy as soon as text is selected |
 | `shellIntegration` | `true` | Mark prompts, commands and the folder in PowerShell and Command Prompt (see below) |
 | `pasteWarnings` | `true` | Warn before risky pastes |
@@ -240,6 +243,12 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `schemes` | | Your own colour schemes. *Campbell*, *One Half Light*, *High Contrast* and *Dracula* are built in |
 | `triggers` | | Regular expressions to highlight or be notified about |
 | `commands` | | Commands to list in the palette |
+
+### Background pictures and colour schemes
+
+*Choose a Background Picture...*, in the command palette, puts a picture (PNG, JPEG, BMP, GIF, TIFF or WebP) behind the text of every pane, and *Remove the Background Picture* takes it away; `backgroundImageOpacity` and `backgroundImageStretch` say how it shows, and a profile can have a picture of its own or `"backgroundImage": "none"`.
+
+*Export This Pane's Colour Scheme...* saves the scheme the active pane uses as a JSON file in the form `schemes` takes here and in Windows Terminal, to share or keep. *Import Colour Schemes from a File...* adds the schemes in a file: one such scheme, a list of them, a settings file with `schemes` (Windows Terminal's too), or an iTerm2 `.itermcolors` file, named after the file (the many collections of schemes for iTerm2, such as iTerm2-Color-Schemes, come in this form). A scheme with a name that is here already is left out. A profile then uses one by its `colorScheme`.
 
 A profile of your own gets its own tab if it doesn't belong to one of the built-in kinds:
 

@@ -157,6 +157,9 @@ public:
     // Where the floating status message was last drawn (window DIPs); empty when none is shown.
     const RectF& bannerRect() const { return bannerRect_; }
 
+    // Background pictures are read again when next drawn (a file put right, or changed, under the same name).
+    void ForgetBackgroundImages() { backgroundCache_.clear(); }
+
 private:
     bool EnsureDeviceResources();
     void DiscardDeviceResources();
@@ -182,6 +185,9 @@ private:
         bool failed = false;  // couldn't be decoded: not tried again
     };
     std::unordered_map<uint64_t, CachedImage> imageCache_;
+    // Background pictures by path as written, decoded once (failed ones not tried again until settings change).
+    ID2D1Bitmap* BackgroundBitmap(const std::string& path);
+    std::unordered_map<std::string, CachedImage> backgroundCache_;
     ComPtr<IWICImagingFactory> wic_;
     uint64_t frame_ = 0;
     void DrawOverlay(const RenderState& state, float width, float height);

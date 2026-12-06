@@ -97,6 +97,10 @@ private:
     void RefreshJumpList();
     // A new tab with a line diff of two panes' text (the first's lines red, the second's green).
     void ComparePanes(PaneSession* first, PaneSession* second);
+    // Looks (Theme.h): a background picture chosen or taken away, and colour schemes to and from files.
+    void ChooseBackgroundImage();
+    void ExportColorScheme();
+    void ImportColorSchemes();
     std::unique_ptr<SplitNode> DeserializeNode(const Json& j, PaneSession** firstPaneOut);
     void ApplyWindowBackdrop();
     void ToggleFullscreen();

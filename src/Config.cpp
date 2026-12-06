@@ -101,6 +101,10 @@ Profile ProfileFromJson(const Json& j) {
     p.colorScheme = j["colorScheme"].asString();
     p.fontFace = j["fontFace"].asString();
     p.fontSize = j["fontSize"].asNumber(0);
+    p.backgroundImage = j["backgroundImage"].asString();
+    p.backgroundImageOpacity = j["backgroundImageOpacity"].isNumber()
+                                   ? std::clamp(j["backgroundImageOpacity"].asNumber(), 0.0, 1.0) : -1.0;
+    p.backgroundImageStretch = j["backgroundImageStretch"].asString();
     const Json& env = j["environment"];
     for (size_t i = 0; i < env.objectSize(); ++i) p.environment.emplace_back(env.keyAt(i), env.valueAt(i).asString());
     p.startupCommand = j["startupCommand"].asString();
@@ -494,6 +498,9 @@ Settings ParseSettings(const Json& root) {
     s.theme = root["theme"].asString(s.theme);
     s.backdrop = root["backdrop"].asString(s.backdrop);
     s.opacity = std::clamp(root["opacity"].asNumber(s.opacity), 0.2, 1.0);
+    s.backgroundImage = root["backgroundImage"].asString();
+    s.backgroundImageOpacity = std::clamp(root["backgroundImageOpacity"].asNumber(s.backgroundImageOpacity), 0.0, 1.0);
+    s.backgroundImageStretch = root["backgroundImageStretch"].asString(s.backgroundImageStretch);
     s.tabBarAutoHide = root["tabBarAutoHide"].asBool(s.tabBarAutoHide);
     std::string monitor = root["tabBarMonitor"].asString("focused");
     if (monitor == "pointer") s.tabBarMonitor = BarMonitor::Pointer;

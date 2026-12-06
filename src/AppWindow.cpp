@@ -19,6 +19,7 @@
 #include "ShellIntegration.h"
 #include "WtImport.h"
 #include "PaneDiff.h"
+#include "Theme.h"
 #include "Elevated.h"
 #include "Utf.h"
 
@@ -858,6 +859,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     }
     if (action == "reloadSettings") {
         settings_ = LoadSettings();
+        renderer_.ForgetBackgroundImages();
         baseProfiles_ = settings_.profiles;
         baseKeybindings_ = settings_.keybindings;
         if (plugins_) {
@@ -911,6 +913,19 @@ bool AppWindow::ExecuteAction(const std::string& action) {
                              " from Windows Terminal", 6000);
         return true;
     }
+    if (action == "chooseBackgroundImage") { ChooseBackgroundImage(); return true; }
+    if (action == "removeBackgroundImage") {
+        std::string error;
+        if (!UpdateSettingsFile({{"backgroundImage", ""}}, &error)) {
+            ShowStatusBanner("The settings could not be saved: " + error, 6000);
+            return true;
+        }
+        ExecuteAction("reloadSettings");
+        ShowStatusBanner("The background picture is gone (profiles with their own keep theirs)", 4000);
+        return true;
+    }
+    if (action == "exportColorScheme") { ExportColorScheme(); return true; }
+    if (action == "importColorSchemes") { ImportColorSchemes(); return true; }
     if (action == "settings") { OpenSettingsDialog(); return true; }
     if (action == "togglePanel") { TogglePanel(); return true; }
     if (action == "exit") { PostMessageW(hwnd_, WM_CLOSE, 0, 0); return true; }
@@ -983,6 +998,10 @@ void AppWindow::RebuildOverlayItems() {
             {"Open settings.json in Editor", "openSettings"},
             {"Reload settings.json", "reloadSettings"},
             {"Import Profiles and Colour Schemes from Windows Terminal", "importWindowsTerminal"},
+            {"Choose a Background Picture...", "chooseBackgroundImage"},
+            {"Remove the Background Picture", "removeBackgroundImage"},
+            {"Export This Pane's Colour Scheme...", "exportColorScheme"},
+            {"Import Colour Schemes from a File...", "importColorSchemes"},
             {"Close Active Pane", "closePane"},
             {"Show or Hide the Terminal", "togglePanel"},
             {"Exit Termi-nous", "exit"},
@@ -2110,6 +2129,112 @@ void AppWindow::ComparePanes(PaneSession* first, PaneSession* second) {
                          ? std::string("The two panes are the same")
                          : std::to_string(counts.removed) + " lines only in " + nameA + ", " +
                                std::to_string(counts.added) + " only in " + nameB, 5000);
+}
+
+void AppWindow::ChooseBackgroundImage() {
+    wchar_t fileBuf[MAX_PATH] = L"";
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd_;
+    ofn.lpstrTitle = L"Choose a Background Picture";
+    ofn.lpstrFilter = L"Pictures (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.webp)\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp\0"
+                      L"All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&ofn)) return;
+    std::string error;
+    if (!UpdateSettingsFile({{"backgroundImage", WideToUtf8(fileBuf)}}, &error)) {
+        ShowStatusBanner("The settings could not be saved: " + error, 6000);
+        return;
+    }
+    ExecuteAction("reloadSettings");
+    ShowStatusBanner("Background picture set; backgroundImageOpacity and backgroundImageStretch in settings.json "
+                     "change how it shows", 6000);
+}
+
+void AppWindow::ExportColorScheme() {
+    const PaneSession* pane = ActivePane();
+    const ColorScheme& scheme = settings_.SchemeFor(pane ? pane->profile() : settings_.DefaultProfile());
+    std::wstring name = Utf8ToWide(scheme.name);
+    for (wchar_t& c : name)
+        if (wcschr(L"<>:\"/\\|?*", c) || c < 32) c = L'_';
+    wchar_t fileBuf[MAX_PATH] = L"";
+    wcsncpy_s(fileBuf, (name + L".json").c_str(), _TRUNCATE);
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd_;
+    ofn.lpstrTitle = L"Export Colour Scheme";
+    ofn.lpstrFilter = L"Colour Schemes (*.json)\0*.json\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    ofn.lpstrDefExt = L"json";
+    if (!GetSaveFileNameW(&ofn)) return;
+    std::ofstream out(fileBuf, std::ios::binary | std::ios::trunc);
+    out << SchemeToJson(scheme).Dump(2) << "\n";
+    if (!out) {
+        ShowStatusBanner("Couldn't write " + WideToUtf8(fileBuf), 6000);
+        return;
+    }
+    ShowStatusBanner("Exported the colour scheme " + scheme.name + " to " + WideToUtf8(fileBuf) +
+                     " (Windows Terminal reads it too, in its \"schemes\")", 6000);
+}
+
+void AppWindow::ImportColorSchemes() {
+    wchar_t fileBuf[MAX_PATH] = L"";
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd_;
+    ofn.lpstrTitle = L"Import Colour Schemes";
+    ofn.lpstrFilter = L"Colour Schemes (*.json;*.itermcolors)\0*.json;*.itermcolors\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&ofn)) return;
+    std::ifstream in(fileBuf, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::wstring stem = fileBuf;
+    stem = stem.substr(stem.find_last_of(L"\\/") + 1);
+    stem = stem.substr(0, stem.find_last_of(L'.'));
+    std::string error;
+    const std::vector<Json> found = ParseSchemeFile(text, WideToUtf8(stem), &error);
+    if (found.empty()) {
+        ShowStatusBanner("No colour schemes were found in " + WideToUtf8(fileBuf) + ": " + error, 6000);
+        return;
+    }
+    // Added to settings.json's list as it is there; one with a name here already is left as it is.
+    Json schemesNow = ReadSettingsValue("schemes");
+    if (!schemesNow.isArray()) schemesNow = Json::MakeArray();
+    std::vector<std::string> added, skipped;
+    for (const Json& s : found) {
+        const std::string name = s["name"].asString();
+        const bool there = std::any_of(settings_.schemes.begin(), settings_.schemes.end(),
+                                       [&](const ColorScheme& c) { return LowerStr(c.name) == LowerStr(name); }) ||
+                           std::find(added.begin(), added.end(), name) != added.end();
+        if (there) {
+            skipped.push_back(name);
+            continue;
+        }
+        schemesNow.push(s);
+        added.push_back(name);
+    }
+    if (added.empty()) {
+        ShowStatusBanner("Nothing new: " + std::to_string(skipped.size()) +
+                         (skipped.size() == 1 ? " scheme is" : " schemes are") + " here already, by name", 5000);
+        return;
+    }
+    if (!UpdateSettingsFile({{"schemes", schemesNow}}, &error)) {
+        ShowStatusBanner("The settings could not be saved: " + error, 6000);
+        return;
+    }
+    ExecuteAction("reloadSettings");
+    std::string names;
+    for (size_t i = 0; i < added.size() && i < 3; ++i) names += (i ? ", " : "") + added[i];
+    if (added.size() > 3) names += ", ...";
+    ShowStatusBanner("Imported " + std::to_string(added.size()) + (added.size() == 1 ? " colour scheme (" : " colour schemes (") +
+                     names + ")" + (skipped.empty() ? std::string() : ", " + std::to_string(skipped.size()) + " here already") +
+                     ". A profile uses one by its colorScheme in settings.json", 7000);
 }
 
 void AppWindow::RefreshJumpList() {

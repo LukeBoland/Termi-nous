@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <regex>
 
 #include "BannerLayout.h"
 #include "Folds.h"
 #include "PaneGrid.h"
+#include "Theme.h"
 #include "Utf.h"
 
 namespace tn {
@@ -178,6 +180,7 @@ bool Renderer::EnsureDeviceResources() {
 
 void Renderer::DiscardDeviceResources() {
     imageCache_.clear();  // bitmaps belong to the render target
+    backgroundCache_.clear();
     brush_.Reset();
     rt_.Reset();
 }
@@ -224,6 +227,30 @@ ID2D1Bitmap* Renderer::ImageBitmap(const InlineImage& image) {
             FAILED(rt_->CreateBitmapFromWicBitmap(converter.Get(), nullptr, c.bitmap.GetAddressOf())))
             return nullptr;
     }
+    c.failed = false;
+    return c.bitmap.Get();
+}
+
+ID2D1Bitmap* Renderer::BackgroundBitmap(const std::string& path) {
+    CachedImage& c = backgroundCache_[path];
+    if (c.bitmap || c.failed) return c.bitmap.Get();
+    c.failed = true;  // until it works
+    if (!wic_ && FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                         IID_PPV_ARGS(wic_.GetAddressOf()))))
+        return nullptr;
+    wchar_t expanded[MAX_PATH * 2] = {};
+    const std::wstring wide = Utf8ToWide(path);
+    if (!ExpandEnvironmentStringsW(wide.c_str(), expanded, static_cast<DWORD>(std::size(expanded)))) return nullptr;
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    ComPtr<IWICFormatConverter> converter;
+    if (FAILED(wic_->CreateDecoderFromFilename(expanded, nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand,
+                                               decoder.GetAddressOf())) ||
+        FAILED(decoder->GetFrame(0, frame.GetAddressOf())) || FAILED(wic_->CreateFormatConverter(converter.GetAddressOf())) ||
+        FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0,
+                                     WICBitmapPaletteTypeCustom)) ||
+        FAILED(rt_->CreateBitmapFromWicBitmap(converter.Get(), nullptr, c.bitmap.GetAddressOf())))
+        return nullptr;
     c.failed = false;
     return c.bitmap.Get();
 }
@@ -723,6 +750,21 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
     float bgAlpha = static_cast<float>(cfg.opacity);
     brush_->SetColor(RgbToD2D(scheme.background, bgAlpha));
     rt_->FillRectangle(D2D1::RectF(bounds.left, bounds.top, bounds.right, bounds.bottom), brush_.Get());
+
+    // A picture behind the text, over the background, under the header.
+    if (const BackgroundImage bg = BackgroundFor(cfg, prof); !bg.path.empty() && bg.opacity > 0) {
+        if (ID2D1Bitmap* bitmap = BackgroundBitmap(bg.path)) {
+            // At its own pixels (not the file's DPI) for "none".
+            const D2D1_SIZE_U px = bitmap->GetPixelSize();
+            const float scale = 96.0f / (dpiX_ > 0 ? dpiX_ : 96.0f);
+            const RectF area{bounds.left, bounds.top + kPaneHeaderHeight, bounds.right, bounds.bottom};
+            const RectF to = BackgroundImageRect(area, px.width * scale, px.height * scale, bg.stretch);
+            rt_->PushAxisAlignedClip(D2D1::RectF(area.left, area.top, area.right, area.bottom), D2D1_ANTIALIAS_MODE_ALIASED);
+            rt_->DrawBitmap(bitmap, D2D1::RectF(to.left, to.top, to.right, to.bottom), static_cast<float>(bg.opacity),
+                            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            rt_->PopAxisAlignedClip();
+        }
+    }
 
     // Header strip showing session type badge (LOCAL / WSL / SSH / SERIAL), title, CWD, and status.
     uint32_t headerBg = isActive ? 0x1F2633 : 0x171B24;

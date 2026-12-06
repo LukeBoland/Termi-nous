@@ -39,6 +39,9 @@ struct Profile {
     std::string colorScheme;
     std::string fontFace;
     double fontSize = 0;               // 0 = use global
+    std::string backgroundImage;       // empty = the settings'; "none" = no picture for this profile
+    double backgroundImageOpacity = -1;  // below 0 = the settings'
+    std::string backgroundImageStretch;  // empty = the settings'
     std::vector<std::pair<std::string, std::string>> environment;
     std::string startupCommand;        // typed into the shell once it is ready
     bool commandHistory = false;       // in-app history for shells without native history
@@ -128,6 +131,9 @@ struct Settings {
     std::string theme = "dark";        // dark, light, highContrast (UI chrome)
     std::string backdrop = "none";     // none, mica, acrylic
     double opacity = 1.0;
+    std::string backgroundImage;         // a picture behind every pane's text (see Theme.h)
+    double backgroundImageOpacity = 0.3;
+    std::string backgroundImageStretch = "fill";  // fill, uniform, stretch, none
 
     bool tabBarAutoHide = true;
     BarMonitor tabBarMonitor = BarMonitor::Focused;
