@@ -6,6 +6,7 @@
 #include <regex>
 
 #include "BannerLayout.h"
+#include "Folds.h"
 #include "PaneGrid.h"
 #include "Utf.h"
 
@@ -755,8 +756,12 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
         if (isZoomed) info += "  [ZOOMED]";
         if (isBroadcast) info += "  [BROADCAST]";
         if (state.privacyMode) info += "  [PRIVACY]";
-        if (!pane->terminal().commandMarks().empty() && pane->terminal().commandMarks().back().exitCode >= 0) {
-            info += "  (exit " + std::to_string(pane->terminal().commandMarks().back().exitCode) + ")";
+        // How the last command that finished went: its exit code and how long it took.
+        const auto& marks = pane->terminal().commandMarks();
+        for (auto it = marks.rbegin(); it != marks.rend(); ++it) {
+            if (it->endLine < 0) continue;
+            if (const std::string outcome = OutcomeText(*it); !outcome.empty()) info += "  (" + outcome + ")";
+            break;
         }
         std::wstring winfo = Utf8ToWide(info);
         brush_->SetColor(RgbToD2D(isActive ? 0xE2E8F0 : 0x8A94A6));
@@ -785,7 +790,14 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
             brush_->SetColor(RgbToD2D(scheme.foreground, 0.07f));
             rt_->FillRectangle(D2D1::RectF(content.left, y, content.right, y + cellHeight_), brush_.Get());
             const int64_t hidden = view[static_cast<size_t>(row)].hidden;
-            const std::wstring text = L"\x25B8 " + std::to_wstring(hidden) + L" lines of output folded \x2014 click to unfold";
+            std::wstring outcome;
+            for (const CommandMark& m : term.commandMarks())
+                if (m.promptLine == view[static_cast<size_t>(row)].prompt) {
+                    if (const std::string o = OutcomeText(m); !o.empty()) outcome = L" (" + Utf8ToWide(o) + L")";
+                    break;
+                }
+            const std::wstring text = L"\x25B8 " + std::to_wstring(hidden) + L" lines of output folded" + outcome +
+                                      L" \x2014 click to unfold";
             brush_->SetColor(RgbToD2D(scheme.foreground, 0.55f));
             if (termFormat_)
                 rt_->DrawText(text.c_str(), static_cast<UINT32>(text.size()), termFormat_.Get(),

@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <set>
+#include <string>
 #include <vector>
 
 #include "Terminal.h"
@@ -38,5 +39,10 @@ int64_t ViewIndexOf(int64_t line, int64_t first, const std::vector<FoldRange>& r
 
 // Whether a command's output can be folded: finished, with two lines or more.
 bool Foldable(const CommandMark& m);
+
+// How long a finished command took, as "0.4 s", "42 s", "3 min 05 s" or "1 h 02 min"; "" if not known.
+std::string DurationText(const CommandMark& m);
+// What is known of how a finished command went: "exit 1, 3.2 s", "exit 0", "3.2 s", or "".
+std::string OutcomeText(const CommandMark& m);
 
 }  // namespace tn

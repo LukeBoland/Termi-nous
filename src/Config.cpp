@@ -77,6 +77,9 @@ const ShortcutInfo kShortcuts[] = {
     {"toggleFocusMode", "ctrl+shift+enter", "Focus mode (hide the tabs)"},
     {"togglePrivacyMode", "ctrl+shift+m", "Privacy mode"},
     {"toggleFold", "ctrl+shift+,", "Fold or unfold the last command's output"},
+    {"rerunCommand", "ctrl+shift+.", "Run the last command again"},
+    {"copyLastOutput", "none", "Copy the last command's output"},
+    {"copyLastCommand", "none", "Copy the last command"},
     {"openSettings", "ctrl+,", "Open settings.json"},
 };
 

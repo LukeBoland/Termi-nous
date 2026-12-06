@@ -578,6 +578,8 @@ void PaneSession::SendInput(const std::string& data) {
     if (profile_.commandHistory) {
         RecordInputCharForHistory(data);
     }
+    // Enter at a marked prompt: how long the command takes is counted from here.
+    if (data.find('\r') != std::string::npos) term_.NoteCommandStarted();
 
     session_->Write(data);
 }

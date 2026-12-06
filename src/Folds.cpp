@@ -1,9 +1,33 @@
 #include "Folds.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <limits>
 
 namespace tn {
+
+std::string DurationText(const CommandMark& m) {
+    if (!m.startedMs || !m.finishedMs || m.finishedMs < m.startedMs || m.endLine < 0) return {};
+    const uint64_t ms = m.finishedMs - m.startedMs;
+    char buf[32];
+    if (ms < 10000) std::snprintf(buf, sizeof(buf), "%.1f s", static_cast<double>(ms) / 1000.0);
+    else if (ms < 60000) std::snprintf(buf, sizeof(buf), "%u s", static_cast<unsigned>(ms / 1000));
+    else if (ms < 3600000)
+        std::snprintf(buf, sizeof(buf), "%u min %02u s", static_cast<unsigned>(ms / 60000),
+                      static_cast<unsigned>(ms / 1000 % 60));
+    else
+        std::snprintf(buf, sizeof(buf), "%u h %02u min", static_cast<unsigned>(ms / 3600000),
+                      static_cast<unsigned>(ms / 60000 % 60));
+    return buf;
+}
+
+std::string OutcomeText(const CommandMark& m) {
+    if (m.endLine < 0) return {};
+    std::string text = m.exitCode >= 0 ? "exit " + std::to_string(m.exitCode) : std::string();
+    const std::string took = DurationText(m);
+    if (!took.empty()) text += (text.empty() ? "" : ", ") + took;
+    return text;
+}
 
 bool Foldable(const CommandMark& m) { return m.outputLine >= 0 && m.endLine >= 0 && m.endLine - m.outputLine >= 2; }
 

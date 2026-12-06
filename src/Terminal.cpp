@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cwctype>
 #include <iterator>
@@ -1067,12 +1068,18 @@ void Terminal::OscDispatch() {
                     marks_.back().commandColumn = cx_;
                 }
                 break;
-            case 'C': if (!marks_.empty()) marks_.back().outputLine = line; break;
+            case 'C':
+                if (!marks_.empty()) {
+                    marks_.back().outputLine = line;
+                    if (!marks_.back().startedMs) marks_.back().startedMs = Now();
+                }
+                break;
             case 'D':
                 // The exit code counts even when the command's mark has gone (cleared with the screen).
                 pendingExitCode_ = arg.size() > 2 ? std::atoi(arg.c_str() + 2) : -1;
                 if (!marks_.empty() && marks_.back().endLine < 0) {  // only a command still open
                     marks_.back().endLine = line;
+                    marks_.back().finishedMs = Now();
                     if (arg.size() > 2) marks_.back().exitCode = std::atoi(arg.c_str() + 2);
                 }
                 break;
@@ -1080,6 +1087,31 @@ void Terminal::OscDispatch() {
         }
     }
     oscBuffer_.clear();
+}
+
+uint64_t Terminal::Now() const {
+    if (clock) return clock();
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch()).count()) + 1;  // never 0
+}
+
+void Terminal::NoteCommandStarted() {
+    if (marks_.empty()) return;
+    CommandMark& m = marks_.back();
+    if (m.commandLine >= 0 && m.outputLine < 0 && m.endLine < 0 && !m.startedMs) m.startedMs = Now();
+}
+
+std::u32string Terminal::CommandText(const CommandMark& m) const {
+    if (m.commandLine < firstLine() || m.commandLine >= endLine() || m.commandColumn < 0) return {};
+    // The lines it wrapped onto, up to where its output began or it finished.
+    int64_t last = m.commandLine;
+    const int64_t limit = m.outputLine > m.commandLine ? m.outputLine : m.endLine > m.commandLine ? m.endLine : endLine();
+    while (last + 1 < limit && last + 1 < endLine() && GetLine(last).wrapped) ++last;
+    std::u32string text = GetText(m.commandLine, m.commandColumn, last, cols_, false);
+    while (!text.empty() && (text.back() == U' ' || text.back() == U'\r' || text.back() == U'\n')) text.pop_back();
+    size_t start = 0;
+    while (start < text.size() && text[start] == U' ') ++start;
+    return text.substr(start);
 }
 
 void Terminal::Resize(int cols, int rows) {

@@ -149,6 +149,7 @@ All of these can be changed under **Settings > Shortcuts**, or in `keybindings`.
 | `Ctrl+Shift+Home` / `End` | Scroll to the top / bottom |
 | `Ctrl+Shift+Up` / `Down` | Previous / next command's output (needs shell integration) |
 | `Ctrl+Shift+,` | Fold or unfold the last command's output (needs shell integration) |
+| `Ctrl+Shift+.` | Run the last command again, at an empty prompt (needs shell integration) |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Larger / smaller / normal text |
 | `Ctrl+Shift+Space` | Turn auto-hide on or off |
 | `Ctrl+Shift+K` | Pin the panel to its monitor, or let it follow |
@@ -168,6 +169,7 @@ If another program already holds one of the first three, Termi-nous takes it ove
 With `shellIntegration` on, Termi-nous has PowerShell and Command Prompt mark each prompt, command and result, and say which folder they are in (OSC 133 and 9;9), as many terminals do. That is what these need:
 
 - **Folding:** `Ctrl+Shift+,` folds the last command's output into one line saying how many lines it holds, and unfolds it again. *Fold All Command Output* and *Unfold All Command Output* are in the command palette. Click a folded line to unfold it; going to a line in folded output, such as a search match, unfolds it too. Folding changes only what is shown: copying and searching still have all of it.
+- **Command blocks:** the pane's header shows how the last command went, such as *(exit 1, 3.2 s)*, and a folded command's line shows the same. `Ctrl+Shift+.` runs the last command again (only at an empty prompt, so it is never typed into a program that is running). *Copy the Last Command* and *Copy the Last Command's Output* are in the command palette, and can be given shortcuts in Settings.
 - `Ctrl+Shift+Up` and `Down` going from command to command, the exit status in the pane's header, the Output Inspector reading the last command's output, and the folder for plugins that start things there (AI agents, DOSBox, a new shell).
 
 How: PowerShell is started with `-NoExit -EncodedCommand`, which wraps its `prompt` function, whatever your profile set it to; Command Prompt gets a `PROMPT` around the one it would have had. A profile whose command line runs a command or script of its own (`-Command`, `-File`, `/c` and so on), or sets `PROMPT` itself, is left as it is. Other shells, such as bash in WSL, can send the same sequences from their own prompt (as Oh My Posh and Starship can).

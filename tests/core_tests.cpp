@@ -42,6 +42,7 @@
 #include "../plugins/assistant/Markdown.h"
 #include "../src/BannerLayout.h"
 #include "../src/Autostart.h"
+#include "../src/Folds.h"
 #ifdef _WIN32
 #include "../plugins/assistant/AiHttp.h"
 #endif
@@ -249,6 +250,53 @@ static void TestOscAndMarks() {
     CHECK(t.promptCount() == 3 && t.lastExitCode() == -1);
     t.Feed("\x1b]9;9;\"C:\\Users\\me\"\x1b\\");
     CHECK(t.workingDirectory() == "C:\\Users\\me");
+}
+
+// Command blocks: how long a command took (from Enter, or C) and the command typed, for running it again.
+static void TestCommandBlocks() {
+    uint64_t now = 1000;
+    Terminal t(20, 6);
+    t.clock = [&] { return now; };
+    // PowerShell's and Command Prompt's marks have no C: the start is Enter, noted by the pane.
+    t.Feed("\x1b]133;A\x07$ \x1b]133;B\x07" "echo hi");
+    t.NoteCommandStarted();
+    now = 1500;
+    t.NoteCommandStarted();  // a second Enter, as typed ahead, doesn't move it
+    t.Feed("\r\nhi\r\n");
+    now = 4200;
+    t.Feed("\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07");
+    const CommandMark first = t.commandMarks()[0];
+    CHECK(first.startedMs == 1000 && first.finishedMs == 4200);
+    CHECK(DurationText(first) == "3.2 s" && OutcomeText(first) == "exit 0, 3.2 s");
+    CHECK(t.CommandText(first) == U"echo hi");
+    // The prompt now waiting: no command, no outcome.
+    CHECK(t.CommandText(t.commandMarks().back()).empty() && OutcomeText(t.commandMarks().back()).empty());
+
+    // A shell that marks C: the start is there. A command longer than the width, over the lines it wrapped onto.
+    t.Feed("abcdefghijklmnopqrstuvwxyz");
+    now = 10000;
+    t.Feed("\r\n\x1b]133;C\x07out\r\n");
+    now = 52000;
+    t.Feed("\x1b]133;D;1\x07\x1b]133;A\x07$ \x1b]133;B\x07");
+    const CommandMark second = t.commandMarks()[1];
+    CHECK(second.startedMs == 10000 && OutcomeText(second) == "exit 1, 42 s");
+    CHECK(t.CommandText(second) == U"abcdefghijklmnopqrstuvwxyz");
+
+    // Formats, and what isn't known.
+    CommandMark m;
+    m.endLine = 5;
+    m.startedMs = 1;
+    m.finishedMs = 1 + 185000;
+    CHECK(DurationText(m) == "3 min 05 s");
+    m.finishedMs = 1 + 3720000;
+    CHECK(DurationText(m) == "1 h 02 min");
+    m.startedMs = 0;
+    m.exitCode = 1;
+    CHECK(DurationText(m).empty() && OutcomeText(m) == "exit 1");
+    m.endLine = -1;  // still running
+    CHECK(OutcomeText(m).empty());
+    KeyChord k;
+    CHECK(ParseKeyChord("ctrl+shift+.", k) && k.vk == 0xBE);  // rerunCommand's default
 }
 
 static void TestDsr() {
@@ -589,11 +637,18 @@ static void TestHiddenSections() {
 }
 
 static void TestShortcutSettings() {
-    // Every default is valid, unique, described, and survives being saved.
+    // Every default is valid, unique, described, and survives being saved; or "none", for an action without one
+    // until the user gives it one.
     std::map<KeyChord, std::string> seen;
     Json keys = Json::MakeObject(), root = Json::MakeObject();
+    size_t withKeys = 0;
     for (const auto& info : ShortcutList()) {
         KeyChord chord, again;
+        if (std::string(info.chord) == "none") {
+            CHECK(info.label[0] != 0);
+            continue;
+        }
+        ++withKeys;
         CHECK(ParseKeyChord(info.chord, chord) && ValidateShortcut(chord, false).empty());
         CHECK(seen.emplace(chord, info.action).second && info.label[0] != 0);
         CHECK(ParseKeyChord(KeyChordToConfig(chord), again) && again == chord);
@@ -601,7 +656,7 @@ static void TestShortcutSettings() {
     }
     root.set("keybindings", keys);
     CHECK(ParseSettings(root).keybindings == ParseSettings(Json::MakeObject()).keybindings);
-    CHECK(ParseSettings(root).keybindings.size() == ShortcutList().size());
+    CHECK(ParseSettings(root).keybindings.size() == withKeys && withKeys + 2 <= ShortcutList().size());
 
     // Cleared and changed ones.
     keys.set("find", "none");
@@ -4069,6 +4124,7 @@ int main() {
     TestSgrSubParameters();
     TestPacedWriter();
     TestOscAndMarks();
+    TestCommandBlocks();
     TestDsr();
     TestWideAndSearch();
     TestScrollRegion();

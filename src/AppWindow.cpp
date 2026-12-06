@@ -736,6 +736,53 @@ bool AppWindow::ExecuteAction(const std::string& action) {
         }
         return true;
     }
+    if (action == "rerunCommand" || action == "copyLastCommand" || action == "copyLastOutput") {
+        PaneSession* p = ActivePane();
+        if (!p) return true;
+        const Terminal& term = p->terminal();
+        const auto& marks = term.commandMarks();
+        if (marks.empty()) {
+            ShowStatusBanner("This shell doesn't mark its commands. PowerShell and Command Prompt do with "
+                             "\"shellIntegration\" on.", 5000);
+            return true;
+        }
+        if (action == "copyLastOutput") {
+            std::string text;
+            int which = 0;
+            if (PaneTextForPlugins(p, TN_TEXT_LAST_OUTPUT, text, which)) {
+                SetClipboardText(Utf8ToWide(text));
+                ShowStatusBanner("Copied the last command's output", 2000);
+            } else {
+                ShowStatusBanner("The last command had no output to copy", 2500);
+            }
+            return true;
+        }
+        // The last command typed, finished or still running (not the prompt waiting now).
+        std::u32string command;
+        for (auto it = marks.rbegin(); it != marks.rend() && command.empty(); ++it)
+            if (it->outputLine >= 0 || it->endLine >= 0) command = term.CommandText(*it);
+        if (command.empty()) {
+            ShowStatusBanner("No command to " + std::string(action == "rerunCommand" ? "run again" : "copy"), 2500);
+            return true;
+        }
+        const std::string utf8 = WideToUtf8(U32ToWide(command));
+        if (action == "copyLastCommand") {
+            SetClipboardText(Utf8ToWide(utf8));
+            ShowStatusBanner("Copied: " + utf8, 2500);
+            return true;
+        }
+        // Only at an empty prompt: typed into a running program, it would be its input instead.
+        const CommandMark& now = marks.back();
+        const bool atPrompt = now.commandLine >= 0 && now.outputLine < 0 && now.endLine < 0 &&
+                              now.commandLine == term.screenTop() + term.cursorY() && now.commandColumn == term.cursorX();
+        if (!atPrompt || term.altScreen()) {
+            ShowStatusBanner("A command is running, or something is typed at the prompt: run it again from an "
+                             "empty prompt", 4000);
+            return true;
+        }
+        TypeIntoSession(p->id(), utf8, true);
+        return true;
+    }
     if (action == "prevCommand" || action == "nextCommand") {
         if (PaneSession* p = ActivePane()) {
             const auto& marks = p->terminal().commandMarks();
@@ -827,6 +874,9 @@ void AppWindow::RebuildOverlayItems() {
             {"Rename Tab / Working Context...", "renameTab"},
             {"Find in Scrollback...", "find"},
             {"Fold or Unfold the Last Command's Output", "toggleFold"},
+            {"Run the Last Command Again", "rerunCommand"},
+            {"Copy the Last Command's Output", "copyLastOutput"},
+            {"Copy the Last Command", "copyLastCommand"},
             {"Fold All Command Output", "foldAll"},
             {"Unfold All Command Output", "unfoldAll"},
             {"Clipboard History...", "clipboardHistory"},

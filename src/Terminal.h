@@ -63,7 +63,10 @@ struct CommandMark {
     int64_t outputLine = -1;   // absolute line where output began (C)
     int64_t endLine = -1;      // absolute line where command finished (D)
     int exitCode = -1;
-    int commandColumn = -1;    // the column command input began at (B); last, as marks are made in order elsewhere
+    int commandColumn = -1;    // the column command input began at (B)
+    // When the command started (Enter pressed at its prompt, or C) and finished (D), in ms of Terminal::clock;
+    // 0 if not known. Last, as marks are made in order elsewhere.
+    uint64_t startedMs = 0, finishedMs = 0;
 };
 
 struct SearchMatch {
@@ -157,6 +160,11 @@ public:
     // Text extraction. Columns are inclusive start, exclusive end.
     std::u32string GetText(int64_t startLine, int startCol, int64_t endLine, int endCol, bool block) const;
     std::u32string GetAllText() const;
+    // The command typed at a mark's prompt (from B, over the lines it wrapped onto); empty if it has none.
+    std::u32string CommandText(const CommandMark& m) const;
+    // Enter was pressed: the command at the prompt (marked B, not yet started) starts now. For shells that don't
+    // mark where output starts (C), such as PowerShell and Command Prompt with Termi-nous's integration.
+    void NoteCommandStarted();
 
     std::vector<SearchMatch> Search(const std::u32string& needle, bool caseSensitive) const;
 
@@ -166,6 +174,8 @@ public:
     std::function<void(const std::string&)> onTitle;
     // A desktop notification the program asked for (OSC 9 with a message, or OSC 777 notify). The title may be "".
     std::function<void(const std::string& title, const std::string& body)> onNotify;
+    // Milliseconds from any fixed point, for how long commands take; a steady clock if not set (tests set it).
+    std::function<uint64_t()> clock;
 
 private:
     enum class State { Ground, Escape, EscapeIntermediate, Csi, Osc, OscEscape, Dcs, DcsEscape, Charset };
@@ -201,6 +211,7 @@ private:
     int Param(size_t i, int def) const;
     int64_t AbsCursorLine() const { return screenTop() + cy_; }
     void Touch() { ++version_; }
+    uint64_t Now() const;
 
     int cols_, rows_;
     size_t maxScrollback_;
