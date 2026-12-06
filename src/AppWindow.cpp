@@ -1,5 +1,6 @@
 #include "AppWindow.h"
 #include "AuditLog.h"
+#include "SecretVaultDialog.h"
 #include "KittyKeys.h"
 
 #include <algorithm>
@@ -738,6 +739,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "exportAllSessionsRedacted") { ExportSessionText(true, true); return true; }
     if (action == "toggleRecording") { ToggleSessionRecording(); return true; }
     if (action == "openLogsFolder") { OpenLogsFolder(); return true; }
+    if (action == "secretVault") { ShowSecretVaultDialog(hwnd_); return true; }
     if (action == "toggleTabBar") {
         settings_.tabBarAutoHide = !settings_.tabBarAutoHide;
         std::string error;
@@ -1016,6 +1018,7 @@ void AppWindow::RebuildOverlayItems() {
             {"Save All Sessions as Text...", "exportAllSessionsRedacted"},
             {"Toggle Session Recording (Asciicast)", "toggleRecording"},
             {"Open Session Logs Folder", "openLogsFolder"},
+            {"Secret Vault...", "secretVault"},
             {"Toggle Auto-Hide Tab Bar", "toggleTabBar"},
             {"Toggle Pin Panel to This Monitor", "togglePinMonitor"},
             {"Pop Out or Put Back the Window in This Pane", "togglePopOut"},

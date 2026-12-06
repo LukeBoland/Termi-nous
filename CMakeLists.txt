@@ -32,6 +32,7 @@ add_library(terminous_core STATIC
     src/PaneDiff.cpp
     src/Theme.cpp
     src/Secrets.cpp
+    src/SecretVault.cpp
     src/AuditLog.cpp
     src/ShellIntegration.cpp
     src/WtImport.cpp
@@ -139,6 +140,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         src/KeyHook.cpp
         src/PluginHost.cpp
         src/Plugins.cpp
+        src/SecretVaultDialog.cpp
         src/SettingsDialog.cpp
         src/TabBar.cpp
         src/Renderer.cpp

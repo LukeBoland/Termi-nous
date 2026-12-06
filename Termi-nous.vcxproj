@@ -100,6 +100,8 @@
     <ClCompile Include="src\PaneDiff.cpp" />
     <ClCompile Include="src\Theme.cpp" />
     <ClCompile Include="src\Secrets.cpp" />
+    <ClCompile Include="src\SecretVault.cpp" />
+    <ClCompile Include="src\SecretVaultDialog.cpp" />
     <ClCompile Include="src\AuditLog.cpp" />
     <ClCompile Include="src\ShellIntegration.cpp" />
     <ClCompile Include="src\WtImport.cpp" />
@@ -117,6 +119,8 @@
     <ClInclude Include="src\KeyHook.h" />
     <ClInclude Include="src\SettingsDialog.h" />
     <ClInclude Include="src\Config.h" />
+    <ClInclude Include="src\SecretVault.h" />
+    <ClInclude Include="src\SecretVaultDialog.h" />
     <ClInclude Include="src\AuditLog.h" />
     <ClInclude Include="src\Json.h" />
     <ClInclude Include="src\Renderer.h" />

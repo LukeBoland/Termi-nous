@@ -69,6 +69,7 @@ const ShortcutInfo kShortcuts[] = {
     {"exportAllSessionsRedacted", "none", "Save all sessions as text"},
     {"toggleRecording", "none", "Toggle session recording (asciicast)"},
     {"openLogsFolder", "none", "Open session logs folder"},
+    {"secretVault", "none", "Secret Vault"},
     {"scrollUpPage", "shift+pgup", "Scroll up a page"},
     {"scrollDownPage", "shift+pgdn", "Scroll down a page"},
     {"scrollToTop", "ctrl+shift+home", "Scroll to the top"},

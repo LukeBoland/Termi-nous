@@ -22,6 +22,7 @@
 #include "../plugins/telnet/Telnet.h"
 #include "../plugins/telnet/TelnetHosts.h"
 #include "../src/AuditLog.h"
+#include "../src/SecretVault.h"
 #include "../src/Terminal.h"
 #include "../src/KittyKeys.h"
 #include "../src/Images.h"
@@ -2295,6 +2296,105 @@ static void TestTunnels() {
 
     CHECK(RetryDelayMs(1) == 2000 && RetryDelayMs(2) == 4000 && RetryDelayMs(5) == 32000);
     CHECK(RetryDelayMs(6) == 60000 && RetryDelayMs(100) == 60000);
+}
+
+static void TestSecretVault() {
+    // Name validation and reference parsing.
+    CHECK(ValidateVaultSecretName("openai_key").empty());
+    CHECK(ValidateVaultSecretName("prod/db-pass:1.0").empty());
+    for (const char* bad : {"", " lead", "trail ", "has space", "wild*card", "q?mark", "line\nbreak"}) {
+        CHECK(!ValidateVaultSecretName(bad).empty());
+    }
+    std::string ref;
+    CHECK(ParseVaultRef("vault:openai_key", ref) && ref == "openai_key");
+    CHECK(!ParseVaultRef("plain_value", ref) && !ParseVaultRef("vault:", ref) && !ParseVaultRef("vault:bad*name", ref));
+    CHECK(VaultCredentialTarget("db_pass") == L"Termi-nous Secret: db_pass");
+
+    // Environment resolution: substitutes known refs, preserves plain values, omits missing refs.
+    {
+        const std::vector<std::pair<std::string, std::string>> in = {
+            {"PLAIN", "hello"},
+            {"API_KEY", "vault:prod_api"},
+            {"MISSING_KEY", "vault:does_not_exist"},
+        };
+        std::vector<std::string> missing;
+        const auto resolved = ResolveVaultEnvironment(
+            in,
+            [](const std::string& name, std::string& out) {
+                if (name == "prod_api") {
+                    out = "sk-live-secret";
+                    return true;
+                }
+                return false;
+            },
+            &missing);
+        CHECK(resolved.size() == 2 && resolved[0].first == "PLAIN" && resolved[0].second == "hello" &&
+              resolved[1].first == "API_KEY" && resolved[1].second == "sk-live-secret");
+        CHECK(missing.size() == 1 && missing[0] == "does_not_exist");
+    }
+
+    std::string wipeMe = "sensitive";
+    WipeString(wipeMe);
+    CHECK(wipeMe.empty());
+    std::vector<wchar_t> wbuf = {L'a', L'b', L'c'};
+    WipeWideBuffer(wbuf);
+    CHECK(wbuf.empty());
+
+#ifdef _WIN32
+    // Real Windows Credential Manager round-trip + ConPTY environment injection.
+    const std::string testName = "tn_unit_test_secret_9f2a";
+    std::string err;
+    DeleteVaultSecret(testName);  // clean slate
+    CHECK(SetVaultSecret(testName, "initial_val_1", &err));
+    const auto names = ListVaultSecrets();
+    CHECK(std::find(names.begin(), names.end(), testName) != names.end());
+    std::string got;
+    CHECK(GetVaultSecret(testName, got) && got == "initial_val_1");
+    CHECK(SetVaultSecret(testName, "vault_val_updated_42", &err));
+    CHECK(GetVaultSecret(testName, got) && got == "vault_val_updated_42");
+    CHECK(!SetVaultSecret("bad*name", "x", &err) && !SetVaultSecret(testName, "", &err));
+
+    // Start a real ConPTY session with one valid vault ref and one missing vault ref.
+    {
+        namespace fs = std::filesystem;
+        const fs::path outPath = fs::temp_directory_path() / L"tn_vault_env_out.txt";
+        std::error_code ec;
+        fs::remove(outPath, ec);
+
+        Profile p;
+        p.name = "Vault CMD";
+        p.kind = "local";
+        p.commandLine = "cmd.exe";
+        p.shellIntegration = false;
+        p.environment = {
+            {"TN_INJECTED", "vault:" + testName},
+            {"TN_MISSING", "vault:tn_no_such_secret_8e1b"},
+        };
+        PaneSession pane(101, p, 80, 24, 500, {}, "");
+        CHECK(pane.Start(nullptr, &err));
+        pane.SendInput("echo GOT=%TN_INJECTED% MISS=%TN_MISSING% > \"" + WideToUtf8(outPath.wstring()) + "\"\r");
+        pane.SendInput("exit 0\r");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+        while (!pane.hasExited() && std::chrono::steady_clock::now() < deadline) {
+            pane.DrainOutput(true);
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        }
+        pane.DrainOutput(true);
+        pane.Terminate();
+
+        std::ifstream f(outPath, std::ios::binary);
+        std::string line((std::istreambuf_iterator<char>(f)), {});
+        CHECK(line.find("GOT=vault_val_updated_42") != std::string::npos);
+        CHECK(line.find("vault:tn_no_such_secret_8e1b") == std::string::npos);
+        // Terminal should also have printed the missing-secret notice.
+        const std::string screen = SessionText(pane.terminal());
+        CHECK(screen.find("tn_no_such_secret_8e1b") != std::string::npos);
+        fs::remove(outPath, ec);
+    }
+
+    CHECK(DeleteVaultSecret(testName, &err));
+    CHECK(!GetVaultSecret(testName, got));
+#endif
 }
 
 static void TestAuditLog() {
@@ -5222,6 +5322,7 @@ int main() {
     TestHosts();
     TestSshKeys();
     TestAuditLog();
+    TestSecretVault();
     TestTunnels();
     TestPowerShellVersions();
     TestSftp();

@@ -1,5 +1,6 @@
 #include "Session.h"
 #include "AuditLog.h"
+#include "SecretVault.h"
 
 #include <algorithm>
 #include <chrono>
@@ -142,14 +143,16 @@ public:
                     list += (list.empty() ? "" : ":") + std::string(name);
             vars.push_back({"WSLENV", list});
         }
-        for (const auto& kv : profile_.environment) {
+        std::vector<std::string> missingSecrets;
+        auto resolvedEnv = ResolveVaultEnvironment(profile_.environment, GetVaultSecret, &missingSecrets);
+        for (auto& kv : resolvedEnv) {
             bool replaced = false;
             for (auto& v : vars)
                 if (_stricmp(v.first.c_str(), kv.first.c_str()) == 0) {
-                    v.second = kv.second;
+                    v.second = std::move(kv.second);
                     replaced = true;
                 }
-            if (!replaced) vars.push_back(kv);
+            if (!replaced) vars.push_back(std::move(kv));
         }
         std::vector<wchar_t> envBlock;
         DWORD createFlags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT;
@@ -172,20 +175,27 @@ public:
             }
             FreeEnvironmentStringsW(baseEnv);
         }
-        for (const auto& kv : vars) {
+        for (auto& kv : vars) {
             std::wstring entry = Utf8ToWide(kv.first + "=" + kv.second);
             envBlock.insert(envBlock.end(), entry.begin(), entry.end());
             envBlock.push_back(L'\0');
+            if (!entry.empty()) SecureZeroMemory(entry.data(), entry.size() * sizeof(wchar_t));
+            WipeString(kv.second);
         }
         envBlock.push_back(L'\0');
 
         BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, createFlags,
                                  envBlock.empty() ? nullptr : envBlock.data(),
                                  cwd.empty() ? nullptr : cwd.c_str(), &si.StartupInfo, &pi_);
+        WipeWideBuffer(envBlock);
         DeleteProcThreadAttributeList(si.lpAttributeList);
         if (!ok) {
             if (errorOut) *errorOut = "CreateProcessW failed (" + profile_.commandLine + "): " + WideToUtf8(LastErrorMessage());
             return false;
+        }
+        for (const std::string& miss : missingSecrets) {
+            const std::string note = "\x1b[33m[Secret vault: \"" + miss + "\" not found in Windows Credential Manager]\x1b[0m\r\n";
+            if (onData_) onData_(note.data(), note.size());
         }
 
         alive_ = true;
