@@ -416,6 +416,26 @@ HWND SettingsDialog::Item(int id) const {
     return nullptr;
 }
 
+bool SettingsDialog::TranslateKey(const MSG& msg) {
+    if (!hwnd_ || msg.message != WM_KEYDOWN || (GetKeyState(VK_CONTROL) & 0x8000) == 0) return false;
+    if (msg.hwnd != hwnd_ && !IsChild(hwnd_, msg.hwnd)) return false;
+    if (GetFocus() == Item(kIdCapture)) return false;  // Ctrl+Tab may be the shortcut being set
+    int step = 0;
+    if (msg.wParam == VK_TAB) step = (GetKeyState(VK_SHIFT) & 0x8000) ? -1 : 1;
+    else if (msg.wParam == VK_NEXT) step = 1;
+    else if (msg.wParam == VK_PRIOR) step = -1;
+    if (step == 0) return false;
+    const int current = static_cast<int>(SendDlgItemMessageW(hwnd_, kIdTabs, TCM_GETCURSEL, 0, 0));
+    const int next = ((current < 0 ? 0 : current) + step + kPageCount) % kPageCount;
+    const HWND focus = GetFocus();
+    const bool inPage = current >= 0 && current < kPageCount && focus && IsChild(pages_[current], focus);
+    ShowPage(next);
+    // Focus on the page that went away would be on a hidden control: to the new page's first one instead.
+    if (inPage)
+        if (HWND first = GetNextDlgTabItem(pages_[next], nullptr, FALSE)) SetFocus(first);
+    return true;
+}
+
 void SettingsDialog::ShowPage(int page) {
     SendDlgItemMessageW(hwnd_, kIdTabs, TCM_SETCURSEL, static_cast<WPARAM>(page), 0);
     for (int i = 0; i < kPageCount; ++i) ShowWindow(pages_[i], i == page ? SW_SHOW : SW_HIDE);

@@ -189,7 +189,9 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const La
 int AppWindow::MessageLoop() {
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0)) {
-        if (settingsDialog_.hwnd() && IsDialogMessageW(settingsDialog_.hwnd(), &msg)) continue;
+        if (settingsDialog_.hwnd() &&
+            (settingsDialog_.TranslateKey(msg) || IsDialogMessageW(settingsDialog_.hwnd(), &msg)))
+            continue;
         if (plugins_) {
             bool handled = false;
             for (HWND dialog : plugins_->dialogs())

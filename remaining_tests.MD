@@ -55,7 +55,6 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **The Administrator shells' approval prompt** (Windows is set to approve without asking).
 - [ ] **The TFTP server's firewall button**, which changes the system's firewall settings, so only with a go-ahead.
 - [ ] **The Session Finished notification** seen on screen.
-- [ ] **Keyboard navigation** in the Settings dialog.
 - [ ] **VNC, the rest:** AltGr characters and dead keys on a keyboard layout that has them, typed for real (dead keys were tested by posting the messages Windows sends); servers other than TigerVNC and x11vnc (RealVNC, UltraVNC, macOS Screen Sharing with a VNC password); ZRLE from x11vnc and other servers; a slow network (the window waits for a message being read before it paints).
 - [ ] **The files sidebar in the light theme** (the rest of the themes and backdrops is tested). Needs an SSH host with SFTP.
 - [ ] **Starting at sign-in for real:** signing out and in with the box ticked (Termi-nous waiting in the notification area, the hotkey working), and the box ticked by a real click and Save by a real key.

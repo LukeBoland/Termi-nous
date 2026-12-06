@@ -205,6 +205,8 @@ Press `Ctrl+Alt+Space`.
 
 - **General:** which tabs to show and in what order, auto-hide, starting Termi-nous when you sign in to Windows, *Open in Termi-nous* in Explorer's menu for folders, drives and a folder's background (on Windows 11, under *Show more options*), and which monitor to use. Started at sign-in, it waits in the notification area (a pinned tab bar shows) until you press the hotkey. The setting is Windows' own startup entry, so Task Manager's *Startup apps* page shows it and can turn it off too. A hidden tab takes up no shortcut key. If a session of that kind is open, its tab is shown at the end until you close it.
 - **Shortcuts:** select an action, click the box and press the new keys.
+
+In the dialog, `Ctrl+Tab` and `Ctrl+Shift+Tab` (or `Ctrl+Page Down` and `Ctrl+Page Up`) change page, except in the box where a shortcut is being pressed, which takes them.
 - **Plugins:** which are loaded, and each one's own settings. See [Plugins](#plugins).
 
 The plugins have windows of their own for what they keep, opened with *Settings...* on the Plugins page, from the command palette, or with *Add a host...* and the like in their tab's submenu:

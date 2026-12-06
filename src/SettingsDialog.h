@@ -62,6 +62,13 @@ private:
     void OnCommand(WORD id, WORD code);
     void ShowPage(int page);
     HWND Item(int id) const;  // a control on any page
+    // Ctrl+Tab and Ctrl+Shift+Tab (or Ctrl+Page Down and Up) for a message to the dialog: the next or previous
+    // page, as in Windows' own dialogs with tabs. Not while a shortcut is being pressed in its box, which takes
+    // them. Whether it was one; called before IsDialogMessage.
+public:
+    bool TranslateKey(const MSG& msg);
+
+private:
     void FillOrder(int selected);
     void MoveSection(int delta);
     void LabelSections();
