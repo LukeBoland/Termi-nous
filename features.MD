@@ -96,7 +96,7 @@ A Windows multi-terminal host should feel like a modern terminal workspace: fast
 
 ### 9. Customization and theming
 - Allow themes, fonts, icon packs, transparency, and background image support.
-- Provide dark, light, and high-contrast modes.
+- Provide dark, light, and high-contrast modes consistently across the entire UI (tab bar, section menus, command palette, overlays, pane headers, status banners, and high-contrast borders/text).
 - Support per-profile appearance settings and custom color palettes.
 - Make theme presets easy to import/export.
 
@@ -150,7 +150,7 @@ A Windows multi-terminal host should feel like a modern terminal workspace: fast
 - Provide an optional collapsible inspector for rendering structured command output such as JSON, YAML, CSV tables, and Markdown. *(Done, as the Output Inspector plugin: JSON, YAML, CSV, column tables and Markdown.)*
 
 ### 18. Configuration portability and dynamic discovery
-- Store user configuration in a clean, schema-validated `JSONC` or `TOML` file for easy Git/dotfiles synchronization while keeping secrets isolated in Windows secure storage.
+- Store user configuration in a clean, schema-validated `JSONC` file for easy Git/dotfiles synchronization while keeping secrets isolated in Windows secure storage.
 - Support shared, version-controlled team connection books for importing or syncing common SSH/RDP/Serial host inventories and command snippets across a team.
 - Automatically discover and populate connection profiles from `~/.ssh/config`, installed WSL distributions, Docker/Podman containers, Hyper-V VMs, and cloud CLIs (AWS SSM, Azure Bastion, GCP IAP).
 
@@ -173,3 +173,10 @@ The experience should feel like a high-quality terminal workspace, not just a ta
 - maintain reliable local and remote sessions,
 - customize the environment without friction, and
 - work efficiently with minimal distraction.
+
+## Remaining Gaps & Polish
+- **Password Managers deeper integration (§16):** Fill the SSH askpass dialog (tunnels and SFTP) directly from Password Managers, and allow linking saved SSH, RDP, VNC, and FTP hosts to Secret Vault or Password Manager entries.
+- **PowerToys Run integration (§4):** Launch Termi-nous profiles, folders, and named workspaces directly from PowerToys Run.
+- **Everything Search → SFTP upload (§7):** Send a file or folder found in Everything Search straight to the active SSH session's remote files (SFTP) sidebar for upload.
+- **Light & High-Contrast UI polish (§9 / §13):** Extend `light` and `highContrast` styling consistently to the command palette, overlays, pane headers, status banners, and borders/focus indicators rather than only the tab bar and panel background.
+- **Documentation cleanup (`readme.MD`):** Bring the `## Development` file table and feature summary up to date with all current modules and plugins.

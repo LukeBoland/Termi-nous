@@ -180,3 +180,11 @@ Also in the specification and not found in the code (a search by name, so some m
 - [x] Icon packs: built-in (`none`, `minimal`, `emoji`, `nerd`) and custom/imported JSON icon packs for section tabs and pane headers, with *Choose Icon Pack...* picker ([IconPack.cpp](src/IconPack.cpp), [Renderer.cpp](src/Renderer.cpp))
 - [x] Named saved workspaces, which are also groups of sessions opened together: from the command palette, `--workspace` and the Jump List ([Workspace.cpp](src/Workspace.cpp))
 - [x] Importing Windows Terminal's profiles and colour schemes (a palette command, [WtImport.cpp](src/WtImport.cpp))
+
+Remaining gaps and polish (tracked in [features.MD](features.MD)):
+
+- [ ] **Light & High-Contrast UI polish:** extend `light` and `highContrast` themes across the command palette, overlays, pane headers, status banners, and high-contrast borders/text
+- [ ] **Everything Search → SFTP upload:** send a found file or folder from Everything Search directly to the active SSH remote files sidebar for upload
+- [ ] **Password Managers deeper integration:** fill the SSH askpass box from Password Managers and link saved SSH/RDP/VNC/FTP hosts to Secret Vault or Password Manager entries
+- [ ] **PowerToys Run integration:** launch Termi-nous profiles and named workspaces from PowerToys Run
+- [ ] **Documentation cleanup (`readme.MD`):** update the `## Development` file table and feature status summary
