@@ -70,9 +70,13 @@ target_include_directories(tn_containers PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plug
 target_link_libraries(tn_containers PUBLIC terminous_core)
 terminous_warnings(tn_containers)
 
-add_library(tn_everything STATIC plugins/everything/ShellPaths.cpp plugins/everything/EverythingIpc.cpp)
+add_library(tn_everything STATIC plugins/everything/ShellPaths.cpp plugins/everything/EverythingIpc.cpp
+    plugins/everything/FallbackSearch.cpp)
 target_include_directories(tn_everything PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/everything)
 target_link_libraries(tn_everything PUBLIC terminous_core)
+if(WIN32)
+    target_link_libraries(tn_everything PUBLIC ole32 oleaut32)
+endif()
 terminous_warnings(tn_everything)
 
 add_library(tn_vault STATIC plugins/vault/VaultParse.cpp)

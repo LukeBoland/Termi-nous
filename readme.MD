@@ -31,7 +31,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - **Shells:** Command Prompt, every installed WSL distribution, and every version of PowerShell are found automatically. See [PowerShell versions](#powershell-versions).
 - **Git Bash** (plugin), found where Git for Windows puts it.
 - **AI agents** (plugin): Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, Aider, OpenCode, Hermes, OpenClaw, Goose, OpenHands, Crush, Amp, Kimi CLI, Qwen Code and DeepSeek, installed in Windows or in WSL, each started in the folder you choose. See [AI agents](#ai-agents).
-- **File search** (plugin): `Ctrl+Shift+J` finds files and folders by name across all drives with [Everything](https://www.voidtools.com/), then puts the path in the terminal (translated for WSL and Git Bash, and quoted as the shell needs), changes to the folder, opens a new session there, opens the file, or shows it in Explorer. Everything must be running; the window offers to start it.
+- **File search** (plugin): `Ctrl+Shift+J` finds files and folders by name across all drives with [Everything](https://www.voidtools.com/) when it is running, and falls back to Windows Search and a scan of the active session's folder when it isn't (or when `"everything": { "useEverything": false }` is set). The fallback supports multiple terms, quoted phrases, `*` and `?` wildcards, `ext:`, `folder:`, and `file:`. Chosen paths are put into the terminal (translated for WSL and Git Bash, and quoted as the shell needs), `cd`'d to, opened in a new session, opened, or shown in Explorer; the window still offers *Start Everything* when Everything is installed and not running.
 - **Passwords** (plugin): `Ctrl+Shift+U` types a password or user name from a password manager into the session in use, such as at a login or `sudo` prompt. See [Password managers](#password-managers).
 - **DOSBox** (plugin): DOSBox, DOSBox-X and DOSBox Staging in a pane of their own, with a folder of your choice, or a saved game's, as `C:`. See [DOSBox](#dosbox).
 - **Containers** (plugin): a shell in any running Docker or Podman container, from the Containers tab. It uses bash if the container has it, and sh if not. The list is fetched again when you open the tab's menu; if the engine isn't running, the menu says so.
@@ -508,7 +508,7 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 | AI Agents | `agents.dll` | The AI Agents tab: AI coding agents installed in Windows or WSL, each started in a folder you choose |
 | DOSBox | `dosbox.dll` | The DOSBox tab: DOSBox, DOSBox-X and DOSBox Staging, with a folder or a saved game as C: |
 | Containers | `containers.dll` | The Containers tab: a shell in each running Docker or Podman container |
-| Everything Search | `everything.dll` | Finding files by name with Everything, for their paths in the terminal |
+| Everything Search | `everything.dll` | Finding files by name with Everything, or Windows Search and the active folder as a fallback, for their paths in the terminal |
 | Output Inspector | `inspector.dll` | JSON, YAML, CSV, column tables and Markdown from a session, as a tree or a table |
 | Git Bash | `gitbash.dll` | The Git Bash tab, and Git Bash as administrator |
 | AI Assistant | `assistant.dll` | The AI Assistant panel, suggested commands, and the assistant's settings |
@@ -579,7 +579,7 @@ Before relying on this, know that:
 | `plugins/FolderKit` | Folders for plugins: a terminal's folder as a Windows one, and recent folders |
 | `tests/fake_dosbox.cpp` | A stand-in for DOSBox, for testing the plugin where DOSBox isn't installed |
 | `tests/xfer_peer.cpp` | A telnet server on loopback that sends and receives files, for testing transfers without a device |
-| `plugins/everything` | Searching with Everything, and paths as each shell wants them |
+| `plugins/everything` | Searching with Everything, Windows Search and folder-scan fallback, and paths as each shell wants them |
 | `plugins/gitbash` | Git Bash |
 | `plugins/vault` | Password managers: Credential Manager, 1Password, Bitwarden, KeePassXC and Dashlane |
 | `plugins/serial` | Serial ports: finding them, configurations, sessions and their window |

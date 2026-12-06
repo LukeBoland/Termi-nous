@@ -30,6 +30,7 @@
 #include "../plugins/agents/Agents.h"
 #include "../plugins/containers/Containers.h"
 #include "../plugins/everything/EverythingIpc.h"
+#include "../plugins/everything/FallbackSearch.h"
 #include "../plugins/everything/ShellPaths.h"
 #include "../plugins/vault/VaultParse.h"
 #include "../plugins/ftp/FtpCore.h"
@@ -4481,6 +4482,107 @@ static void TestShellPaths() {
     CHECK(CdCommand("D:\\src", ShellKind::PowerShell) == "cd D:\\src");
 }
 
+static void TestFallbackSearch() {
+    using namespace tn::everything;
+    // Query parsing: words, quotes, extensions, folder/file filters.
+    {
+        const ParsedQuery empty = ParseQuery(L"   \t  ");
+        CHECK(empty.empty());
+        const ParsedQuery q = ParseQuery(L"\"my report\" ext:cpp;.H;log folder:src");
+        CHECK(!q.empty() && q.foldersOnly && !q.filesOnly);
+        CHECK(q.terms.size() == 2 && q.terms[0] == L"my report" && q.terms[1] == L"src");
+        CHECK(q.extensions.size() == 3 && q.extensions[0] == L"cpp" && q.extensions[1] == L"h" && q.extensions[2] == L"log");
+        const ParsedQuery files = ParseQuery(L"file:main*.cpp");
+        CHECK(files.filesOnly && !files.foldersOnly && files.terms.size() == 1 && files.terms[0] == L"main*.cpp");
+    }
+
+    // Wildcards and matching.
+    CHECK(WildcardMatch(L"Main_Test.cpp", L"main_*.CPP"));
+    CHECK(WildcardMatch(L"a.txt", L"?.txt") && !WildcardMatch(L"ab.txt", L"?.txt"));
+    CHECK(WildcardMatch(L"foobarbaz", L"*bar*") && !WildcardMatch(L"foobarbaz", L"*qux*"));
+    CHECK(MatchesQuery(ParseQuery(L"foo bar"), L"MyFooBar.txt", L"C:\\work", false));
+    CHECK(!MatchesQuery(ParseQuery(L"foo baz"), L"MyFooBar.txt", L"C:\\work", false));
+    CHECK(MatchesQuery(ParseQuery(L"ext:cpp;h"), L"App.CPP", L"C:\\work", false));
+    CHECK(!MatchesQuery(ParseQuery(L"ext:cpp;h"), L"App.cpp", L"C:\\work", true));  // folders have no file extension match
+    CHECK(MatchesQuery(ParseQuery(L"folder:src"), L"src", L"C:\\work", true));
+    CHECK(!MatchesQuery(ParseQuery(L"folder:src"), L"src.txt", L"C:\\work", false));
+    CHECK(MatchesQuery(ParseQuery(L"file:notes"), L"notes.md", L"C:\\work", false));
+    CHECK(!MatchesQuery(ParseQuery(L"file:notes"), L"notes", L"C:\\work", true));
+    CHECK(MatchesQuery(ParseQuery(L"sub/alpha"), L"alpha.txt", L"C:\\work\\sub", false));
+    CHECK(MatchesQuery(ParseQuery(L"*.log"), L"app.log", L"C:\\work", false));
+
+    // Windows Search SQL generation and escaping (indexed CONTAINS for word tokens, FileExtension for *.ext).
+    {
+        CHECK(BuildWindowsSearchSql(ParseQuery(L""), 50).empty());
+        const std::wstring sql = BuildWindowsSearchSql(ParseQuery(L"it's 100%_a[1] ext:txt;md file:"), 50);
+        CHECK(sql.find(L"SELECT TOP 100 ") == 0);
+        CHECK(sql.find(L"SCOPE='file:'") != std::wstring::npos);
+        CHECK(sql.find(L"System.ItemType <> 'Directory'") != std::wstring::npos);
+        CHECK(sql.find(L"System.FileExtension = '.txt' OR System.FileExtension = '.md'") != std::wstring::npos);
+        CHECK(sql.find(L"CONTAINS(System.ItemName, '\"it*\"')") != std::wstring::npos);
+        CHECK(sql.find(L"CONTAINS(System.ItemName, '\"100*\"')") != std::wstring::npos);
+        const std::wstring extSql = BuildWindowsSearchSql(ParseQuery(L"*.cpp"), 50);
+        CHECK(extSql.find(L"System.FileExtension = '.cpp'") != std::wstring::npos);
+        const std::wstring symSql = BuildWindowsSearchSql(ParseQuery(L"--- %_["), 50);
+        CHECK(symSql.find(L"System.ItemName LIKE '%[%][_][[]%'") != std::wstring::npos);
+        const std::wstring wsql = BuildWindowsSearchSql(ParseQuery(L"sub/foo*.cpp folder:"), 500);
+        CHECK(wsql.find(L"SELECT TOP 500 ") == 0);
+        CHECK(wsql.find(L"System.ItemType = 'Directory'") != std::wstring::npos);
+        CHECK(wsql.find(L"CONTAINS(System.ItemPathDisplay, '\"sub*\"')") != std::wstring::npos);
+        CHECK(wsql.find(L"CONTAINS(System.ItemPathDisplay, '\"foo*\"')") != std::wstring::npos);
+    }
+
+    // Session working directory normalization.
+    CHECK(LocalFolderFromCwd("C:\\work\\repo\\") == L"C:\\work\\repo");
+    CHECK(LocalFolderFromCwd("C:\\") == L"C:\\");
+    CHECK(LocalFolderFromCwd("\\\\wsl.localhost\\Ubuntu\\home\\me\\") == L"\\\\wsl.localhost\\Ubuntu\\home\\me");
+    CHECK(LocalFolderFromCwd("/mnt/c/Users/test") == L"C:\\Users\\test");
+    CHECK(LocalFolderFromCwd("/mnt/d") == L"D:\\");
+    CHECK(LocalFolderFromCwd("/home/user/repo").empty());
+    CHECK(LocalFolderFromCwd("").empty());
+
+    // Directory scan and FallbackSearch against a real temporary folder tree.
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / L"tn_fallback_scan_unit_test";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    CHECK(fs::create_directories(root / L"sub" / L"nested", ec));
+    CHECK(fs::create_directories(root / L"notes_dir", ec));
+    {
+        std::ofstream(root / L"sub" / L"nested" / L"alpha_notes.log") << "a";
+        std::ofstream(root / L"sub" / L"beta.cpp") << "b";
+        std::ofstream(root / L"sub" / L"readme.md") << "r";
+    }
+    const std::wstring rootW = root.wstring();
+    std::vector<Hit> hits;
+    CHECK(DirectoryScanSearch(L"notes", rootW, 50, hits) && hits.size() == 2);
+    CHECK(DirectoryScanSearch(L"notes ext:log", rootW, 50, hits) && hits.size() == 1 && hits[0].name == L"alpha_notes.log" &&
+          !hits[0].isFolder);
+    CHECK(DirectoryScanSearch(L"folder:notes", rootW, 50, hits) && hits.size() == 1 && hits[0].name == L"notes_dir" &&
+          hits[0].isFolder);
+    CHECK(DirectoryScanSearch(L"file:notes", rootW, 50, hits) && hits.size() == 1 && !hits[0].isFolder);
+    CHECK(DirectoryScanSearch(L"nested/alpha", rootW, 50, hits) && hits.size() == 1 && hits[0].name == L"alpha_notes.log");
+    CHECK(DirectoryScanSearch(L"*.cpp", rootW, 50, hits) && hits.size() == 1 && hits[0].name == L"beta.cpp");
+    CHECK(DirectoryScanSearch(L"sub", rootW, 1, hits) && hits.size() == 1);  // maxResults cap
+    std::atomic<bool> cancelled{true};
+    CHECK(DirectoryScanSearch(L"notes", rootW, 50, hits, &cancelled) && hits.empty());
+    CHECK(!DirectoryScanSearch(L"notes", (root / L"does_not_exist").wstring(), 50, hits));
+
+    FallbackSource source = FallbackSource::None;
+    std::wstring error;
+    CHECK(FallbackSearch(L"alpha_notes ext:log", rootW, 50, hits, source, error));
+    CHECK(hits.size() == 1 && hits[0].name == L"alpha_notes.log" &&
+          (source == FallbackSource::FolderScan || source == FallbackSource::Both));
+#ifdef _WIN32
+    // Windows Search query directly: must not crash or leak whether WSearch is running or stopped.
+    std::vector<Hit> wsHits;
+    std::wstring wsError;
+    const bool wsOk = WindowsSearch(L"tn-no-such-file-anywhere-9c2e", 10, wsHits, wsError);
+    CHECK(wsOk ? wsHits.empty() : !wsError.empty());
+#endif
+    fs::remove_all(root, ec);
+}
+
 #ifdef _WIN32
 // Against Everything itself, when TN_EVERYTHING_TEST is set and it is running.
 static void TestEverythingLive() {
@@ -4852,6 +4954,7 @@ int main() {
     TestAgents();
     TestContainers();
     TestShellPaths();
+    TestFallbackSearch();
     TestVaultParsing();
     TestFtpParsing();
     TestDosBox();

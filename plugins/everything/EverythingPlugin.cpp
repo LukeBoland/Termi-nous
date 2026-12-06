@@ -1,11 +1,17 @@
-// The Everything plugin: find files and folders by name across all drives with Everything (voidtools), then put the
-// path in the terminal, change to the folder, open a session there, or open the file.
+// The Everything plugin: find files and folders by name across all drives with Everything (voidtools) when it is
+// running, or fall back to Windows Search and the active session's folder when it isn't, then put the path in the
+// terminal, change to the folder, open a session there, or open the file.
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../PluginKit.h"
 #include "DialogKit.h"
 #include "EverythingIpc.h"
+#include "FallbackSearch.h"
 #include "ShellPaths.h"
 #include "Utf.h"
 
@@ -24,12 +30,40 @@ enum : WORD {
     kIdQuery = 100, kIdResults, kIdStatus, kIdCd, kIdSession, kIdOpen, kIdShow, kIdCopy, kIdStart,
 };
 constexpr UINT_PTR kTimerSearch = 1;
+constexpr UINT kMsgFallbackDone = WM_APP + 1;
 constexpr unsigned kMaxResults = 200;
 
 HWND g_window = nullptr;
 std::vector<Hit> g_hits;
 ShellKind g_shell = ShellKind::Other;  // of the session in use when the window opened
+std::wstring g_cwd;                    // active session's local Windows folder, for fallback directory scanning
 bool g_haveSession = false;
+
+// Background worker for Windows Search / folder scan fallback, cancelled on each keystroke and joined on Close/Unload.
+std::thread g_worker;
+std::mutex g_workerLock;
+std::condition_variable g_workerCv;
+std::atomic<bool> g_cancel{false};
+std::atomic<unsigned> g_generation{0};
+bool g_workerQuit = false;
+bool g_hasWork = false;
+std::wstring g_workQuery;
+std::wstring g_workRoot;
+unsigned g_workGen = 0;
+HWND g_workTarget = nullptr;
+
+std::mutex g_resultLock;
+unsigned g_resultGen = 0;
+std::vector<Hit> g_resultHits;
+FallbackSource g_resultSource = FallbackSource::None;
+std::wstring g_resultError;
+bool g_resultOk = false;
+
+bool UseEverythingSetting() {
+    if (!plugin::Host()) return true;
+    const Json j = plugin::Setting("everything");
+    return j["useEverything"].asBool(true);
+}
 
 std::wstring EverythingProgram() {
     for (const wchar_t* p : {L"%ProgramFiles%\\Everything\\Everything.exe", L"%ProgramFiles(x86)%\\Everything\\Everything.exe",
@@ -63,39 +97,166 @@ void UpdateButtons() {
         EnableWindow(Item(kIdCd), FALSE);
     }
     const bool running = EverythingRunning();
-    ShowWindow(Item(kIdStart), !running && !EverythingProgram().empty() ? SW_SHOW : SW_HIDE);
+    ShowWindow(Item(kIdStart), UseEverythingSetting() && !running && !EverythingProgram().empty() ? SW_SHOW : SW_HIDE);
 }
 
-void Search() {
-    const std::wstring query = Utf8ToWide(GetText(g_window, kIdQuery));
+void StopWorker() {
+    g_cancel.store(true, std::memory_order_relaxed);
+    ++g_generation;
+    {
+        std::lock_guard<std::mutex> lock(g_workerLock);
+        g_workerQuit = true;
+        g_hasWork = false;
+        g_workTarget = nullptr;
+    }
+    g_workerCv.notify_all();
+    if (g_worker.joinable()) g_worker.join();
+    {
+        std::lock_guard<std::mutex> lock(g_workerLock);
+        g_workerQuit = false;
+    }
+}
+
+void EnsureWorker() {
+    if (g_worker.joinable()) return;
+    g_worker = std::thread([] {
+        for (;;) {
+            std::wstring query, root;
+            unsigned gen = 0;
+            HWND target = nullptr;
+            {
+                std::unique_lock<std::mutex> lock(g_workerLock);
+                g_workerCv.wait(lock, [] { return g_workerQuit || g_hasWork; });
+                if (g_workerQuit) return;
+                query = std::move(g_workQuery);
+                root = std::move(g_workRoot);
+                gen = g_workGen;
+                target = g_workTarget;
+                g_hasWork = false;
+                g_cancel.store(false, std::memory_order_relaxed);
+            }
+            std::vector<Hit> hits;
+            FallbackSource source = FallbackSource::None;
+            std::wstring error;
+            const bool ok = FallbackSearch(query, root, kMaxResults, hits, source, error, &g_cancel);
+            if (g_cancel.load(std::memory_order_relaxed) || gen != g_generation.load(std::memory_order_relaxed)) continue;
+            {
+                std::lock_guard<std::mutex> lock(g_resultLock);
+                g_resultGen = gen;
+                g_resultHits = std::move(hits);
+                g_resultSource = source;
+                g_resultError = std::move(error);
+                g_resultOk = ok;
+            }
+            if (target) PostMessageW(target, kMsgFallbackDone, static_cast<WPARAM>(gen), 0);
+        }
+    });
+}
+
+void StartFallback(const std::wstring& query) {
+    EnsureWorker();
+    const unsigned gen = ++g_generation;
+    g_cancel.store(true, std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> lock(g_workerLock);
+        g_workQuery = query;
+        g_workRoot = g_cwd;
+        g_workGen = gen;
+        g_workTarget = g_window;
+        g_hasWork = true;
+    }
+    g_workerCv.notify_one();
+}
+
+std::wstring SourceSuffix(FallbackSource source) {
+    switch (source) {
+        case FallbackSource::WindowsSearch: return L" (Windows Search)";
+        case FallbackSource::FolderScan: return L" (folder scan)";
+        case FallbackSource::Both: return L" (Windows Search and folder)";
+        case FallbackSource::None: return L"";
+    }
+    return L"";
+}
+
+void ShowResults(std::vector<Hit> hits, const std::wstring& suffix) {
     HWND list = Item(kIdResults);
     SendMessageW(list, WM_SETREDRAW, FALSE, 0);
     SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
-    g_hits.clear();
-    if (query.empty()) {
-        SetStatus(EverythingRunning() ? L"Type part of a name. Everything's search syntax works too, such as ext:log or "
-                                        L"folder:src."
-                                      : L"Everything isn't running. Start it to search.");
-    } else {
-        std::wstring error;
-        if (!EverythingSearch(query, kMaxResults, g_hits, error)) {
-            SetStatus(error + (EverythingRunning() ? L"" : L" Start it to search."));
-        } else {
-            for (size_t i = 0; i < g_hits.size(); ++i)
-                SetRow(list, static_cast<int>(i), {g_hits[i].name + (g_hits[i].isFolder ? L"\\" : L""), g_hits[i].folder});
-            SelectRow(list, 0, static_cast<int>(g_hits.size()));
-            const size_t n = g_hits.size();
-            SetStatus(n == 0 ? L"Nothing matches."
-                      : n >= kMaxResults ? L"The first " + std::to_wstring(n) + L" matches. Type more to narrow them down."
-                                         : std::to_wstring(n) + (n == 1 ? L" match." : L" matches."));
-        }
-    }
+    g_hits = std::move(hits);
+    for (size_t i = 0; i < g_hits.size(); ++i)
+        SetRow(list, static_cast<int>(i), {g_hits[i].name + (g_hits[i].isFolder ? L"\\" : L""), g_hits[i].folder});
+    SelectRow(list, 0, static_cast<int>(g_hits.size()));
+    const size_t n = g_hits.size();
+    SetStatus(n == 0 ? L"Nothing matches" + suffix + L"."
+              : n >= kMaxResults ? L"The first " + std::to_wstring(n) + L" matches" + suffix + L". Type more to narrow them down."
+                                 : std::to_wstring(n) + (n == 1 ? L" match" : L" matches") + suffix + L".");
     SendMessageW(list, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(list, nullptr, TRUE);
     UpdateButtons();
 }
 
+void Search() {
+    const std::wstring query = Utf8ToWide(GetText(g_window, kIdQuery));
+    const bool useEverything = UseEverythingSetting() && EverythingRunning();
+    if (query.empty()) {
+        g_cancel.store(true, std::memory_order_relaxed);
+        ++g_generation;
+        HWND list = Item(kIdResults);
+        SendMessageW(list, WM_SETREDRAW, FALSE, 0);
+        SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+        g_hits.clear();
+        SetStatus(useEverything ? L"Type part of a name. Everything's search syntax works too, such as ext:log or folder:src."
+                  : UseEverythingSetting()
+                      ? L"Everything isn't running. Type part of a name to search with Windows Search and the current folder."
+                      : L"Type part of a name to search with Windows Search and the current folder.");
+        SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+        InvalidateRect(list, nullptr, TRUE);
+        UpdateButtons();
+        return;
+    }
+    if (useEverything) {
+        g_cancel.store(true, std::memory_order_relaxed);
+        ++g_generation;
+        std::vector<Hit> hits;
+        std::wstring error;
+        if (EverythingSearch(query, kMaxResults, hits, error)) {
+            ShowResults(std::move(hits), L"");
+            return;
+        }
+    }
+    // Fallback when Everything isn't running (or failed to answer): search asynchronously via Windows Search + folder scan.
+    SetStatus(L"Searching...");
+    StartFallback(query);
+    UpdateButtons();
+}
+
+void OnFallbackDone(unsigned gen) {
+    if (!g_window || gen != g_generation.load(std::memory_order_relaxed)) return;
+    std::vector<Hit> hits;
+    FallbackSource source = FallbackSource::None;
+    std::wstring error;
+    bool ok = false;
+    {
+        std::lock_guard<std::mutex> lock(g_resultLock);
+        if (g_resultGen != gen) return;
+        hits = std::move(g_resultHits);
+        source = g_resultSource;
+        error = std::move(g_resultError);
+        ok = g_resultOk;
+    }
+    if (!ok) {
+        HWND list = Item(kIdResults);
+        SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+        g_hits.clear();
+        SetStatus(error.empty() ? L"Fallback search failed." : error);
+        UpdateButtons();
+        return;
+    }
+    ShowResults(std::move(hits), SourceSuffix(source));
+}
+
 void Close() {
+    StopWorker();
     if (!g_window) return;
     if (plugin::Host()) plugin::Host()->RemoveDialog(plugin::Host()->host, g_window);
     DestroyWindow(g_window);
@@ -163,6 +324,9 @@ INT_PTR CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_INITDIALOG:
             return TRUE;
+        case kMsgFallbackDone:
+            OnFallbackDone(static_cast<unsigned>(wParam));
+            return TRUE;
         case WM_TIMER:
             if (wParam == kTimerSearch) {
                 KillTimer(hwnd, kTimerSearch);
@@ -203,9 +367,11 @@ INT_PTR CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 }
 
 void Show() {
-    // The session in use decides how paths are written into it.
+    // The session in use decides how paths are written into it, and which folder the fallback scan checks.
+    g_cwd.clear();
     g_haveSession = plugin::Host()->GetActiveSession(plugin::Host()->host, nullptr, [](void*, const TnActiveSession* s) {
         g_shell = ShellOf(s->kind ? s->kind : "", s->commandLine ? s->commandLine : "");
+        g_cwd = LocalFolderFromCwd(s->workingDirectory ? s->workingDirectory : "");
     }) != 0;
     if (g_window) {
         SetForegroundWindow(g_window);
@@ -245,7 +411,7 @@ void Show() {
         SetWindowPos(g_window, HWND_TOP, w.left + (w.right - w.left - (r.right - r.left)) / 2,
                      w.top + (w.bottom - w.top - (r.bottom - r.top)) / 3, 0, 0, SWP_NOSIZE);
     }
-    Search();  // says what to do, or that Everything isn't running
+    Search();
     ShowWindow(g_window, SW_SHOW);
     SetForegroundWindow(g_window);
     SetFocus(Item(kIdQuery));
@@ -274,8 +440,9 @@ const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "everything",
     "Everything Search",
-    "Finds files and folders by name across all drives with Everything (voidtools), which must be running, then puts "
-    "the path in the terminal, changes to the folder, opens a session there, or opens the file. Ctrl+Shift+J.",
+    "Finds files and folders by name across all drives with Everything (voidtools), falling back to Windows Search and "
+    "the active folder when it isn't running, then puts the path in the terminal, changes to the folder, opens a "
+    "session there, or opens the file. Ctrl+Shift+J.",
     "1.0",
     Load,
     nullptr,
