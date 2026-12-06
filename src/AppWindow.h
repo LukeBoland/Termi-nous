@@ -235,6 +235,7 @@ private:
     bool lastFocused_ = false;
     bool trayMenu_ = false;         // the notification area menu is open
     HWND returnFocus_ = nullptr;    // window in use before the panel took the focus
+    HWND focusOnDeactivate_ = nullptr;  // the child window that had the keyboard when another window was activated
     UINT taskbarCreated_ = 0;
     bool fullscreen_ = false;
 

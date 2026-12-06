@@ -264,6 +264,19 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             else if (LOWORD(lParam) == WM_RBUTTONUP) ShowTrayMenu();
             return 0;
 
+        case WM_ACTIVATE:
+            // Back in use, the keyboard goes where it was, such as the AI Assistant's box, rather than to the window
+            // itself (which is what Windows does), so the panel sliding away and back loses nothing.
+            if (LOWORD(wParam) == WA_INACTIVE) {
+                const HWND focus = GetFocus();
+                focusOnDeactivate_ = focus && IsChild(hwnd_, focus) ? focus : nullptr;
+            } else if (!HIWORD(wParam) && focusOnDeactivate_ && IsWindow(focusOnDeactivate_) &&
+                       IsChild(hwnd_, focusOnDeactivate_) && IsWindowVisible(focusOnDeactivate_)) {
+                SetFocus(focusOnDeactivate_);
+                return 0;
+            }
+            break;
+
         case WM_SIZE: {
             UINT w = LOWORD(lParam), h = HIWORD(lParam);
             renderer_.Resize(w, h);
