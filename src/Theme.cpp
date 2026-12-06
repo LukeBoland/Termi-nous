@@ -139,4 +139,139 @@ std::vector<Json> ParseSchemeFile(const std::string& text, const std::string& fa
     return out;
 }
 
+UiPalette UiPaletteFor(const std::string& theme) {
+    UiPalette p;
+    if (theme == "light") {
+        p.isLight = true;
+        p.chromeBg = 0xEAECEF;
+        p.divider = 0xC8CCD0;
+
+        p.barBg = 0xDFE3E8;
+        p.tabActiveBg = 0xFFFFFF;
+        p.tabInactiveBg = 0xD2D7DF;
+        p.tabActiveText = 0x111827;
+        p.tabInactiveText = 0x374151;
+        p.tabActiveBorder = 0xCBD5E1;
+        p.tabInactiveBorder = 0xC5CCD6;
+        p.tabBorderWidth = 1.0f;
+        p.badgeInactiveBg = 0x526071;
+        p.badgeText = 0xFFFFFF;
+        p.switchOffTrack = 0xB8BFCA;
+        p.switchOnTrack = 0x2563EB;
+        p.switchOffKnob = 0xFFFFFF;
+        p.switchOnKnob = 0xFFFFFF;
+        p.switchText = 0x1F2937;
+
+        p.menuBg = 0xFFFFFF;
+        p.menuBorderOverride = 0;
+        p.menuBorderWidth = 1.5f;
+        p.menuSeparator = 0xD2D7DF;
+        p.menuSelection = 0xDBEAFE;
+        p.menuSelectionAlpha = 1.0f;
+        p.menuText = 0x111827;
+        p.menuSelectedText = 0x0F172A;
+        p.menuMutedText = 0x4B5563;
+        p.menuSelectedMutedText = 0x334155;
+
+        p.paneHeaderActiveBg = 0xE5EAF0;
+        p.paneHeaderInactiveBg = 0xEEF1F5;
+        p.paneHeaderActiveText = 0x111827;
+        p.paneHeaderInactiveText = 0x4B5563;
+        p.paneHeaderDivider = 0xCBD5E1;
+        p.paneInactiveBorder = 0xC8CCD0;
+        p.paneActiveBorderOverride = 0;
+        p.paneActiveBorderWidth = 1.5f;
+        p.paneInactiveBorderWidth = 1.0f;
+
+        p.overlayBg = 0xFFFFFF;
+        p.overlayBorder = 0x2563EB;
+        p.overlayBorderWidth = 1.5f;
+        p.overlayPromptText = 0x0F172A;
+        p.overlaySelection = 0xDBEAFE;
+        p.overlaySelectionAlpha = 1.0f;
+        p.overlayItemText = 0x1E293B;
+        p.overlaySelectedItemText = 0x0F172A;
+        p.overlayBadgeText = 0x475569;
+        p.overlaySelectedBadgeText = 0x1E3A8A;
+
+        p.bannerBg = 0xF8FAFC;
+        p.bannerBorder = 0x0284C7;
+        p.bannerBorderWidth = 1.25f;
+        p.bannerText = 0x0369A1;
+    } else if (theme == "highContrast") {
+        p.isHighContrast = true;
+        p.chromeBg = 0x000000;
+        p.divider = 0xFFFFFF;
+
+        p.barBg = 0x000000;
+        p.tabActiveBg = 0x000000;
+        p.tabInactiveBg = 0x000000;
+        p.tabActiveText = 0xFFFF00;
+        p.tabInactiveText = 0xFFFFFF;
+        p.tabActiveBorder = 0xFFFF00;
+        p.tabInactiveBorder = 0xFFFFFF;
+        p.tabBorderWidth = 1.5f;
+        p.badgeInactiveBg = 0x000000;
+        p.badgeText = 0xFFFFFF;
+        p.switchOffTrack = 0x000000;
+        p.switchOnTrack = 0xFFFF00;
+        p.switchOffKnob = 0xFFFFFF;
+        p.switchOnKnob = 0x000000;
+        p.switchText = 0xFFFFFF;
+
+        p.menuBg = 0x000000;
+        p.menuBorderOverride = 0xFFFF00;
+        p.menuBorderWidth = 2.0f;
+        p.menuSeparator = 0xFFFFFF;
+        p.menuSelection = 0xFFFF00;
+        p.menuSelectionAlpha = 1.0f;
+        p.menuText = 0xFFFFFF;
+        p.menuSelectedText = 0x000000;
+        p.menuMutedText = 0x00FFFF;
+        p.menuSelectedMutedText = 0x000000;
+
+        p.paneHeaderActiveBg = 0x000000;
+        p.paneHeaderInactiveBg = 0x000000;
+        p.paneHeaderActiveText = 0xFFFF00;
+        p.paneHeaderInactiveText = 0xFFFFFF;
+        p.paneHeaderDivider = 0xFFFFFF;
+        p.paneInactiveBorder = 0xFFFFFF;
+        p.paneActiveBorderOverride = 0xFFFF00;
+        p.paneActiveBorderWidth = 2.0f;
+        p.paneInactiveBorderWidth = 1.5f;
+
+        p.overlayBg = 0x000000;
+        p.overlayBorder = 0xFFFF00;
+        p.overlayBorderWidth = 2.0f;
+        p.overlayPromptText = 0xFFFFFF;
+        p.overlaySelection = 0xFFFF00;
+        p.overlaySelectionAlpha = 1.0f;
+        p.overlayItemText = 0xFFFFFF;
+        p.overlaySelectedItemText = 0x000000;
+        p.overlayBadgeText = 0x00FFFF;
+        p.overlaySelectedBadgeText = 0x000000;
+
+        p.bannerBg = 0x000000;
+        p.bannerBorder = 0xFFFF00;
+        p.bannerBorderWidth = 2.0f;
+        p.bannerText = 0xFFFF00;
+    }
+    return p;
+}
+
+double ContrastRatio(uint32_t rgbA, uint32_t rgbB) {
+    auto linear = [](uint32_t c) {
+        const double s = static_cast<double>(c & 0xFF) / 255.0;
+        return s <= 0.03928 ? s / 12.92 : std::pow((s + 0.055) / 1.055, 2.4);
+    };
+    auto lum = [&](uint32_t rgb) {
+        return 0.2126 * linear(rgb >> 16) + 0.7152 * linear(rgb >> 8) + 0.0722 * linear(rgb);
+    };
+    const double l1 = lum(rgbA);
+    const double l2 = lum(rgbB);
+    const double hi = std::max(l1, l2);
+    const double lo = std::min(l1, l2);
+    return (hi + 0.05) / (lo + 0.05);
+}
+
 }  // namespace tn

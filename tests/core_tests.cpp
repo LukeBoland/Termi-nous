@@ -508,6 +508,50 @@ static void TestTheme() {
         CHECK(ParseSettings(holder).schemes.back().palette[9] == 0xFF8040);
     }
     CHECK(ParseSchemeFile("<plist><dict></dict></plist>", "x", &error).empty() && !error.empty());
+
+    // UI chrome palettes (dark, light, highContrast) & WCAG 2.1 contrast ratios.
+    CHECK(std::abs(ContrastRatio(0xFFFFFF, 0x000000) - 21.0) < 0.01);
+    CHECK(std::abs(ContrastRatio(0x3B82F6, 0x3B82F6) - 1.0) < 0.001);
+    CHECK(std::abs(ContrastRatio(0x111827, 0xFFFFFF) - ContrastRatio(0xFFFFFF, 0x111827)) < 0.001);
+
+    const UiPalette dark = UiPaletteFor("dark");
+    const UiPalette light = UiPaletteFor("light");
+    const UiPalette hc = UiPaletteFor("highContrast");
+    CHECK(!dark.isLight && !dark.isHighContrast);
+    CHECK(light.isLight && !light.isHighContrast);
+    CHECK(!hc.isLight && hc.isHighContrast);
+
+    // Light theme styles all surfaces light (not just the tab bar).
+    CHECK(light.barBg == 0xDFE3E8 && light.overlayBg == 0xFFFFFF && light.menuBg == 0xFFFFFF &&
+          light.paneHeaderActiveBg == 0xE5EAF0 && light.bannerBg == 0xF8FAFC);
+    // High-contrast theme uses pure black surfaces with thick bright borders and high-visibility selection.
+    CHECK(hc.barBg == 0x000000 && hc.chromeBg == 0x000000 && hc.overlayBg == 0x000000 && hc.menuBg == 0x000000 &&
+          hc.paneHeaderActiveBg == 0x000000 && hc.bannerBg == 0x000000);
+    CHECK(hc.tabBorderWidth >= 1.5f && hc.overlayBorderWidth >= 2.0f && hc.paneActiveBorderWidth >= 2.0f &&
+          hc.bannerBorderWidth >= 2.0f);
+
+    // Every primary UI text/background pair across all three themes meets WCAG AA (>= 4.5:1).
+    for (const UiPalette& p : {dark, light, hc}) {
+        CHECK(ContrastRatio(p.tabActiveText, p.tabActiveBg) >= 4.5);
+        CHECK(ContrastRatio(p.tabInactiveText, p.tabInactiveBg) >= 4.5);
+        CHECK(ContrastRatio(p.menuText, p.menuBg) >= 4.5);
+        CHECK(ContrastRatio(p.paneHeaderActiveText, p.paneHeaderActiveBg) >= 4.5);
+        CHECK(ContrastRatio(p.paneHeaderInactiveText, p.paneHeaderInactiveBg) >= 4.5);
+        CHECK(ContrastRatio(p.overlayPromptText, p.overlayBg) >= 4.5);
+        CHECK(ContrastRatio(p.overlayItemText, p.overlayBg) >= 4.5);
+        CHECK(ContrastRatio(p.overlayBadgeText, p.overlayBg) >= 4.5);
+        CHECK(ContrastRatio(p.bannerText, p.bannerBg) >= 4.5);
+    }
+    // Every High-Contrast pair (including selected rows and borders) meets WCAG AAA (>= 7.0:1).
+    CHECK(ContrastRatio(hc.tabActiveText, hc.tabActiveBg) >= 7.0);
+    CHECK(ContrastRatio(hc.tabInactiveText, hc.tabInactiveBg) >= 7.0);
+    CHECK(ContrastRatio(hc.menuSelectedText, hc.menuSelection) >= 7.0);
+    CHECK(ContrastRatio(hc.menuMutedText, hc.menuBg) >= 7.0);
+    CHECK(ContrastRatio(hc.paneHeaderActiveText, hc.paneHeaderActiveBg) >= 7.0);
+    CHECK(ContrastRatio(hc.overlaySelectedItemText, hc.overlaySelection) >= 7.0);
+    CHECK(ContrastRatio(hc.overlaySelectedBadgeText, hc.overlaySelection) >= 7.0);
+    CHECK(ContrastRatio(hc.overlayBorder, hc.overlayBg) >= 7.0);
+    CHECK(ContrastRatio(hc.bannerText, hc.bannerBg) >= 7.0);
 }
 
 // Saving a session as text with secrets removed: lines as written (so a token the terminal wrapped is still whole),

@@ -334,11 +334,10 @@ void Renderer::Render(RenderState& state) {
     float height = sz.height;
 
     const Settings& cfg = *state.settings;
-    bool lightUi = (cfg.theme == "light");
-    uint32_t chromeBg = lightUi ? 0xEAECEF : (cfg.theme == "highContrast" ? 0x000000 : 0x14171D);
+    const UiPalette ui = UiPaletteFor(cfg.theme);
 
     rt_->BeginDraw();
-    rt_->Clear(RgbToD2D(chromeBg));
+    rt_->Clear(RgbToD2D(ui.chromeBg));
 
     rt_->SetTransform(D2D1::Matrix3x2F::Translation(0.0f, -state.paneShift));
 
@@ -358,7 +357,7 @@ void Renderer::Render(RenderState& state) {
         }
 
         // Draw split dividers.
-        brush_->SetColor(RgbToD2D(lightUi ? 0xC8CCD0 : 0x262B36));
+        brush_->SetColor(RgbToD2D(ui.divider));
         for (const auto& div : state.dividerHits) {
             rt_->FillRectangle(D2D1::RectF(div.barRect.left, div.barRect.top, div.barRect.right, div.barRect.bottom),
                                brush_.Get());
@@ -515,8 +514,9 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
 
 void Renderer::RenderBar(const RenderState& state) {
     if (!EnsureDeviceResources() || !state.settings) return;
+    const UiPalette ui = UiPaletteFor(state.settings->theme);
     rt_->BeginDraw();
-    rt_->Clear(RgbToD2D(state.settings->theme == "light" ? 0xDFE3E8 : 0x181C24));
+    rt_->Clear(RgbToD2D(ui.barBg));
     if (uiFormat_ && uiSmallFormat_) {
         rt_->SetTransform(D2D1::Matrix3x2F::Translation(0.0f, -state.barShift));
         DrawTabBar(state);
@@ -526,7 +526,7 @@ void Renderer::RenderBar(const RenderState& state) {
 }
 
 void Renderer::DrawTabBar(const RenderState& state) {
-    bool lightUi = (state.settings->theme == "light");
+    const UiPalette ui = UiPaletteFor(state.settings->theme);
     for (const auto& mark : state.barMarks) {
         const RectF& r = mark.rect;
         if (r.right <= r.left) continue;
@@ -546,11 +546,15 @@ void Renderer::DrawTabBar(const RenderState& state) {
         if (r.right <= r.left) continue;
         const float mid = (r.top + r.bottom) / 2.0f, left = r.left + 4.0f;
         const D2D1_RECT_F track = D2D1::RectF(left, mid - 7.0f, left + 26.0f, mid + 7.0f);
-        brush_->SetColor(RgbToD2D(s.on ? 0x3B82F6 : (lightUi ? 0xB8BFCA : 0x3A4252)));
+        brush_->SetColor(RgbToD2D(s.on ? ui.switchOnTrack : ui.switchOffTrack));
         rt_->FillRoundedRectangle(D2D1::RoundedRect(track, 7.0f, 7.0f), brush_.Get());
-        brush_->SetColor(RgbToD2D(0xFFFFFF, s.on ? 1.0f : 0.85f));
+        if (ui.isHighContrast) {
+            brush_->SetColor(RgbToD2D(s.on ? ui.switchOnTrack : 0xFFFFFF));
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(track, 7.0f, 7.0f), brush_.Get(), 1.5f);
+        }
+        brush_->SetColor(RgbToD2D(s.on ? ui.switchOnKnob : ui.switchOffKnob, s.on || ui.isHighContrast ? 1.0f : 0.85f));
         rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(s.on ? left + 19.0f : left + 7.0f, mid), 5.0f, 5.0f), brush_.Get());
-        brush_->SetColor(RgbToD2D(lightUi ? 0x333333 : 0xC8D0DC, s.on ? 1.0f : 0.8f));
+        brush_->SetColor(RgbToD2D(ui.switchText, s.on || ui.isHighContrast ? 1.0f : 0.85f));
         rt_->DrawText(s.shown.c_str(), static_cast<UINT32>(s.shown.size()), uiSmallFormat_.Get(),
                       D2D1::RectF(left + 32.0f, mid - 8.0f, r.right, mid + 9.0f), brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
@@ -559,12 +563,16 @@ void Renderer::DrawTabBar(const RenderState& state) {
         const RectF& tr = it.rect;
         bool menuOpen = state.overlay == OverlayMode::SectionMenu && state.menuSection == i;
         bool lit = it.active || menuOpen;
-        brush_->SetColor(RgbToD2D(lit ? (lightUi ? 0xFFFFFF : 0x232936) : (lightUi ? 0xD2D7DF : 0x1E232E)));
-        rt_->FillRoundedRectangle(
-            D2D1::RoundedRect(D2D1::RectF(tr.left, tr.top, tr.right, tr.bottom), 5.0f, 5.0f), brush_.Get());
+        brush_->SetColor(RgbToD2D(lit ? ui.tabActiveBg : ui.tabInactiveBg));
+        const D2D1_ROUNDED_RECT tabRect = D2D1::RoundedRect(D2D1::RectF(tr.left, tr.top, tr.right, tr.bottom), 5.0f, 5.0f);
+        rt_->FillRoundedRectangle(tabRect, brush_.Get());
+        if (ui.tabBorderWidth > 0.0f) {
+            brush_->SetColor(RgbToD2D(lit ? ui.tabActiveBorder : ui.tabInactiveBorder));
+            rt_->DrawRoundedRectangle(tabRect, brush_.Get(), lit && ui.isHighContrast ? 2.0f : ui.tabBorderWidth);
+        }
 
         // Accent strip, dimmed while the section has no open sessions.
-        brush_->SetColor(RgbToD2D(it.color, it.open ? 1.0f : 0.35f));
+        brush_->SetColor(RgbToD2D(ui.isHighContrast && lit ? 0xFFFF00 : it.color, it.open || ui.isHighContrast ? 1.0f : 0.35f));
         rt_->FillRectangle(D2D1::RectF(tr.left + 4.0f, tr.top, tr.right - 4.0f, tr.top + 3.0f), brush_.Get());
 
         rt_->PushAxisAlignedClip(D2D1::RectF(tr.left, tr.top, tr.right, tr.bottom), D2D1_ANTIALIAS_MODE_ALIASED);
@@ -572,16 +580,20 @@ void Renderer::DrawTabBar(const RenderState& state) {
         if (!it.badge.empty()) {
             float badgeRight = tr.left + it.badgeWidth;
             labelLeft = badgeRight + 6.0f;
-            brush_->SetColor(RgbToD2D(lit ? it.color : 0x566175));
-            rt_->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(tr.left + 6.0f, tr.top + 7.0f, badgeRight, tr.bottom - 5.0f), 3.0f, 3.0f),
-                brush_.Get());
-            brush_->SetColor(RgbToD2D(0xFFFFFF));
+            const D2D1_ROUNDED_RECT bRect =
+                D2D1::RoundedRect(D2D1::RectF(tr.left + 6.0f, tr.top + 7.0f, badgeRight, tr.bottom - 5.0f), 3.0f, 3.0f);
+            brush_->SetColor(RgbToD2D(lit ? (ui.isHighContrast ? 0xFFFF00 : it.color) : ui.badgeInactiveBg));
+            rt_->FillRoundedRectangle(bRect, brush_.Get());
+            if (ui.isHighContrast && !lit) {
+                brush_->SetColor(RgbToD2D(0xFFFFFF));
+                rt_->DrawRoundedRectangle(bRect, brush_.Get(), 1.0f);
+            }
+            brush_->SetColor(RgbToD2D(ui.isHighContrast && lit ? 0x000000 : ui.badgeText));
             rt_->DrawText(it.badge.c_str(), static_cast<UINT32>(it.badge.size()), uiSmallFormat_.Get(),
                           D2D1::RectF(tr.left + 8.5f, tr.top + 8.0f, badgeRight + 4.0f, tr.bottom - 5.0f), brush_.Get());
         }
-        uint32_t textColor = lit ? (lightUi ? 0x111111 : 0xF0F4F8) : (lightUi ? 0x444444 : 0x9AA5B4);
-        brush_->SetColor(RgbToD2D(textColor, it.open || lit ? 1.0f : 0.7f));
+        uint32_t textColor = lit ? ui.tabActiveText : ui.tabInactiveText;
+        brush_->SetColor(RgbToD2D(textColor, it.open || lit || ui.isHighContrast ? 1.0f : 0.75f));
         rt_->DrawText(it.label.c_str(), static_cast<UINT32>(it.label.size()), uiFormat_.Get(),
                       D2D1::RectF(labelLeft, tr.top + 7.0f, tr.right, tr.bottom - 3.0f), brush_.Get(),
                       D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
@@ -672,13 +684,14 @@ void Renderer::DrawUnderline(uint16_t attrs, float left, float right, float base
 
 // Drop-down under the section's tab: its open sessions, then the profiles that start new ones.
 void Renderer::DrawSectionMenu(const RenderState& state) {
-    bool lightUi = (state.settings->theme == "light");
+    const UiPalette ui = UiPaletteFor(state.settings->theme);
     const RectF& m = state.menuRect;
-    brush_->SetColor(RgbToD2D(lightUi ? 0xFFFFFF : 0x161B24));
+    brush_->SetColor(RgbToD2D(ui.menuBg));
     rt_->FillRectangle(D2D1::RectF(m.left, m.top, m.right, m.bottom), brush_.Get());
     uint32_t accent = state.menuSection < state.sections.size() ? state.sections[state.menuSection].color : 0x3B82F6;
-    brush_->SetColor(RgbToD2D(accent));
-    rt_->DrawRectangle(D2D1::RectF(m.left + 0.75f, m.top + 0.75f, m.right - 0.75f, m.bottom - 0.75f), brush_.Get(), 1.5f);
+    brush_->SetColor(RgbToD2D(ui.menuBorderOverride ? ui.menuBorderOverride : accent));
+    rt_->DrawRectangle(D2D1::RectF(m.left + 0.75f, m.top + 0.75f, m.right - 0.75f, m.bottom - 0.75f), brush_.Get(),
+                       ui.menuBorderWidth);
 
     for (const auto& hit : state.menuHits) {
         size_t index = static_cast<size_t>(hit.itemIndex);
@@ -686,20 +699,22 @@ void Renderer::DrawSectionMenu(const RenderState& state) {
         const OverlayItem& item = state.overlayItems[index];
         const RectF& r = hit.rect;
         bool session = item.actionId == "switchTab", hint = item.actionId == "hint";
+        const bool selected = (hit.itemIndex == state.overlaySelected && !hint);
 
         // Separate open sessions from the entries that start new ones.
         if (index > 0 && !session && state.overlayItems[index - 1].actionId == "switchTab") {
-            brush_->SetColor(RgbToD2D(lightUi ? 0xD2D7DF : 0x2E3646));
+            brush_->SetColor(RgbToD2D(ui.menuSeparator));
             rt_->DrawLine(D2D1::Point2F(r.left, r.top - 1.0f), D2D1::Point2F(r.right, r.top - 1.0f), brush_.Get(), 1.0f);
         }
-        if (hit.itemIndex == state.overlaySelected && !hint) {
-            brush_->SetColor(RgbToD2D(0x2563EB, lightUi ? 0.2f : 0.45f));
+        if (selected) {
+            brush_->SetColor(RgbToD2D(ui.menuSelection, ui.menuSelectionAlpha));
             rt_->FillRoundedRectangle(
                 D2D1::RoundedRect(D2D1::RectF(r.left, r.top, r.right, r.bottom), 4.0f, 4.0f), brush_.Get());
         }
+        const uint32_t mutedCol = selected ? ui.menuSelectedMutedText : ui.menuMutedText;
         if (index < 9 && !hint) {
             std::wstring number = std::to_wstring(index + 1);
-            brush_->SetColor(RgbToD2D(0x8892A0));
+            brush_->SetColor(RgbToD2D(mutedCol));
             rt_->DrawText(number.c_str(), static_cast<UINT32>(number.size()), uiSmallFormat_.Get(),
                           D2D1::RectF(r.left + 8.0f, r.top + 5.0f, r.left + 22.0f, r.bottom), brush_.Get());
         }
@@ -708,7 +723,7 @@ void Renderer::DrawSectionMenu(const RenderState& state) {
         std::wstring badge = Utf8ToWide(item.badge);
         if (!badge.empty()) {
             badgeW = MeasureText(badge, uiSmallFormat_.Get()) + 10.0f;
-            brush_->SetColor(RgbToD2D(0x8892A0));
+            brush_->SetColor(RgbToD2D(mutedCol));
             rt_->DrawText(badge.c_str(), static_cast<UINT32>(badge.size()), uiSmallFormat_.Get(),
                           D2D1::RectF(contentRight - badgeW, r.top + 5.0f, contentRight, r.bottom), brush_.Get());
         }
@@ -726,12 +741,12 @@ void Renderer::DrawSectionMenu(const RenderState& state) {
             labelLeft += tagW + 6.0f;
         }
         std::wstring label = Utf8ToWide(item.label);
-        brush_->SetColor(RgbToD2D(hint ? 0x8892A0 : (lightUi ? 0x111111 : 0xE2E8F0)));
+        brush_->SetColor(RgbToD2D(hint ? ui.menuMutedText : (selected ? ui.menuSelectedText : ui.menuText)));
         rt_->DrawText(label.c_str(), static_cast<UINT32>(label.size()), uiFormat_.Get(),
                       D2D1::RectF(labelLeft, r.top + 4.0f, contentRight - badgeW - 6.0f, r.bottom),
                       brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
         if (session) {
-            brush_->SetColor(RgbToD2D(0x8892A0));
+            brush_->SetColor(RgbToD2D(mutedCol));
             rt_->DrawText(L"\x00D7", 1, uiFormat_.Get(),
                           D2D1::RectF(r.right - 17.0f, r.top + 4.0f, r.right, r.bottom), brush_.Get());
         }
@@ -768,10 +783,16 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
     }
 
     // Header strip showing session type badge (LOCAL / WSL / SSH / SERIAL), title, CWD, and status.
-    uint32_t headerBg = isActive ? 0x1F2633 : 0x171B24;
+    const UiPalette ui = UiPaletteFor(cfg.theme);
+    uint32_t headerBg = isActive ? ui.paneHeaderActiveBg : ui.paneHeaderInactiveBg;
     brush_->SetColor(RgbToD2D(headerBg));
     rt_->FillRectangle(D2D1::RectF(bounds.left, bounds.top, bounds.right, bounds.top + kPaneHeaderHeight),
                        brush_.Get());
+    if (ui.paneHeaderDivider != 0) {
+        brush_->SetColor(RgbToD2D(ui.paneHeaderDivider));
+        rt_->DrawLine(D2D1::Point2F(bounds.left, bounds.top + kPaneHeaderHeight - 0.5f),
+                      D2D1::Point2F(bounds.right, bounds.top + kPaneHeaderHeight - 0.5f), brush_.Get(), 1.0f);
+    }
 
     // Progress the program reports, along the bottom of the header.
     DrawProgress(pane->terminal().progressState(), pane->terminal().progressValue(), bounds.left, bounds.right,
@@ -809,7 +830,7 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
             break;
         }
         std::wstring winfo = Utf8ToWide(info);
-        brush_->SetColor(RgbToD2D(isActive ? 0xE2E8F0 : 0x8A94A6));
+        brush_->SetColor(RgbToD2D(isActive ? ui.paneHeaderActiveText : ui.paneHeaderInactiveText));
         rt_->DrawText(winfo.c_str(), static_cast<UINT32>(winfo.size()), uiSmallFormat_.Get(),
                       D2D1::RectF(bounds.left + 64.0f, bounds.top + 4.0f, bounds.right - 8.0f,
                                   bounds.top + kPaneHeaderHeight),
@@ -998,12 +1019,15 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
     }
 
     // Active pane border highlight.
-    brush_->SetColor(RgbToD2D(isActive ? kindCol : 0x262C3A, isActive ? 0.9f : 0.6f));
+    const uint32_t activeBorder = ui.paneActiveBorderOverride ? ui.paneActiveBorderOverride : kindCol;
+    brush_->SetColor(RgbToD2D(isActive ? activeBorder : ui.paneInactiveBorder,
+                              isActive || ui.isHighContrast ? 1.0f : 0.7f));
     rt_->DrawRectangle(D2D1::RectF(bounds.left + 0.5f, bounds.top + 0.5f, bounds.right - 0.5f, bounds.bottom - 0.5f),
-                       brush_.Get(), isActive ? 1.5f : 1.0f);
+                       brush_.Get(), isActive ? ui.paneActiveBorderWidth : ui.paneInactiveBorderWidth);
 }
 
 void Renderer::DrawOverlay(const RenderState& state, float width, float height) {
+    const UiPalette ui = UiPaletteFor(state.settings->theme);
     float boxW = std::min(620.0f, width - 40.0f);
     float boxX = (width - boxW) * 0.5f;
     float boxY = 48.0f;
@@ -1012,12 +1036,13 @@ void Renderer::DrawOverlay(const RenderState& state, float width, float height) 
     size_t shown = std::min(maxRows, state.overlayItems.size());
     float boxH = 44.0f + shown * 28.0f + (shown > 0 ? 8.0f : 0.0f);
 
-    brush_->SetColor(RgbToD2D(0x161B24, 0.98f));
+    brush_->SetColor(RgbToD2D(ui.overlayBg, 0.98f));
     rt_->FillRoundedRectangle(
         D2D1::RoundedRect(D2D1::RectF(boxX, boxY, boxX + boxW, boxY + boxH), 8.0f, 8.0f), brush_.Get());
-    brush_->SetColor(RgbToD2D(0x3B82F6, 0.9f));
+    brush_->SetColor(RgbToD2D(ui.overlayBorder, 0.95f));
     rt_->DrawRoundedRectangle(
-        D2D1::RoundedRect(D2D1::RectF(boxX, boxY, boxX + boxW, boxY + boxH), 8.0f, 8.0f), brush_.Get(), 1.5f);
+        D2D1::RoundedRect(D2D1::RectF(boxX, boxY, boxX + boxW, boxY + boxH), 8.0f, 8.0f), brush_.Get(),
+        ui.overlayBorderWidth);
 
     std::string prefix;
     switch (state.overlay) {
@@ -1039,7 +1064,7 @@ void Renderer::DrawOverlay(const RenderState& state, float width, float height) 
 
     std::wstring prompt = Utf8ToWide(prefix + state.overlayQuery + "_");
     if (uiFormat_) {
-        brush_->SetColor(RgbToD2D(0xF8FAFC));
+        brush_->SetColor(RgbToD2D(ui.overlayPromptText));
         rt_->DrawText(prompt.c_str(), static_cast<UINT32>(prompt.size()), uiFormat_.Get(),
                       D2D1::RectF(boxX + 12.0f, boxY + 12.0f, boxX + boxW - 12.0f, boxY + 36.0f), brush_.Get(),
                       D2D1_DRAW_TEXT_OPTIONS_CLIP);
@@ -1051,22 +1076,23 @@ void Renderer::DrawOverlay(const RenderState& state, float width, float height) 
         if (itemIdx >= state.overlayItems.size()) break;
         const auto& item = state.overlayItems[itemIdx];
         float ry = boxY + 42.0f + i * 28.0f;
-        if (static_cast<int>(itemIdx) == state.overlaySelected) {
-            brush_->SetColor(RgbToD2D(0x2563EB, 0.45f));
+        const bool selected = (static_cast<int>(itemIdx) == state.overlaySelected);
+        if (selected) {
+            brush_->SetColor(RgbToD2D(ui.overlaySelection, ui.overlaySelectionAlpha));
             rt_->FillRoundedRectangle(
                 D2D1::RoundedRect(D2D1::RectF(boxX + 6.0f, ry, boxX + boxW - 6.0f, ry + 26.0f), 4.0f, 4.0f),
                 brush_.Get());
         }
         if (uiFormat_) {
             std::wstring wl = Utf8ToWide(item.label);
-            brush_->SetColor(RgbToD2D(0xE2E8F0));
+            brush_->SetColor(RgbToD2D(selected ? ui.overlaySelectedItemText : ui.overlayItemText));
             rt_->DrawText(wl.c_str(), static_cast<UINT32>(wl.size()), uiFormat_.Get(),
                           D2D1::RectF(boxX + 14.0f, ry + 4.0f, boxX + boxW - 150.0f, ry + 26.0f), brush_.Get(),
                           D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
         }
         if (uiSmallFormat_ && !item.badge.empty()) {
             std::wstring wb = Utf8ToWide(item.badge);
-            brush_->SetColor(RgbToD2D(0x94A3B8));
+            brush_->SetColor(RgbToD2D(selected ? ui.overlaySelectedBadgeText : ui.overlayBadgeText));
             rt_->DrawText(wb.c_str(), static_cast<UINT32>(wb.size()), uiSmallFormat_.Get(),
                           D2D1::RectF(boxX + boxW - 145.0f, ry + 5.0f, boxX + boxW - 12.0f, ry + 26.0f), brush_.Get(),
                           D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
@@ -1124,12 +1150,18 @@ void Renderer::DrawStatusBanner(const RenderState& state, const RectF& area) {
     const RectF r = PlaceBanner(area, boxW, boxH, haveCursorLine_ ? &cursorLine_ : nullptr);
     // Faded while the mouse is over it, to show what is underneath; a click there closes it.
     const float alpha = r.contains(state.mouseX, state.mouseY) ? 0.18f : 1.0f;
+    const UiPalette ui = UiPaletteFor(state.settings->theme);
     D2D1_MATRIX_3X2_F saved{};
     rt_->GetTransform(&saved);
     rt_->SetTransform(D2D1::Matrix3x2F::Identity());
-    brush_->SetColor(RgbToD2D(0x1E293B, 0.95f * alpha));
-    rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left, r.top, r.right, r.bottom), 5.0f, 5.0f), brush_.Get());
-    brush_->SetColor(RgbToD2D(0x38BDF8, alpha));
+    const D2D1_ROUNDED_RECT bRect = D2D1::RoundedRect(D2D1::RectF(r.left, r.top, r.right, r.bottom), 5.0f, 5.0f);
+    brush_->SetColor(RgbToD2D(ui.bannerBg, (ui.isHighContrast ? 1.0f : 0.95f) * alpha));
+    rt_->FillRoundedRectangle(bRect, brush_.Get());
+    if (ui.bannerBorderWidth > 0.0f) {
+        brush_->SetColor(RgbToD2D(ui.bannerBorder, alpha));
+        rt_->DrawRoundedRectangle(bRect, brush_.Get(), ui.bannerBorderWidth);
+    }
+    brush_->SetColor(RgbToD2D(ui.bannerText, alpha));
     rt_->PushAxisAlignedClip(D2D1::RectF(r.left, r.top, r.right, r.bottom), D2D1_ANTIALIAS_MODE_ALIASED);
     rt_->DrawTextLayout(D2D1::Point2F(r.left + pad, r.top + 6.0f), layout.Get(), brush_.Get());
     rt_->PopAxisAlignedClip();

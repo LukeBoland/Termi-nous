@@ -588,7 +588,7 @@ Before relying on this, know that:
 - **Serial sessions** haven't been tested with real hardware.
 - **SSH passwords** are asked for by the OpenSSH client. Key passphrases have been tested, in SSH tabs and through the password box for tunnels and the sidebar; password logins themselves haven't.
 
-[progress.MD](progress.MD) lists what is done and planned, and [features.MD](features.MD) is the full specification, much of which is still to come.
+[progress.MD](progress.MD) lists what is done and remaining polish items, and [features.MD](features.MD) is the full specification.
 
 ## Development
 
@@ -602,21 +602,24 @@ Before relying on this, know that:
 | `src/Elevated` | Administrator shells and their helper |
 | `src/KeyHook` | Shortcuts that other programs hold |
 | `src/Renderer` | Drawing with Direct2D and DirectWrite |
-| `src/AppWindow`, `src/TabBar` | The terminal window; the tab bar, panel and hotkeys |
+| `src/AppWindow`, `src/TabBar`, `src/DetachedWindow` | The terminal window, drop-down tab bar, hotkeys, and standalone detached tab/pane windows |
 | `src/SettingsDialog`, `src/DialogKit.h` | Settings, and helpers for dialogs |
+| `src/Theme`, `src/IconPack`, `src/Accessibility` | UI chrome palettes (`dark`/`light`/`highContrast`), background pictures, scheme import/export, icon packs, and Windows UI Automation screen reader support |
+| `src/SecretVault`, `src/SecretVaultDialog`, `src/AuditLog`, `src/ConnectionBook` | Built-in Credential Manager Secret Vault (`vault:<name>`), structured `audit.jsonl` logging, and shared JSONC connection books |
 | `src/Plugins`, `src/PluginHost` | Loading plugins, and what Termi-nous does for them |
 | `include/TermiNousPlugin.h` | The plugin interface |
 | `plugins/PluginKit.h` | C++ helpers for plugins |
 | `plugins/agents` | AI agents: finding them, natively and in WSL, and choosing a folder |
+| `plugins/cloud` | Cloud & VMs: Hyper-V VMs, AWS SSM, Azure Bastion / Azure CLI, and GCP IAP discovery |
 | `plugins/containers` | Docker and Podman containers |
-| `plugins/inspector` | The Output Inspector: reading JSON, YAML and tables (`Structured`), and its panel |
+| `plugins/inspector` | The Output Inspector: reading JSON, YAML, CSV, column tables and Markdown (`Structured`), and its panel |
 | `plugins/dosbox` | DOSBox: finding it, games, and its command line |
 | `plugins/FolderKit` | Folders for plugins: a terminal's folder as a Windows one, and recent folders |
 | `tests/fake_dosbox.cpp` | A stand-in for DOSBox, for testing the plugin where DOSBox isn't installed |
 | `tests/xfer_peer.cpp` | A telnet server on loopback that sends and receives files, for testing transfers without a device |
 | `plugins/everything` | Searching with Everything, Windows Search and folder-scan fallback, and paths as each shell wants them |
 | `plugins/gitbash` | Git Bash |
-| `plugins/vault` | Password managers: Credential Manager, 1Password, Bitwarden, KeePassXC and Dashlane |
+| `plugins/vault` | Password managers: Credential Manager, 1Password, Bitwarden, KeePassXC, Dashlane and Keeper |
 | `plugins/serial` | Serial ports: finding them, configurations, sessions and their window |
 | `plugins/ssh` | SSH hosts, keys and known_hosts, tunnels, SFTP and the files sidebar |
 | `plugins/telnet` | Telnet protocol, sessions and hosts |

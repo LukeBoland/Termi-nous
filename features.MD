@@ -178,5 +178,5 @@ The experience should feel like a high-quality terminal workspace, not just a ta
 - **Password Managers deeper integration (§16):** Fill the SSH askpass dialog (tunnels and SFTP) directly from Password Managers, and allow linking saved SSH, RDP, VNC, and FTP hosts to Secret Vault or Password Manager entries.
 - **PowerToys Run integration (§4):** Launch Termi-nous profiles, folders, and named workspaces directly from PowerToys Run.
 - **Everything Search → SFTP upload (§7):** Send a file or folder found in Everything Search straight to the active SSH session's remote files (SFTP) sidebar for upload.
-- **Light & High-Contrast UI polish (§9 / §13):** Extend `light` and `highContrast` styling consistently to the command palette, overlays, pane headers, status banners, and borders/focus indicators rather than only the tab bar and panel background.
-- **Documentation cleanup (`readme.MD`):** Bring the `## Development` file table and feature summary up to date with all current modules and plugins.
+- **Light & High-Contrast UI polish (§9 / §13):** *(Done: unified `UiPalette` across tab bar, section menus, overlays, pane headers, dividers, status banners, and WCAG AAA high-contrast borders/focus indicators.)*
+- **Documentation cleanup (`readme.MD`):** *(Done.)*
