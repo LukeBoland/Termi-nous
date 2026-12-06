@@ -162,7 +162,7 @@ All of these can be changed under **Settings > Shortcuts**, or in `keybindings`.
 | `Ctrl+Shift+Z` | Zoom pane |
 | `Ctrl+Shift+B` | Type into all panes (broadcast) |
 | `Ctrl+Shift+C` / `V` | Copy / paste |
-| `Ctrl+Shift+H` / `Y` | Clipboard history / command history |
+| `Ctrl+Shift+H` / `Y` | Clipboard history / command history (kept for profiles with `"commandHistory": true`, for shells without their own) |
 | `Ctrl+Shift+F` | Find |
 | `Ctrl+Alt+Shift+F` | Find in all sessions: the matching lines of every pane of every session, each with its session's name; choose one to go there, with the search carried on in that pane |
 | `Ctrl+Shift+E` | Export output to a file |

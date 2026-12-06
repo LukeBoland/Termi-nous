@@ -1274,6 +1274,15 @@ void AppWindow::RebuildOverlayItems() {
                 item.indexPayload = i;
                 renderState_.overlayItems.push_back(std::move(item));
             }
+            // Kept only for profiles that ask (shells such as PowerShell and Command Prompt keep their own, on the Up
+            // arrow): an empty list says why rather than showing nothing.
+            if (!p->profile().commandHistory && hist.empty()) {
+                OverlayItem item;
+                item.label = "Not kept for this profile: its shell has its own (the Up arrow)";
+                item.detail = "Turn on \"commandHistory\" in the profile to keep one";
+                item.actionId = "hint";
+                renderState_.overlayItems.push_back(std::move(item));
+            }
         }
     }
 
