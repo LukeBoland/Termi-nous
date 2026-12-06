@@ -124,3 +124,14 @@ In the specification but not yet in a phase:
 - [x] Plugins
 - [ ] Shared connection books, finding containers and VMs
 - [ ] Screen reader support
+
+Also in the specification and not found in the code (a search by name, so some may exist under other names):
+
+- [ ] FTP (SFTP and TFTP exist)
+- [ ] KeePass/KeePassXC, Dashlane and Keeper in the Password Managers plugin (1Password, Bitwarden and Credential Manager exist)
+- [ ] ONNX Runtime as a local AI endpoint (Ollama and LM Studio exist)
+- [ ] SSH host settings for jump hosts (ProxyJump) and agent forwarding (they may already work through `~/.ssh/config`, as connections go through OpenSSH)
+- [ ] Command blocks: how long each command took, and running one again (folding exists)
+- [ ] Background images, importing and exporting themes, and icon packs
+- [ ] Named saved workspaces and session groups (one workspace is saved and restored)
+- [ ] Reading or importing Windows Terminal's settings
