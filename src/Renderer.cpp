@@ -394,6 +394,7 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
     state.sectionHits.clear();
     state.menuHits.clear();
     state.menuRect = RectF{};
+    state.scrollLeft = state.scrollRight = RenderState::BarArrow{};
     if (!uiFormat_ || !uiSmallFormat_ || !state.tabs || !state.settings) return;
 
     const auto& tabs = *state.tabs;
@@ -404,6 +405,39 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
     auto badgeWidth = [](float textW) { return textW > 0.0f ? std::max(18.0f, textW) + 11.0f : 2.0f; };
     const float kGap = 4.0f, kMargin = 8.0f, kPadding = 26.0f;  // kPadding fits the activity dot.
     float longTotal = 2.0f * kMargin - kGap, shortTotal = longTotal;
+
+    // Too many sections for the F keys: show some of them, between arrows on F1 and F12.
+    const bool scrolls = BarScrolls(count);
+    state.sectionScroll = ClampBarScroll(state.sectionScroll, count);
+    const size_t firstShown = state.sectionScroll, lastShown = scrolls ? firstShown + kBarWindow : count;
+    const bool fkeys = state.settings->tabSwitchFKeys;
+    auto keyOf = [&](size_t i) -> int {  // 0 for F1, or -1 for none
+        if (!fkeys || i < firstShown || i >= lastShown) return -1;
+        if (scrolls) return static_cast<int>(i - firstShown + 1);
+        return i < kBarFKeys && !state.sections[i].hidden ? static_cast<int>(i) : -1;
+    };
+    std::wstring arrowShort[2];
+    float arrowLongW[2] = {}, arrowShortW[2] = {}, arrowGlyphW = 0.0f;
+    if (scrolls) {
+        arrowGlyphW = MeasureText(L"\x25B6", uiFormat_.Get());
+        RenderState::BarArrow* arrows[2] = {&state.scrollLeft, &state.scrollRight};
+        for (int a = 0; a < 2; ++a) {
+            const unsigned vk = a == 0 ? VK_F1 : VK_F12;
+            float longText = 0.0f, shortText = 0.0f;
+            if (fkeys) {
+                arrows[a]->badge = Utf8ToWide(KeyChordToString(KeyChord{state.settings->tabSwitchMods, vk}));
+                arrowShort[a] = Utf8ToWide(KeyChordToString(KeyChord{0, vk}));
+                longText = MeasureText(arrows[a]->badge, uiSmallFormat_.Get());
+                shortText = MeasureText(arrowShort[a], uiSmallFormat_.Get());
+            }
+            arrowLongW[a] = badgeWidth(longText);
+            arrowShortW[a] = badgeWidth(shortText);
+            longTotal += arrowLongW[a] + arrowGlyphW + kPadding + kGap;
+            shortTotal += arrowShortW[a] + arrowGlyphW + kPadding + kGap;
+        }
+        state.scrollLeft.enabled = firstShown > 0;
+        state.scrollRight.enabled = lastShown < count;
+    }
 
     for (size_t i = 0; i < count; ++i) {
         BarItem& it = state.barItems[i];
@@ -431,10 +465,17 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
         const std::string secIcon = SectionIcon(state.settings->ActiveIcons(), state.sections[i].name);
         it.label = Utf8ToWide((secIcon.empty() ? std::string() : secIcon + " ") + state.sections[i].name);
         if (open > 0) it.label += L" (" + std::to_wstring(open) + L")";
+        if (i < firstShown || i >= lastShown) {
+            // Scrolled out of view: its arrow shows a dot for it.
+            RenderState::BarArrow& arrow = i < firstShown ? state.scrollLeft : state.scrollRight;
+            arrow.bell = arrow.bell || it.bell;
+            arrow.activity = arrow.activity || it.activity;
+            continue;
+        }
         labelW[i] = MeasureText(it.label, uiFormat_.Get());
         float longText = 0.0f, shortText = 0.0f;
-        if (i < 12 && state.settings->tabSwitchFKeys && !state.sections[i].hidden) {
-            const unsigned vk = VK_F1 + static_cast<unsigned>(i);
+        if (const int key = keyOf(i); key >= 0) {
+            const unsigned vk = VK_F1 + static_cast<unsigned>(key);
             it.badge = Utf8ToWide(KeyChordToString(KeyChord{state.settings->tabSwitchMods, vk}));
             shortBadges[i] = Utf8ToWide(KeyChordToString(KeyChord{0, vk}));
             longText = MeasureText(it.badge, uiSmallFormat_.Get());
@@ -471,7 +512,16 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
     state.barWidth = std::clamp(minWidth, state.barContentWidth, maxWidth);
 
     float x = kMargin + (state.barWidth - state.barContentWidth) * 0.5f;
-    for (size_t i = 0; i < count; ++i) {
+    auto placeArrow = [&](int a) {
+        RenderState::BarArrow& arrow = a == 0 ? state.scrollLeft : state.scrollRight;
+        if (!useLong) arrow.badge = arrowShort[a];
+        arrow.badgeWidth = useLong ? arrowLongW[a] : arrowShortW[a];
+        const float w = (arrow.badgeWidth + arrowGlyphW + kPadding) * squeeze;
+        arrow.rect = RectF{x, 4.0f, x + w, kTabBarHeight};
+        x += w + kGap * squeeze;
+    };
+    if (scrolls) placeArrow(0);
+    for (size_t i = firstShown; i < lastShown; ++i) {
         BarItem& it = state.barItems[i];
         if (!useLong) it.badge = shortBadges[i];
         it.badgeWidth = useLong ? longW[i] : shortW[i];
@@ -480,6 +530,7 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
         state.sectionHits.push_back({i, it.rect});
         x += w + kGap * squeeze;
     }
+    if (scrolls) placeArrow(1);
     for (size_t i = 0; i < state.barMarks.size(); ++i) {
         state.barMarks[i].rect = RectF{x, 9.0f, x + markW[i] * squeeze, kTabBarHeight - 5.0f};
         x += (markW[i] + kGap) * squeeze;
@@ -558,9 +609,52 @@ void Renderer::DrawTabBar(const RenderState& state) {
         rt_->DrawText(s.shown.c_str(), static_cast<UINT32>(s.shown.size()), uiSmallFormat_.Get(),
                       D2D1::RectF(left + 32.0f, mid - 8.0f, r.right, mid + 9.0f), brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
+    // The scrolling arrows: a badge for the key and a triangle, dimmed at the end.
+    for (int a = 0; a < 2; ++a) {
+        const RenderState::BarArrow& arrow = a == 0 ? state.scrollLeft : state.scrollRight;
+        const RectF& r = arrow.rect;
+        if (r.right <= r.left) continue;
+        const float alpha = arrow.enabled ? 1.0f : 0.4f;
+        const D2D1_ROUNDED_RECT box = D2D1::RoundedRect(D2D1::RectF(r.left, r.top, r.right, r.bottom), 5.0f, 5.0f);
+        brush_->SetColor(RgbToD2D(ui.tabInactiveBg, alpha));
+        rt_->FillRoundedRectangle(box, brush_.Get());
+        if (ui.tabBorderWidth > 0.0f) {
+            brush_->SetColor(RgbToD2D(ui.tabInactiveBorder, alpha));
+            rt_->DrawRoundedRectangle(box, brush_.Get(), ui.tabBorderWidth);
+        }
+        rt_->PushAxisAlignedClip(D2D1::RectF(r.left, r.top, r.right, r.bottom), D2D1_ANTIALIAS_MODE_ALIASED);
+        float glyphLeft = r.left + 8.0f;
+        if (!arrow.badge.empty()) {
+            const float badgeRight = r.left + arrow.badgeWidth;
+            glyphLeft = badgeRight + 6.0f;
+            const D2D1_ROUNDED_RECT bRect =
+                D2D1::RoundedRect(D2D1::RectF(r.left + 6.0f, r.top + 7.0f, badgeRight, r.bottom - 5.0f), 3.0f, 3.0f);
+            brush_->SetColor(RgbToD2D(ui.badgeInactiveBg, alpha));
+            rt_->FillRoundedRectangle(bRect, brush_.Get());
+            if (ui.isHighContrast) {
+                brush_->SetColor(RgbToD2D(0xFFFFFF, alpha));
+                rt_->DrawRoundedRectangle(bRect, brush_.Get(), 1.0f);
+            }
+            brush_->SetColor(RgbToD2D(ui.badgeText, alpha));
+            rt_->DrawText(arrow.badge.c_str(), static_cast<UINT32>(arrow.badge.size()), uiSmallFormat_.Get(),
+                          D2D1::RectF(r.left + 8.5f, r.top + 8.0f, badgeRight + 4.0f, r.bottom - 5.0f), brush_.Get());
+        }
+        const std::wstring glyph = a == 0 ? L"\x25C0" : L"\x25B6";
+        brush_->SetColor(RgbToD2D(ui.tabInactiveText, arrow.enabled ? 1.0f : 0.4f));
+        rt_->DrawText(glyph.c_str(), static_cast<UINT32>(glyph.size()), uiFormat_.Get(),
+                      D2D1::RectF(glyphLeft, r.top + 7.0f, r.right, r.bottom - 3.0f), brush_.Get(),
+                      D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        if (arrow.bell || arrow.activity) {
+            brush_->SetColor(RgbToD2D(arrow.bell ? 0xF1C40F : 0x3498DB));
+            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.right - 9.0f, (r.top + r.bottom) * 0.5f), 4.0f, 4.0f),
+                             brush_.Get());
+        }
+        rt_->PopAxisAlignedClip();
+    }
     for (size_t i = 0; i < state.barItems.size(); ++i) {
         const BarItem& it = state.barItems[i];
         const RectF& tr = it.rect;
+        if (tr.right <= tr.left) continue;  // scrolled out of view
         bool menuOpen = state.overlay == OverlayMode::SectionMenu && state.menuSection == i;
         bool lit = it.active || menuOpen;
         brush_->SetColor(RgbToD2D(lit ? ui.tabActiveBg : ui.tabInactiveBg));

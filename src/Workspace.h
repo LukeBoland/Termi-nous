@@ -103,6 +103,20 @@ std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
                                           const std::vector<std::string>& hidden = {},
                                           const std::vector<SessionSection>& extra = {});  // from plugins, after the built-in ones
 
+// The tab bar shows every section while there are at most kBarFKeys, one on each F key. With more it scrolls: it shows
+// kBarWindow sections, from the `scroll`th, on F2..F11, between arrows on F1 and F12 that scroll it one at a time.
+constexpr size_t kBarFKeys = 12, kBarWindow = 10;
+inline bool BarScrolls(size_t sectionCount) { return sectionCount > kBarFKeys; }
+size_t ClampBarScroll(size_t scroll, size_t sectionCount);
+// The scroll nearest `scroll` that shows `section`.
+size_t BarScrollShowing(size_t scroll, size_t sectionCount, size_t section);
+// What the F key `key` (0 for F1) does: scrolls the bar (scroll -1 left, +1 right) or opens `section`.
+struct BarKey {
+    int scroll = 0;
+    size_t section = 0;
+};
+BarKey BarKeyAction(size_t key, size_t sectionCount, size_t scroll);
+
 // Collect all leaf panes in pre-order.
 void CollectPanes(SplitNode* node, std::vector<PaneSession*>& out);
 // Which of two OSC 9;4 progress states matters more to show: 2 error, 4 paused, 1 progress, 3 busy, 0 none.

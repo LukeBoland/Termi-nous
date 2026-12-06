@@ -470,6 +470,18 @@ LRESULT AppWindow::BarProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             OnBarMouseDown(x, y, msg == WM_RBUTTONDOWN);
             InvalidateBar();
             return 0;
+        case WM_MOUSEWHEEL:
+        case WM_MOUSEHWHEEL: {
+            // Over the tabs, the wheel scrolls them, when there are too many to show at once.
+            POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            ScreenToClient(bar, &pt);
+            const float py = static_cast<float>(pt.y) / barRenderer_.dpiScale() + renderState_.barShift;
+            if (py >= Renderer::kTabBarHeight || !BarScrolls(renderState_.sections.size())) return 0;
+            const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+            const bool right = msg == WM_MOUSEHWHEEL ? delta > 0 : delta < 0;
+            if (delta != 0) ScrollBar(right ? 1 : -1, false);
+            return 0;
+        }
         case WM_MOUSEMOVE:
             if (dragSectionIndex_ >= 0) {
                 if (!dragSectionMoved_ && std::fabs(x - dragSectionStartX_) >= 8.0f) {
@@ -581,6 +593,12 @@ void AppWindow::OnBarMouseDown(float x, float y, bool rightButton) {
         ExecuteAction(action);
         return;
     }
+    for (int a = 0; a < 2; ++a) {
+        const auto& arrow = a == 0 ? renderState_.scrollLeft : renderState_.scrollRight;
+        if (!arrow.rect.contains(x, y)) continue;
+        if (arrow.enabled) ScrollBar(a == 0 ? -1 : 1, false);
+        return;
+    }
     for (const auto& hit : renderState_.sectionHits) {
         if (!hit.rect.contains(x, y)) continue;
         if (!rightButton && hit.sectionIndex < renderState_.sections.size() &&
@@ -604,6 +622,7 @@ bool AppWindow::OpenSectionMenu(size_t sectionIndex) {
     choosingPort_ = false;
     RefreshSections();
     if (sectionIndex >= renderState_.sections.size()) return false;
+    renderState_.sectionScroll = BarScrollShowing(renderState_.sectionScroll, renderState_.sections.size(), sectionIndex);
     InvalidateBar();
     if (renderState_.overlay == OverlayMode::SectionMenu && renderState_.menuSection == sectionIndex) {
         int count = std::max(1, static_cast<int>(renderState_.overlayItems.size()));
@@ -631,6 +650,34 @@ bool AppWindow::OpenSectionMenu(size_t sectionIndex) {
     PlacePanel();
     SetForegroundWindow(bar_);  // The menu takes keyboard input.
     return true;
+}
+
+// While the bar scrolls (more sections than F keys), F1 and F12 scroll it and the rest open the sections shown.
+bool AppWindow::PressSectionKey(size_t key) {
+    RefreshSections();
+    const BarKey action = BarKeyAction(key, renderState_.sections.size(), renderState_.sectionScroll);
+    if (action.scroll == 0) return OpenSectionMenu(action.section);
+    ScrollBar(action.scroll, true);
+    return true;
+}
+
+// Scrolls the bar one section left (direction < 0) or right. With openMenu, or while a submenu is open, the section
+// that came into view (or the one at that end, if it can't scroll further) gets its submenu, which brings the bar
+// down to see it.
+void AppWindow::ScrollBar(int direction, bool openMenu) {
+    RefreshSections();
+    const size_t count = renderState_.sections.size();
+    if (!BarScrolls(count)) return;
+    size_t& scroll = renderState_.sectionScroll;
+    scroll = ClampBarScroll(scroll, count);
+    if (direction < 0 && scroll > 0) --scroll;
+    else if (direction > 0) scroll = ClampBarScroll(scroll + 1, count);
+    InvalidateBar();
+    PlacePanel();
+    if (!openMenu && renderState_.overlay != OverlayMode::SectionMenu) return;
+    const size_t edge = direction < 0 ? scroll : scroll + kBarWindow - 1;
+    if (renderState_.overlay == OverlayMode::SectionMenu && renderState_.menuSection == edge) return;
+    OpenSectionMenu(edge);
 }
 
 // Lists the serial ports in the Serial section's menu, to choose the one to open a session on.
@@ -688,6 +735,8 @@ void AppWindow::ApplyHotkeys() {
         RefreshSections();
         int count = static_cast<int>(std::count_if(renderState_.sections.begin(), renderState_.sections.end(),
                                                    [](const SessionSection& s) { return !s.hidden; }));
+        // Scrolling, every F key does something: F1 and F12 scroll.
+        if (BarScrolls(renderState_.sections.size())) count = kMaxSectionKeys;
         count = std::min(kMaxSectionKeys, count);
         for (int i = 0; i < count; ++i) {
             claim(KeyChord{settings_.tabSwitchMods, VK_F1 + static_cast<unsigned>(i)}, kHotkeySection + i);
@@ -708,7 +757,7 @@ void AppWindow::ReleaseHotkeys() {
 void AppWindow::OnHotkey(int id) {
     if (id == kHotkeyToggle) TogglePanel();
     else if (id == kHotkeySettings) OpenSettingsDialog();
-    else if (id >= kHotkeySection) OpenSectionMenu(static_cast<size_t>(id - kHotkeySection));
+    else if (id >= kHotkeySection) PressSectionKey(static_cast<size_t>(id - kHotkeySection));
 }
 
 void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {

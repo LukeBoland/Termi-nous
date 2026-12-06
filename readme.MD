@@ -108,6 +108,8 @@ Two switches at the end of the tab bar change how the panel behaves, and are sav
 
 When the bar is short of room they shorten to *Pin* and *Stay open*.
 
+With more than 12 tabs, more than there are F keys, the bar shows 10 at a time, on `Ctrl+Alt+F2` to `F11`, between arrows on `Ctrl+Alt+F1` and `F12`. The arrows scroll the tabs one at a time, left and right, and open the submenu of the tab that came into view (so the bar comes down to show it). Clicking an arrow, or the mouse wheel over the tabs, scrolls them too, and opening a tab's submenu some other way (such as with the arrow keys in a submenu) scrolls it into view. An arrow shows a dot when a tab beyond it rings or has new output.
+
 Drag the sides, the bottom edge or the bottom corners of the panel to resize it.
 
 Windows may put the notification area icon behind the `^` arrow. Drag it onto the taskbar to keep it in view.
@@ -177,7 +179,7 @@ All of these can be changed under **Settings > Shortcuts**, or in `keybindings`.
 |---|---|
 | `Ctrl+Alt+~` | Show or hide the terminal |
 | `Ctrl+Alt+Space` | Settings |
-| `Ctrl+Alt+F1` to `F12` | Open a tab's submenu |
+| `Ctrl+Alt+F1` to `F12` | Open a tab's submenu. With more than 12 tabs, `F1` and `F12` scroll the tabs one at a time |
 | `Ctrl+Shift+P` | Command palette (type to filter; Enter or a click runs a command, Esc or a click outside closes it) |
 | `Ctrl+Shift+T` | Session launcher |
 | `Ctrl+Shift+N` | New session of the default shell |

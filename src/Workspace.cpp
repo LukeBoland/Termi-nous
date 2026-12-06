@@ -85,6 +85,25 @@ std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
     return out;
 }
 
+size_t ClampBarScroll(size_t scroll, size_t sectionCount) {
+    return BarScrolls(sectionCount) ? std::min(scroll, sectionCount - kBarWindow) : 0;
+}
+
+size_t BarScrollShowing(size_t scroll, size_t sectionCount, size_t section) {
+    scroll = ClampBarScroll(scroll, sectionCount);
+    if (!BarScrolls(sectionCount) || section >= sectionCount) return scroll;
+    if (section < scroll) return section;
+    if (section >= scroll + kBarWindow) return section - kBarWindow + 1;
+    return scroll;
+}
+
+BarKey BarKeyAction(size_t key, size_t sectionCount, size_t scroll) {
+    if (!BarScrolls(sectionCount)) return {0, key};
+    if (key == 0) return {-1, 0};
+    if (key == kBarFKeys - 1) return {1, 0};
+    return {0, ClampBarScroll(scroll, sectionCount) + key - 1};
+}
+
 std::string WslDistroName(const Profile& profile) {
     std::vector<std::string> args;
     std::string current;

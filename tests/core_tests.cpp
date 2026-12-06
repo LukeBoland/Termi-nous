@@ -5901,7 +5901,34 @@ static void TestDetachAndMerge() {
     CHECK(ReorderSectionNames(secs, 0, 99).empty());
 }
 
+// More sections than F keys: 10 show, F1 and F12 scroll one at a time.
+static void TestBarScroll() {
+    using namespace tn;
+    CHECK(!BarScrolls(12) && BarScrolls(13));
+    // Up to 12, every key opens its section and there's nothing to scroll.
+    CHECK(ClampBarScroll(5, 12) == 0);
+    for (size_t k = 0; k < 12; ++k) {
+        const BarKey a = BarKeyAction(k, 12, 3);
+        CHECK(a.scroll == 0 && a.section == k);
+    }
+    // 15 sections: scroll runs from 0 to 5.
+    CHECK(ClampBarScroll(9, 15) == 5);
+    CHECK(BarKeyAction(0, 15, 2).scroll == -1);
+    CHECK(BarKeyAction(11, 15, 2).scroll == 1);
+    BarKey f2 = BarKeyAction(1, 15, 2), f11 = BarKeyAction(10, 15, 2);
+    CHECK(f2.scroll == 0 && f2.section == 2);
+    CHECK(f11.scroll == 0 && f11.section == 11);
+    CHECK(BarKeyAction(10, 15, 99).section == 14);  // clamped scroll: F11 is the last section
+    // Bringing a section into view moves as little as it can.
+    CHECK(BarScrollShowing(2, 15, 5) == 2);
+    CHECK(BarScrollShowing(2, 15, 0) == 0);
+    CHECK(BarScrollShowing(2, 15, 13) == 4);
+    CHECK(BarScrollShowing(0, 15, 14) == 5);
+    CHECK(BarScrollShowing(3, 12, 11) == 0);
+}
+
 int main() {
+    TestBarScroll();
     TestBasicPrint();
     TestWrapAndScroll();
     TestCursorAndErase();

@@ -160,6 +160,8 @@ private:
     void TogglePanelFromTray();
     void OnBarMouseDown(float x, float y, bool rightButton);
     bool OpenSectionMenu(size_t sectionIndex);
+    bool PressSectionKey(size_t key);  // the section F key `key` (0 for F1) was pressed
+    void ScrollBar(int direction, bool openMenu);
     void OpenPortMenu(const Profile& profile);
     void CancelSectionMenu();
     void CloseMenuItem(int itemIndex);

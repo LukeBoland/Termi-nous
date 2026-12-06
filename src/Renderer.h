@@ -70,6 +70,7 @@ struct RenderState {
     size_t activeTab = 0;
     std::vector<SessionSection> sections;
     size_t menuSection = 0;     // section whose submenu is open in OverlayMode::SectionMenu
+    size_t sectionScroll = 0;   // the first section shown, when there are too many for the F keys (BarScrolls)
     float barShift = 0.0f;      // how far the bar and the terminal are drawn up out of their windows (sliding)
     float paneShift = 0.0f;
     bool focusMode = false;
@@ -109,7 +110,16 @@ struct RenderState {
     float reservedRight = 0.0f;  // for a plugin's side panel, a window of its own
 
     // Populated by LayoutBar(), in tab bar coordinates.
-    std::vector<BarItem> barItems;
+    std::vector<BarItem> barItems;  // sections scrolled out of view have an empty rect
+    // The arrows either side of the tabs while the bar scrolls (empty rects otherwise). One that can't scroll further
+    // is dimmed; one with a section beyond it ringing or with new output shows that section's dot.
+    struct BarArrow {
+        std::wstring badge;
+        float badgeWidth = 0.0f;
+        bool enabled = false, bell = false, activity = false;
+        RectF rect;
+    };
+    BarArrow scrollLeft, scrollRight;
     float barWidth = 0.0f;         // the whole bar
     float barContentWidth = 0.0f;  // just its tabs, which are centered
     std::vector<SectionHitRect> sectionHits;

@@ -1804,7 +1804,7 @@ bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {
     // F1..F12 open a section's submenu, also while another section's submenu is open.
     if (settings_.tabSwitchFKeys && vk >= VK_F1 && vk <= VK_F12 && mods == settings_.tabSwitchMods &&
         (renderState_.overlay == OverlayMode::None || renderState_.overlay == OverlayMode::SectionMenu)) {
-        if (OpenSectionMenu(static_cast<size_t>(vk - VK_F1))) return true;
+        if (PressSectionKey(static_cast<size_t>(vk - VK_F1))) return true;
     }
 
     if (renderState_.overlay == OverlayMode::SectionMenu) {
