@@ -44,6 +44,7 @@
 #include "../src/Autostart.h"
 #include "../src/Folds.h"
 #include "../src/SearchAll.h"
+#include "../src/PaneDiff.h"
 #include "../src/ShellIntegration.h"
 #include "../src/WtImport.h"
 #ifdef _WIN32
@@ -328,6 +329,83 @@ static void TestSearchAll() {
     CHECK(p.rfind("...", 0) == 0 && p.size() >= 3 && p.substr(p.size() - 3) == "..." &&
           p.find("NEEDLE") != std::string::npos && p.find("NEEDLE") < p.size() / 2);
     CHECK(MatchPreview(wide, cut[0].match, 1000) == text);
+}
+
+static size_t CountOf(const std::string& s, const std::string& what) {
+    size_t n = 0;
+    for (size_t at = s.find(what); at != std::string::npos; at = s.find(what, at + 1)) ++n;
+    return n;
+}
+
+// Comparing panes: lines as written (wrapped rows joined), the shortest diff, and the text shown.
+static void TestPaneDiff() {
+    Terminal t(10, 4);
+    t.Feed("short\r\n0123456789abcdef\r\nend\r\n\r\n");
+    const auto lines = LogicalLines(t);
+    CHECK(lines.size() == 3 && lines[1] == U"0123456789abcdef" && lines[2] == U"end");
+
+    auto L = [](std::initializer_list<const char32_t*> xs) {
+        std::vector<std::u32string> v;
+        for (auto x : xs) v.push_back(x);
+        return v;
+    };
+    auto ops = [](const std::vector<DiffLine>& d) {
+        std::string s;
+        for (const auto& l : d) s += l.op == ' ' ? '=' : l.op;
+        return s;
+    };
+    CHECK(ops(DiffLines(L({U"a", U"b", U"c"}), L({U"a", U"b", U"c"}))) == "===");
+    CHECK(ops(DiffLines(L({U"a", U"b", U"c"}), L({U"a", U"x", U"c"}))) == "=-+=");
+    CHECK(ops(DiffLines(L({U"a", U"b", U"c", U"d"}), L({U"a", U"c", U"d", U"e"}))) == "=-==+");
+    CHECK(ops(DiffLines({}, L({U"a", U"b"}))) == "++" && ops(DiffLines(L({U"a"}), {})) == "-" &&
+          DiffLines({}, {}).empty());
+    // The classic: ABCABBA to CBABAC takes five edits.
+    const auto abc = DiffLines(L({U"A", U"B", U"C", U"A", U"B", U"B", U"A"}),
+                               L({U"C", U"B", U"A", U"B", U"A", U"C"}));
+    const DiffCounts c = CountDiff(abc);
+    CHECK(c.removed + c.added == 5 && c.same == 4);
+    // Each side's lines, in order, come back from the diff; line numbers follow.
+    std::vector<std::u32string> backA, backB;
+    for (const auto& l : abc) {
+        if (l.op != '+') { CHECK(l.a == backA.size()); backA.push_back(l.text); }
+        if (l.op != '-') { CHECK(l.b == backB.size()); backB.push_back(l.text); }
+    }
+    CHECK(backA.size() == 7 && backA[2] == U"C" && backB.size() == 6 && backB[5] == U"C");
+    // Bigger, and past the limit: all of the middle taken as changed, the same start and end kept.
+    std::vector<std::u32string> big1, big2;
+    for (int i = 0; i < 3000; ++i) {
+        big1.push_back(U"line " + DecodeUtf8(std::to_string(i)));
+        big2.push_back(i % 100 == 7 ? U"changed" : big1.back());
+    }
+    const DiffCounts bc = CountDiff(DiffLines(big1, big2));
+    CHECK(bc.removed == 30 && bc.added == 30 && bc.same == 2970);
+    const DiffCounts capped = CountDiff(DiffLines(big1, big2, 10));
+    CHECK(capped.same == 7 + 92 && capped.removed == 3000 - 99 && capped.added == 3000 - 99);
+
+    // The text: names, counts, a hunk with three lines of context either side, colours.
+    std::vector<std::u32string> x, y;
+    for (int i = 1; i <= 20; ++i) x.push_back(DecodeUtf8(std::to_string(i)));
+    y = x;
+    y[9] = U"ten";
+    const std::string text = RenderDiff(DiffLines(x, y), "left", "right");
+    CHECK(text.find("--- left (20 lines)") != std::string::npos && text.find("+++ right (20 lines)") != std::string::npos);
+    CHECK(text.find("1 line only in the first, 1 line only in the second, 19 in both.") != std::string::npos);
+    CHECK(text.find("@@ -7,7 +7,7 @@") != std::string::npos);
+    CHECK(text.find("\x1b[31m- 10\x1b[0m") != std::string::npos && text.find("\x1b[32m+ ten\x1b[0m") != std::string::npos);
+    CHECK(text.find("  6") == std::string::npos && text.find("  7\x1b") != std::string::npos &&
+          text.find("  13\x1b") != std::string::npos && text.find("  14") == std::string::npos);
+    // Two changes close together share a hunk; far apart, two.
+    y[12] = U"thirteen";
+    CHECK(CountOf(RenderDiff(DiffLines(x, y), "a", "b"), "@@ -") == 1);
+    y[12] = U"13";
+    y[1] = U"two";
+    y[18] = U"nineteen";
+    CHECK(CountOf(RenderDiff(DiffLines(x, y), "a", "b"), "@@ -") == 3);
+    CHECK(RenderDiff(DiffLines(x, x), "a", "b").find("They are the same.") != std::string::npos);
+    // What a pane shows of it, through the terminal: lines as written.
+    Terminal shown(60, 10);
+    shown.Feed(RenderDiff(DiffLines(x, y), "a", "b"));
+    CHECK(LogicalLines(shown).front() == U"Comparing two panes");
 }
 
 static void TestDsr() {
@@ -4376,6 +4454,7 @@ int main() {
     TestOscAndMarks();
     TestCommandBlocks();
     TestSearchAll();
+    TestPaneDiff();
     TestDsr();
     TestWideAndSearch();
     TestScrollRegion();

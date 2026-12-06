@@ -18,6 +18,7 @@
 #include "Autostart.h"
 #include "ShellIntegration.h"
 #include "WtImport.h"
+#include "PaneDiff.h"
 #include "Elevated.h"
 #include "Utf.h"
 
@@ -706,6 +707,10 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "commandHistory") { OpenOverlay(OverlayMode::CommandHistory); return true; }
     if (action == "renameTab") { OpenOverlay(OverlayMode::RenameTab); return true; }
     if (action == "saveWorkspace") { OpenOverlay(OverlayMode::SaveWorkspace); return true; }
+    if (action == "comparePanes") {
+        if (ActivePane()) OpenOverlay(OverlayMode::ComparePanes);
+        return true;
+    }
     if (action == "exportSession") { ExportSessionText(false); return true; }
     if (action == "exportAllSessions") { ExportSessionText(true); return true; }
     if (action == "toggleTabBar") {
@@ -955,6 +960,7 @@ void AppWindow::RebuildOverlayItems() {
             {"Save the Open Sessions as a Workspace...", "saveWorkspace"},
             {"Find in Scrollback...", "find"},
             {"Find in All Sessions...", "findAll"},
+            {"Compare This Pane with Another...", "comparePanes"},
             {"Fold or Unfold the Last Command's Output", "toggleFold"},
             {"Run the Last Command Again", "rerunCommand"},
             {"Copy the Last Command's Output", "copyLastOutput"},
@@ -1200,6 +1206,35 @@ void AppWindow::RebuildOverlayItems() {
                             std::to_string(hit.match.col);
             renderState_.overlayItems.push_back(std::move(item));
         }
+    } else if (renderState_.overlay == OverlayMode::ComparePanes) {
+        // Every other pane: the active session's first, then the others' in their order.
+        NumberTabs(tabs_);
+        std::vector<std::pair<size_t, PaneSession*>> panes;
+        for (int pass = 0; pass < 2; ++pass)
+            for (size_t ti = 0; ti < tabs_.size(); ++ti) {
+                if ((ti == activeTab_) != (pass == 0)) continue;
+                std::vector<PaneSession*> in;
+                CollectPanes(tabs_[ti]->root.get(), in);
+                for (PaneSession* p : in)
+                    if (p != ActivePane()) panes.push_back({ti, p});
+            }
+        for (const auto& [ti, p] : panes) {
+            const std::string tabTitle = tabs_[ti]->EffectiveTitle(), paneTitle = p->DisplayTitle();
+            const std::string label = (tabTitle == paneTitle ? paneTitle : tabTitle + " - " + paneTitle) + " (#" +
+                                      std::to_string(p->id()) + ")";
+            if (!ContainsCaseInsensitive(label, q)) continue;
+            OverlayItem item;
+            item.label = label;
+            item.badge = ti == activeTab_ ? "This tab" : tabs_[ti]->section;
+            item.actionId = "comparePane:" + std::to_string(p->id());
+            renderState_.overlayItems.push_back(std::move(item));
+        }
+        if (panes.empty()) {
+            OverlayItem item;
+            item.label = "There is no other pane to compare with: open or split one first";
+            item.actionId = "hint";
+            renderState_.overlayItems.push_back(std::move(item));
+        }
     } else if (renderState_.overlay == OverlayMode::CommandHistory) {
         if (PaneSession* p = ActivePane()) {
             const auto& hist = p->commandHistory();
@@ -1301,6 +1336,10 @@ void AppWindow::ActivateOverlaySelection() {
         if (chosen.indexPayload >= 0 && chosen.indexPayload < static_cast<int>(clipboardHistory_.size())) {
             SendToActiveOrBroadcast(clipboardHistory_[static_cast<size_t>(chosen.indexPayload)]);
         }
+    } else if (chosen.actionId.rfind("comparePane:", 0) == 0) {
+        unsigned long long id = 0;
+        PaneSession* other = sscanf_s(chosen.actionId.c_str(), "comparePane:%llu", &id) == 1 ? FindPaneById(id) : nullptr;
+        if (other && ActivePane() && other != ActivePane()) ComparePanes(ActivePane(), other);
     } else if (chosen.actionId.rfind("findhit:", 0) == 0) {
         // To the session and pane, with the search there and the match chosen the current one; Enter and
         // Shift+Enter then go on through that pane's matches.
@@ -2035,6 +2074,42 @@ void AppWindow::DeleteNamedWorkspace(const std::string& name) {
     }
     ShowStatusBanner("Deleted the workspace " + name + " (its sessions, if open, stay open)", 5000);
     RefreshJumpList();
+}
+
+void AppWindow::ComparePanes(PaneSession* first, PaneSession* second) {
+    // Named with their session numbers, as two panes often have the same title.
+    const std::string nameA = first->DisplayTitle() + " (#" + std::to_string(first->id()) + ")";
+    const std::string nameB = second->DisplayTitle() + " (#" + std::to_string(second->id()) + ")";
+    const std::vector<DiffLine> diff = DiffLines(LogicalLines(first->terminal()), LogicalLines(second->terminal()));
+    const std::string text = RenderDiff(diff, nameA, nameB);
+    const DiffCounts counts = CountDiff(diff);
+    // A pane with no program behind it, holding the diff; scrollback enough for all of it.
+    Profile profile;
+    profile.name = "Compare";
+    profile.kind = kCompareKind;
+    const size_t rows = static_cast<size_t>(std::count(text.begin(), text.end(), '\n'));
+    auto pane = std::make_shared<PaneSession>(nextPaneId_++, profile, 80, 24,
+                                              std::max(settings_.scrollback, static_cast<int>(rows) + 100),
+                                              std::vector<Trigger>{}, std::string());
+    pane->terminal().Feed("\x1b]0;Compare: " + nameA + " / " + nameB + "\x07");
+    pane->terminal().Feed(text);
+    pane->terminal().Feed("\x1b[?25l");  // no cursor: nothing is typed here
+    auto tab = std::make_unique<Tab>();
+    tab->id = nextTabId_++;
+    tab->title = "Compare: " + nameA + " / " + nameB;
+    tab->sessionCategory = first->profile().kind;
+    tab->section = SectionNameFor(first->profile());
+    tab->root = std::make_unique<SplitNode>();
+    tab->root->pane = pane;
+    tab->activePane = pane.get();
+    tabs_.push_back(std::move(tab));
+    SwitchToTab(tabs_.size() - 1);
+    pane->ScrollToTop();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    ShowStatusBanner(counts.removed + counts.added == 0
+                         ? std::string("The two panes are the same")
+                         : std::to_string(counts.removed) + " lines only in " + nameA + ", " +
+                               std::to_string(counts.added) + " only in " + nameB, 5000);
 }
 
 void AppWindow::RefreshJumpList() {

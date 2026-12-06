@@ -279,9 +279,15 @@ bool ContainsPane(const SplitNode* node, const PaneSession* target) {
     return ContainsPane(node->first.get(), target) || ContainsPane(node->second.get(), target);
 }
 
+bool IsCompareLeaf(const SplitNode* node) {
+    return node && node->isLeaf() && node->pane && node->pane->profile().kind == kCompareKind;
+}
+
 Json SerializeNode(const SplitNode* node) {
     Json j = Json::MakeObject();
     if (!node) return j;
+    if (!node->isLeaf() && IsCompareLeaf(node->first.get())) return SerializeNode(node->second.get());
+    if (!node->isLeaf() && IsCompareLeaf(node->second.get())) return SerializeNode(node->first.get());
     if (node->isLeaf()) {
         j.set("type", "pane");
         j.set("profile", node->pane->profile().name);
@@ -396,9 +402,12 @@ bool AdjustSplitRatio(SplitNode* node, PaneSession* target, SplitAxis axis, floa
 
 Json SerializeWorkspace(const std::vector<std::unique_ptr<Tab>>& tabs, size_t activeTab) {
     Json root = Json::MakeObject();
-    root.set("activeTab", static_cast<int>(activeTab));
     Json arr = Json::MakeArray();
-    for (const auto& t : tabs) {
+    int active = 0;
+    for (size_t i = 0; i < tabs.size(); ++i) {
+        const auto& t = tabs[i];
+        if (IsCompareLeaf(t->root.get())) continue;
+        if (i <= activeTab) active = static_cast<int>(arr.size());
         Json tj = Json::MakeObject();
         tj.set("title", t->title);
         tj.set("category", t->sessionCategory);
@@ -406,6 +415,7 @@ Json SerializeWorkspace(const std::vector<std::unique_ptr<Tab>>& tabs, size_t ac
         tj.set("tree", SerializeNode(t->root.get()));
         arr.push(tj);
     }
+    root.set("activeTab", active);
     root.set("tabs", arr);
     return root;
 }

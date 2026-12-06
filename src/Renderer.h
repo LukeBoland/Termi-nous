@@ -25,6 +25,7 @@ enum class OverlayMode {
     SearchAll,  // matching lines in every session
     RenameTab,
     SaveWorkspace,  // a name for the sessions open
+    ComparePanes,   // which pane to compare the active one with
     SectionMenu,  // submenu of a top-level section tab
 };
 

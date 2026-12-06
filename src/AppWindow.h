@@ -95,6 +95,8 @@ private:
     void DeleteNamedWorkspace(const std::string& name);
     // The Jump List's tasks, from the profiles and the workspaces as they are now.
     void RefreshJumpList();
+    // A new tab with a line diff of two panes' text (the first's lines red, the second's green).
+    void ComparePanes(PaneSession* first, PaneSession* second);
     std::unique_ptr<SplitNode> DeserializeNode(const Json& j, PaneSession** firstPaneOut);
     void ApplyWindowBackdrop();
     void ToggleFullscreen();

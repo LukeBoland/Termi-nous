@@ -125,6 +125,9 @@ PaneSession* FindDirectionalNeighbor(SplitNode* root, PaneSession* current, int 
 // Adjust the split ratio of the ancestor split matching `axis` that contains `target`.
 bool AdjustSplitRatio(SplitNode* node, PaneSession* target, SplitAxis axis, float delta);
 
+// The kind of a pane holding a comparison of two others (no program behind it): left out of saved workspaces.
+constexpr const char* kCompareKind = "diff";
+
 // Serialize/deserialize workspace layout to JSON for session persistence.
 Json SerializeWorkspace(const std::vector<std::unique_ptr<Tab>>& tabs, size_t activeTab);
 

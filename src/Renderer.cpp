@@ -983,6 +983,7 @@ void Renderer::DrawOverlay(const RenderState& state, float width, float height) 
         case OverlayMode::SearchAll: prefix = "Find in All Sessions: "; break;
         case OverlayMode::RenameTab: prefix = "Rename Working Context / Tab: "; break;
         case OverlayMode::SaveWorkspace: prefix = "Save the Open Sessions as Workspace: "; break;
+        case OverlayMode::ComparePanes: prefix = "Compare This Pane With: "; break;
         default: break;
     }
 

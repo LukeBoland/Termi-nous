@@ -29,6 +29,7 @@ add_library(terminous_core STATIC
     src/Elevated.cpp
     src/Autostart.cpp
     src/SearchAll.cpp
+    src/PaneDiff.cpp
     src/ShellIntegration.cpp
     src/WtImport.cpp
     src/Workspace.cpp
