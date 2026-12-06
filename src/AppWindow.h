@@ -84,6 +84,17 @@ private:
     void ExportSessionText(bool allSessions);
     void SaveWorkspaceState() const;
     bool RestoreWorkspaceState();
+    // Adds the tabs of a layout from SerializeWorkspace, after those open, and switches to the layout's active one;
+    // how many.
+    size_t AddTabsFromLayout(const Json& layout);
+    // Named workspaces (workspaces.json).
+    Json LoadWorkspaceBook() const;
+    bool WriteWorkspaceBook(const Json& book) const;
+    void SaveNamedWorkspace(const std::string& typed);
+    bool OpenNamedWorkspace(const std::string& name);
+    void DeleteNamedWorkspace(const std::string& name);
+    // The Jump List's tasks, from the profiles and the workspaces as they are now.
+    void RefreshJumpList();
     std::unique_ptr<SplitNode> DeserializeNode(const Json& j, PaneSession** firstPaneOut);
     void ApplyWindowBackdrop();
     void ToggleFullscreen();
@@ -184,6 +195,7 @@ private:
     std::map<HWND, Embedded> embedded_;
     std::vector<Profile> baseProfiles_;  // from settings and discovery, before plugins add theirs
     bool applyingPlugins_ = false;
+    std::vector<std::string> workspaceNames_;  // for the command palette, read as it opens
     std::map<std::string, KeyChord> baseKeybindings_;  // from settings, before plugins add their defaults
     RenderState renderState_;
 

@@ -120,7 +120,11 @@ WSL sessions are named after their distribution, PowerShell sessions after their
 
 ## Command line
 
-`Termi-nous.exe --dir <folder>` opens a new session in that folder, and `--profile <name>` one of that profile (both may be given). If Termi-nous is running already, the new session opens there. Explorer's *Open in Termi-nous* uses `--dir`, and the Jump List (right-click Termi-nous pinned to the taskbar or Start) offers a new session of each of the first ten profiles with `--profile`.
+`Termi-nous.exe --dir <folder>` opens a new session in that folder, and `--profile <name>` one of that profile (both may be given). `--workspace <name>` opens the sessions of a named workspace (see below). If Termi-nous is running already, the new sessions open there. Explorer's *Open in Termi-nous* uses `--dir`, and the Jump List (right-click Termi-nous pinned to the taskbar or Start) offers a new session of each of the first ten profiles with `--profile`, then the first five named workspaces.
+
+## Named workspaces
+
+*Save the Open Sessions as a Workspace...*, in the command palette, asks for a name and keeps every open session under it: its tabs, split panes, folders, titles and profiles. *Open Workspace: name* then opens them all again, alongside the sessions already open, so a workspace is also a group of sessions to start together (the morning's servers, a project's shells). Saving under a name that is there already replaces it; *Delete Workspace: name* removes one, leaving its sessions open. They are kept in `%APPDATA%\Termi-nous\workspaces.json`, apart from `workspace.json`, which holds the sessions open when Termi-nous last closed.
 
 ## Keyboard shortcuts
 

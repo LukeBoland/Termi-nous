@@ -410,4 +410,74 @@ Json SerializeWorkspace(const std::vector<std::unique_ptr<Tab>>& tabs, size_t ac
     return root;
 }
 
+namespace {
+
+std::string LowerName(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+}  // namespace
+
+std::string CleanWorkspaceName(const std::string& name) {
+    size_t start = name.find_first_not_of(" \t");
+    if (start == std::string::npos) return {};
+    std::string s = name.substr(start, name.find_last_not_of(" \t") + 1 - start);
+    while (!s.empty() && (s.back() == '\\' || s.back() == ' ')) s.pop_back();  // "x\" would eat its quote
+    if (s.empty() || s.size() > 80) return {};
+    for (char c : s)
+        if (c == '"' || static_cast<unsigned char>(c) < 0x20 || c == 0x7f) return {};
+    return s;
+}
+
+std::vector<std::string> WorkspaceNames(const Json& book) {
+    std::vector<std::string> names;
+    const Json& list = book["workspaces"];
+    for (size_t i = 0; list.isArray() && i < list.size(); ++i) {
+        const std::string name = list.at(i)["name"].asString();
+        if (!name.empty()) names.push_back(name);
+    }
+    return names;
+}
+
+const Json* FindWorkspace(const Json& book, const std::string& name) {
+    const Json& list = book["workspaces"];
+    const std::string want = LowerName(name);
+    for (size_t i = 0; list.isArray() && i < list.size(); ++i)
+        if (LowerName(list.at(i)["name"].asString()) == want) return &list.at(i);
+    return nullptr;
+}
+
+Json PutWorkspace(const Json& book, const std::string& name, const Json& layout) {
+    Json entry = Json::MakeObject();
+    entry.set("name", name);
+    entry.set("activeTab", layout["activeTab"].asInt(0));
+    entry.set("tabs", layout["tabs"].isArray() ? layout["tabs"] : Json::MakeArray());
+    Json list = Json::MakeArray();
+    bool placed = false;
+    const Json& old = book["workspaces"];
+    for (size_t i = 0; old.isArray() && i < old.size(); ++i) {
+        if (!placed && LowerName(old.at(i)["name"].asString()) == LowerName(name)) {
+            list.push(entry);
+            placed = true;
+        } else {
+            list.push(old.at(i));
+        }
+    }
+    if (!placed) list.push(entry);
+    Json out = Json::MakeObject();
+    out.set("workspaces", list);
+    return out;
+}
+
+Json RemoveWorkspace(const Json& book, const std::string& name) {
+    Json list = Json::MakeArray();
+    const Json& old = book["workspaces"];
+    for (size_t i = 0; old.isArray() && i < old.size(); ++i)
+        if (LowerName(old.at(i)["name"].asString()) != LowerName(name)) list.push(old.at(i));
+    Json out = Json::MakeObject();
+    out.set("workspaces", list);
+    return out;
+}
+
 }  // namespace tn

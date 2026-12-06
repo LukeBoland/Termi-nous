@@ -24,6 +24,7 @@ enum class OverlayMode {
     CommandHistory,
     SearchAll,  // matching lines in every session
     RenameTab,
+    SaveWorkspace,  // a name for the sessions open
     SectionMenu,  // submenu of a top-level section tab
 };
 

@@ -958,7 +958,8 @@ void Renderer::DrawOverlay(const RenderState& state, float width, float height) 
     float boxW = std::min(620.0f, width - 40.0f);
     float boxX = (width - boxW) * 0.5f;
     float boxY = 48.0f;
-    size_t maxRows = (state.overlay == OverlayMode::SearchBar || state.overlay == OverlayMode::RenameTab) ? 0 : 10;
+    size_t maxRows = (state.overlay == OverlayMode::SearchBar || state.overlay == OverlayMode::RenameTab ||
+                      state.overlay == OverlayMode::SaveWorkspace) ? 0 : 10;
     size_t shown = std::min(maxRows, state.overlayItems.size());
     float boxH = 44.0f + shown * 28.0f + (shown > 0 ? 8.0f : 0.0f);
 
@@ -981,6 +982,7 @@ void Renderer::DrawOverlay(const RenderState& state, float width, float height) 
         case OverlayMode::CommandHistory: prefix = "Session Command History: "; break;
         case OverlayMode::SearchAll: prefix = "Find in All Sessions: "; break;
         case OverlayMode::RenameTab: prefix = "Rename Working Context / Tab: "; break;
+        case OverlayMode::SaveWorkspace: prefix = "Save the Open Sessions as Workspace: "; break;
         default: break;
     }
 
@@ -1027,7 +1029,8 @@ int Renderer::OverlayHit(const RenderState& state, float x, float y) const {
     const float width = rt_->GetSize().width;
     // As DrawOverlay lays it out.
     const float boxW = std::min(620.0f, width - 40.0f), boxX = (width - boxW) * 0.5f, boxY = 48.0f;
-    const size_t maxRows = (state.overlay == OverlayMode::SearchBar || state.overlay == OverlayMode::RenameTab) ? 0 : 10;
+    const size_t maxRows = (state.overlay == OverlayMode::SearchBar || state.overlay == OverlayMode::RenameTab ||
+                            state.overlay == OverlayMode::SaveWorkspace) ? 0 : 10;
     const size_t shown = std::min(maxRows, state.overlayItems.size());
     const float boxH = 44.0f + shown * 28.0f + (shown > 0 ? 8.0f : 0.0f);
     if (x < boxX || x > boxX + boxW || y < boxY || y > boxY + boxH) return kOverlayOutside;

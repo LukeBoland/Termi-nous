@@ -24,20 +24,30 @@ LaunchRequest ParseLaunchArgs(const std::vector<std::string>& args) {
             while (r.dir.size() > 3 && (r.dir.back() == '\\' || r.dir.back() == '/')) r.dir.pop_back();
         } else if (a == "--profile" || a == "-p") {
             r.profile = args[++i];
+        } else if (a == "--workspace" || a == "-w") {
+            r.workspace = args[++i];
         }
     }
     return r;
 }
 
-std::string EncodeLaunchRequest(const LaunchRequest& r) { return r.dir + '\n' + r.profile; }
+std::string EncodeLaunchRequest(const LaunchRequest& r) {
+    return r.dir + '\n' + r.profile + (r.workspace.empty() ? std::string() : '\n' + r.workspace);
+}
 
+// dir, profile and (from this version) workspace, a line each.
 LaunchRequest DecodeLaunchRequest(const std::string& text) {
     LaunchRequest r;
     const size_t nl = text.find('\n');
     if (nl == std::string::npos) return r;
     r.dir = text.substr(0, nl);
     r.profile = text.substr(nl + 1);
-    if (r.profile.find('\n') != std::string::npos) r.profile.clear();
+    const size_t nl2 = r.profile.find('\n');
+    if (nl2 != std::string::npos) {
+        r.workspace = r.profile.substr(nl2 + 1);
+        r.profile.resize(nl2);
+        if (r.workspace.find('\n') != std::string::npos) r.profile.clear(), r.workspace.clear();
+    }
     return r;
 }
 
@@ -118,7 +128,8 @@ bool SetExplorerMenu(bool on, std::string* error, const wchar_t* verb) {
     return status == ERROR_SUCCESS;
 }
 
-std::vector<JumpTask> JumpListTasks(const std::vector<Profile>& profiles, size_t limit) {
+std::vector<JumpTask> JumpListTasks(const std::vector<Profile>& profiles, size_t limit,
+                                    const std::vector<std::string>& workspaces) {
     std::vector<JumpTask> tasks;
     for (const Profile& p : profiles) {
         if (tasks.size() >= limit) break;
@@ -126,6 +137,13 @@ std::vector<JumpTask> JumpListTasks(const std::vector<Profile>& profiles, size_t
             p.name.find_first_of("\"\r\n") != std::string::npos || p.name.back() == '\\')
             continue;
         tasks.push_back({p.name, p.name});
+    }
+    size_t added = 0;
+    for (const std::string& w : workspaces) {
+        if (added >= 5) break;
+        if (w.empty() || w.size() > 100 || w.find_first_of("\"\r\n") != std::string::npos || w.back() == '\\') continue;
+        tasks.push_back({"Workspace: " + w, "", w});
+        ++added;
     }
     return tasks;
 }
@@ -159,9 +177,12 @@ bool UpdateJumpList(const std::vector<JumpTask>& tasks, std::string* error) {
         if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) continue;
         const std::wstring title = Utf8ToWide(tasks[i].title);
         link->SetPath(self.c_str());
-        link->SetArguments((L"--profile \"" + Utf8ToWide(tasks[i].profile) + L"\"").c_str());
+        const bool workspace = !tasks[i].workspace.empty();
+        link->SetArguments(workspace ? (L"--workspace \"" + Utf8ToWide(tasks[i].workspace) + L"\"").c_str()
+                                     : (L"--profile \"" + Utf8ToWide(tasks[i].profile) + L"\"").c_str());
         link->SetIconLocation(self.c_str(), 0);
-        link->SetDescription((L"New " + title + L" session").c_str());
+        link->SetDescription(workspace ? (L"Open the sessions of the " + Utf8ToWide(tasks[i].workspace) + L" workspace").c_str()
+                                       : (L"New " + title + L" session").c_str());
         // A task's name is the link's title property.
         IPropertyStore* props = nullptr;
         if (SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&props)))) {

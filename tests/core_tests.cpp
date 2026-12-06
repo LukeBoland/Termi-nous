@@ -656,7 +656,13 @@ static void TestShellIntegration() {
     CHECK(ParseLaunchArgs({"x", "-p", "Command Prompt"}).profile == "Command Prompt");
     const LaunchRequest back = DecodeLaunchRequest(EncodeLaunchRequest(r));
     CHECK(back.dir == r.dir && back.profile == r.profile);
-    CHECK(DecodeLaunchRequest("no newline").empty() && DecodeLaunchRequest("a\nb\nc").profile.empty());
+    CHECK(DecodeLaunchRequest("no newline").empty() && DecodeLaunchRequest("a\nb\nc\nd").profile.empty());
+    // A workspace: on the command line, and on to the copy running; the older form, without one, still read.
+    const LaunchRequest w = ParseLaunchArgs({"x", "--workspace", "Morning checks"});
+    CHECK(w.workspace == "Morning checks" && !w.empty() && ParseLaunchArgs({"x", "-w", "A"}).workspace == "A");
+    const LaunchRequest wBack = DecodeLaunchRequest(EncodeLaunchRequest(w));
+    CHECK(wBack.workspace == "Morning checks" && wBack.dir.empty() && wBack.profile.empty());
+    CHECK(EncodeLaunchRequest(r) == "C:\\Users\\me\\src\nUbuntu" && DecodeLaunchRequest("d\np").workspace.empty());
 
     const wchar_t* verb = L"TermiNousCoreTests";
     auto command = [&](const wchar_t* place) {
@@ -698,12 +704,16 @@ static void TestJumpList() {
     const auto tasks = JumpListTasks(profiles);
     CHECK(tasks.size() == 2 && tasks[0].profile == "Windows PowerShell" && tasks[1].title == "Ubuntu (WSL)");
     CHECK(JumpListTasks(profiles, 1).size() == 1);
+    // Workspaces after the profiles, at most five, with names a command line can carry.
+    const auto withWs = JumpListTasks(profiles, 10, {"Dev", "Bad \"one\"", "B", "C", "D", "E", "F"});
+    CHECK(withWs.size() == 7 && withWs[2].workspace == "Dev" && withWs[2].title == "Workspace: Dev" &&
+          withWs[2].profile.empty() && withWs[3].workspace == "B" && withWs[6].workspace == "E");
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const auto startedAt = std::filesystem::file_time_type::clock::now() - std::chrono::seconds(2);
     std::string error;
     const std::string title = "TN core_tests " + std::to_string(GetCurrentProcessId());
-    CHECK(UpdateJumpList({{title, "Command Prompt"}}, &error));
+    CHECK(UpdateJumpList({{title, "Command Prompt"}, {title + " ws", "", "Dev box"}}, &error));
     // Windows keeps it in a file of its own, which holds the task's name and its arguments.
     wchar_t appData[MAX_PATH] = {};
     GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
@@ -724,11 +734,55 @@ static void TestJumpList() {
         std::ifstream in(entry.path(), std::ios::binary);
         const std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         found = found || (data.find(utf16(title)) != std::string::npos &&
-                          data.find(utf16("--profile \"Command Prompt\"")) != std::string::npos);
+                          data.find(utf16("--profile \"Command Prompt\"")) != std::string::npos &&
+                          data.find(utf16("--workspace \"Dev box\"")) != std::string::npos);
     }
     CHECK(found);
     CHECK(UpdateJumpList({}, &error));  // taken away again
     CoUninitialize();
+}
+
+// Named workspaces: names, saving over one of the same name in its place, finding in any case, deleting.
+static void TestNamedWorkspaces() {
+    CHECK(CleanWorkspaceName("  Morning checks ") == "Morning checks");
+    CHECK(CleanWorkspaceName("   ").empty() && CleanWorkspaceName("a \"b\"").empty() &&
+          CleanWorkspaceName("tab\there").empty() && CleanWorkspaceName(std::string(81, 'x')).empty());
+    CHECK(CleanWorkspaceName("ends\\") == "ends" && CleanWorkspaceName("Caf\xC3\xA9") == "Caf\xC3\xA9");
+
+    // Layouts as SerializeWorkspace makes them, from real tabs.
+    auto layout = [](const std::vector<std::string>& titles, int active) {
+        std::vector<std::unique_ptr<Tab>> tabs;
+        for (const std::string& title : titles) {
+            auto tab = std::make_unique<Tab>();
+            tab->title = title;
+            tab->root = std::make_unique<SplitNode>();
+            tabs.push_back(std::move(tab));
+        }
+        return SerializeWorkspace(tabs, static_cast<size_t>(active));
+    };
+    Json book = Json::MakeObject();
+    CHECK(WorkspaceNames(book).empty() && !FindWorkspace(book, "x"));
+    book = PutWorkspace(book, "Dev", layout({"api", "web"}, 1));
+    book = PutWorkspace(book, "Ops", layout({"prod"}, 0));
+    book = PutWorkspace(book, "Logs", layout({"a", "b", "c"}, 2));
+    CHECK(WorkspaceNames(book) == std::vector<std::string>({"Dev", "Ops", "Logs"}));
+    const Json* dev = FindWorkspace(book, "dEV");
+    CHECK(dev && (*dev)["tabs"].size() == 2 && (*dev)["activeTab"].asInt() == 1 &&
+          (*dev)["tabs"].at(1)["title"].asString() == "web");
+    // Saved again under the same name in another case: replaced where it was, keeping the new spelling.
+    book = PutWorkspace(book, "ops", layout({"prod", "stage"}, 1));
+    CHECK(WorkspaceNames(book) == std::vector<std::string>({"Dev", "ops", "Logs"}));
+    CHECK(FindWorkspace(book, "OPS")->operator[]("tabs").size() == 2);
+    // Through the file's text and back.
+    Json reread;
+    CHECK(Json::Parse(book.Dump(2), reread) && WorkspaceNames(reread).size() == 3);
+    book = RemoveWorkspace(book, "DEV");
+    CHECK(WorkspaceNames(book) == std::vector<std::string>({"ops", "Logs"}) && !FindWorkspace(book, "Dev"));
+    CHECK(WorkspaceNames(RemoveWorkspace(book, "nothing")).size() == 2);
+    // Something that isn't a book reads as an empty one.
+    Json odd;
+    CHECK(Json::Parse("{\"workspaces\": 3}", odd) && WorkspaceNames(odd).empty() &&
+          WorkspaceNames(PutWorkspace(odd, "A", layout({"t"}, 0))).size() == 1);
 }
 
 // Windows Terminal's settings: what is brought over, and what is left out.
@@ -4337,6 +4391,7 @@ int main() {
     TestStartAtLogin();
     TestShellIntegration();
     TestJumpList();
+    TestNamedWorkspaces();
     TestWtImport();
     TestShortcutSettings();
     TestWslTitles();

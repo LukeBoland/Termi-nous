@@ -10,11 +10,13 @@
 
 namespace tn {
 
-// A new session asked for on the command line: --dir <folder> and/or --profile <name or guid>.
+// A new session asked for on the command line: --dir <folder> and/or --profile <name or guid>; or a saved
+// workspace's sessions, --workspace <name>.
 struct LaunchRequest {
-    std::string dir;      // UTF-8; empty for the profile's own
-    std::string profile;  // empty for the default profile
-    bool empty() const { return dir.empty() && profile.empty(); }
+    std::string dir;        // UTF-8; empty for the profile's own
+    std::string profile;    // empty for the default profile
+    std::string workspace;  // a named workspace to open, instead of a session
+    bool empty() const { return dir.empty() && profile.empty() && workspace.empty(); }
 };
 
 // From the command line's words, the program's own first (UTF-8). Unknown words are left alone, so that the
@@ -37,12 +39,14 @@ std::wstring ExplorerMenuCommand();
 
 // The Jump List's tasks (right-clicking Termi-nous pinned to the taskbar or Start): a new session of a profile each.
 struct JumpTask {
-    std::string title;    // what the list shows
-    std::string profile;  // passed as --profile
+    std::string title;      // what the list shows
+    std::string profile;    // passed as --profile
+    std::string workspace;  // or this, as --workspace
 };
 // The profiles worth a task, in order, at most `limit`: not hidden, not asking for a port or folder first, not run
-// as administrator, and with names that can go on a command line.
-std::vector<JumpTask> JumpListTasks(const std::vector<Profile>& profiles, size_t limit = 10);
+// as administrator, and with names that can go on a command line. Then the named workspaces, at most five.
+std::vector<JumpTask> JumpListTasks(const std::vector<Profile>& profiles, size_t limit = 10,
+                                    const std::vector<std::string>& workspaces = {});
 // Replaces the tasks (none: the list is removed). COM must be initialised on the thread.
 bool UpdateJumpList(const std::vector<JumpTask>& tasks, std::string* error = nullptr);
 

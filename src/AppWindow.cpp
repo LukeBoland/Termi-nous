@@ -46,6 +46,10 @@ std::wstring WorkspaceStatePath() {
     return SettingsDirectory() + L"\\workspace.json";
 }
 
+std::wstring WorkspaceBookPath() {
+    return SettingsDirectory() + L"\\workspaces.json";
+}
+
 // Convert C:\Users\foo\bar.txt -> /mnt/c/Users/foo/bar.txt for WSL panes.
 std::string WindowsPathToWsl(const std::string& winPath) {
     if (winPath.size() >= 3 && std::isalpha(static_cast<unsigned char>(winPath[0])) && winPath[1] == ':' &&
@@ -157,6 +161,7 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const La
         CreateNewTab(settings_.DefaultProfile());
     }
     if (!request.empty()) OpenLaunchRequest(request);
+    if (tabs_.empty()) CreateNewTab(settings_.DefaultProfile());  // the workspace asked for wasn't there
 
     if (!settings_.warnings.empty()) {
         ShowStatusBanner(settings_.warnings.front(), 6000);
@@ -473,6 +478,11 @@ std::shared_ptr<PaneSession> AppWindow::CreatePaneSession(const Profile& profile
 }
 
 void AppWindow::OpenLaunchRequest(const LaunchRequest& request) {
+    if (!request.workspace.empty()) {
+        OpenNamedWorkspace(request.workspace);
+        SummonPanel();
+        return;
+    }
     Profile profile = settings_.DefaultProfile();
     if (!request.profile.empty()) {
         if (const Profile* found = settings_.FindProfile(request.profile)) profile = *found;
@@ -695,6 +705,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "clipboardHistory") { OpenOverlay(OverlayMode::ClipboardHistory); return true; }
     if (action == "commandHistory") { OpenOverlay(OverlayMode::CommandHistory); return true; }
     if (action == "renameTab") { OpenOverlay(OverlayMode::RenameTab); return true; }
+    if (action == "saveWorkspace") { OpenOverlay(OverlayMode::SaveWorkspace); return true; }
     if (action == "exportSession") { ExportSessionText(false); return true; }
     if (action == "exportAllSessions") { ExportSessionText(true); return true; }
     if (action == "toggleTabBar") {
@@ -912,6 +923,7 @@ void AppWindow::OpenOverlay(OverlayMode mode) {
     if (mode == OverlayMode::RenameTab && ActiveTab()) {
         renderState_.overlayQuery = ActiveTab()->title;
     }
+    if (mode == OverlayMode::CommandPalette) workspaceNames_ = WorkspaceNames(LoadWorkspaceBook());
     RebuildOverlayItems();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -940,6 +952,7 @@ void AppWindow::RebuildOverlayItems() {
             {"Toggle Synchronized Broadcast Input", "toggleBroadcast"},
             {"Focus Next Pane", "focusNextPane"},
             {"Rename Tab / Working Context...", "renameTab"},
+            {"Save the Open Sessions as a Workspace...", "saveWorkspace"},
             {"Find in Scrollback...", "find"},
             {"Find in All Sessions...", "findAll"},
             {"Fold or Unfold the Last Command's Output", "toggleFold"},
@@ -992,6 +1005,19 @@ void AppWindow::RebuildOverlayItems() {
                 OverlayItem item;
                 item.label = "Plugins...";
                 item.actionId = "act:plugins";
+                renderState_.overlayItems.push_back(std::move(item));
+            }
+        }
+        // Named workspaces: opening one, then deleting one.
+        for (int pass = 0; pass < 2; ++pass) {
+            for (size_t i = 0; i < workspaceNames_.size(); ++i) {
+                const std::string label = (pass == 0 ? "Open Workspace: " : "Delete Workspace: ") + workspaceNames_[i];
+                if (!ContainsCaseInsensitive(label, q)) continue;
+                OverlayItem item;
+                item.label = label;
+                item.badge = pass == 0 ? "Workspace" : "";
+                item.actionId = pass == 0 ? "openWorkspace" : "deleteWorkspace";
+                item.indexPayload = static_cast<int>(i);
                 renderState_.overlayItems.push_back(std::move(item));
             }
         }
@@ -1207,6 +1233,12 @@ void AppWindow::ActivateOverlaySelection() {
         CloseOverlay();
         return;
     }
+    if (mode == OverlayMode::SaveWorkspace) {
+        const std::string typed = renderState_.overlayQuery;
+        CloseOverlay();
+        SaveNamedWorkspace(typed);
+        return;
+    }
     if (renderState_.overlaySelected < 0 ||
         renderState_.overlaySelected >= static_cast<int>(renderState_.overlayItems.size())) {
         CloseOverlay();
@@ -1231,6 +1263,12 @@ void AppWindow::ActivateOverlaySelection() {
     } else if (chosen.actionId == "task") {
         if (chosen.indexPayload >= 0 && chosen.indexPayload < static_cast<int>(settings_.commands.size())) {
             SendToActiveOrBroadcast(settings_.commands[static_cast<size_t>(chosen.indexPayload)].command + "\r");
+        }
+    } else if (chosen.actionId == "openWorkspace" || chosen.actionId == "deleteWorkspace") {
+        if (chosen.indexPayload >= 0 && chosen.indexPayload < static_cast<int>(workspaceNames_.size())) {
+            const std::string name = workspaceNames_[static_cast<size_t>(chosen.indexPayload)];
+            if (chosen.actionId == "openWorkspace") OpenNamedWorkspace(name);
+            else DeleteNamedWorkspace(name);
         }
     } else if (chosen.actionId == "copySessionId") {
         if (PaneSession* p = ActivePane()) SetClipboardText(std::to_wstring(p->id()));
@@ -1907,9 +1945,13 @@ bool AppWindow::RestoreWorkspaceState() {
     Json root;
     if (!Json::Parse(ss.str(), root)) return false;
     RestorePanelMonitor(root["monitor"].asString());
-    const Json& arr = root["tabs"];
-    if (!arr.isArray() || arr.size() == 0) return false;
+    return AddTabsFromLayout(root) > 0;
+}
 
+size_t AppWindow::AddTabsFromLayout(const Json& root) {
+    const Json& arr = root["tabs"];
+    if (!arr.isArray() || arr.size() == 0) return 0;
+    const size_t first = tabs_.size();
     for (size_t i = 0; i < arr.size(); ++i) {
         const Json& tj = arr.at(i);
         PaneSession* firstPane = nullptr;
@@ -1925,9 +1967,78 @@ bool AppWindow::RestoreWorkspaceState() {
         tab->activePane = firstPane;
         tabs_.push_back(std::move(tab));
     }
-    if (tabs_.empty()) return false;
-    SwitchToTab(std::clamp<size_t>(static_cast<size_t>(root["activeTab"].asInt(0)), 0, tabs_.size() - 1));
+    const size_t added = tabs_.size() - first;
+    if (added == 0) return 0;
+    SwitchToTab(first + std::clamp<size_t>(static_cast<size_t>(std::max(0, root["activeTab"].asInt(0))), 0, added - 1));
+    return added;
+}
+
+Json AppWindow::LoadWorkspaceBook() const {
+    std::ifstream in(WorkspaceBookPath(), std::ios::binary);
+    std::ostringstream ss;
+    if (in) ss << in.rdbuf();
+    Json book;
+    if (!in || !Json::Parse(ss.str(), book) || !book.isObject()) book = Json::MakeObject();
+    return book;
+}
+
+bool AppWindow::WriteWorkspaceBook(const Json& book) const {
+    std::ofstream out(WorkspaceBookPath(), std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    out << book.Dump(2);
+    return static_cast<bool>(out);
+}
+
+void AppWindow::SaveNamedWorkspace(const std::string& typed) {
+    const std::string name = CleanWorkspaceName(typed);
+    if (name.empty()) {
+        ShowStatusBanner("A workspace needs a name, without quotation marks, of up to 80 characters", 5000);
+        return;
+    }
+    if (tabs_.empty()) return;
+    const Json book = LoadWorkspaceBook();
+    const bool replacing = FindWorkspace(book, name) != nullptr;
+    if (!WriteWorkspaceBook(PutWorkspace(book, name, SerializeWorkspace(tabs_, activeTab_)))) {
+        ShowStatusBanner("Couldn't write " + WideToUtf8(WorkspaceBookPath()), 6000);
+        return;
+    }
+    const size_t n = tabs_.size();
+    ShowStatusBanner(std::string(replacing ? "Replaced" : "Saved") + " the workspace " + name + ": " +
+                     std::to_string(n) + (n == 1 ? " session" : " sessions") +
+                     ". Open it from the command palette, or with --workspace", 6000);
+    RefreshJumpList();
+}
+
+bool AppWindow::OpenNamedWorkspace(const std::string& name) {
+    const Json book = LoadWorkspaceBook();
+    const Json* ws = FindWorkspace(book, name);
+    if (!ws) {
+        ShowStatusBanner("There is no workspace called " + name, 5000);
+        return false;
+    }
+    const size_t n = AddTabsFromLayout(*ws);
+    if (n == 0) {
+        ShowStatusBanner("The workspace " + name + " has no sessions", 5000);
+        return false;
+    }
+    ShowStatusBanner("Opened the workspace " + (*ws)["name"].asString() + ": " + std::to_string(n) +
+                     (n == 1 ? " session" : " sessions"), 4000);
     return true;
+}
+
+void AppWindow::DeleteNamedWorkspace(const std::string& name) {
+    const Json book = LoadWorkspaceBook();
+    if (!FindWorkspace(book, name)) return;
+    if (!WriteWorkspaceBook(RemoveWorkspace(book, name))) {
+        ShowStatusBanner("Couldn't write " + WideToUtf8(WorkspaceBookPath()), 6000);
+        return;
+    }
+    ShowStatusBanner("Deleted the workspace " + name + " (its sessions, if open, stay open)", 5000);
+    RefreshJumpList();
+}
+
+void AppWindow::RefreshJumpList() {
+    UpdateJumpList(JumpListTasks(settings_.profiles, 10, WorkspaceNames(LoadWorkspaceBook())));
 }
 
 void AppWindow::ApplyWindowBackdrop() {

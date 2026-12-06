@@ -128,4 +128,16 @@ bool AdjustSplitRatio(SplitNode* node, PaneSession* target, SplitAxis axis, floa
 // Serialize/deserialize workspace layout to JSON for session persistence.
 Json SerializeWorkspace(const std::vector<std::unique_ptr<Tab>>& tabs, size_t activeTab);
 
+// Named workspaces, a saved set of sessions each (workspaces.json: {"workspaces": [{"name", "tabs", "activeTab"}]}),
+// opened alongside the sessions open, so that one is also a group of sessions started together.
+// A name as typed, trimmed; empty if it can't be one (nothing left, too long, quotes or control characters, which
+// would not survive a command line).
+std::string CleanWorkspaceName(const std::string& name);
+std::vector<std::string> WorkspaceNames(const Json& book);
+// The one by that name, in any case; null if none.
+const Json* FindWorkspace(const Json& book, const std::string& name);
+// The book with `layout` (from SerializeWorkspace) saved as `name`: in the place of one by that name, else last.
+Json PutWorkspace(const Json& book, const std::string& name, const Json& layout);
+Json RemoveWorkspace(const Json& book, const std::string& name);
+
 }  // namespace tn
