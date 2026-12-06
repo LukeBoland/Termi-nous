@@ -35,4 +35,20 @@ bool GetVaultSecret(const std::string& name, std::string& valueOut);
 bool SetVaultSecret(const std::string& name, const std::string& value, std::string* error = nullptr);
 bool DeleteVaultSecret(const std::string& name, std::string* error = nullptr);
 
+// A saved password, as a host names where it comes from ("passwordFrom"): "vault:<name>" for an entry of the Secret
+// Vault, or "cred:<target>" for a generic Windows Credential Manager entry (as other programs and `cmdkey /generic`
+// save them).
+struct CredentialRef {
+    enum Kind { Vault, Generic } kind = Vault;
+    std::string name;
+};
+bool ParseCredentialRef(const std::string& text, CredentialRef& ref);
+// Why `text` can't name a saved password, or nothing if it can (or is empty, naming none).
+std::string ValidateCredentialRef(const std::string& text);
+// The secret it names, read from Windows Credential Manager. False if there is none.
+bool ReadCredentialRef(const std::string& text, std::string& secret);
+// What can be named: the Secret Vault's entries ("vault:...") and generic Credential Manager entries ("cred:..."),
+// leaving out Termi-nous's own (its AI keys and VNC passwords).
+std::vector<std::string> ListCredentialRefs();
+
 }  // namespace tn

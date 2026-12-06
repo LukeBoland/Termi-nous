@@ -19,10 +19,15 @@ struct Host {
     // commas. Their keys come from ~/.ssh/config or the SSH agent, as -i is for this host alone.
     std::string jumpHost;
     bool forwardAgent = false;  // -A: the SSH agent here can be used from the host (for hosts that are trusted)
+    // optional: where its password is saved, offered in the password box of its tunnels and files sidebar:
+    // "vault:<name>" (the Secret Vault) or "cred:<target>" (Windows Credential Manager). The password itself is never
+    // in settings.json.
+    std::string passwordFrom;
 
     bool operator==(const Host& o) const {
         return name == o.name && host == o.host && port == o.port && user == o.user &&
-               identityFile == o.identityFile && jumpHost == o.jumpHost && forwardAgent == o.forwardAgent;
+               identityFile == o.identityFile && jumpHost == o.jumpHost && forwardAgent == o.forwardAgent &&
+               passwordFrom == o.passwordFrom;
     }
 };
 

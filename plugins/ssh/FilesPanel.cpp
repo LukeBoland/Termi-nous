@@ -100,6 +100,7 @@ struct Active {
 };
 
 std::function<void()> g_wake;
+std::function<std::string(const std::string&)> g_savedPassword;
 std::map<std::string, std::unique_ptr<RemoteBrowser>> g_browsers;  // by SFTP command line
 bool g_on = false;
 HWND g_hwnd = nullptr;
@@ -264,7 +265,8 @@ bool AskForText(HWND owner, const std::wstring& title, const std::wstring& promp
 void BrowseTo(RemoteBrowser& b, const std::string& path);
 
 std::unique_ptr<SftpConnection> Connect(const RemoteBrowser& b) {
-    return std::make_unique<SftpConnection>(b.commandLine, [] { if (g_wake) g_wake(); }, "Files on " + b.host);
+    return std::make_unique<SftpConnection>(b.commandLine, [] { if (g_wake) g_wake(); }, "Files on " + b.host,
+                                            g_savedPassword ? g_savedPassword(b.host) : std::string());
 }
 
 RemoteBrowser* ActiveBrowser(const Active& a, bool create) {
@@ -1088,6 +1090,10 @@ void Toggle() {
             Banner("This SSH session runs a command of its own, so its files can't be shown.", 5000);
     }
     Update();
+}
+
+void SetSavedPasswordLookup(std::function<std::string(const std::string&)> lookup) {
+    g_savedPassword = std::move(lookup);
 }
 
 bool UploadToActive(std::vector<std::filesystem::path> items, std::string& error) {

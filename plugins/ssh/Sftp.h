@@ -171,7 +171,9 @@ class SftpConnection {
 public:
     // `wake` is called from the worker thread when a job has finished.
     // `purpose` names it if ssh has to ask for a password, such as "Files on Web".
-    SftpConnection(std::string commandLine, std::function<void()> wake, std::string purpose = {});
+    // `savedPassword` names the host's saved password, offered in that box.
+    SftpConnection(std::string commandLine, std::function<void()> wake, std::string purpose = {},
+                   std::string savedPassword = {});
     ~SftpConnection();
     SftpConnection(const SftpConnection&) = delete;
     SftpConnection& operator=(const SftpConnection&) = delete;

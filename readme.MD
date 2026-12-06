@@ -472,6 +472,7 @@ Larger blocks, transfer size, timeout and window size are agreed with devices th
 Tunnels and the files sidebar run `ssh` without a terminal to type in. When `ssh` needs to ask something, it runs Termi-nous again as its *askpass* program, which shows a small box titled after what is asking, such as *Termi-nous: Tunnel Database* or *Termi-nous: Files on Web*:
 
 - **A password or a key's passphrase:** type it and press Enter. It goes straight to `ssh` and isn't kept or written anywhere.
+- **A saved password:** for a password (not a passphrase), *Fill from vault:...* uses the one the host names under *Password from* (in *Add Host* / *Edit Host*: a Secret Vault entry, `vault:<name>`, or a generic Windows Credential Manager entry, `cred:<name>`, as `cmdkey /generic` saves them). *Choose saved...* lists those entries by name to pick one. Nothing is filled until you choose, and `settings.json` holds only the name (`"passwordFrom"`).
 - **A new host key:** the box shows its fingerprint and asks whether to trust it. *Yes* adds it to `~/.ssh/known_hosts`, as `ssh` would in a terminal.
 - **Cancel** refuses the login, and the tunnel stops rather than asking again.
 

@@ -28,7 +28,8 @@ SshLogLine ClassifySshLine(const std::string& line);
 void SetAskPassProgram(const std::wstring& path);
 // The environment for such an ssh: this process's own, plus what makes ssh ask through the askpass program, whose
 // window is titled after `purpose`. Empty to inherit the environment unchanged.
-std::wstring AskPassEnvironment(const std::string& purpose);
+// `savedPassword` names the host's saved password ("vault:..." or "cred:..."), offered in the box; empty for none.
+std::wstring AskPassEnvironment(const std::string& purpose, const std::string& savedPassword = {});
 
 #endif  // _WIN32
 

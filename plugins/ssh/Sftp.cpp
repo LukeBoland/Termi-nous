@@ -818,6 +818,7 @@ private:
 struct SftpConnection::Impl {
     std::string commandLine;
     std::string purpose;  // for a password box
+    std::string savedPassword;  // offered in it
     std::function<void()> wake;
     HANDLE process = nullptr, job = nullptr, toSsh = nullptr, fromSsh = nullptr, errors = nullptr;
     std::thread worker, errorReader;
@@ -857,7 +858,7 @@ bool SftpConnection::Impl::Launch(std::string& error) {
     si.StartupInfo.hStdError = errWrite;
     si.lpAttributeList = attrs;
     std::wstring cmd = Utf8ToWide(commandLine);
-    std::wstring env = AskPassEnvironment(purpose);
+    std::wstring env = AskPassEnvironment(purpose, savedPassword);
     AllowSetForegroundWindow(ASFW_ANY);  // so that a password box can come to the front
     PROCESS_INFORMATION pi{};
     const BOOL ok = CreateProcessW(
@@ -911,9 +912,11 @@ std::string SftpConnection::Impl::Failure(const std::string& fallback) {
     return sshError.empty() ? fallback : sshError;
 }
 
-SftpConnection::SftpConnection(std::string commandLine, std::function<void()> wake, std::string purpose)
+SftpConnection::SftpConnection(std::string commandLine, std::function<void()> wake, std::string purpose,
+                               std::string savedPassword)
     : impl_(std::make_unique<Impl>()) {
     impl_->purpose = std::move(purpose);
+    impl_->savedPassword = std::move(savedPassword);
     impl_->commandLine = std::move(commandLine);
     impl_->wake = std::move(wake);
     impl_->worker = std::thread([this] {

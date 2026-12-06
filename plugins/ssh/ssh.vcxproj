@@ -44,6 +44,7 @@
     <ClCompile Include="SftpDrag.cpp" />
     <ClCompile Include="SshCommon.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
+    <ClCompile Include="..\..\src\SecretVault.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="SshConfig.h" />

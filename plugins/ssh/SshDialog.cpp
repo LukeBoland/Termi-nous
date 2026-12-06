@@ -7,6 +7,7 @@
 #include <commdlg.h>
 #include <cstdlib>
 
+#include "SecretVault.h"
 #include "Utf.h"
 
 #pragma comment(lib, "comdlg32.lib")
@@ -17,7 +18,7 @@ namespace {
 
 enum : WORD {
     kIdName = 140, kIdHost, kIdPort, kIdUserLabel, kIdUser, kIdKeyLabel, kIdKey, kIdBrowse, kIdNote, kIdJump,
-    kIdAgent,
+    kIdAgent, kIdPasswordFrom,
     kIdTunnelHost = 170, kIdLocal, kIdRemote, kIdDynamic, kIdListenLabel, kIdBind, kIdListenPort, kIdTargetLabel,
     kIdTarget, kIdTargetPort,
     kIdAutoStart = 190, kIdTargetPortLabel,
@@ -34,7 +35,7 @@ struct HostEditor {
 
     bool Run(HWND owner) {
         TemplateBuilder t(index < 0 ? L"Add Host" : L"Edit Host",
-                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 232, 190);
+                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 232, 208);
         t.Add(kStatic, L"&Name:", kNoId, SS_LEFT, 10, 12, 48, 9);
         t.Add(kEditBox, L"", kIdName, WS_TABSTOP | ES_AUTOHSCROLL, 62, 10, 160, 13, WS_EX_CLIENTEDGE);
         t.Add(kStatic, L"&Host:", kNoId, SS_LEFT, 10, 30, 48, 9);
@@ -50,11 +51,15 @@ struct HostEditor {
         t.Add(kEditBox, L"", kIdJump, WS_TABSTOP | ES_AUTOHSCROLL, 62, 82, 160, 13, WS_EX_CLIENTEDGE);
         t.Add(kButton, L"&Forward my SSH agent (only to hosts you trust)", kIdAgent, WS_TABSTOP | BS_AUTOCHECKBOX,
               10, 100, 212, 11);
+        t.Add(kStatic, L"Pass&word from:", kNoId, SS_LEFT, 10, 118, 52, 9);
+        t.Add(kComboBox, L"", kIdPasswordFrom, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, 62, 116, 160, 120);
         t.Add(kStatic, L"All but the host are optional. Jump via: [user@]host[:port] to go through first, several "
-                       L"separated by commas. SSH asks for a password when it needs one; passwords are not stored.",
-              kIdNote, SS_LEFT, 10, 118, 212, 40);
-        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 167, 54, 15);
-        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 167, 54, 15);
+                       L"separated by commas. Password from: a Secret Vault (vault:) or Windows Credential Manager "
+                       L"(cred:) entry, offered in the password box of tunnels and the files sidebar. Passwords are "
+                       L"never stored in the settings.",
+              kIdNote, SS_LEFT, 10, 136, 212, 40);
+        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 185, 54, 15);
+        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 185, 54, 15);
         return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
@@ -86,6 +91,10 @@ struct HostEditor {
         SetText(hwnd, kIdKey, host.identityFile);
         SetText(hwnd, kIdJump, host.jumpHost);
         CheckDlgButton(hwnd, kIdAgent, host.forwardAgent ? BST_CHECKED : BST_UNCHECKED);
+        // The saved passwords there are (names only), as choices; any other may be typed.
+        for (const std::string& ref : ListCredentialRefs())
+            SendDlgItemMessageW(hwnd, kIdPasswordFrom, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(ref).c_str()));
+        SetText(hwnd, kIdPasswordFrom, host.passwordFrom);
     }
 
     void OnBrowse() {
@@ -110,6 +119,7 @@ struct HostEditor {
         h.identityFile = GetText(hwnd, kIdKey);
         h.jumpHost = GetText(hwnd, kIdJump);
         h.forwardAgent = IsDlgButtonChecked(hwnd, kIdAgent) == BST_CHECKED;
+        h.passwordFrom = GetText(hwnd, kIdPasswordFrom);
         if (h.name.empty()) h.name = h.host;
         std::string error = h.host.empty() ? "Enter the host's name or IP address." : ValidateHost(h);
         for (size_t i = 0; error.empty() && i < all->size(); ++i) {

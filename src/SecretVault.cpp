@@ -203,4 +203,92 @@ bool DeleteVaultSecret(const std::string& name, std::string* error) {
 #endif
 }
 
+bool ParseCredentialRef(const std::string& text, CredentialRef& ref) {
+    if (text.rfind("vault:", 0) == 0) {
+        ref.kind = CredentialRef::Vault;
+        ref.name = text.substr(6);
+        return ValidateVaultSecretName(ref.name).empty();
+    }
+    if (text.rfind("cred:", 0) == 0) {
+        ref.kind = CredentialRef::Generic;
+        ref.name = text.substr(5);
+        if (ref.name.empty() || ref.name.size() > 256) return false;
+        // No control characters, and no wildcards (which CredRead doesn't take, and CredEnumerate would widen).
+        return std::none_of(ref.name.begin(), ref.name.end(),
+                            [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7F || c == '*'; });
+    }
+    return false;
+}
+
+std::string ValidateCredentialRef(const std::string& text) {
+    if (text.empty()) return {};
+    CredentialRef ref;
+    if (ParseCredentialRef(text, ref)) return {};
+    return "The saved password must be vault:<name> (a Secret Vault entry) or cred:<name> (a Windows Credential Manager "
+           "entry).";
+}
+
+bool ReadCredentialRef(const std::string& text, std::string& secret) {
+    secret.clear();
+    CredentialRef ref;
+    if (!ParseCredentialRef(text, ref)) return false;
+    if (ref.kind == CredentialRef::Vault) return GetVaultSecret(ref.name, secret);
+#ifdef _WIN32
+    PCREDENTIALW cred = nullptr;
+    if (!CredReadW(Utf8ToWide(ref.name).c_str(), CRED_TYPE_GENERIC, 0, &cred) || !cred) return false;
+    if (cred->CredentialBlob && cred->CredentialBlobSize > 0) {
+        const auto* blob = cred->CredentialBlob;
+        const DWORD size = cred->CredentialBlobSize;
+        // Programs save them either as UTF-16 (cmdkey, most Windows programs) or as bytes: UTF-16 when it is an even
+        // number of bytes with a zero in every other one.
+        bool utf16 = size % 2 == 0;
+        for (DWORD i = 1; utf16 && i < size; i += 2)
+            if (blob[i] != 0) utf16 = false;
+        if (utf16) {
+            std::wstring w(reinterpret_cast<const wchar_t*>(blob), size / 2);
+            secret = WideToUtf8(w);
+            SecureZeroMemory(w.data(), w.size() * sizeof(wchar_t));
+        } else {
+            secret.assign(reinterpret_cast<const char*>(blob), size);
+        }
+        SecureZeroMemory(cred->CredentialBlob, size);
+    }
+    CredFree(cred);
+    return !secret.empty();
+#else
+    return false;
+#endif
+}
+
+std::vector<std::string> ListCredentialRefs() {
+    std::vector<std::string> refs;
+    for (const std::string& name : ListVaultSecrets()) refs.push_back("vault:" + name);
+#ifdef _WIN32
+    DWORD count = 0;
+    PCREDENTIALW* creds = nullptr;
+    std::vector<std::string> generic;
+    if (CredEnumerateW(nullptr, 0, &count, &creds)) {
+        for (DWORD i = 0; i < count; ++i) {
+            if (!creds[i]) continue;
+            if (creds[i]->CredentialBlob && creds[i]->CredentialBlobSize > 0)
+                SecureZeroMemory(creds[i]->CredentialBlob, creds[i]->CredentialBlobSize);
+            if (creds[i]->Type != CRED_TYPE_GENERIC || !creds[i]->TargetName) continue;
+            std::wstring target(creds[i]->TargetName);
+            if (target.rfind(L"LegacyGeneric:target=", 0) == 0) target = target.substr(21);
+            if (target.rfind(L"Termi-nous ", 0) == 0) continue;  // the vault's (listed above), AI keys, VNC passwords
+            const std::string ref = "cred:" + WideToUtf8(target);
+            CredentialRef parsed;
+            if (ParseCredentialRef(ref, parsed)) generic.push_back(ref);
+        }
+        CredFree(creds);
+    }
+    std::sort(generic.begin(), generic.end(), [](const std::string& a, const std::string& b) {
+        return LowerAscii(a) < LowerAscii(b);
+    });
+    generic.erase(std::unique(generic.begin(), generic.end()), generic.end());
+    refs.insert(refs.end(), generic.begin(), generic.end());
+#endif
+    return refs;
+}
+
 }  // namespace tn

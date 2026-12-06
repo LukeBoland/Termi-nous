@@ -1,5 +1,7 @@
 #include "SshConfig.h"
 
+#include "SecretVault.h"
+
 #include <algorithm>
 #include <cctype>
 #include <fstream>
@@ -36,6 +38,7 @@ std::string ValidateHost(const Host& h) {
                                 h.jumpHost.back() == ',' || h.jumpHost.find(",,") != std::string::npos ||
                                 h.jumpHost.find(",-") != std::string::npos || has(h.jumpHost, notJump)))
         return "The jump hosts must be [user@]host[:port], separated by commas, without spaces.";
+    if (std::string bad = ValidateCredentialRef(h.passwordFrom); !bad.empty()) return bad;
     return {};
 }
 
@@ -56,6 +59,7 @@ Json HostToJson(const Host& h) {
     if (!h.identityFile.empty()) j.set("identityFile", h.identityFile);
     if (!h.jumpHost.empty()) j.set("jumpHost", h.jumpHost);
     if (h.forwardAgent) j.set("forwardAgent", true);
+    if (!h.passwordFrom.empty()) j.set("passwordFrom", h.passwordFrom);
     return j;
 }
 
@@ -85,6 +89,7 @@ SshSettings LoadSshSettings(const Json& hosts, const Json& tunnels, std::vector<
         h.identityFile = j["identityFile"].asString();
         h.jumpHost = j["jumpHost"].asString();
         h.forwardAgent = j["forwardAgent"].asBool(false);
+        h.passwordFrom = j["passwordFrom"].asString();
         std::string error = protocol == "ssh" ? ValidateHost(h) : "Unknown protocol: " + protocol;
         if (error.empty() && std::any_of(s.hosts.begin(), s.hosts.end(), [&](const Host& o) { return o.name == h.name; }))
             error = "The name is used more than once.";

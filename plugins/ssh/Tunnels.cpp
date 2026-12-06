@@ -145,7 +145,7 @@ bool TunnelManager::Launch(Entry& e) {
     si.lpAttributeList = attrs;
 
     std::wstring cmd = Utf8ToWide(TunnelCommandLine(e.tunnel, e.host));
-    std::wstring env = AskPassEnvironment("Tunnel " + e.tunnel.name);
+    std::wstring env = AskPassEnvironment("Tunnel " + e.tunnel.name, e.host.passwordFrom);
     AllowSetForegroundWindow(ASFW_ANY);  // so that a password box can come to the front
     PROCESS_INFORMATION pi{};
     const BOOL ok = CreateProcessW(

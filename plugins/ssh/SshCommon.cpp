@@ -78,16 +78,18 @@ std::wstring& AskPassProgram() {
 
 void SetAskPassProgram(const std::wstring& path) { AskPassProgram() = path; }
 
-std::wstring AskPassEnvironment(const std::string& purpose) {
+std::wstring AskPassEnvironment(const std::string& purpose, const std::string& savedPassword) {
     if (AskPassProgram().empty()) return {};
     const std::wstring ours[] = {
         L"SSH_ASKPASS=" + AskPassProgram(),
         L"SSH_ASKPASS_REQUIRE=force",  // even without a display, as on Windows
         L"TERMINOUS_ASKPASS=1",
         L"TERMINOUS_ASKPASS_TITLE=" + Utf8ToWide(purpose),
+        L"TERMINOUS_ASKPASS_CREDENTIAL=" + Utf8ToWide(savedPassword),
     };
     auto replaced = [](const wchar_t* entry) {
-        for (const wchar_t* name : {L"SSH_ASKPASS=", L"SSH_ASKPASS_REQUIRE=", L"TERMINOUS_ASKPASS=", L"TERMINOUS_ASKPASS_TITLE="})
+        for (const wchar_t* name : {L"SSH_ASKPASS=", L"SSH_ASKPASS_REQUIRE=", L"TERMINOUS_ASKPASS=", L"TERMINOUS_ASKPASS_TITLE=",
+                                 L"TERMINOUS_ASKPASS_CREDENTIAL="})
             if (_wcsnicmp(entry, name, wcslen(name)) == 0) return true;
         return false;
     };

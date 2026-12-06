@@ -116,6 +116,11 @@ int Load(const TnHostApi* host, char* error, size_t errorSize) {
         plugin::Host() = nullptr;
         return 0;
     }
+    files::SetSavedPasswordLookup([](const std::string& name) {
+        for (const Host& h : g_settings.hosts)
+            if (h.name == name) return h.passwordFrom;
+        return std::string();
+    });
     // Tunnels run in the background, whether or not their host has a tab open.
     g_tunnels = std::make_unique<TunnelManager>([] { g_mailbox.Post(kWakeTunnels); });
     Reload(true);

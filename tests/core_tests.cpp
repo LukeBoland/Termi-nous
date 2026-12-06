@@ -2972,6 +2972,29 @@ static void TestHosts() {
     CHECK(saved["jumpHost"].asString() == j.jumpHost && saved["forwardAgent"].asBool(false));
     CHECK(LoadSshSettings(savedList, Json(), nullptr).hosts.at(0) == j);
     CHECK(!HostToJson(h)["jumpHost"].isString() && !HostToJson(h)["forwardAgent"].isBool());
+    // Where its password is saved: kept by name only, and checked.
+    CHECK(!HostToJson(h).has("passwordFrom"));
+    h.passwordFrom = "vault:web_pw";
+    CHECK(ValidateHost(h).empty() && HostToJson(h)["passwordFrom"].asString() == "vault:web_pw");
+    {
+        Json one = Json::MakeArray();
+        one.push(HostToJson(h));
+        const SshSettings back = LoadSshSettings(one, Json::MakeArray(), nullptr);
+        CHECK(back.hosts.size() == 1 && back.hosts[0].passwordFrom == "vault:web_pw" && back.hosts[0] == h);
+    }
+    h.passwordFrom = "cred:git:https://example.com";
+    CHECK(ValidateHost(h).empty());
+    for (const char* badRef : {"hunter2", "vault:", "vault:bad*name", "cred:", "cred:a*b", "cred:a\x01" "b"}) {
+        h.passwordFrom = badRef;
+        CHECK(!ValidateHost(h).empty());
+    }
+    h.passwordFrom.clear();
+    CredentialRef cr;
+    CHECK(ParseCredentialRef("vault:web_pw", cr) && cr.kind == CredentialRef::Vault && cr.name == "web_pw");
+    CHECK(ParseCredentialRef("cred:MyServer", cr) && cr.kind == CredentialRef::Generic && cr.name == "MyServer");
+    CHECK(!ParseCredentialRef("MyServer", cr) && ValidateCredentialRef("").empty());
+    std::string nothing;
+    CHECK(!ReadCredentialRef("cred:Termi-nous test entry that is not there 7f3a", nothing) && nothing.empty());
 
     Json root;
     CHECK(Json::Parse(R"({"hosts": [
