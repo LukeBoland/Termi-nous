@@ -27,6 +27,7 @@ add_library(terminous_core STATIC
     src/Images.cpp
     src/Folds.cpp
     src/Elevated.cpp
+    src/Autostart.cpp
     src/Workspace.cpp
     src/BannerLayout.cpp
     src/PaneGrid.cpp

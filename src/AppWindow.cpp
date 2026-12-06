@@ -14,6 +14,7 @@
 
 #include "BannerLayout.h"
 #include "PaneGrid.h"
+#include "Autostart.h"
 #include "Elevated.h"
 #include "Utf.h"
 
@@ -98,7 +99,7 @@ AppWindow::~AppWindow() {
     }
 }
 
-bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow) {
+bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin) {
     settings_ = LoadSettings();
     renderState_.settings = &settings_;
     renderState_.tabs = &tabs_;
@@ -158,8 +159,15 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow) {
     }
     ApplyHotkeys();
 
+    RefreshStartAtLogin();
+
     (void)nCmdShow;
-    SummonPanel();
+    if (atLogin) {
+        dismissed_ = true;
+        tuck_ = 1.0f;
+    } else {
+        SummonPanel();
+    }
     ResizeAllPanesToLayout();
     return true;
 }

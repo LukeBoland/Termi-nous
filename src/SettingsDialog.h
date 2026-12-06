@@ -1,5 +1,5 @@
-// Modeless settings dialog: the tab bar (section order, auto-hide, monitor), the keyboard shortcuts, and the
-// plugins.
+// Modeless settings dialog: the tab bar (section order, auto-hide, monitor), starting at sign-in, the keyboard
+// shortcuts, and the plugins.
 #pragma once
 
 #include <functional>
@@ -15,6 +15,7 @@ namespace tn {
 struct DialogSettings {
     std::vector<std::string> order;  // section names, first to last
     bool autoHide = true;
+    bool startAtLogin = false;  // Windows' Run key, not settings.json (see Autostart.h)
     BarMonitor monitor = BarMonitor::Focused;
     std::vector<std::string> hidden;  // section names
     std::map<std::string, KeyChord> keybindings;

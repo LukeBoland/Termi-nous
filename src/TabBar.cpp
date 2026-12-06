@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "AppWindow.h"
+#include "Autostart.h"
 #include "Utf.h"
 
 #pragma comment(lib, "shcore.lib")
@@ -666,6 +667,7 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
     current.tabMods = settings_.tabSwitchMods;
     current.autoHide = settings_.tabBarAutoHide;
     current.monitor = settings_.tabBarMonitor;
+    current.startAtLogin = StartsAtLogin();
     current.listPlugins = [this] {
         std::vector<DialogSettings::PluginRow> rows;
         if (!plugins_) return rows;
@@ -691,9 +693,14 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
     // While a new shortcut is being pressed, the ones in use must not act on it.
     auto capturing = [this](bool on) { on ? ReleaseHotkeys() : ApplyHotkeys(); };
     auto save = [this, before = current](HWND dialog, const DialogSettings& s) {
+        std::string error;
+        if (s.startAtLogin != before.startAtLogin && !SetStartAtLogin(s.startAtLogin, &error)) {
+            MessageBoxW(dialog, Utf8ToWide("Starting at sign-in could not be changed: " + error).c_str(), L"Termi-nous",
+                        MB_ICONERROR);
+            return false;
+        }
         Json order = Json::MakeArray();
         for (const auto& name : s.order) order.push(name);
-        std::string error;
         std::vector<std::pair<std::string, Json>> changes = {{"sectionOrder", order},
                                                              {"tabBarAutoHide", s.autoHide},
                                                              {"tabBarMonitor", BarMonitorName(s.monitor)}};

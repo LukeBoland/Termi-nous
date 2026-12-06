@@ -23,7 +23,7 @@ namespace {
 
 enum : WORD {
     kIdTabs = 90,
-    kIdList = 100, kIdUp, kIdDown, kIdAutoHide, kIdFocused, kIdPointer, kIdTerminal,
+    kIdList = 100, kIdUp, kIdDown, kIdAutoHide, kIdFocused, kIdPointer, kIdTerminal, kIdStartAtLogin,
     kIdShortcuts = 200, kIdCapture, kIdClear, kIdDefault, kIdResetAll,
     kIdPlugins = 210, kIdPluginSettings, kIdPluginFolder, kIdPluginAbout,
     kIdName = 140, kIdNote,  // in the small boxes that ask for text
@@ -299,10 +299,12 @@ void SettingsDialog::OnInit() {
     TemplateBuilder general(L"", pageStyle, 10, 24, 270, 194, WS_EX_CONTROLPARENT);
     general.Add(kStatic, L"Ta&bs to show, in order:", kNoId, SS_LEFT, 8, 6, 180, 9);
     general.Add(WC_LISTVIEWW, L"", kIdList,
-                WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER, 8, 17, 190, 92);
+                WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER, 8, 17, 190, 78);
     general.Add(kButton, L"Move &Up", kIdUp, WS_TABSTOP | BS_PUSHBUTTON, 206, 17, 56, 15);
     general.Add(kButton, L"Move &Down", kIdDown, WS_TABSTOP | BS_PUSHBUTTON, 206, 36, 56, 15);
     general.Add(kButton, L"&Auto-hide (slide the tabs and terminal up when not in use)", kIdAutoHide,
+                WS_TABSTOP | BS_AUTOCHECKBOX, 8, 102, 250, 11);
+    general.Add(kButton, L"&Start Termi-nous when I sign in to Windows", kIdStartAtLogin,
                 WS_TABSTOP | BS_AUTOCHECKBOX, 8, 116, 250, 11);
     general.Add(kButton, L"Show on", kNoId, BS_GROUPBOX, 8, 133, 254, 56);
     general.Add(kButton, L"The monitor with the &focused window", kIdFocused,
@@ -336,6 +338,7 @@ void SettingsDialog::OnInit() {
     }
 
     CheckDlgButton(pages_[kGeneral], kIdAutoHide, values_.autoHide ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(pages_[kGeneral], kIdStartAtLogin, values_.startAtLogin ? BST_CHECKED : BST_UNCHECKED);
     WORD radio = values_.monitor == BarMonitor::Pointer    ? kIdPointer
                  : values_.monitor == BarMonitor::Terminal ? kIdTerminal
                                                            : kIdFocused;
@@ -393,6 +396,7 @@ void SettingsDialog::OnCommand(WORD id, WORD code) {
             break;
         case IDOK:
             values_.autoHide = IsDlgButtonChecked(pages_[kGeneral], kIdAutoHide) == BST_CHECKED;
+            values_.startAtLogin = IsDlgButtonChecked(pages_[kGeneral], kIdStartAtLogin) == BST_CHECKED;
             values_.monitor = IsDlgButtonChecked(pages_[kGeneral], kIdPointer)    ? BarMonitor::Pointer
                               : IsDlgButtonChecked(pages_[kGeneral], kIdTerminal) ? BarMonitor::Terminal
                                                                                   : BarMonitor::Focused;

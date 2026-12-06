@@ -22,7 +22,9 @@ public:
     AppWindow() = default;
     ~AppWindow() override;
 
-    bool Create(HINSTANCE hInstance, int nCmdShow);
+    // atLogin: started by Windows at sign-in, so it waits in the notification area (a pinned bar shows, the terminal
+    // tucked away) instead of coming down.
+    bool Create(HINSTANCE hInstance, int nCmdShow, bool atLogin = false);
     int MessageLoop();
 
 private:

@@ -1,4 +1,5 @@
 #include "AppWindow.h"
+#include "Autostart.h"
 #include "Elevated.h"
 #include "SettingsDialog.h"
 #include <objbase.h>
@@ -6,6 +7,7 @@
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     int argc = 0;
+    bool atLogin = false;
     if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
         if (argc >= 2 && wcscmp(argv[1], L"--elevated-host") == 0) {
             return argc == 5 || argc == 6
@@ -18,6 +20,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
             LocalFree(argv);
             return tn::RunAskPass(prompt);
         }
+        atLogin = argc >= 2 && wcscmp(argv[1], tn::kAtLoginArg) == 0;
         LocalFree(argv);
     }
 
@@ -44,7 +47,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     int exitCode = 0;
     {
         tn::AppWindow app;
-        if (app.Create(hInstance, nCmdShow)) {
+        if (app.Create(hInstance, nCmdShow, atLogin)) {
             exitCode = app.MessageLoop();
         } else {
             MessageBoxW(nullptr, L"Failed to initialize Termi-nous application window.", L"Termi-nous", MB_ICONERROR);

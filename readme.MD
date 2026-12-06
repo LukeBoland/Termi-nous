@@ -176,7 +176,7 @@ How: PowerShell is started with `-NoExit -EncodedCommand`, which wraps its `prom
 
 Press `Ctrl+Alt+Space`.
 
-- **General:** which tabs to show and in what order, auto-hide, and which monitor to use. A hidden tab takes up no shortcut key. If a session of that kind is open, its tab is shown at the end until you close it.
+- **General:** which tabs to show and in what order, auto-hide, starting Termi-nous when you sign in to Windows, and which monitor to use. Started at sign-in, it waits in the notification area (a pinned tab bar shows) until you press the hotkey. The setting is Windows' own startup entry, so Task Manager's *Startup apps* page shows it and can turn it off too. A hidden tab takes up no shortcut key. If a session of that kind is open, its tab is shown at the end until you close it.
 - **Shortcuts:** select an action, click the box and press the new keys.
 - **Plugins:** which are loaded, and each one's own settings. See [Plugins](#plugins).
 

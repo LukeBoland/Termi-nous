@@ -162,9 +162,10 @@ class Live:
     """
 
     def __init__(self, tabs=None, exe=DEFAULT_EXE, monitor=r'\\.\DISPLAY1', keyboard=False, start_wait=3.0,
-                 settings=None, keep=()):
+                 settings=None, keep=(), args=()):
         """settings: values put into settings.json for the run (a dict, or a function of the user's settings giving
-        one). keep: more files to put back afterwards, as a test may change them (such as ~/.ssh/known_hosts)."""
+        one; it may change the defaults below). keep: more files to put back afterwards, as a test may change them (such as
+        ~/.ssh/known_hosts). args: Termi-nous's command line."""
         self.exe = os.path.abspath(exe)
         self.monitor = monitor
         self.keyboard = keyboard
@@ -172,6 +173,7 @@ class Live:
         self.start_wait = start_wait
         self.extra_settings = settings
         self.keep = list(keep)
+        self.args = list(args)
         self.hwnd = None
         self.proc = None
         self.attached_to = 0
@@ -206,13 +208,13 @@ class Live:
         for path in [self.settings_path, self.workspace_path] + self.keep:
             self.saved[path] = open(path, 'rb').read() if os.path.exists(path) else None
         settings = json.loads(self.saved[self.settings_path] or b'{}')
+        settings['tabBarMonitor'] = 'terminal'
+        settings['tabBarAutoHide'] = False
+        settings['restoreSession'] = True
         if callable(self.extra_settings):
             settings.update(self.extra_settings(settings))
         elif self.extra_settings:
             settings.update(self.extra_settings)
-        settings['tabBarMonitor'] = 'terminal'
-        settings['tabBarAutoHide'] = False
-        settings['restoreSession'] = True
         with open(self.settings_path, 'w', encoding='utf-8') as f:
             json.dump(settings, f, indent=2)
         tabs = self.tabs or [pane(settings.get('defaultProfile') or 'Windows PowerShell')]
@@ -222,7 +224,7 @@ class Live:
         # Where the user was, to give the focus back to: the window in front when the test began, when the last run's
         # Termi-nous, closing, left none in front.
         previous = user32.GetForegroundWindow() or _first_foreground
-        self.proc = subprocess.Popen([self.exe], cwd=os.path.dirname(self.exe))
+        self.proc = subprocess.Popen([self.exe] + self.args, cwd=os.path.dirname(self.exe))
         for _ in range(100):
             time.sleep(0.1)
             self.hwnd = user32.FindWindowW('TermiNousWindowClass', None)

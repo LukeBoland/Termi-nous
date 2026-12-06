@@ -92,6 +92,7 @@
     <ClCompile Include="src\Images.cpp" />
     <ClCompile Include="src\Folds.cpp" />
     <ClCompile Include="src\Elevated.cpp" />
+    <ClCompile Include="src\Autostart.cpp" />
     <ClCompile Include="src\Terminal.cpp" />
     <ClCompile Include="src\Workspace.cpp" />
     <ClCompile Include="src\BannerLayout.cpp" />
@@ -115,6 +116,7 @@
     <ClInclude Include="src\Images.h" />
     <ClInclude Include="src\Folds.h" />
     <ClInclude Include="src\Elevated.h" />
+    <ClInclude Include="src\Autostart.h" />
     <ClInclude Include="src\Terminal.h" />
     <ClInclude Include="src\Utf.h" />
     <ClInclude Include="src\Win32Common.h" />

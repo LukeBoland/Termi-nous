@@ -41,6 +41,7 @@
 #include "../plugins/assistant/AiCore.h"
 #include "../plugins/assistant/Markdown.h"
 #include "../src/BannerLayout.h"
+#include "../src/Autostart.h"
 #ifdef _WIN32
 #include "../plugins/assistant/AiHttp.h"
 #endif
@@ -505,6 +506,65 @@ static void TestSections() {
     Profile fromPlugin = make("SSH: Web", "ssh.exe web", "ssh");
     fromPlugin.section = "Remote";
     CHECK(SectionNameFor(fromPlugin) == "Remote");
+}
+
+// Starting at sign-in: a Run value of the test's own name (not the real one), and Task Manager's switch for it.
+static void TestStartAtLogin() {
+    const wchar_t* name = L"Termi-nous core_tests";
+    const wchar_t* run = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    const wchar_t* approved = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+    auto runValue = [&] {
+        wchar_t buf[2048] = {};
+        DWORD size = sizeof(buf);
+        return RegGetValueW(HKEY_CURRENT_USER, run, name, RRF_RT_REG_SZ, nullptr, buf, &size) == ERROR_SUCCESS
+                   ? std::wstring(buf) : std::wstring(L"(none)");
+    };
+    auto hasApproved = [&] {
+        return RegGetValueW(HKEY_CURRENT_USER, approved, name, RRF_RT_ANY, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+    };
+    auto setRun = [&](const std::wstring& value) {
+        RegSetKeyValueW(HKEY_CURRENT_USER, run, name, REG_SZ, value.c_str(),
+                        static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
+    };
+    auto setApproved = [&](BYTE first) {
+        BYTE data[12] = {first};
+        RegSetKeyValueW(HKEY_CURRENT_USER, approved, name, REG_BINARY, data, sizeof(data));
+    };
+
+    std::string error;
+    CHECK(SetStartAtLogin(false, &error, name));  // off already: still fine
+    CHECK(!StartsAtLogin(name));
+    CHECK(SetStartAtLogin(true, &error, name));
+    CHECK(StartsAtLogin(name));
+    const std::wstring command = StartAtLoginCommand();
+    CHECK(runValue() == command);
+    CHECK(command.front() == L'"' && command.size() > 12 && command.substr(command.size() - 12) == L"\" --at-login");
+
+    // Turned off and on again in Task Manager, which keeps the Run value.
+    setApproved(3);
+    CHECK(!StartsAtLogin(name));
+    setApproved(2);
+    CHECK(StartsAtLogin(name));
+    // Turned off there, then on here: Task Manager's record goes, so Windows starts it.
+    setApproved(7);
+    CHECK(!StartsAtLogin(name));
+    CHECK(SetStartAtLogin(true, &error, name));
+    CHECK(StartsAtLogin(name) && !hasApproved());
+
+    // The program it named was moved: pointed at this copy. Another copy that is still there: left alone.
+    setRun(L"\"C:\\nowhere-tn\\Termi-nous.exe\" --at-login");
+    RefreshStartAtLogin(name);
+    CHECK(runValue() == command);
+    std::wstring windows(MAX_PATH, L'\0');
+    windows.resize(GetSystemDirectoryW(windows.data(), MAX_PATH));
+    const std::wstring other = L"\"" + windows + L"\\cmd.exe\" --at-login";
+    setRun(other);
+    RefreshStartAtLogin(name);
+    CHECK(runValue() == other);
+
+    setApproved(3);
+    CHECK(SetStartAtLogin(false, &error, name));
+    CHECK(!StartsAtLogin(name) && runValue() == L"(none)" && !hasApproved());
 }
 
 static void TestHiddenSections() {
@@ -4021,6 +4081,7 @@ int main() {
     TestSections();
     TestSectionOrderAndSettingsEdits();
     TestHiddenSections();
+    TestStartAtLogin();
     TestShortcutSettings();
     TestWslTitles();
     TestTabNumbers();
