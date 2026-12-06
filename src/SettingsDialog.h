@@ -16,6 +16,7 @@ struct DialogSettings {
     std::vector<std::string> order;  // section names, first to last
     bool autoHide = true;
     bool startAtLogin = false;  // Windows' Run key, not settings.json (see Autostart.h)
+    bool explorerMenu = false;  // "Open in Termi-nous" in Explorer's menu, in the registry (ShellIntegration.h)
     BarMonitor monitor = BarMonitor::Focused;
     std::vector<std::string> hidden;  // section names
     std::map<std::string, KeyChord> keybindings;

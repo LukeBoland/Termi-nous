@@ -16,6 +16,7 @@
 #include "SearchAll.h"
 #include "PaneGrid.h"
 #include "Autostart.h"
+#include "ShellIntegration.h"
 #include "Elevated.h"
 #include "Utf.h"
 
@@ -100,7 +101,7 @@ AppWindow::~AppWindow() {
     }
 }
 
-bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin) {
+bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const LaunchRequest& request) {
     settings_ = LoadSettings();
     renderState_.settings = &settings_;
     renderState_.tabs = &tabs_;
@@ -151,9 +152,10 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin) {
         ApplyPluginContributions();
     }
 
-    if (!settings_. restoreSession || !RestoreWorkspaceState()) {
+    if ((!settings_.restoreSession || !RestoreWorkspaceState()) && request.empty()) {
         CreateNewTab(settings_.DefaultProfile());
     }
+    if (!request.empty()) OpenLaunchRequest(request);
 
     if (!settings_.warnings.empty()) {
         ShowStatusBanner(settings_.warnings.front(), 6000);
@@ -161,9 +163,10 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin) {
     ApplyHotkeys();
 
     RefreshStartAtLogin();
+    RefreshExplorerMenu();
 
     (void)nCmdShow;
-    if (atLogin) {
+    if (atLogin && request.empty()) {
         dismissed_ = true;
         tuck_ = 1.0f;
     } else {
@@ -413,6 +416,14 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
 
+        case WM_COPYDATA: {
+            // Another copy started with a request for a session (Explorer's "Open in Termi-nous", a Jump List).
+            const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+            if (!data || data->dwData != kLaunchCopyDataId || !data->lpData || data->cbData > 65536) return FALSE;
+            OpenLaunchRequest(DecodeLaunchRequest(std::string(static_cast<const char*>(data->lpData), data->cbData)));
+            return TRUE;
+        }
+
         case WM_HOTKEY:
         case WM_APP_HOTKEY:
             OnHotkey(static_cast<int>(wParam));
@@ -458,6 +469,21 @@ std::shared_ptr<PaneSession> AppWindow::CreatePaneSession(const Profile& profile
         ShowStatusBanner("Failed to start " + effective.name + ": " + err, 5000);
     }
     return pane;
+}
+
+void AppWindow::OpenLaunchRequest(const LaunchRequest& request) {
+    Profile profile = settings_.DefaultProfile();
+    if (!request.profile.empty()) {
+        if (const Profile* found = settings_.FindProfile(request.profile)) profile = *found;
+        else ShowStatusBanner("There is no profile called " + request.profile + "; the default one is used", 5000);
+    }
+    if (!request.dir.empty()) {
+        const DWORD attrs = GetFileAttributesW(Utf8ToWide(request.dir).c_str());
+        if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY)) profile.startingDirectory = request.dir;
+        else ShowStatusBanner("No such folder: " + request.dir, 5000);
+    }
+    CreateNewTab(profile);
+    SummonPanel();
 }
 
 void AppWindow::CreateNewTab(const Profile& profile, const std::string& contextTitle) {

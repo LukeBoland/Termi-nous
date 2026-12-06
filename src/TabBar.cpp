@@ -7,6 +7,7 @@
 
 #include "AppWindow.h"
 #include "Autostart.h"
+#include "ShellIntegration.h"
 #include "Utf.h"
 
 #pragma comment(lib, "shcore.lib")
@@ -668,6 +669,7 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
     current.autoHide = settings_.tabBarAutoHide;
     current.monitor = settings_.tabBarMonitor;
     current.startAtLogin = StartsAtLogin();
+    current.explorerMenu = ExplorerMenuInstalled();
     current.listPlugins = [this] {
         std::vector<DialogSettings::PluginRow> rows;
         if (!plugins_) return rows;
@@ -696,6 +698,11 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
         std::string error;
         if (s.startAtLogin != before.startAtLogin && !SetStartAtLogin(s.startAtLogin, &error)) {
             MessageBoxW(dialog, Utf8ToWide("Starting at sign-in could not be changed: " + error).c_str(), L"Termi-nous",
+                        MB_ICONERROR);
+            return false;
+        }
+        if (s.explorerMenu != before.explorerMenu && !SetExplorerMenu(s.explorerMenu, &error)) {
+            MessageBoxW(dialog, Utf8ToWide("Explorer's menu could not be changed: " + error).c_str(), L"Termi-nous",
                         MB_ICONERROR);
             return false;
         }

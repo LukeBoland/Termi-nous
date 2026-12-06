@@ -1,5 +1,7 @@
 #include "AppWindow.h"
 #include "Autostart.h"
+#include "ShellIntegration.h"
+#include "Utf.h"
 #include "Elevated.h"
 #include "SettingsDialog.h"
 #include <objbase.h>
@@ -8,6 +10,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     int argc = 0;
     bool atLogin = false;
+    tn::LaunchRequest request;
     if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
         if (argc >= 2 && wcscmp(argv[1], L"--elevated-host") == 0) {
             return argc == 5 || argc == 6
@@ -21,6 +24,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
             return tn::RunAskPass(prompt);
         }
         atLogin = argc >= 2 && wcscmp(argv[1], tn::kAtLoginArg) == 0;
+        std::vector<std::string> words;
+        for (int i = 0; i < argc; ++i) words.push_back(tn::WideToUtf8(argv[i]));
+        request = tn::ParseLaunchArgs(words);
         LocalFree(argv);
     }
 
@@ -33,7 +39,17 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                 DWORD pid = 0;
                 GetWindowThreadProcessId(running, &pid);
                 AllowSetForegroundWindow(pid);
-                PostMessageW(running, RegisterWindowMessageW(tn::kShowRunningInstance), 0, 0);
+                if (request.empty()) {
+                    PostMessageW(running, RegisterWindowMessageW(tn::kShowRunningInstance), 0, 0);
+                } else {
+                    // The session asked for, opened by the copy that runs.
+                    const std::string text = tn::EncodeLaunchRequest(request);
+                    COPYDATASTRUCT data{tn::kLaunchCopyDataId, static_cast<DWORD>(text.size()),
+                                        const_cast<char*>(text.data())};
+                    DWORD_PTR result = 0;
+                    SendMessageTimeoutW(running, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG,
+                                        5000, &result);
+                }
                 break;
             }
             Sleep(100);
@@ -47,7 +63,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     int exitCode = 0;
     {
         tn::AppWindow app;
-        if (app.Create(hInstance, nCmdShow, atLogin)) {
+        if (app.Create(hInstance, nCmdShow, atLogin, request)) {
             exitCode = app.MessageLoop();
         } else {
             MessageBoxW(nullptr, L"Failed to initialize Termi-nous application window.", L"Termi-nous", MB_ICONERROR);

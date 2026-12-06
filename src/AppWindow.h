@@ -12,6 +12,7 @@
 #include "Renderer.h"
 #include "Plugins.h"
 #include "SettingsDialog.h"
+#include "ShellIntegration.h"
 #include "Win32Common.h"
 #include "Workspace.h"
 
@@ -24,7 +25,11 @@ public:
 
     // atLogin: started by Windows at sign-in, so it waits in the notification area (a pinned bar shows, the terminal
     // tucked away) instead of coming down.
-    bool Create(HINSTANCE hInstance, int nCmdShow, bool atLogin = false);
+    // request: a new session asked for on the command line (see ShellIntegration.h), opened after the others.
+    bool Create(HINSTANCE hInstance, int nCmdShow, bool atLogin = false, const LaunchRequest& request = {});
+    // A new session in a folder or of a profile, asked for on the command line here or of another copy; the panel
+    // comes down to show it.
+    void OpenLaunchRequest(const LaunchRequest& request);
     int MessageLoop();
 
 private:

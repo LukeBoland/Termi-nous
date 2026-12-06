@@ -1,0 +1,126 @@
+#include "ShellIntegration.h"
+
+#include <windows.h>
+#include <shlobj.h>
+
+#include "Utf.h"
+
+#pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "shell32.lib")
+
+namespace tn {
+
+LaunchRequest ParseLaunchArgs(const std::vector<std::string>& args) {
+    LaunchRequest r;
+    for (size_t i = 1; i + 1 < args.size(); ++i) {
+        const std::string& a = args[i];
+        if (a == "--dir" || a == "-d") {
+            r.dir = args[++i];
+            // "C:\" in quotes reaches a program as C:" (the backslash escapes the quote): put it back.
+            if (r.dir.size() >= 2 && r.dir.back() == '"') r.dir.back() = '\\';
+            while (r.dir.size() > 3 && (r.dir.back() == '\\' || r.dir.back() == '/')) r.dir.pop_back();
+        } else if (a == "--profile" || a == "-p") {
+            r.profile = args[++i];
+        }
+    }
+    return r;
+}
+
+std::string EncodeLaunchRequest(const LaunchRequest& r) { return r.dir + '\n' + r.profile; }
+
+LaunchRequest DecodeLaunchRequest(const std::string& text) {
+    LaunchRequest r;
+    const size_t nl = text.find('\n');
+    if (nl == std::string::npos) return r;
+    r.dir = text.substr(0, nl);
+    r.profile = text.substr(nl + 1);
+    if (r.profile.find('\n') != std::string::npos) r.profile.clear();
+    return r;
+}
+
+namespace {
+
+// Where the menu goes: folders, the background of an open folder, and drives.
+constexpr const wchar_t* kPlaces[] = {L"Software\\Classes\\Directory\\shell\\",
+                                      L"Software\\Classes\\Directory\\Background\\shell\\",
+                                      L"Software\\Classes\\Drive\\shell\\"};
+
+std::wstring SelfPath() {
+    std::wstring self(32768, L'\0');
+    self.resize(GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size())));
+    return self;
+}
+
+bool ReadString(const std::wstring& key, std::wstring& value) {
+    DWORD size = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, key.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, nullptr, &size) != ERROR_SUCCESS)
+        return false;
+    std::wstring buf(size / sizeof(wchar_t) + 1, L'\0');
+    if (RegGetValueW(HKEY_CURRENT_USER, key.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, buf.data(), &size) != ERROR_SUCCESS)
+        return false;
+    value = buf.c_str();
+    return true;
+}
+
+LSTATUS SetString(HKEY key, const wchar_t* name, const std::wstring& value) {
+    return RegSetValueExW(key, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
+                          static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
+}
+
+std::string Describe(LSTATUS status) {
+    wchar_t* text = nullptr;
+    FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr,
+                   static_cast<DWORD>(status), 0, reinterpret_cast<wchar_t*>(&text), 0, nullptr);
+    std::string s = text ? WideToUtf8(text) : "error " + std::to_string(status);
+    if (text) LocalFree(text);
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
+    return s;
+}
+
+}  // namespace
+
+std::wstring ExplorerMenuCommand() { return L"\"" + SelfPath() + L"\" --dir \"%V\""; }
+
+bool ExplorerMenuInstalled(const wchar_t* verb) {
+    std::wstring command;
+    return ReadString(std::wstring(kPlaces[0]) + verb + L"\\command", command) && !command.empty();
+}
+
+bool SetExplorerMenu(bool on, std::string* error, const wchar_t* verb) {
+    LSTATUS status = ERROR_SUCCESS;
+    for (const wchar_t* place : kPlaces) {
+        const std::wstring key = std::wstring(place) + verb;
+        if (!on) {
+            const LSTATUS s = RegDeleteTreeW(HKEY_CURRENT_USER, key.c_str());
+            if (s != ERROR_SUCCESS && s != ERROR_FILE_NOT_FOUND && status == ERROR_SUCCESS) status = s;
+            continue;
+        }
+        HKEY k = nullptr, command = nullptr;
+        LSTATUS s = RegCreateKeyExW(HKEY_CURRENT_USER, key.c_str(), 0, nullptr, 0, KEY_SET_VALUE | KEY_CREATE_SUB_KEY,
+                                    nullptr, &k, nullptr);
+        if (s == ERROR_SUCCESS) {
+            s = SetString(k, nullptr, L"Open in Termi-nous");
+            if (s == ERROR_SUCCESS) s = SetString(k, L"Icon", L"\"" + SelfPath() + L"\",0");
+            if (s == ERROR_SUCCESS)
+                s = RegCreateKeyExW(k, L"command", 0, nullptr, 0, KEY_SET_VALUE, nullptr, &command, nullptr);
+            if (s == ERROR_SUCCESS) s = SetString(command, nullptr, ExplorerMenuCommand());
+            if (command) RegCloseKey(command);
+            RegCloseKey(k);
+        }
+        if (s != ERROR_SUCCESS && status == ERROR_SUCCESS) status = s;
+    }
+    if (status != ERROR_SUCCESS && on) SetExplorerMenu(false, nullptr, verb);  // not half there
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+    if (status != ERROR_SUCCESS && error) *error = Describe(status);
+    return status == ERROR_SUCCESS;
+}
+
+void RefreshExplorerMenu(const wchar_t* verb) {
+    std::wstring command;
+    if (!ReadString(std::wstring(kPlaces[0]) + verb + L"\\command", command) || command.size() < 2 || command[0] != L'"')
+        return;
+    const std::wstring path = command.substr(1, command.find(L'"', 1) - 1);
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) SetExplorerMenu(true, nullptr, verb);
+}
+
+}  // namespace tn

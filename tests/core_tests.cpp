@@ -44,6 +44,7 @@
 #include "../src/Autostart.h"
 #include "../src/Folds.h"
 #include "../src/SearchAll.h"
+#include "../src/ShellIntegration.h"
 #ifdef _WIN32
 #include "../plugins/assistant/AiHttp.h"
 #endif
@@ -642,6 +643,43 @@ static void TestStartAtLogin() {
     setApproved(3);
     CHECK(SetStartAtLogin(false, &error, name));
     CHECK(!StartsAtLogin(name) && runValue() == L"(none)" && !hasApproved());
+}
+
+// The command line's requests for a session, and Explorer's menu (under a verb of the test's own).
+static void TestShellIntegration() {
+    LaunchRequest r = ParseLaunchArgs({"Termi-nous.exe", "--dir", "C:\\Users\\me\\src", "--profile", "Ubuntu"});
+    CHECK(r.dir == "C:\\Users\\me\\src" && r.profile == "Ubuntu" && !r.empty());
+    CHECK(ParseLaunchArgs({"x", "--dir", "C:\""}).dir == "C:\\");  // Explorer's "C:\" for a drive
+    CHECK(ParseLaunchArgs({"x", "--dir", "D:\\work\\"}).dir == "D:\\work");
+    CHECK(ParseLaunchArgs({"x", "--at-login"}).empty() && ParseLaunchArgs({"x", "--dir"}).empty());
+    CHECK(ParseLaunchArgs({"x", "-p", "Command Prompt"}).profile == "Command Prompt");
+    const LaunchRequest back = DecodeLaunchRequest(EncodeLaunchRequest(r));
+    CHECK(back.dir == r.dir && back.profile == r.profile);
+    CHECK(DecodeLaunchRequest("no newline").empty() && DecodeLaunchRequest("a\nb\nc").profile.empty());
+
+    const wchar_t* verb = L"TermiNousCoreTests";
+    auto command = [&](const wchar_t* place) {
+        wchar_t buf[2048] = {};
+        DWORD size = sizeof(buf);
+        const std::wstring key = std::wstring(L"Software\\Classes\\") + place + L"\\shell\\" + verb + L"\\command";
+        return RegGetValueW(HKEY_CURRENT_USER, key.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, buf, &size) == ERROR_SUCCESS
+                   ? std::wstring(buf) : std::wstring(L"(none)");
+    };
+    std::string error;
+    CHECK(SetExplorerMenu(false, &error, verb) && !ExplorerMenuInstalled(verb));
+    CHECK(SetExplorerMenu(true, &error, verb) && ExplorerMenuInstalled(verb));
+    const std::wstring expected = ExplorerMenuCommand();
+    CHECK(command(L"Directory") == expected && command(L"Directory\\Background") == expected &&
+          command(L"Drive") == expected);
+    CHECK(expected.find(L"\" --dir \"%V\"") != std::wstring::npos);
+    // Moved: pointed at this copy.
+    const std::wstring key = std::wstring(L"Software\\Classes\\Directory\\shell\\") + verb + L"\\command";
+    const std::wstring gone = L"\"C:\\nowhere-tn\\Termi-nous.exe\" --dir \"%V\"";
+    RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), nullptr, REG_SZ, gone.c_str(),
+                    static_cast<DWORD>((gone.size() + 1) * sizeof(wchar_t)));
+    RefreshExplorerMenu(verb);
+    CHECK(command(L"Directory") == expected);
+    CHECK(SetExplorerMenu(false, &error, verb) && !ExplorerMenuInstalled(verb) && command(L"Drive") == L"(none)");
 }
 
 static void TestHiddenSections() {
@@ -4194,6 +4232,7 @@ int main() {
     TestSectionOrderAndSettingsEdits();
     TestHiddenSections();
     TestStartAtLogin();
+    TestShellIntegration();
     TestShortcutSettings();
     TestWslTitles();
     TestTabNumbers();

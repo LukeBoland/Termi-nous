@@ -118,6 +118,10 @@ WSL sessions are named after their distribution, PowerShell sessions after their
 - Right-click copies the selection, or pastes if there is none.
 - `Ctrl`+click opens a web address, or a file and line number in your editor.
 
+## Command line
+
+`Termi-nous.exe --dir <folder>` opens a new session in that folder, and `--profile <name>` one of that profile (both may be given). If Termi-nous is running already, the new session opens there. Explorer's *Open in Termi-nous* uses `--dir`.
+
 ## Keyboard shortcuts
 
 All of these can be changed under **Settings > Shortcuts**, or in `keybindings`. The first three work in every program, and the rest in the panel. A plugin's commands are named after it, such as `ssh.toggleFileSidebar`.
@@ -179,7 +183,7 @@ How: PowerShell is started with `-NoExit -EncodedCommand`, which wraps its `prom
 
 Press `Ctrl+Alt+Space`.
 
-- **General:** which tabs to show and in what order, auto-hide, starting Termi-nous when you sign in to Windows, and which monitor to use. Started at sign-in, it waits in the notification area (a pinned tab bar shows) until you press the hotkey. The setting is Windows' own startup entry, so Task Manager's *Startup apps* page shows it and can turn it off too. A hidden tab takes up no shortcut key. If a session of that kind is open, its tab is shown at the end until you close it.
+- **General:** which tabs to show and in what order, auto-hide, starting Termi-nous when you sign in to Windows, *Open in Termi-nous* in Explorer's menu for folders, drives and a folder's background (on Windows 11, under *Show more options*), and which monitor to use. Started at sign-in, it waits in the notification area (a pinned tab bar shows) until you press the hotkey. The setting is Windows' own startup entry, so Task Manager's *Startup apps* page shows it and can turn it off too. A hidden tab takes up no shortcut key. If a session of that kind is open, its tab is shown at the end until you close it.
 - **Shortcuts:** select an action, click the box and press the new keys.
 - **Plugins:** which are loaded, and each one's own settings. See [Plugins](#plugins).
 
