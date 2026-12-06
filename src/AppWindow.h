@@ -89,6 +89,7 @@ private:
     void ExportConnectionBook();
     void ImportConnectionBook();
     void SyncConnectionBooks();
+    void ImportIconPack();
     void SaveWorkspaceState() const;
     bool RestoreWorkspaceState();
     // Adds the tabs of a layout from SerializeWorkspace, after those open, and switches to the layout's active one;

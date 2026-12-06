@@ -99,6 +99,7 @@
     <ClCompile Include="src\SearchAll.cpp" />
     <ClCompile Include="src\PaneDiff.cpp" />
     <ClCompile Include="src\Theme.cpp" />
+    <ClCompile Include="src\IconPack.cpp" />
     <ClCompile Include="src\Secrets.cpp" />
     <ClCompile Include="src\SecretVault.cpp" />
     <ClCompile Include="src\SecretVaultDialog.cpp" />
@@ -120,6 +121,7 @@
     <ClInclude Include="src\KeyHook.h" />
     <ClInclude Include="src\SettingsDialog.h" />
     <ClInclude Include="src\Config.h" />
+    <ClInclude Include="src\IconPack.h" />
     <ClInclude Include="src\SecretVault.h" />
     <ClInclude Include="src\SecretVaultDialog.h" />
     <ClInclude Include="src\AuditLog.h" />

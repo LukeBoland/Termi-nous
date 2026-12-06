@@ -31,6 +31,7 @@ add_library(terminous_core STATIC
     src/SearchAll.cpp
     src/PaneDiff.cpp
     src/Theme.cpp
+    src/IconPack.cpp
     src/Secrets.cpp
     src/SecretVault.cpp
     src/AuditLog.cpp

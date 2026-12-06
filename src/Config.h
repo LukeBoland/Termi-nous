@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "ConnectionBook.h"
+#include "IconPack.h"
 #include "Json.h"
 
 namespace tn {
@@ -131,6 +132,9 @@ struct Settings {
     bool clipboardHistory = true;
 
     std::string theme = "dark";        // dark, light, highContrast (UI chrome)
+    std::string iconPack = "none";     // none, minimal, emoji, nerd, or a custom pack name
+    std::vector<IconPack> iconPacks;
+    const IconPack& ActiveIcons() const { return ActiveIconPack(iconPack, iconPacks); }
     std::string backdrop = "none";     // none, mica, acrylic
     double opacity = 1.0;
     std::string backgroundImage;         // a picture behind every pane's text (see Theme.h)

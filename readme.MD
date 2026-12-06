@@ -149,6 +149,10 @@ Share SSH hosts, SSH tunnels, RDP/VNC/Telnet hosts, serial ports, FTP sites and 
 - *Import Connection Book from File...* merges entries from a file into `settings.json` without overwriting existing local entries of the same name, and reloads every plugin immediately.
 - Set `"connectionBooks"` in `settings.json` to an array of file paths (plain strings, or `{ "path": "...", "overwrite": true }` to update existing entries of the same name; environment variables such as `%USERPROFILE%` are expanded) to sync automatically on startup and on demand via *Sync Shared Connection Books*.
 
+## Icon packs
+
+*Choose Icon Pack...* in the command palette switches between built-in icon packs (`none`, `minimal` Unicode symbols, `emoji` colour glyphs, and `nerd` Nerd Font glyphs) and any custom packs defined in `"iconPacks"` or imported via *Import Icon Pack from a File...*. Icons appear on section tabs and pane headers (resolution order: pack profile override → profile's `"icon"` → pack section → pack kind → pack fallback).
+
 ## Comparing panes
 
 *Compare This Pane with Another...*, in the command palette, lists the other panes (this session's first) and opens a tab showing how the two differ: each pane's text line by line, as written (rows the terminal wrapped are joined again), the lines only in this pane red, those only in the other green, with three lines either side of each change in grey and a heading (`@@ -12,7 +12,7 @@`) giving where they are. Two command outputs, configurations printed from two servers, or a log before and after are quick to compare this way. The comparison is a snapshot: it doesn't follow the panes as they go on. Close its tab when done; it isn't saved with the sessions.
@@ -248,6 +252,8 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `padding` | `6` | Space around the text |
 | `cursorBlink` | `true` | Blinking cursor |
 | `theme` | `"dark"` | `dark`, `light` or `highContrast` |
+| `iconPack` | `"none"` | Icon pack for section tabs and pane headers: `none`, `minimal`, `emoji`, `nerd`, or a custom pack name |
+| `iconPacks` | `[]` | Custom icon packs (`name`, `description`, `sections`, `kinds`, `profiles`, `fallback`), or imported via *Import Icon Pack from a File...* |
 | `backdrop`, `opacity` | `"none"`, `1.0` | `none`, `mica` or `acrylic`; 0.2 to 1 |
 | `backgroundImage` | | A picture behind every pane's text (a path; `%USERPROFILE%` and the like work). A profile's own, or `"none"`, takes its place there |
 | `backgroundImageOpacity` | `0.3` | How much of it shows over the scheme's background, 0 to 1 (a profile may have its own) |

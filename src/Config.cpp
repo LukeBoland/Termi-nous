@@ -73,6 +73,8 @@ const ShortcutInfo kShortcuts[] = {
     {"exportConnectionBook", "none", "Export connection book to a file"},
     {"importConnectionBook", "none", "Import connection book from a file"},
     {"syncConnectionBooks", "none", "Sync shared connection books"},
+    {"chooseIconPack", "none", "Choose icon pack"},
+    {"importIconPack", "none", "Import icon pack from a file"},
     {"scrollUpPage", "shift+pgup", "Scroll up a page"},
     {"scrollDownPage", "shift+pgdn", "Scroll down a page"},
     {"scrollToTop", "ctrl+shift+home", "Scroll to the top"},
@@ -507,6 +509,14 @@ Settings ParseSettings(const Json& root) {
     s.notifications = root["notifications"].asBool(s.notifications);
     s.clipboardHistory = root["clipboardHistory"].asBool(s.clipboardHistory);
     s.theme = root["theme"].asString(s.theme);
+    s.iconPack = root["iconPack"].asString(s.iconPack);
+    std::vector<IconPack> customIcons;
+    if (root.has("iconPacks")) {
+        std::string iconErr;
+        customIcons = ParseIconPacksJson(root["iconPacks"], &iconErr);
+        if (!iconErr.empty()) s.warnings.push_back("iconPacks: " + iconErr);
+    }
+    s.iconPacks = MergeIconPacks(customIcons);
     s.backdrop = root["backdrop"].asString(s.backdrop);
     s.opacity = std::clamp(root["opacity"].asNumber(s.opacity), 0.2, 1.0);
     s.backgroundImage = root["backgroundImage"].asString();

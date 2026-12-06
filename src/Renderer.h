@@ -26,6 +26,7 @@ enum class OverlayMode {
     RenameTab,
     SaveWorkspace,  // a name for the sessions open
     ComparePanes,   // which pane to compare the active one with
+    IconPacks,      // choose the active icon pack
     SectionMenu,  // submenu of a top-level section tab
 };
 

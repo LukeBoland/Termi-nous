@@ -751,6 +751,8 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "exportConnectionBook") { ExportConnectionBook(); return true; }
     if (action == "importConnectionBook") { ImportConnectionBook(); return true; }
     if (action == "syncConnectionBooks") { SyncConnectionBooks(); return true; }
+    if (action == "chooseIconPack") { OpenOverlay(OverlayMode::IconPacks); return true; }
+    if (action == "importIconPack") { ImportIconPack(); return true; }
     if (action == "toggleTabBar") {
         settings_.tabBarAutoHide = !settings_.tabBarAutoHide;
         std::string error;
@@ -1049,6 +1051,8 @@ void AppWindow::RebuildOverlayItems() {
             {"Remove the Background Picture", "removeBackgroundImage"},
             {"Export This Pane's Colour Scheme...", "exportColorScheme"},
             {"Import Colour Schemes from a File...", "importColorSchemes"},
+            {"Choose Icon Pack...", "chooseIconPack"},
+            {"Import Icon Pack from a File...", "importIconPack"},
             {"Close Active Pane", "closePane"},
             {"Show or Hide the Terminal", "togglePanel"},
             {"Exit Termi-nous", "exit"},
@@ -1301,6 +1305,18 @@ void AppWindow::RebuildOverlayItems() {
             item.actionId = "hint";
             renderState_.overlayItems.push_back(std::move(item));
         }
+    } else if (renderState_.overlay == OverlayMode::IconPacks) {
+        const std::string active = settings_.ActiveIcons().name;
+        for (const IconPack& pack : settings_.iconPacks) {
+            std::string label = pack.name;
+            if (!pack.description.empty()) label += "  -  " + pack.description;
+            if (!ContainsCaseInsensitive(label, q)) continue;
+            OverlayItem item;
+            item.label = (pack.name == active ? "* " : "") + label;
+            item.badge = IconPackPreview(pack);
+            item.actionId = "setIconPack:" + pack.name;
+            renderState_.overlayItems.push_back(std::move(item));
+        }
     } else if (renderState_.overlay == OverlayMode::CommandHistory) {
         if (PaneSession* p = ActivePane()) {
             const auto& hist = p->commandHistory();
@@ -1410,6 +1426,16 @@ void AppWindow::ActivateOverlaySelection() {
     } else if (chosen.actionId == "pasteHistory") {
         if (chosen.indexPayload >= 0 && chosen.indexPayload < static_cast<int>(clipboardHistory_.size())) {
             SendToActiveOrBroadcast(clipboardHistory_[static_cast<size_t>(chosen.indexPayload)]);
+        }
+    } else if (chosen.actionId.rfind("setIconPack:", 0) == 0) {
+        const std::string packName = chosen.actionId.substr(12);
+        std::string error;
+        if (!UpdateSettingsFile({{"iconPack", Json(packName)}}, &error)) {
+            ShowStatusBanner("Couldn't save iconPack: " + error, 6000);
+        } else {
+            ExecuteAction("reloadSettings");
+            InvalidateBar();
+            ShowStatusBanner("Icon pack: " + packName, 4000);
         }
     } else if (chosen.actionId.rfind("comparePane:", 0) == 0) {
         unsigned long long id = 0;
@@ -2070,6 +2096,58 @@ void AppWindow::SyncConnectionBooks() {
                       std::to_string(summary.updated) + " updated, " + std::to_string(summary.skipped) + " unchanged";
     if (!warnings.empty()) msg += " (" + warnings.front() + ")";
     ShowStatusBanner(msg, 6000);
+}
+
+void AppWindow::ImportIconPack() {
+    wchar_t fileBuf[MAX_PATH] = L"";
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd_;
+    ofn.lpstrFilter = L"Icon Packs (*.json;*.jsonc)\0*.json;*.jsonc\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrTitle = L"Import Icon Pack";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&ofn)) return;
+    std::ifstream in(std::filesystem::path(fileBuf), std::ios::binary);
+    if (!in) {
+        ShowStatusBanner("Couldn't open that icon pack file", 5000);
+        return;
+    }
+    std::string text((std::istreambuf_iterator<char>(in)), {});
+    Json doc;
+    std::string err;
+    if (!Json::Parse(text, doc, &err)) {
+        ShowStatusBanner("Couldn't parse icon pack: " + err, 6000);
+        return;
+    }
+    const std::vector<IconPack> imported = ParseIconPacksJson(doc, &err);
+    if (imported.empty()) {
+        ShowStatusBanner(err.empty() ? "No valid icon packs found in that file" : err, 6000);
+        return;
+    }
+    Json existing = ReadSettingsValue("iconPacks");
+    std::vector<IconPack> saved = existing.isArray() ? ParseIconPacksJson(existing) : std::vector<IconPack>{};
+    for (const IconPack& p : imported) {
+        bool replaced = false;
+        for (IconPack& cur : saved) {
+            if (_stricmp(cur.name.c_str(), p.name.c_str()) == 0) {
+                cur = p;
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) saved.push_back(p);
+    }
+    Json arr = Json::MakeArray();
+    for (const IconPack& p : saved) arr.push(IconPackToJson(p));
+    if (!UpdateSettingsFile({{"iconPacks", arr}, {"iconPack", Json(imported.front().name)}}, &err)) {
+        ShowStatusBanner("Couldn't save icon pack: " + err, 6000);
+        return;
+    }
+    ExecuteAction("reloadSettings");
+    InvalidateBar();
+    ShowStatusBanner("Imported icon pack \"" + imported.front().name + "\"", 5000);
 }
 
 void AppWindow::ExportSessionText(bool allSessions, bool redact) {

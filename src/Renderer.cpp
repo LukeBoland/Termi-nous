@@ -429,7 +429,8 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
         }
         it.open = open > 0;
         it.color = state.sections[i].color;
-        it.label = Utf8ToWide(state.sections[i].name);
+        const std::string secIcon = SectionIcon(state.settings->ActiveIcons(), state.sections[i].name);
+        it.label = Utf8ToWide((secIcon.empty() ? std::string() : secIcon + " ") + state.sections[i].name);
         if (open > 0) it.label += L" (" + std::to_wstring(open) + L")";
         labelW[i] = MeasureText(it.label, uiFormat_.Get());
         float longText = 0.0f, shortText = 0.0f;
@@ -583,7 +584,7 @@ void Renderer::DrawTabBar(const RenderState& state) {
         brush_->SetColor(RgbToD2D(textColor, it.open || lit ? 1.0f : 0.7f));
         rt_->DrawText(it.label.c_str(), static_cast<UINT32>(it.label.size()), uiFormat_.Get(),
                       D2D1::RectF(labelLeft, tr.top + 7.0f, tr.right, tr.bottom - 3.0f), brush_.Get(),
-                      D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                      D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
 
         // Progress one of its sessions reports, along the bottom of the tab.
         if (it.progressState) DrawProgress(it.progressState, it.progressValue, tr.left + 4.0f, tr.right - 4.0f, tr.bottom - 3.0f, 2.0f);
@@ -793,8 +794,10 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
                                   bounds.top + kPaneHeaderHeight),
                       brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
 
-        std::string info = pane->DisplayTitle();
+        const std::string pIcon = ProfileIcon(cfg.ActiveIcons(), prof.name, prof.section, prof.kind, prof.icon);
+        std::string info = (pIcon.empty() ? std::string() : pIcon + " ") + pane->DisplayTitle();
         if (!pane->terminal().workingDirectory().empty()) info += "  \xE2\x80\x94  " + pane->terminal().workingDirectory();
+        if (pane->isRecording()) info += "  [REC]";
         if (isZoomed) info += "  [ZOOMED]";
         if (isBroadcast) info += "  [BROADCAST]";
         if (state.privacyMode) info += "  [PRIVACY]";
@@ -810,7 +813,7 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
         rt_->DrawText(winfo.c_str(), static_cast<UINT32>(winfo.size()), uiSmallFormat_.Get(),
                       D2D1::RectF(bounds.left + 64.0f, bounds.top + 4.0f, bounds.right - 8.0f,
                                   bounds.top + kPaneHeaderHeight),
-                      brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                      brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
     }
 
     // Terminal grid area.
@@ -1030,6 +1033,7 @@ void Renderer::DrawOverlay(const RenderState& state, float width, float height) 
         case OverlayMode::RenameTab: prefix = "Rename Working Context / Tab: "; break;
         case OverlayMode::SaveWorkspace: prefix = "Save the Open Sessions as Workspace: "; break;
         case OverlayMode::ComparePanes: prefix = "Compare This Pane With: "; break;
+        case OverlayMode::IconPacks: prefix = "Choose Icon Pack: "; break;
         default: break;
     }
 
@@ -1058,14 +1062,14 @@ void Renderer::DrawOverlay(const RenderState& state, float width, float height) 
             brush_->SetColor(RgbToD2D(0xE2E8F0));
             rt_->DrawText(wl.c_str(), static_cast<UINT32>(wl.size()), uiFormat_.Get(),
                           D2D1::RectF(boxX + 14.0f, ry + 4.0f, boxX + boxW - 150.0f, ry + 26.0f), brush_.Get(),
-                          D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                          D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
         }
         if (uiSmallFormat_ && !item.badge.empty()) {
             std::wstring wb = Utf8ToWide(item.badge);
             brush_->SetColor(RgbToD2D(0x94A3B8));
             rt_->DrawText(wb.c_str(), static_cast<UINT32>(wb.size()), uiSmallFormat_.Get(),
                           D2D1::RectF(boxX + boxW - 145.0f, ry + 5.0f, boxX + boxW - 12.0f, ry + 26.0f), brush_.Get(),
-                          D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                          D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
         }
     }
     (void)height;

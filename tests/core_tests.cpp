@@ -23,6 +23,7 @@
 #include "../plugins/telnet/TelnetHosts.h"
 #include "../src/AuditLog.h"
 #include "../src/ConnectionBook.h"
+#include "../src/IconPack.h"
 #include "../src/SecretVault.h"
 #include "../src/Terminal.h"
 #include "../src/KittyKeys.h"
@@ -2297,6 +2298,61 @@ static void TestTunnels() {
 
     CHECK(RetryDelayMs(1) == 2000 && RetryDelayMs(2) == 4000 && RetryDelayMs(5) == 32000);
     CHECK(RetryDelayMs(6) == 60000 && RetryDelayMs(100) == 60000);
+}
+
+static void TestIconPacks() {
+    const auto builtins = BuiltinIconPacks();
+    CHECK(builtins.size() == 4 && builtins[0].name == "none" && builtins[1].name == "minimal" &&
+          builtins[2].name == "emoji" && builtins[3].name == "nerd");
+
+    const IconPack& none = ActiveIconPack("none", builtins);
+    const IconPack& minimal = ActiveIconPack("MINIMAL", builtins);
+    const IconPack& emoji = ActiveIconPack("emoji", builtins);
+    CHECK(SectionIcon(none, "PowerShell").empty());
+    CHECK(ProfileIcon(none, "PowerShell", "PowerShell", "local", "X").empty());
+    CHECK(!SectionIcon(minimal, "PowerShell").empty() && !SectionIcon(minimal, "SSH").empty());
+    CHECK(!SectionIcon(emoji, "WSL").empty() && !IconPackPreview(emoji).empty());
+    CHECK(ActiveIconPack("does-not-exist", builtins).name == "none");
+
+    // Custom pack parsing, round-trip, merging, and resolution priority.
+    Json doc;
+    CHECK(Json::Parse(R"({
+        "iconPack": "Ops",
+        "iconPacks": [
+            {
+                "name": "Ops",
+                "description": "Team icons",
+                "sections": {"SSH": "[SSH]"},
+                "kinds": {"local": "[LOC]"},
+                "profiles": {"Prod DB": "[DB]"},
+                "fallback": "[*]"
+            }
+        ]
+    })", doc));
+    const Settings cfg = ParseSettings(doc);
+    CHECK(cfg.iconPack == "Ops" && cfg.iconPacks.size() == 5);
+    const IconPack& ops = cfg.ActiveIcons();
+    CHECK(ops.name == "Ops");
+    CHECK(ProfileIcon(ops, "Prod DB", "SSH", "ssh", "[EXP]") == "[DB]");        // profile override wins
+    CHECK(ProfileIcon(ops, "Other", "SSH", "ssh", "[EXP]") == "[EXP]");         // explicit profile.icon next
+    CHECK(ProfileIcon(ops, "Other", "SSH", "ssh", "") == "[SSH]");              // section next
+    CHECK(ProfileIcon(ops, "Other", "Custom", "local", "") == "[LOC]");         // kind next
+    CHECK(ProfileIcon(ops, "Other", "Custom", "unknown", "") == "[*]");         // fallback last
+
+    // Round-trip serialization and validation failures.
+    IconPack rt;
+    std::string err;
+    CHECK(ParseIconPackJson(IconPackToJson(ops), rt, &err) && rt.name == "Ops" && rt.fallback == "[*]");
+    Json bad;
+    CHECK(Json::Parse(R"({"name": "Empty"})", bad) && !ParseIconPackJson(bad, rt, &err));
+    CHECK(Json::Parse(R"({"sections": {"SSH": "x"}})", bad) && !ParseIconPackJson(bad, rt, &err));
+
+    // Overriding a built-in pack by name replaces it cleanly.
+    IconPack customEmoji;
+    customEmoji.name = "Emoji";
+    customEmoji.sections["ssh"] = "[LOCK]";
+    const auto merged = MergeIconPacks({customEmoji});
+    CHECK(merged.size() == 4 && SectionIcon(ActiveIconPack("emoji", merged), "SSH") == "[LOCK]");
 }
 
 static void TestConnectionBook() {
@@ -5424,6 +5480,7 @@ int main() {
     TestAuditLog();
     TestSecretVault();
     TestConnectionBook();
+    TestIconPacks();
     TestTunnels();
     TestPowerShellVersions();
     TestSftp();
