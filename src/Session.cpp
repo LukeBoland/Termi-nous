@@ -334,13 +334,16 @@ std::string LowerAscii(std::string s) {
 }
 
 // PowerShell's prompt, wrapped: the exit status of what ran (D), the folder (OSC 9;9), the prompt (A) and where the
-// command starts (B), around whatever prompt there was, such as one a profile set.
+// command starts (B), around whatever prompt there was, such as one a profile set (Oh My Posh, Starship). Reading $?
+// resets it, so a failure is made again (an error ignored, not kept in $Error) for that prompt to see: prompts that show
+// whether the last command failed read it.
 const char kPowerShellIntegration[] =
     "$global:__tnPrompt = $function:prompt\n"
     "function global:prompt {\n"
     "  $tnOk = $?\n"
     "  $tnCode = if ($tnOk) { 0 } elseif ($global:LASTEXITCODE) { $global:LASTEXITCODE } else { 1 }\n"
     "  $e = [char]27; $b = [char]7\n"
+    "  if (-not $tnOk) { Write-Error 'failed' -ErrorAction Ignore }\n"
     "  $p = & $global:__tnPrompt\n"
     "  $cwd = if ($PWD.Provider.Name -eq 'FileSystem') { \"$e]9;9;`\"$($PWD.ProviderPath)`\"$b\" } else { '' }\n"
     "  \"$e]133;D;$tnCode$b$cwd$e]133;A$b$p$e]133;B$b\"\n"
