@@ -24,6 +24,20 @@ if (args.Length == 2 && args[0] == "launch")
     return 0;
 }
 
+if (args.Length >= 2 && args[0] == "folder")
+{
+    // folder <path> [profile]: a session there, as choosing it in PowerToys Run does.
+    var real = LaunchIndex.Load(LaunchIndex.DefaultPath);
+    var item = new Launchable(args.Length > 2 ? args[2] : "", "", false, true, args[1]);
+    if (!real.Open(item, out var error))
+    {
+        Console.WriteLine(error ?? real.Problem);
+        return 1;
+    }
+    Console.WriteLine("opened " + item.Title);
+    return 0;
+}
+
 int checks = 0, failures = 0;
 void Check(bool ok, string what)
 {
@@ -40,9 +54,9 @@ const string Sample = """
   "version": 1,
   "exe": "C:\\nowhere-tn\\Termi-nous.exe",
   "profiles": [
-    {"name": "Windows PowerShell", "section": "PowerShell"},
-    {"name": "Command Prompt", "section": "Command Prompt"},
-    {"name": "Ubuntu (WSL)", "section": "WSL"},
+    {"name": "Windows PowerShell", "section": "PowerShell", "folder": true},
+    {"name": "Command Prompt", "section": "Command Prompt", "folder": true},
+    {"name": "Ubuntu (WSL)", "section": "WSL", "folder": true},
     {"name": "SSH: build server", "section": "SSH"},
     {"name": "SSH: Dev box", "section": "SSH"},
     {"name": "", "section": "skipped"}
@@ -78,6 +92,44 @@ var w = index.Items.First(i => i.IsWorkspace && i.Name == "Morning servers");
 Check(w.Arguments.SequenceEqual(new[] { "--workspace", "Morning servers" }), "a workspace with --workspace");
 Check(!index.Open(p, out var gone) && gone != null && gone.Contains("isn't at"), "Termi-nous moved: says so");
 
+Check(index.Items.Count(i => i.TakesFolder) == 3, "the profiles that can start in a folder");
+
+// Folders: a path typed gives sessions there, and the folders in it.
+var tree = Path.Combine(Path.GetTempPath(), "tn-ptrun-folders-" + Environment.ProcessId);
+foreach (var name in new[] { "alpha", "alpine", "beta", "hidden one" }) Directory.CreateDirectory(Path.Combine(tree, name));
+File.SetAttributes(Path.Combine(tree, "hidden one"), FileAttributes.Directory | FileAttributes.Hidden);
+try
+{
+    var here = index.Search(tree);
+    Check(here.Count == 7 && here[0].Item.Folder == tree && here[0].Item.Name == "" &&
+          here[0].Item.Arguments.SequenceEqual(new[] { "--dir", tree }), "a folder: a session there first, of the default profile");
+    Check(here[1].Item.Title == "Windows PowerShell in " + tree &&
+          here[2].Item.Arguments.SequenceEqual(new[] { "--profile", "Command Prompt", "--dir", tree }) &&
+          here[3].Item.Name == "Ubuntu (WSL)", "then of each profile that can start in one");
+    Check(here.Skip(4).Select(f => Path.GetFileName(f.Item.Folder)).SequenceEqual(new[] { "alpha", "alpine", "beta" }),
+          "then the folders in it (not hidden ones), in order");
+    Check(index.Search(tree + "\\").Count == 7, "a \\ at the end: the same");
+    var al = index.Search(tree + "\\al");
+    Check(al.Count == 2 && al.All(f => f.Item.Name == "" && Path.GetFileName(f.Item.Folder)!.StartsWith("al")),
+          "part of a name: the folders starting with it");
+    var alpha = index.Search(tree + "\\ALPHA");
+    Check(alpha.Count == 4 && alpha[0].Item.Folder == Path.Combine(tree, "alpha"), "a folder's name in other letters: it");
+    Check(index.Search(tree + "\\nothing here").Count == 0, "a folder that isn't there: nothing");
+    var home = index.Search("~");
+    Check(home.Count > 0 && home[0].Item.Folder == Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+          "~: the user's own folder");
+    var temp = index.Search("%TEMP%");
+    Check(temp.Count > 0 && string.Equals(temp[0].Item.Folder, Path.GetTempPath().TrimEnd('\\'), StringComparison.OrdinalIgnoreCase),
+          "%TEMP%: expanded");
+    Check(index.Search("C:\\").Count > 0 && index.Search("C:\\")[0].Item.Folder == "C:\\", "a drive keeps its \\");
+    Check(!LaunchIndex.LooksLikePath("ssh dev") && LaunchIndex.LooksLikePath(@"\\server\share"), "what looks like a path");
+}
+finally
+{
+    File.SetAttributes(Path.Combine(tree, "hidden one"), FileAttributes.Directory);
+    Directory.Delete(tree, true);
+}
+
 Check(LaunchIndex.Parse("{not json").Problem != null, "a broken file: says so");
 Check(LaunchIndex.Parse("""{"profiles": []}""").Problem != null, "no program path: says so");
 
@@ -98,6 +150,9 @@ try
     File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(5));
     Check(plugin.Query(new Query("tn test box", "tn")).Count == 1, "read again once Termi-nous has written it");
     Check(plugin.Name == "Termi-nous" && plugin.Query(new Query("tn ", "tn")).Count == 7, "the name, and everything listed");
+    var inDir = plugin.Query(new Query("tn " + dir, "tn"));
+    Check(inDir.Count == 4 && inDir[0].QueryTextDisplay == dir + "\\" && inDir[0].Title == dir,
+          "a folder through the plugin: Tab goes on into it");
 }
 finally
 {

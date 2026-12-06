@@ -130,7 +130,9 @@ WSL sessions are named after their distribution, PowerShell sessions after their
 
 ### PowerToys Run
 
-A plugin for [PowerToys Run](https://learn.microsoft.com/windows/powertoys/run) opens Termi-nous profiles and named workspaces from it: type `tn`, a space and part of a name, such as `tn ubu` or `tn ssh build`, and press `Enter` for a new session of that profile, or the workspace's sessions, in Termi-nous (started if it isn't running). It lists every profile the Jump List could, plugins' ones too (SSH, Telnet and RDP hosts and so on), with their sections, and every named workspace. Several words must all match, a name or its section. The keyword can be changed, or the plugin made to answer without one, in PowerToys' settings.
+A plugin for [PowerToys Run](https://learn.microsoft.com/windows/powertoys/run) opens Termi-nous profiles and named workspaces from it: type `tn`, a space and part of a name, such as `tn ubu` or `tn ssh build`, and press `Enter` for a new session of that profile, or the workspace's sessions, in Termi-nous (started if it isn't running). It lists every profile the Jump List could, plugins' ones too (SSH, Telnet and RDP hosts and so on), with their sections, and every named workspace. Several words must all match, a name or its section.
+
+`tn` and a folder's path (`tn C:\src`, `tn ~\projects`, `tn %TEMP%`, `tn \\server\share`) opens a session in that folder: of the default profile first, then of each profile that can start in one (this PC's shells and WSL; Termi-nous passes `--dir`). The folders in it are listed after, and part of a name lists the folders starting with it; `Tab` completes one, to go on into it. The keyword can be changed, or the plugin made to answer without one, in PowerToys' settings.
 
 It reads `%APPDATA%\Termi-nous\launchers.json`, which Termi-nous writes as its profiles and workspaces change, so start Termi-nous once first (and again after moving it). To build and install it, with PowerToys and the .NET 10 SDK installed (PowerToys 0.102 and later run on .NET 10):
 

@@ -1,5 +1,6 @@
 // The Termi-nous plugin for PowerToys Run: "tn" and part of a name lists Termi-nous's profiles (SSH hosts and the
 // other plugins' too) and named workspaces; Enter opens a new session of one, or a workspace's sessions, in Termi-nous.
+// "tn" and a folder's path (C:\..., ~\..., \\server\...) offers a session there, and the folders in it to go on to.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -57,6 +58,8 @@ public sealed class Main : IPlugin
             IcoPath = icon,
             Score = found.Score,
             ContextData = found.Item,
+            // Tab completes a folder, with a \ to go on into it (PowerToys Run puts the keyword in front).
+            QueryTextDisplay = found.Item.Folder != null ? found.Item.Folder.TrimEnd('\\') + "\\" : found.Item.Title,
             Action = _ =>
             {
                 if (index.Open(found.Item, out var error)) return true;

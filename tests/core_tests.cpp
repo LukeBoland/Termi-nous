@@ -1003,6 +1003,11 @@ static void TestJumpList() {
           index["profiles"].at(0)["section"].asString() == "PowerShell" &&
           index["profiles"].at(1)["section"].asString() == "WSL");
     CHECK(index["workspaces"].size() == 6 && index["workspaces"].at(5).asString() == "F");
+    // Which can start in a folder: this PC's shells and WSL, not a plugin's session.
+    CHECK(index["profiles"].at(0)["folder"].asBool(false) && index["profiles"].at(1)["folder"].asBool(false));
+    profiles[4].pluginProfile = "host:x";
+    CHECK(Json::Parse(LaunchIndexJson(profiles, {}, "C:\\T\\Termi-nous.exe"), index) &&
+          !index["profiles"].at(1)["folder"].asBool(false));
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const auto startedAt = std::filesystem::file_time_type::clock::now() - std::chrono::seconds(2);

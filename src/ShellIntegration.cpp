@@ -174,6 +174,8 @@ std::string LaunchIndexJson(const std::vector<Profile>& profiles, const std::vec
         Json item = Json::MakeObject();
         item.set("name", p.name);
         item.set("section", SectionNameFor(p));
+        // Whether it can start in a folder (--dir): the shells of this PC and WSL, not a plugin's sessions.
+        if (p.pluginProfile.empty() && (p.kind == "local" || p.kind == "wsl")) item.set("folder", true);
         list.push(item);
     }
     root.set("profiles", list);
