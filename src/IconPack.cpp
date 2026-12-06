@@ -48,6 +48,7 @@ std::vector<IconPack> BuiltinIconPacks() {
         {"ssh", "\xE2\x87\x84"},               // ⇄
         {"git bash", "\xE2\x8C\x98"},          // ⌘
         {"containers", "\xE2\x97\x8E"},        // ◎
+        {"cloud & vms", "\xE2\x98\x81"},       // ☁
         {"ai agents", "\xE2\x97\x88"},         // ◈
         {"rdp", "\xE2\x96\xA4"},               // ▤
         {"vnc", "\xE2\x96\xA3"},               // ▣
@@ -67,6 +68,8 @@ std::vector<IconPack> BuiltinIconPacks() {
         {"vnc", "\xE2\x96\xA3"},
         {"dosbox", "\xE2\x97\xA7"},
         {"ftp", "\xE2\x87\x85"},
+        {"cloud", "\xE2\x98\x81"},
+        {"vm", "\xE2\x96\xA3"},
     };
     minimal.fallback = "\xE2\x96\xB8";
     packs.push_back(std::move(minimal));
@@ -81,6 +84,7 @@ std::vector<IconPack> BuiltinIconPacks() {
         {"ssh", "\xF0\x9F\x94\x90"},                 // 🔐
         {"git bash", "\xF0\x9F\x8C\xBF"},            // 🌿
         {"containers", "\xF0\x9F\x90\xB3"},          // 🐳
+        {"cloud & vms", "\xE2\x98\x81"},             // ☁
         {"ai agents", "\xF0\x9F\xA4\x96"},           // 🤖
         {"rdp", "\xF0\x9F\x96\xA5"},                 // 🖥
         {"vnc", "\xF0\x9F\x93\xBA"},                 // 📺
@@ -100,6 +104,8 @@ std::vector<IconPack> BuiltinIconPacks() {
         {"vnc", "\xF0\x9F\x93\xBA"},
         {"dosbox", "\xF0\x9F\x8E\xAE"},
         {"ftp", "\xF0\x9F\x93\x82"},
+        {"cloud", "\xE2\x98\x81"},
+        {"vm", "\xF0\x9F\x96\xA5"},
     };
     emoji.fallback = "\xF0\x9F\x92\xBB";
     packs.push_back(std::move(emoji));
@@ -114,6 +120,7 @@ std::vector<IconPack> BuiltinIconPacks() {
         {"ssh", "\xEF\x92\x89"},              // U+F489
         {"git bash", "\xEF\x87\x93"},         // U+F1D3
         {"containers", "\xEF\x8C\x88"},       // U+F308
+        {"cloud & vms", "\xEF\x83\x82"},      // U+F0C2
         {"ai agents", "\xEE\xB8\x8D"},        // U+EE0D
         {"rdp", "\xEF\x84\x88"},              // U+F108
         {"vnc", "\xEF\x89\xAC"},              // U+F26C
@@ -133,6 +140,8 @@ std::vector<IconPack> BuiltinIconPacks() {
         {"vnc", "\xEF\x89\xAC"},
         {"dosbox", "\xEF\x84\x9B"},
         {"ftp", "\xEF\x81\xBB"},
+        {"cloud", "\xEF\x83\x82"},
+        {"vm", "\xEF\x84\x88"},
     };
     nerd.fallback = "\xEE\xAA\x85";
     packs.push_back(std::move(nerd));

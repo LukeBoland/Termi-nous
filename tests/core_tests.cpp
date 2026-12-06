@@ -35,6 +35,7 @@
 #include "../plugins/ssh/Tunnels.h"
 #include "../plugins/agents/Agents.h"
 #include "../plugins/containers/Containers.h"
+#include "../plugins/cloud/CloudDiscovery.h"
 #include "../plugins/everything/EverythingIpc.h"
 #include "../plugins/everything/FallbackSearch.h"
 #include "../plugins/everything/ShellPaths.h"
@@ -5488,6 +5489,198 @@ static void TestConPtyTerminate() {
 }
 #endif
 
+static void TestCloudDiscovery() {
+    using namespace tn::cloud;
+
+    // 1. Settings parsing & sanitization (rejects flags / injection values).
+    {
+        Json j;
+        CHECK(Json::Parse(R"({
+            "hyperv": true,
+            "awsSsm": true,
+            "azure": false,
+            "gcp": true,
+            "hypervMode": "vmconnect",
+            "awsProfile": "prod-admin",
+            "awsRegion": "ap-northeast-1",
+            "azureBastion": "corp-bastion",
+            "azureBastionResourceGroup": "net-rg",
+            "azureAuthType": "AAD",
+            "azureUser": "azureuser",
+            "gcpProject": "my-gcp-proj-1",
+            "gcpZone": "us-central1-a"
+        })", j));
+        const CloudSettings s = ParseCloudSettings(j);
+        CHECK(s.hyperv && s.awsSsm && !s.azure && s.gcp);
+        CHECK(s.hypervMode == "vmconnect" && s.awsProfile == "prod-admin" && s.awsRegion == "ap-northeast-1");
+        CHECK(s.azureBastion == "corp-bastion" && s.azureBastionResourceGroup == "net-rg" &&
+              s.azureAuthType == "AAD" && s.azureUser == "azureuser");
+        CHECK(s.gcpProject == "my-gcp-proj-1" && s.gcpZone == "us-central1-a");
+
+        Json bad;
+        CHECK(Json::Parse(R"({
+            "hypervMode": "evil",
+            "awsProfile": "--evil-flag",
+            "awsRegion": "us-east-1; whoami",
+            "azureBastion": "bastion & calc",
+            "azureAuthType": "magic",
+            "azureUser": "-oProxyCommand=bad",
+            "gcpProject": "../bad"
+        })", bad));
+        const CloudSettings bs = ParseCloudSettings(bad);
+        CHECK(bs.hypervMode == "psdirect" && bs.awsProfile.empty() && bs.awsRegion.empty() &&
+              bs.azureBastion.empty() && bs.azureAuthType == "ssh-key" && bs.azureUser.empty() &&
+              bs.gcpProject.empty());
+    }
+
+    // 2. Validators reject injection attempts and leading hyphens.
+    CHECK(IsHyperVVmName("Ubuntu 24.04 Dev"));
+    CHECK(IsHyperVVmName("win11-lab_01.local"));
+    CHECK(!IsHyperVVmName("") && !IsHyperVVmName("-dash") && !IsHyperVVmName("vm'; Start-Process calc; '") &&
+          !IsHyperVVmName("vm`nname") && !IsHyperVVmName("vm$env:PATH") && !IsHyperVVmName(" lead"));
+
+    CHECK(IsAwsInstanceId("i-0abcdef1234567890") && IsAwsInstanceId("mi-0123456789abcdef0"));
+    CHECK(!IsAwsInstanceId("i-123") && !IsAwsInstanceId("i-0abcdef12;whoami") &&
+          !IsAwsInstanceId("--target") && !IsAwsInstanceId("x-0123456789abcdef"));
+
+    CHECK(IsAzureName("prod-rg_1.east") && !IsAzureName("-rg") && !IsAzureName("rg;rm -rf /"));
+    CHECK(IsAzureResourceId("/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/prod-rg/providers/Microsoft.Compute/virtualMachines/app-vm-1"));
+    CHECK(!IsAzureResourceId("/subscriptions/abc/../etc/passwd") && !IsAzureResourceId("http://evil") &&
+          !IsAzureResourceId("/subscriptions/abc;whoami"));
+
+    CHECK(IsGcpName("gce-api-1") && IsGcpName("us-central1-a") && !IsGcpName("-flag") &&
+          !IsGcpName("vm --command=evil"));
+
+    // 3. WrapCliCommand wraps .cmd/.bat through cmd.exe /c, leaves .exe direct.
+    CHECK(WrapCliCommand("C:\\Tools\\aws.exe", "ssm start-session --target i-01234567") ==
+          "\"C:\\Tools\\aws.exe\" ssm start-session --target i-01234567");
+    CHECK(WrapCliCommand("C:\\Azure\\az.cmd", "vm list -d --output json") ==
+          "cmd.exe /c \"\"C:\\Azure\\az.cmd\" vm list -d --output json\"");
+
+    // 4. Hyper-V parsing: single object (PS ConvertTo-Json quirk), array, integer VMState enum, injection skip.
+    {
+        const std::string singleObj = R"({"Name":"Ubuntu Dev","State":2,"Id":"1111-2222"})";
+        const auto one = ParseHyperVVms(singleObj);
+        CHECK(one.size() == 1 && one[0].name == "Ubuntu Dev" && one[0].state == "Running" && one[0].running);
+
+        const std::string arr = R"([
+            {"Name":"Win11-Lab","State":"Running","Id":"aaa"},
+            {"Name":"StoppedVM","State":3,"Id":"bbb"},
+            {"Name":"Evil'; calc; '","State":"Running","Id":"ccc"}
+        ])";
+        const auto runningOnly = ParseHyperVVms(arr, false);
+        CHECK(runningOnly.size() == 1 && runningOnly[0].name == "Win11-Lab");
+        const auto allVms = ParseHyperVVms(arr, true);
+        CHECK(allVms.size() == 2 && allVms[1].name == "StoppedVM" && !allVms[1].running);
+
+        CloudSettings psMode;
+        const auto tPs = MakeHyperVTarget("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                                          "C:\\Windows\\System32\\vmconnect.exe", one[0], psMode);
+        CHECK(tPs.profileId == "hyperv:Ubuntu Dev" && tPs.kind == "vm");
+        CHECK(tPs.commandLine.find("Enter-PSSession -VMName 'Ubuntu Dev'") != std::string::npos);
+
+        CloudSettings vmcMode;
+        vmcMode.hypervMode = "vmconnect";
+        const auto tVmc = MakeHyperVTarget("powershell.exe", "C:\\Windows\\System32\\vmconnect.exe", one[0], vmcMode);
+        CHECK(tVmc.commandLine == "\"C:\\Windows\\System32\\vmconnect.exe\" localhost \"Ubuntu Dev\"");
+    }
+
+    // 5. AWS SSM parsing & session command building.
+    {
+        const std::string json = R"({
+            "InstanceInformationList": [
+                {"InstanceId":"i-0abcdef1234567890","ComputerName":"web-prod-1","PingStatus":"Online","PlatformType":"Linux"},
+                {"InstanceId":"mi-0011223344556677","Name":"edge-node","PingStatus":"Online","PlatformType":"Linux"},
+                {"InstanceId":"i-1111222233334444","ComputerName":"old-box","PingStatus":"ConnectionLost"},
+                {"InstanceId":"i-bad;whoami","ComputerName":"evil","PingStatus":"Online"}
+            ]
+        })";
+        const auto online = ParseAwsSsmInstances(json);
+        CHECK(online.size() == 2 && online[0].instanceId == "i-0abcdef1234567890" &&
+              online[1].instanceId == "mi-0011223344556677");
+        const auto all = ParseAwsSsmInstances(json, true);
+        CHECK(all.size() == 3);
+
+        CloudSettings s;
+        s.awsProfile = "prod";
+        s.awsRegion = "us-west-2";
+        const auto target = MakeAwsSsmTarget("C:\\Program Files\\Amazon\\AWSCLIV2\\aws.exe", online[0], s);
+        CHECK(target.profileId == "aws:i-0abcdef1234567890" &&
+              target.displayName == "web-prod-1 (i-0abcdef1234567890, AWS SSM)");
+        CHECK(target.commandLine ==
+              "\"C:\\Program Files\\Amazon\\AWSCLIV2\\aws.exe\" ssm start-session --target i-0abcdef1234567890 "
+              "--profile prod --region us-west-2");
+    }
+
+    // 6. Azure VMs + Bastion auto-matching + fallback to `az ssh vm`.
+    {
+        const std::string vmJson = R"([
+            {
+                "name": "app-vm-1",
+                "resourceGroup": "prod-rg",
+                "location": "eastus",
+                "powerState": "VM running",
+                "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/prod-rg/providers/Microsoft.Compute/virtualMachines/app-vm-1"
+            },
+            {
+                "name": "stopped-vm",
+                "resourceGroup": "prod-rg",
+                "powerState": "VM deallocated",
+                "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/prod-rg/providers/Microsoft.Compute/virtualMachines/stopped-vm"
+            },
+            {
+                "name": "bad&vm",
+                "resourceGroup": "prod-rg",
+                "powerState": "VM running",
+                "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/prod-rg/providers/Microsoft.Compute/virtualMachines/bad"
+            }
+        ])";
+        const auto vms = ParseAzureVms(vmJson);
+        CHECK(vms.size() == 1 && vms[0].name == "app-vm-1" && vms[0].running);
+
+        const std::string bastionJson = R"([
+            {"name":"prod-bastion","resourceGroup":"prod-rg","location":"eastus"}
+        ])";
+        const auto bastions = ParseAzureBastions(bastionJson);
+        CHECK(bastions.size() == 1 && bastions[0].name == "prod-bastion");
+
+        CloudSettings s;
+        s.azureUser = "ubuntu";
+        const auto withBastion = MakeAzureTarget("C:\\Az\\az.cmd", vms[0], bastions, s);
+        CHECK(withBastion.displayName == "app-vm-1 (Azure Bastion)");
+        CHECK(withBastion.commandLine.find("cmd.exe /c \"\"C:\\Az\\az.cmd\" network bastion ssh --name prod-bastion "
+                                           "--resource-group prod-rg --target-resource-id /subscriptions/") == 0);
+        CHECK(withBastion.commandLine.find("--auth-type ssh-key --username ubuntu") != std::string::npos);
+
+        const auto withoutBastion = MakeAzureTarget("C:\\Az\\az.cmd", vms[0], {}, s);
+        CHECK(withoutBastion.displayName == "app-vm-1 (Azure)");
+        CHECK(withoutBastion.commandLine ==
+              "cmd.exe /c \"\"C:\\Az\\az.cmd\" ssh vm --resource-group prod-rg --name app-vm-1 --local-user ubuntu\"");
+    }
+
+    // 7. GCP IAP parsing (zone URL extraction, RUNNING filter) & session command building.
+    {
+        const std::string gcpJson = R"([
+            {"name":"gce-api-1","zone":"https://www.googleapis.com/compute/v1/projects/my-proj/zones/us-central1-a","status":"RUNNING"},
+            {"name":"gce-stopped","zone":"europe-west1-b","status":"TERMINATED"},
+            {"name":"bad name","zone":"us-central1-a","status":"RUNNING"}
+        ])";
+        const auto instances = ParseGcpInstances(gcpJson);
+        CHECK(instances.size() == 1 && instances[0].name == "gce-api-1" && instances[0].zone == "us-central1-a");
+        CHECK(ExtractGcpZone("https://www.googleapis.com/compute/v1/projects/p/zones/asia-northeast1-c") ==
+              "asia-northeast1-c");
+
+        CloudSettings s;
+        s.gcpProject = "my-proj";
+        const auto target = MakeGcpIapTarget("C:\\CloudSDK\\gcloud.cmd", instances[0], s);
+        CHECK(target.profileId == "gcp:us-central1-a/gce-api-1" &&
+              target.displayName == "gce-api-1 (us-central1-a, GCP IAP)");
+        CHECK(target.commandLine ==
+              "cmd.exe /c \"\"C:\\CloudSDK\\gcloud.cmd\" compute ssh gce-api-1 --zone=us-central1-a "
+              "--tunnel-through-iap --project=my-proj\"");
+    }
+}
+
 int main() {
     TestBasicPrint();
     TestWrapAndScroll();
@@ -5541,6 +5734,7 @@ int main() {
     TestTelnetHosts();
     TestAgents();
     TestContainers();
+    TestCloudDiscovery();
     TestShellPaths();
     TestFallbackSearch();
     TestVaultParsing();

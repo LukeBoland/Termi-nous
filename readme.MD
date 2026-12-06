@@ -35,6 +35,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - **Passwords** (plugin): `Ctrl+Shift+U` types a password or user name from a password manager into the session in use, such as at a login or `sudo` prompt. See [Password managers](#password-managers).
 - **DOSBox** (plugin): DOSBox, DOSBox-X and DOSBox Staging in a pane of their own, with a folder of your choice, or a saved game's, as `C:`. See [DOSBox](#dosbox).
 - **Containers** (plugin): a shell in any running Docker or Podman container, from the Containers tab. It uses bash if the container has it, and sh if not. The list is fetched again when you open the tab's menu; if the engine isn't running, the menu says so.
+- **Cloud & VMs** (plugin): discovers running Hyper-V virtual machines (connecting via PowerShell Direct or `vmconnect`), AWS Systems Manager (`aws ssm start-session`), Azure Bastion / Azure CLI (`az network bastion ssh` with automatic bastion matching, or `az ssh vm`), and GCP IAP (`gcloud compute ssh --tunnel-through-iap`) in the background, refreshed when opening the tab's menu or via *Look for Hyper-V VMs and Cloud Targets*. Optional `"cloud"` settings configure `awsProfile`, `awsRegion`, `azureBastion`, `azureBastionResourceGroup`, `azureAuthType`, `azureUser`, `gcpProject`, `hypervMode` (`"psdirect"` or `"vmconnect"`), and per-provider enable flags (`hyperv`, `awsSsm`, `azure`, `gcp`).
 - **SSH and telnet hosts** (plugins) saved by name. Hosts in `~/.ssh/config` are listed too. The telnet client is built in.
 - **SSH tunnels** (SSH plugin): local, remote and SOCKS port forwards through a saved SSH host. They run in the background, can start with Termi-nous, and reconnect when the connection drops.
 - **Remote files** (SSH plugin): a sidebar beside an SSH session lists the files on its host and follows the shell's folder. Download, upload by dragging files onto it, rename, delete and make folders. See [Remote files](#remote-files-sftp).
@@ -279,6 +280,7 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `logDirectory` | `Documents\Termi-nous Logs` | Where asciicast recordings and `audit.jsonl` go |
 | `auditLogging` | `false` | Append timestamped session lifecycle and redacted command events to `audit.jsonl` (also per-profile) |
 | `connectionBooks` | `[]` | Shared JSONC connection book files synced on startup and via *Sync Shared Connection Books* |
+| `cloud` | `{}` | Optional settings for the Cloud & VMs plugin (`hyperv`, `awsSsm`, `azure`, `gcp`, `hypervMode`, `awsProfile`, `awsRegion`, `azureBastion`, `azureBastionResourceGroup`, `azureAuthType`, `azureUser`, `gcpProject`) |
 | `hosts`, `tunnels`, `telnetHosts`, `serialPorts`, `tftp` | | Written by the plugins' windows |
 | `disabledPlugins` | | Plugins not to load, by id, written by the Plugins page |
 | `profiles`, `defaults` | | Your own profiles, and settings they all share |

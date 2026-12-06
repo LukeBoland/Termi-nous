@@ -78,6 +78,11 @@ target_include_directories(tn_containers PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plug
 target_link_libraries(tn_containers PUBLIC terminous_core)
 terminous_warnings(tn_containers)
 
+add_library(tn_cloud STATIC plugins/cloud/CloudDiscovery.cpp)
+target_include_directories(tn_cloud PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/cloud)
+target_link_libraries(tn_cloud PUBLIC terminous_core)
+terminous_warnings(tn_cloud)
+
 add_library(tn_everything STATIC plugins/everything/ShellPaths.cpp plugins/everything/EverythingIpc.cpp
     plugins/everything/FallbackSearch.cpp)
 target_include_directories(tn_everything PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/everything)
@@ -192,6 +197,8 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     target_link_libraries(plugin_agents PRIVATE tn_agents)
     terminous_plugin(plugin_containers containers plugins/containers/ContainersPlugin.cpp)
     target_link_libraries(plugin_containers PRIVATE tn_containers)
+    terminous_plugin(plugin_cloud cloud plugins/cloud/CloudPlugin.cpp)
+    target_link_libraries(plugin_cloud PRIVATE tn_cloud)
     terminous_plugin(plugin_inspector inspector plugins/inspector/InspectorPlugin.cpp)
     target_link_libraries(plugin_inspector PRIVATE tn_inspector comctl32 uxtheme)
     terminous_plugin(plugin_everything everything plugins/everything/EverythingPlugin.cpp)
@@ -239,7 +246,7 @@ endif()
 # Unit test suite.
 enable_testing()
 add_executable(core_tests tests/core_tests.cpp)
-target_link_libraries(core_tests PRIVATE terminous_core tn_tftp tn_serial tn_telnet tn_ssh tn_agents tn_containers tn_everything tn_vault tn_ftp tn_dosbox tn_inspector tn_transfer tn_rdp tn_vnc tn_ai)
+target_link_libraries(core_tests PRIVATE terminous_core tn_tftp tn_serial tn_telnet tn_ssh tn_agents tn_containers tn_cloud tn_everything tn_vault tn_ftp tn_dosbox tn_inspector tn_transfer tn_rdp tn_vnc tn_ai)
 if(WIN32)
     # The assistant's HTTP, against a stand-in for a local model's server on loopback.
     target_sources(core_tests PRIVATE plugins/assistant/AiHttp.cpp)
