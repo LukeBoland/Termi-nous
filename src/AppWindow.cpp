@@ -1,4 +1,5 @@
 #include "AppWindow.h"
+#include "FindFiles.h"
 #include "AuditLog.h"
 #include "ConnectionBook.h"
 #include "SecretVaultDialog.h"
@@ -204,6 +205,7 @@ int AppWindow::MessageLoop() {
         if (settingsDialog_.hwnd() &&
             (settingsDialog_.TranslateKey(msg) || IsDialogMessageW(settingsDialog_.hwnd(), &msg)))
             continue;
+        if (HWND find = FindFilesWindow(); find && IsDialogMessageW(find, &msg)) continue;
         if (plugins_) {
             bool handled = false;
             for (HWND dialog : plugins_->dialogs())
@@ -527,6 +529,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             accessibility_.Detach();
             keyHook_.Stop();
             settingsDialog_.Close();
+            CloseFindFiles();  // ends its search thread
             if (bar_) DestroyWindow(bar_);
             for (auto& win : detached_) win->DestroySilently();
             detached_.clear();
@@ -942,6 +945,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "commandPalette") { OpenOverlay(OverlayMode::CommandPalette); return true; }
     if (action == "find") { OpenOverlay(OverlayMode::SearchBar); return true; }
     if (action == "findAll") { OpenOverlay(OverlayMode::SearchAll); return true; }
+    if (action == "findFiles") { ShowFindFilesWindow(); return true; }
     if (action == "copy") { CopySelectionToClipboard(); return true; }
     if (action == "paste") { PasteFromClipboard(); return true; }
     if (action == "clipboardHistory") { OpenOverlay(OverlayMode::ClipboardHistory); return true; }
@@ -1255,6 +1259,7 @@ void AppWindow::RebuildOverlayItems() {
             {"Save the Open Sessions as a Workspace...", "saveWorkspace"},
             {"Find in Scrollback...", "find"},
             {"Find in All Sessions...", "findAll"},
+            {"Find Files...", "findFiles"},
             {"Compare This Pane with Another...", "comparePanes"},
             {"Copy the Selections of All Panes", "copySelections"},
             {"Compare the Selections of Two Panes", "compareSelections"},

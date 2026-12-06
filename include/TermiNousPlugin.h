@@ -27,7 +27,7 @@
 extern "C" {
 #endif
 
-#define TN_PLUGIN_API_VERSION 5
+#define TN_PLUGIN_API_VERSION 6
 
 #ifdef _WIN32
 #define TN_PLUGIN_EXPORT __declspec(dllexport)
@@ -241,6 +241,13 @@ typedef struct TnPlugin {
     int (*VariantChosen)(const char* profileId, char* variant, size_t size);
     /* API 5: handles a named action invoked by the host or another plugin. Returns 1 if handled, or 0 with error. */
     int (*HandleAction)(const char* actionId, const char* payload, char* error, size_t errorSize);
+    /* API 6: a file search that takes over from the one built in (Windows Search and the active folder), such as
+     * Everything's. Called on the window's thread for each query typed into Find Files (Ctrl+Shift+J): calls `add` for
+     * up to `maxResults` matches (full paths, UTF-8) and returns 1, or returns 0 to leave the query to the built-in
+     * search (when its engine isn't running, for example). `provider` gets its name as shown ("Everything"). NULL for
+     * none. */
+    int (*SearchFiles)(const char* query, unsigned maxResults, void* context,
+                       void (*add)(void* context, const char* path, int isFolder), char* provider, size_t providerSize);
 } TnPlugin;
 
 typedef const TnPlugin* (*TnGetPluginFunction)(void);

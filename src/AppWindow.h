@@ -190,6 +190,8 @@ private:
     void PluginContributionsChanged() override;
     void PluginMarksChanged() override;
     bool ActiveSessionForPlugins(ActiveSession& out) override;
+    // Find Files (Ctrl+Shift+J): built in, with a plugin's search taking over when one answers.
+    void ShowFindFilesWindow();
     bool SessionTextForPlugins(int what, std::string& text, int& which) override;
     bool SessionStateForPlugins(uint64_t sessionId, SessionState& out) override;
     bool TypeIntoSession(uint64_t sessionId, const std::string& text, bool pressEnter) override;

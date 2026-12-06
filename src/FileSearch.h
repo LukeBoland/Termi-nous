@@ -1,14 +1,19 @@
-// Fallback file search when Everything isn't running: queries Windows Search (SystemIndex) and supplements with a
-// bounded breadth-first folder scan of the active session's directory.
+// File search built into Termi-nous: Windows Search (SystemIndex), supplemented with a bounded breadth-first scan of
+// the active session's folder. A plugin with SearchFiles (such as Everything Search) answers instead when it can.
 #pragma once
 
 #include <atomic>
 #include <string>
 #include <vector>
 
-#include "EverythingIpc.h"
+namespace tn::filesearch {
 
-namespace tn::everything {
+struct Hit {
+    std::wstring name, folder;
+    bool isFolder = false;
+    std::wstring full() const { return folder.empty() ? name : folder + (folder.back() == L'\\' ? L"" : L"\\") + name; }
+};
+
 
 struct ParsedQuery {
     std::vector<std::wstring> terms;       // lowercased substrings, path fragments or * / ? patterns
@@ -55,4 +60,4 @@ bool FallbackSearch(const std::wstring& query, const std::wstring& rootFolder, u
                     std::vector<Hit>& out, FallbackSource& source, std::wstring& error,
                     const std::atomic<bool>* cancel = nullptr);
 
-}  // namespace tn::everything
+}  // namespace tn::filesearch

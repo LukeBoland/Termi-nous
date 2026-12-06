@@ -21,7 +21,7 @@ IDOK, ID_QUERY, ID_RESULTS, ID_STATUS, ID_COPY = 1, 100, 101, 102, 107
 WM_COMMAND, WM_SETTEXT, WM_GETTEXT, WM_GETTEXTLENGTH, WM_CLOSE = 0x0111, 0x000C, 0x000D, 0x000E, 0x0010
 BN_CLICKED = 0
 CF_UNICODETEXT = 13
-TITLE = 'Find Files with Everything'
+TITLE = 'Find Files'
 
 kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
 user32.GetDlgItem.restype = wintypes.HWND

@@ -28,7 +28,7 @@ WM_SETTEXT, WM_GETTEXT, WM_KEYDOWN, WM_CLOSE, BM_CLICK = 0x000C, 0x000D, 0x0100,
 LVM_GETNEXTITEM, LVNI_SELECTED = 0x100C, 0x0002
 IDOK, ID_QUERY, ID_RESULTS, ID_STATUS, ID_CD, ID_SESSION, ID_OPEN, ID_SHOW, ID_COPY = 1, 100, 101, 102, 103, 104, 105, 106, 107
 VK_UP, VK_DOWN = 0x26, 0x28
-TITLE = 'Find Files with Everything'
+TITLE = 'Find Files'
 
 user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user32.SendMessageW.restype = wintypes.LPARAM

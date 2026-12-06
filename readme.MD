@@ -31,7 +31,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - **Shells:** Command Prompt, every installed WSL distribution, and every version of PowerShell are found automatically. See [PowerShell versions](#powershell-versions).
 - **Git Bash** (plugin), found where Git for Windows puts it.
 - **AI agents** (plugin): Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, Aider, OpenCode, Hermes, OpenClaw, Goose, OpenHands, Crush, Amp, Kimi CLI, Qwen Code and DeepSeek, installed in Windows or in WSL, each started in the folder you choose. See [AI agents](#ai-agents).
-- **File search** (plugin): `Ctrl+Shift+J` finds files and folders by name across all drives with [Everything](https://www.voidtools.com/) when it is running, and falls back to Windows Search and a scan of the active session's folder when it isn't (or when `"everything": { "useEverything": false }` is set). The fallback supports multiple terms, quoted phrases, `*` and `?` wildcards, `ext:`, `folder:`, and `file:`. Chosen paths are put into the terminal (translated for WSL and Git Bash, and quoted as the shell needs), `cd`'d to, opened in a new session, opened, or shown in Explorer, or, in an SSH session, uploaded with *Upload to SFTP* to the folder the remote files sidebar shows for it (the sidebar opens, and asks first for a folder or a name already there, as a drop on it does); the window still offers *Start Everything* when Everything is installed and not running.
+- **File search** (built in): `Ctrl+Shift+J` (*Find Files...*) finds files and folders by name with Windows Search, together with a scan of the active session's folder. Several words, quoted phrases, `*` and `?` wildcards, `ext:`, `folder:` and `file:` work. A plugin with a search of its own takes over while it can answer: the **Everything Search** plugin does, across all drives with [Everything](https://www.voidtools.com/), while Everything runs (unless `"everything": { "useEverything": false }` is set), and the status line says which search answered. Chosen paths are put into the terminal (translated for WSL and Git Bash, and quoted as the shell needs), `cd`'d to, opened in a new session, opened, shown in Explorer, copied, or, in an SSH session, uploaded with *Upload to SFTP* to the folder the remote files sidebar shows for it (the sidebar opens, and asks first for a folder or a name already there, as a drop on it does). *Start Everything* in the command palette starts Everything when it is installed and not running.
 - **Passwords** (plugin): `Ctrl+Shift+U` types a password or user name from a password manager into the session in use, such as at a login or `sudo` prompt. See [Password managers](#password-managers).
 - **DOSBox** (plugin): DOSBox, DOSBox-X and DOSBox Staging in a pane of their own, with a folder of your choice, or a saved game's, as `C:`. See [DOSBox](#dosbox).
 - **Containers** (plugin): a shell in any running Docker or Podman container, from the Containers tab. It uses bash if the container has it, and sh if not. The tab's menu also has, as things stand: *Start Docker* when the engine isn't running (through `docker desktop start`, or by opening Docker Desktop when its CLI can't; Podman's machine through `podman machine start`), *Stop Docker* when it is (asking first when containers are running, as they stop too), and for each container *Stop* while it runs or *Start* when it doesn't, with its status beside it. The list is fetched again when you open the menu, and after starting the engine the tab keeps looking until it answers, showing *Starting Docker...* meanwhile.
@@ -209,7 +209,7 @@ All of these can be changed under **Settings > Shortcuts**, or in `keybindings`.
 | `Ctrl+Shift+Enter` | Focus mode (hide the tabs) |
 | `Ctrl+Shift+M` | Privacy mode (mask IP addresses and secrets) |
 | `Ctrl+Shift+L` | Remote files sidebar, for SSH sessions (plugin) |
-| `Ctrl+Shift+J` | Find files with Everything (plugin) |
+| `Ctrl+Shift+J` | Find files (Windows Search, or Everything when its plugin answers) |
 | `Ctrl+Shift+U` | Type a password from a password manager (plugin) |
 | `Ctrl+Shift+I` | Inspect output as JSON, YAML or a table (plugin) |
 | `Ctrl+,` | Open `settings.json` |
@@ -544,7 +544,7 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 | DOSBox | `dosbox.dll` | The DOSBox tab: DOSBox, DOSBox-X and DOSBox Staging, with a folder or a saved game as C: |
 | Containers | `containers.dll` | The Containers tab: a shell in each running Docker or Podman container, and starting and stopping the containers and the engine |
 | Cloud & VMs | `cloud.dll` | The Cloud & VMs tab: running Hyper-V VMs, AWS SSM, Azure Bastion / Azure CLI and GCP IAP targets |
-| Everything Search | `everything.dll` | Finding files by name with Everything, or Windows Search and the active folder as a fallback, for their paths in the terminal |
+| Everything Search | `everything.dll` | Find Files searching all drives with Everything, while it runs, instead of the built-in Windows Search |
 | Output Inspector | `inspector.dll` | JSON, YAML, CSV, column tables and Markdown from a session, as a tree or a table |
 | Git Bash | `gitbash.dll` | The Git Bash tab, and Git Bash as administrator |
 | AI Assistant | `assistant.dll` | The AI Assistant panel, suggested commands, and the assistant's settings |
@@ -563,7 +563,7 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 
 A plugin is a DLL that exports one function, `TnGetPlugin`, returning a table of what it offers. The plain C interface is in [include/TermiNousPlugin.h](include/TermiNousPlugin.h). Its comments say what each part does, and these are the main rules:
 
-- A plugin can add tabs (sections), profiles, submenu rows, commands with default shortcuts, a choice to make each time a profile opens (such as which serial port, or a folder), marks at the end of the tab bar, modeless windows, a side panel beside the terminals (one is shown at a time: the latest, with the one before it coming back when it goes), and sessions of its own that it reads and writes, or that show another program's window in their pane. It can read the text of the session in use: the selection, the last command's output, the screen or all of it, and tell which of its own sessions is in use. From plugin API 4, each session has a number, and a plugin can read any open session's state (alive, its folder, how many prompts its shell has marked, the last exit code, whether it is at an empty prompt), read its text, and type into it alone without changing the session in use. From plugin API 5, a plugin can ask another to do a named action (`InvokePluginAction`, answered by the other's `HandleAction`), as Everything Search asks the SSH plugin to `upload` paths, one a line.
+- A plugin can add tabs (sections), profiles, submenu rows, commands with default shortcuts, a choice to make each time a profile opens (such as which serial port, or a folder), marks at the end of the tab bar, modeless windows, a side panel beside the terminals (one is shown at a time: the latest, with the one before it coming back when it goes), and sessions of its own that it reads and writes, or that show another program's window in their pane. It can read the text of the session in use: the selection, the last command's output, the screen or all of it, and tell which of its own sessions is in use. From plugin API 4, each session has a number, and a plugin can read any open session's state (alive, its folder, how many prompts its shell has marked, the last exit code, whether it is at an empty prompt), read its text, and type into it alone without changing the session in use. From plugin API 5, a plugin can ask another to do a named action (`InvokePluginAction`, answered by the other's `HandleAction`), as Find Files asks the SSH plugin to `upload` paths, one a line. From plugin API 6, a plugin's `SearchFiles` can take over Find Files' search (as Everything Search does while Everything runs), returning 0 to leave a query to the built-in Windows Search.
 - Termi-nous calls a plugin only on its window's thread. A plugin's own threads may write a session's output at any time, but anything else has to be handed to the window's thread first, such as with a message-only window of the plugin's own.
 - `Unload` must leave nothing running: no threads, windows, timers or callbacks. The DLL is freed when it returns.
 - Strings are UTF-8, and settings are read and written as JSON text, one top-level key of `settings.json` at a time.
@@ -598,6 +598,7 @@ Before relying on this, know that:
 | `src/Terminal` | Terminal emulator (portable) |
 | `src/Json`, `src/Utf.h` | JSON with comments, text encoding (portable) |
 | `src/Config` | Settings, profiles, shortcuts, finding shells |
+| `src/FindFiles`, `src/FileSearch`, `src/ShellPaths` | The Find Files window, Windows Search and the folder scan, and paths as each shell wants them |
 | `src/Workspace` | Tabs, sections, split panes, saving the workspace |
 | `src/Session`, `src/PacedWriter` | Panes, and shells in a pseudoconsole |
 | `src/Elevated` | Administrator shells and their helper |
@@ -618,7 +619,7 @@ Before relying on this, know that:
 | `plugins/FolderKit` | Folders for plugins: a terminal's folder as a Windows one, and recent folders |
 | `tests/fake_dosbox.cpp` | A stand-in for DOSBox, for testing the plugin where DOSBox isn't installed |
 | `tests/xfer_peer.cpp` | A telnet server on loopback that sends and receives files, for testing transfers without a device |
-| `plugins/everything` | Searching with Everything, Windows Search and folder-scan fallback, and paths as each shell wants them |
+| `plugins/everything` | Searching with Everything (its IPC), answering Find Files through `SearchFiles` |
 | `plugins/gitbash` | Git Bash |
 | `plugins/vault` | Password managers: Credential Manager, 1Password, Bitwarden, KeePassXC, Dashlane and Keeper |
 | `plugins/serial` | Serial ports: finding them, configurations, sessions and their window |

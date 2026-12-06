@@ -5,6 +5,7 @@
 #include <sstream>
 
 #include "AppWindow.h"
+#include "FindFiles.h"
 #include "Utf.h"
 
 namespace tn {
@@ -235,6 +236,33 @@ bool AppWindow::TypeSecretIntoActiveSession(const char* secret, bool pressEnter,
     SetForegroundWindow(hwnd_);
     SetFocus(hwnd_);
     return true;
+}
+
+void AppWindow::ShowFindFilesWindow() {
+    FindFilesHost h;
+    h.owner = hwnd_;
+    h.monitor = ActiveMonitorForPlugins();
+    PluginHost::ActiveSession s;
+    if (ActiveSessionForPlugins(s)) {
+        h.haveSession = true;
+        h.kind = s.kind;
+        h.commandLine = s.commandLine;
+        h.workingDirectory = s.workingDirectory;
+    }
+    h.typeIntoActive = [this](const std::string& text, bool enter) { return TypeIntoActiveSession(text, enter); };
+    h.openShellIn = [this](const std::string& folder) { OpenShellIn(folder); };
+    h.uploadToSsh = [this](const std::string& paths, std::string& error) {
+        if (!plugins_) {
+            error = "Plugins aren't loaded.";
+            return false;
+        }
+        return plugins_->InvokePluginAction("ssh", "upload", paths, error);
+    };
+    h.pluginSearch = [this](const std::string& query, unsigned max, std::vector<std::pair<std::string, bool>>& matches,
+                            std::string& provider) {
+        return plugins_ && plugins_->SearchFiles(query, max, matches, provider);
+    };
+    ShowFindFiles(std::move(h));
 }
 
 void AppWindow::OpenShellIn(const std::string& folder) {

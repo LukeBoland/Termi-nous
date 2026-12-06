@@ -24,7 +24,7 @@ from live_harness import VK_CONTROL, VK_SHIFT, VK_TAB, Live, pane, user32
 VK_J = 0x4A
 WM_SETTEXT, WM_GETTEXT, WM_CLOSE, BM_CLICK = 0x000C, 0x000D, 0x0010, 0x00F5
 ID_QUERY, ID_STATUS, ID_UPLOAD, IDYES = 100, 102, 109, 6
-TITLE = 'Find Files with Everything'
+TITLE = 'Find Files'
 
 user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user32.SendMessageW.restype = wintypes.LPARAM

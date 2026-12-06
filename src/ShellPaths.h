@@ -3,7 +3,7 @@
 
 #include <string>
 
-namespace tn::everything {
+namespace tn::filesearch {
 
 enum class ShellKind { Cmd, PowerShell, Wsl, GitBash, Other };
 
@@ -17,4 +17,4 @@ std::string PathForShell(const std::string& windowsPath, ShellKind shell);
 // The command that changes to `windowsFolder` in that shell.
 std::string CdCommand(const std::string& windowsFolder, ShellKind shell);
 
-}  // namespace tn::everything
+}  // namespace tn::filesearch

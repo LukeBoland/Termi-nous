@@ -42,11 +42,16 @@ add_library(terminous_core STATIC
     src/Workspace.cpp
     src/BannerLayout.cpp
     src/PaneGrid.cpp
+    src/FileSearch.cpp
+    src/ShellPaths.cpp
 )
 target_include_directories(terminous_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 terminous_warnings(terminous_core)
 if(MSVC)
     target_compile_definitions(terminous_core PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+endif()
+if(WIN32)
+    target_link_libraries(terminous_core PUBLIC ole32 oleaut32)  # Windows Search, through OLE DB
 endif()
 
 # Each plugin's workings, as a static library, so that the tests can use them without loading the DLL.
@@ -83,8 +88,7 @@ target_include_directories(tn_cloud PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/c
 target_link_libraries(tn_cloud PUBLIC terminous_core)
 terminous_warnings(tn_cloud)
 
-add_library(tn_everything STATIC plugins/everything/ShellPaths.cpp plugins/everything/EverythingIpc.cpp
-    plugins/everything/FallbackSearch.cpp)
+add_library(tn_everything STATIC plugins/everything/EverythingIpc.cpp)
 target_include_directories(tn_everything PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/everything)
 target_link_libraries(tn_everything PUBLIC terminous_core)
 if(WIN32)
@@ -149,6 +153,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         src/KeyHook.cpp
         src/PluginHost.cpp
         src/Plugins.cpp
+        src/FindFiles.cpp
         src/SecretVaultDialog.cpp
         src/SettingsDialog.cpp
         src/TabBar.cpp

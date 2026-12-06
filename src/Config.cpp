@@ -42,6 +42,7 @@ const ShortcutInfo kShortcuts[] = {
     {"prevTab", "ctrl+shift+tab", "Previous session"},
     {"renameTab", "ctrl+shift+r", "Rename session"},
     {"closePane", "ctrl+shift+w", "Close pane or session"},
+    {"findFiles", "ctrl+shift+j", "Find files"},
     {"splitRight", "alt+shift+=", "Split right"},
     {"splitDown", "alt+shift+-", "Split down"},
     {"duplicatePane", "ctrl+shift+d", "Duplicate pane"},

@@ -4,13 +4,11 @@
 #include <string>
 #include <vector>
 
+#include "FileSearch.h"
+
 namespace tn::everything {
 
-struct Hit {
-    std::wstring name, folder;
-    bool isFolder = false;
-    std::wstring full() const { return folder.empty() ? name : folder + (folder.back() == L'\\' ? L"" : L"\\") + name; }
-};
+using filesearch::Hit;
 
 // Whether Everything is running and can be asked.
 bool EverythingRunning();

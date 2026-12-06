@@ -517,6 +517,28 @@ bool PluginManager::InvokePluginAction(const std::string& pluginId, const std::s
     return false;
 }
 
+bool PluginManager::SearchFiles(const std::string& query, unsigned maxResults,
+                                std::vector<std::pair<std::string, bool>>& matches, std::string& provider) {
+    for (auto& [id, mod] : modules_) {
+        Module* m = mod.get();
+        if (!m || !m->plugin || !m->plugin->SearchFiles) continue;
+        std::vector<std::pair<std::string, bool>> found;
+        char name[128] = {};
+        const int answered = m->plugin->SearchFiles(
+            query.c_str(), maxResults, &found,
+            [](void* c, const char* path, int isFolder) {
+                if (path && *path) static_cast<std::vector<std::pair<std::string, bool>>*>(c)->push_back({path, isFolder != 0});
+            },
+            name, sizeof(name));
+        if (!answered) continue;
+        if (found.size() > maxResults) found.resize(maxResults);
+        matches = std::move(found);
+        provider = name[0] ? name : m->plugin->name;
+        return true;
+    }
+    return false;
+}
+
 void PluginManager::ShowSettings(const std::string& pluginId, HWND owner) {
     if (Module* m = LoadedModule(pluginId); m && m->plugin->ShowSettings) m->plugin->ShowSettings(owner);
 }

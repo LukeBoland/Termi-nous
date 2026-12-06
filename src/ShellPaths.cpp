@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cctype>
 
-namespace tn::everything {
+namespace tn::filesearch {
 
 namespace {
 
@@ -77,4 +77,4 @@ std::string CdCommand(const std::string& windowsFolder, ShellKind shell) {
     return (shell == ShellKind::Cmd ? "cd /d " : "cd ") + PathForShell(windowsFolder, shell);
 }
 
-}  // namespace tn::everything
+}  // namespace tn::filesearch

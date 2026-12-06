@@ -35,14 +35,10 @@
   <ItemGroup>
     <ClCompile Include="EverythingPlugin.cpp" />
     <ClCompile Include="EverythingIpc.cpp" />
-    <ClCompile Include="FallbackSearch.cpp" />
-    <ClCompile Include="ShellPaths.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="EverythingIpc.h" />
-    <ClInclude Include="FallbackSearch.h" />
-    <ClInclude Include="ShellPaths.h" />
     <ClInclude Include="..\PluginKit.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

@@ -113,6 +113,9 @@
     <ClCompile Include="src\Workspace.cpp" />
     <ClCompile Include="src\BannerLayout.cpp" />
     <ClCompile Include="src\PaneGrid.cpp" />
+    <ClCompile Include="src\FileSearch.cpp" />
+    <ClCompile Include="src\ShellPaths.cpp" />
+    <ClCompile Include="src\FindFiles.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\AppWindow.h" />
@@ -152,6 +155,9 @@
     <ClInclude Include="src\Workspace.h" />
     <ClInclude Include="src\BannerLayout.h" />
     <ClInclude Include="src\PaneGrid.h" />
+    <ClInclude Include="src\FileSearch.h" />
+    <ClInclude Include="src\ShellPaths.h" />
+    <ClInclude Include="src\FindFiles.h" />
   </ItemGroup>
   <!-- Microsoft's pseudoconsole next to the program (see third_party\conpty\README.md). -->
   <ItemGroup>

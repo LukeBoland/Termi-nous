@@ -111,6 +111,10 @@ public:
     bool RunCommand(const std::string& action);  // "plugin.command"
     bool InvokePluginAction(const std::string& pluginId, const std::string& actionId, const std::string& payload,
                             std::string& error);
+    // A plugin's file search (API 6) for `query`: true with its matches (full paths, UTF-8, and whether each is a
+    // folder) and its name when one answered; false to use the built-in search.
+    bool SearchFiles(const std::string& query, unsigned maxResults,
+                     std::vector<std::pair<std::string, bool>>& matches, std::string& provider);
     void ShowSettings(const std::string& pluginId, HWND owner);
     void BarMarkClicked(const std::string& pluginId, const std::string& markId);
     void SettingsChanged();

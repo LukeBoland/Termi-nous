@@ -1,4 +1,4 @@
-#include "FallbackSearch.h"
+#include "FileSearch.h"
 
 #include <algorithm>
 #include <chrono>
@@ -25,7 +25,7 @@
 #include <oleauto.h>
 #endif
 
-namespace tn::everything {
+namespace tn::filesearch {
 
 namespace {
 
@@ -650,4 +650,4 @@ bool FallbackSearch(const std::wstring& query, const std::wstring& rootFolder, u
     return true;
 }
 
-}  // namespace tn::everything
+}  // namespace tn::filesearch

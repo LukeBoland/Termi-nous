@@ -37,8 +37,8 @@
 #include "../plugins/containers/Containers.h"
 #include "../plugins/cloud/CloudDiscovery.h"
 #include "../plugins/everything/EverythingIpc.h"
-#include "../plugins/everything/FallbackSearch.h"
-#include "../plugins/everything/ShellPaths.h"
+#include "../src/FileSearch.h"
+#include "../src/ShellPaths.h"
 #include "../plugins/vault/VaultParse.h"
 #include "../plugins/ftp/FtpCore.h"
 #include "../plugins/dosbox/DosBox.h"
@@ -5152,7 +5152,7 @@ static void TestDosBox() {
 }
 
 static void TestShellPaths() {
-    using namespace tn::everything;
+    using namespace tn::filesearch;
     CHECK(ShellOf("wsl", "wsl.exe -d Ubuntu --cd ~") == ShellKind::Wsl);
     CHECK(ShellOf("local", "\"C:\\Program Files\\Git\\bin\\bash.exe\" --login -i") == ShellKind::GitBash);
     CHECK(ShellOf("local", "powershell.exe") == ShellKind::PowerShell && ShellOf("local", "pwsh.exe -NoLogo") == ShellKind::PowerShell);
@@ -5174,7 +5174,7 @@ static void TestShellPaths() {
 }
 
 static void TestFallbackSearch() {
-    using namespace tn::everything;
+    using namespace tn::filesearch;
     // Query parsing: words, quotes, extensions, folder/file filters.
     {
         const ParsedQuery empty = ParseQuery(L"   \t  ");
