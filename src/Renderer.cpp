@@ -828,10 +828,14 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
     for (int row = 0; row < drawnRows; ++row) {
         float y = content.top + row * cellHeight_;
         if (view[static_cast<size_t>(row)].hidden > 0) {
-            // A folded command's output: one row saying so.
-            brush_->SetColor(RgbToD2D(scheme.foreground, 0.07f));
-            rt_->FillRectangle(D2D1::RectF(content.left, y, content.right, y + cellHeight_), brush_.Get());
+            // A folded command's output: one row saying so, drawn selected when a selection takes in what it hides (a
+            // copy then holds those lines).
             const int64_t hidden = view[static_cast<size_t>(row)].hidden;
+            const int64_t firstHidden = view[static_cast<size_t>(row)].line;
+            const bool selected = pane->IsCellSelected(firstHidden, 0) || pane->IsCellSelected(firstHidden + hidden - 1, 0);
+            if (selected) brush_->SetColor(RgbToD2D(scheme.selection, 0.85f));
+            else brush_->SetColor(RgbToD2D(scheme.foreground, 0.07f));
+            rt_->FillRectangle(D2D1::RectF(content.left, y, content.right, y + cellHeight_), brush_.Get());
             std::wstring outcome;
             for (const CommandMark& m : term.commandMarks())
                 if (m.promptLine == view[static_cast<size_t>(row)].prompt) {
