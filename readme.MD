@@ -144,6 +144,7 @@ All of these can be changed under **Settings > Shortcuts**, or in `keybindings`.
 | `Ctrl+Shift+C` / `V` | Copy / paste |
 | `Ctrl+Shift+H` / `Y` | Clipboard history / command history |
 | `Ctrl+Shift+F` | Find |
+| `Ctrl+Alt+Shift+F` | Find in all sessions: the matching lines of every pane of every session, each with its session's name; choose one to go there, with the search carried on in that pane |
 | `Ctrl+Shift+E` | Export output to a file |
 | `Shift+PgUp` / `Shift+PgDn` | Scroll a page |
 | `Ctrl+Shift+Home` / `End` | Scroll to the top / bottom |

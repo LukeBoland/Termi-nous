@@ -785,6 +785,15 @@ void PaneSession::NextMatch(int dir) {
     ScrollToAbsLine(searchMatches_[static_cast<size_t>(currentMatch_)].line);
 }
 
+void PaneSession::GoToMatch(int64_t line, int col) {
+    for (size_t i = 0; i < searchMatches_.size(); ++i)
+        if (searchMatches_[i].line == line && searchMatches_[i].col == col) {
+            currentMatch_ = static_cast<int>(i);
+            ScrollToAbsLine(line);
+            return;
+        }
+}
+
 std::vector<TriggerHighlight> PaneSession::EvaluateTriggers(int64_t absLine, bool* notifyOut) const {
     std::vector<TriggerHighlight> out;
     if (triggers_.empty()) return out;

@@ -157,6 +157,8 @@ public:
     const std::vector<SearchMatch>& searchMatches() const { return searchMatches_; }
     int currentMatchIndex() const { return currentMatch_; }
     void NextMatch(int dir = 1);
+    // Makes the match at that line and column (of the search set) the current one, and scrolls to it.
+    void GoToMatch(int64_t line, int col);
 
     // Activity & bell indicators for background tabs/panes.
     bool hasUnreadActivity() const { return unreadActivity_; }

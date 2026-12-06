@@ -61,6 +61,7 @@ const ShortcutInfo kShortcuts[] = {
     {"clipboardHistory", "ctrl+shift+h", "Clipboard history"},
     {"commandHistory", "ctrl+shift+y", "Command history"},
     {"find", "ctrl+shift+f", "Find"},
+    {"findAll", "ctrl+alt+shift+f", "Find in all sessions"},
     {"exportSession", "ctrl+shift+e", "Export output to a file"},
     {"scrollUpPage", "shift+pgup", "Scroll up a page"},
     {"scrollDownPage", "shift+pgdn", "Scroll down a page"},

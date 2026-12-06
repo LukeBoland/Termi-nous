@@ -43,6 +43,7 @@
 #include "../src/BannerLayout.h"
 #include "../src/Autostart.h"
 #include "../src/Folds.h"
+#include "../src/SearchAll.h"
 #ifdef _WIN32
 #include "../plugins/assistant/AiHttp.h"
 #endif
@@ -297,6 +298,34 @@ static void TestCommandBlocks() {
     CHECK(OutcomeText(m).empty());
     KeyChord k;
     CHECK(ParseKeyChord("ctrl+shift+.", k) && k.vk == 0xBE);  // rerunCommand's default
+}
+
+// Finding text in every session: one hit per line, the latest first, terminals in order, previews around the match.
+static void TestSearchAll() {
+    Terminal a(40, 4), b(40, 4);
+    a.Feed("error one\r\nfine\r\nan Error and an error\r\n");
+    b.Feed("nothing here\r\nlast error\r\n");
+    const auto hits = SearchTerminals({&a, &b}, U"ERROR");
+    CHECK(hits.size() == 3);
+    CHECK(hits[0].terminal == 0 && hits[0].preview == "an Error and an error" && hits[0].count == 2 &&
+          hits[0].match.col == 3);
+    CHECK(hits[1].terminal == 0 && hits[1].preview == "error one" && hits[1].count == 1);
+    CHECK(hits[2].terminal == 1 && hits[2].preview == "last error");
+    CHECK(SearchTerminals({&a, &b}, U"ERROR", 2).size() == 2);
+    CHECK(SearchTerminals({&a, &b}, U"").empty() && SearchTerminals({&a, nullptr}, U"fine").size() == 1);
+
+    // A long line: cut around the match, with "..." where it goes on.
+    Terminal wide(200, 2);
+    std::string text(60, 'a');
+    text += "NEEDLE";
+    text += std::string(80, 'b');
+    wide.Feed(text);
+    const auto cut = SearchTerminals({&wide}, U"needle");
+    CHECK(cut.size() == 1);
+    const std::string& p = cut[0].preview;
+    CHECK(p.rfind("...", 0) == 0 && p.size() >= 3 && p.substr(p.size() - 3) == "..." &&
+          p.find("NEEDLE") != std::string::npos && p.find("NEEDLE") < p.size() / 2);
+    CHECK(MatchPreview(wide, cut[0].match, 1000) == text);
 }
 
 static void TestDsr() {
@@ -4151,6 +4180,7 @@ int main() {
     TestPacedWriter();
     TestOscAndMarks();
     TestCommandBlocks();
+    TestSearchAll();
     TestDsr();
     TestWideAndSearch();
     TestScrollRegion();

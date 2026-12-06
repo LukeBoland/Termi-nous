@@ -13,6 +13,7 @@
 #include <sstream>
 
 #include "BannerLayout.h"
+#include "SearchAll.h"
 #include "PaneGrid.h"
 #include "Autostart.h"
 #include "Elevated.h"
@@ -661,6 +662,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     }
     if (action == "commandPalette") { OpenOverlay(OverlayMode::CommandPalette); return true; }
     if (action == "find") { OpenOverlay(OverlayMode::SearchBar); return true; }
+    if (action == "findAll") { OpenOverlay(OverlayMode::SearchAll); return true; }
     if (action == "copy") { CopySelectionToClipboard(); return true; }
     if (action == "paste") { PasteFromClipboard(); return true; }
     if (action == "clipboardHistory") { OpenOverlay(OverlayMode::ClipboardHistory); return true; }
@@ -873,6 +875,7 @@ void AppWindow::RebuildOverlayItems() {
             {"Focus Next Pane", "focusNextPane"},
             {"Rename Tab / Working Context...", "renameTab"},
             {"Find in Scrollback...", "find"},
+            {"Find in All Sessions...", "findAll"},
             {"Fold or Unfold the Last Command's Output", "toggleFold"},
             {"Run the Last Command Again", "rerunCommand"},
             {"Copy the Last Command's Output", "copyLastOutput"},
@@ -1086,6 +1089,24 @@ void AppWindow::RebuildOverlayItems() {
             item.indexPayload = i;
             renderState_.overlayItems.push_back(std::move(item));
         }
+    } else if (renderState_.overlay == OverlayMode::SearchAll) {
+        // Every pane of every session, the active session's first; each matching line, the latest first.
+        std::vector<PaneSession*> panes;
+        if (Tab* active = ActiveTab()) CollectPanes(active->root.get(), panes);
+        for (const auto& tab : tabs_)
+            if (tab.get() != ActiveTab()) CollectPanes(tab->root.get(), panes);
+        std::vector<const Terminal*> terms;
+        for (PaneSession* p : panes) terms.push_back(&p->terminal());
+        const std::u32string query = DecodeUtf8(q);
+        for (const PaneHit& hit : SearchTerminals(terms, query.size() >= 2 ? query : std::u32string())) {
+            const PaneSession* p = panes[hit.terminal];
+            OverlayItem item;
+            item.label = hit.preview;
+            item.badge = p->DisplayTitle() + (hit.count > 1 ? " (" + std::to_string(hit.count) + ")" : "");
+            item.actionId = "findhit:" + std::to_string(p->id()) + ":" + std::to_string(hit.match.line) + ":" +
+                            std::to_string(hit.match.col);
+            renderState_.overlayItems.push_back(std::move(item));
+        }
     } else if (renderState_.overlay == OverlayMode::CommandHistory) {
         if (PaneSession* p = ActivePane()) {
             const auto& hist = p->commandHistory();
@@ -1129,6 +1150,7 @@ void AppWindow::ActivateOverlaySelection() {
         CancelSectionMenu();
         return;
     }
+    const std::string queryTyped = renderState_.overlayQuery;  // CloseOverlay clears it
     CloseOverlay();
     const bool opensDialog =
         chosen.actionId == "pluginItem" || chosen.actionId == "act:plugins" || chosen.actionId == "windowsSettings";
@@ -1174,6 +1196,33 @@ void AppWindow::ActivateOverlaySelection() {
         if (chosen.indexPayload >= 0 && chosen.indexPayload < static_cast<int>(clipboardHistory_.size())) {
             SendToActiveOrBroadcast(clipboardHistory_[static_cast<size_t>(chosen.indexPayload)]);
         }
+    } else if (chosen.actionId.rfind("findhit:", 0) == 0) {
+        // To the session and pane, with the search there and the match chosen the current one; Enter and
+        // Shift+Enter then go on through that pane's matches.
+        unsigned long long id = 0;
+        long long line = 0;
+        int col = 0;
+        const std::string& query = queryTyped;
+        Tab* tab = nullptr;
+        PaneSession* p = sscanf_s(chosen.actionId.c_str(), "findhit:%llu:%lld:%d", &id, &line, &col) == 3
+                             ? FindPaneById(id, &tab) : nullptr;
+        if (!p || !tab) {
+            CloseOverlay();
+            return;
+        }
+        for (size_t i = 0; i < tabs_.size(); ++i)
+            if (tabs_[i].get() == tab) SwitchToTab(i);
+        if (tab->zoomedPane && tab->zoomedPane != p) tab->zoomedPane = nullptr;
+        tab->activePane = p;
+        p->SetSearch(DecodeUtf8(query), false);
+        p->GoToMatch(line, col);
+        renderState_.overlay = OverlayMode::SearchBar;
+        renderState_.overlayItems.clear();
+        renderState_.overlayQuery = query;
+        ResizeAllPanesToLayout();
+        InvalidateBar();
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return;
     } else if (chosen.actionId == "runHistory") {
         if (PaneSession* p = ActivePane()) {
             const auto& h = p->commandHistory();

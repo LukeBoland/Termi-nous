@@ -22,6 +22,7 @@ enum class OverlayMode {
     SearchBar,
     ClipboardHistory,
     CommandHistory,
+    SearchAll,  // matching lines in every session
     RenameTab,
     SectionMenu,  // submenu of a top-level section tab
 };

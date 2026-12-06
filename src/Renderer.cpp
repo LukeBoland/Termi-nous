@@ -979,6 +979,7 @@ void Renderer::DrawOverlay(const RenderState& state, float width, float height) 
         case OverlayMode::SearchBar: prefix = "Find (Enter/Shift+Enter): "; break;
         case OverlayMode::ClipboardHistory: prefix = "Clipboard History: "; break;
         case OverlayMode::CommandHistory: prefix = "Session Command History: "; break;
+        case OverlayMode::SearchAll: prefix = "Find in All Sessions: "; break;
         case OverlayMode::RenameTab: prefix = "Rename Working Context / Tab: "; break;
         default: break;
     }
