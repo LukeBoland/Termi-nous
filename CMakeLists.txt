@@ -30,6 +30,7 @@ add_library(terminous_core STATIC
     src/Autostart.cpp
     src/SearchAll.cpp
     src/ShellIntegration.cpp
+    src/WtImport.cpp
     src/Workspace.cpp
     src/BannerLayout.cpp
     src/PaneGrid.cpp

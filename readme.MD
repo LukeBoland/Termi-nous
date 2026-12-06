@@ -169,6 +169,10 @@ All of these can be changed under **Settings > Shortcuts**, or in `keybindings`.
 
 If another program already holds one of the first three, Termi-nous takes it over with a keyboard hook while it is running.
 
+## Coming from Windows Terminal
+
+*Import Profiles and Colour Schemes from Windows Terminal*, in the command palette, adds Windows Terminal's own profiles (those with a command line: its folder, font, colour scheme, tab colour and a short icon come too) and its colour schemes to settings.json. What Termi-nous has already, by name or command line, is left out, as are the profiles Windows Terminal makes itself (WSL distributions, Azure Cloud Shell, Visual Studio's prompts), which have no command line to bring over; Termi-nous finds WSL, Git Bash and PowerShell itself.
+
 ## Shell integration and folding output
 
 With `shellIntegration` on, Termi-nous has PowerShell and Command Prompt mark each prompt, command and result, and say which folder they are in (OSC 133 and 9;9), as many terminals do. That is what these need:

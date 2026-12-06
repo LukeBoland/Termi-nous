@@ -45,6 +45,7 @@
 #include "../src/Folds.h"
 #include "../src/SearchAll.h"
 #include "../src/ShellIntegration.h"
+#include "../src/WtImport.h"
 #ifdef _WIN32
 #include "../plugins/assistant/AiHttp.h"
 #endif
@@ -728,6 +729,60 @@ static void TestJumpList() {
     CHECK(found);
     CHECK(UpdateJumpList({}, &error));  // taken away again
     CoUninitialize();
+}
+
+// Windows Terminal's settings: what is brought over, and what is left out.
+static void TestWtImport() {
+    Json wt;
+    const bool parsed = Json::Parse(R"JSON({
+        // Windows Terminal's settings are JSONC too
+        "profiles": {
+            "defaults": {"font": {"face": "Cascadia Mono", "size": 11}, "startingDirectory": "%USERPROFILE%"},
+            "list": [
+                {"name": "Windows PowerShell", "commandline": "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"},
+                {"name": "My PS", "commandline": "C:\\WINDOWS\\system32\\cmd.exe"},
+                {"name": "Ubuntu", "source": "Microsoft.WSL", "guid": "{1}"},
+                {"name": "Hidden one", "commandline": "x.exe", "hidden": true},
+                {"name": "Build box", "commandline": "ssh.exe me@build", "guid": "{2}", "tabColor": "#FF8800",
+                 "colorScheme": {"light": "One Half Light", "dark": "Night Owl"}, "icon": "B"},
+                {"name": "Debian (custom)", "commandline": "wsl.exe -d Debian", "fontFace": "Consolas", "fontSize": 13,
+                 "startingDirectory": "~", "icon": "C:\\icons\\debian.png", "colorScheme": "Campbell"}
+            ]
+        },
+        "schemes": [
+            {"name": "Night Owl", "foreground": "#D6DEEB", "background": "#011627", "brightWhite": "#FFFFFF"},
+            {"name": "One Half Dark", "foreground": "#DCDFE4"}
+        ]
+    })JSON", wt);
+    CHECK(parsed);
+    std::vector<Profile> have(2);
+    have[0].name = "Windows PowerShell";
+    have[1].name = "Command Prompt";
+    have[1].commandLine = "c:\\windows\\system32\\cmd.exe";
+    std::vector<ColorScheme> schemes(1);
+    schemes[0].name = "One Half Dark";
+    const WtImport got = ImportWindowsTerminal(wt, have, schemes);
+    CHECK(got.profiles.size() == 2 && got.schemes.size() == 1);
+    CHECK((got.alreadyThere == std::vector<std::string>{"Windows PowerShell", "My PS", "One Half Dark"}));
+    CHECK((got.generated == std::vector<std::string>{"Ubuntu"}));
+    const Json& ssh = got.profiles.at(0);
+    CHECK(ssh["name"].asString() == "Build box" && ssh["kind"].asString() == "ssh" && ssh["guid"].asString() == "{2}");
+    CHECK(ssh["colorScheme"].asString() == "Night Owl" && ssh["tabColor"].asString() == "#FF8800" &&
+          ssh["icon"].asString() == "B");
+    CHECK(ssh["fontFace"].asString() == "Cascadia Mono" && ssh["fontSize"].asNumber(0) == 11 &&
+          ssh["startingDirectory"].asString() == "%USERPROFILE%");  // from the defaults
+    const Json& wsl = got.profiles.at(1);
+    CHECK(wsl["kind"].asString() == "wsl" && wsl["fontFace"].asString() == "Consolas" && wsl["fontSize"].asNumber(0) == 13);
+    CHECK(wsl["startingDirectory"].isNull() && wsl["icon"].isNull() && wsl["colorScheme"].asString() == "Campbell");
+    CHECK(wsl["commandline"].asString() == "wsl.exe -d Debian");  // in Termi-nous's form
+    const Json& owl = got.schemes.at(0);
+    CHECK(owl["name"].asString() == "Night Owl" && owl["background"].asString() == "#011627" &&
+          owl["brightWhite"].asString() == "#FFFFFF" && owl["red"].isNull());
+    // A list of profiles without defaults (the older form) works as well.
+    Json older;
+    const bool parsedOlder = Json::Parse(R"({"profiles": [{"name": "A", "commandline": "a.exe"}]})", older);
+    CHECK(parsedOlder);
+    CHECK(ImportWindowsTerminal(older, {}, {}).profiles.size() == 1);
 }
 
 static void TestHiddenSections() {
@@ -4282,6 +4337,7 @@ int main() {
     TestStartAtLogin();
     TestShellIntegration();
     TestJumpList();
+    TestWtImport();
     TestShortcutSettings();
     TestWslTitles();
     TestTabNumbers();

@@ -17,6 +17,7 @@
 #include "PaneGrid.h"
 #include "Autostart.h"
 #include "ShellIntegration.h"
+#include "WtImport.h"
 #include "Elevated.h"
 #include "Utf.h"
 
@@ -855,6 +856,45 @@ bool AppWindow::ExecuteAction(const std::string& action) {
         InvalidateRect(hwnd_, nullptr, FALSE);
         return true;
     }
+    if (action == "importWindowsTerminal") {
+        const auto paths = WindowsTerminalSettingsPaths();
+        if (paths.empty()) {
+            ShowStatusBanner("Windows Terminal's settings weren't found", 4000);
+            return true;
+        }
+        std::ifstream in(paths.front(), std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        Json wt;
+        std::string error;
+        if (!Json::Parse(text, wt, &error)) {
+            ShowStatusBanner("Windows Terminal's settings couldn't be read: " + error, 6000);
+            return true;
+        }
+        const WtImport got = ImportWindowsTerminal(wt, settings_.profiles, settings_.schemes);
+        const size_t profiles = got.profiles.size(), schemes = got.schemes.size();
+        if (profiles + schemes == 0) {
+            ShowStatusBanner("Nothing new to import from Windows Terminal: " + std::to_string(got.alreadyThere.size()) +
+                                 " there already here, " + std::to_string(got.generated.size()) +
+                                 " made by Windows Terminal itself (Termi-nous finds WSL, Git Bash and PowerShell "
+                                 "itself)", 8000);
+            return true;
+        }
+        // Added to the lists in settings.json as they are there (not the profiles found at start).
+        Json profilesNow = ReadSettingsValue("profiles"), schemesNow = ReadSettingsValue("schemes");
+        if (!profilesNow.isArray()) profilesNow = Json::MakeArray();
+        if (!schemesNow.isArray()) schemesNow = Json::MakeArray();
+        for (size_t i = 0; i < profiles; ++i) profilesNow.push(got.profiles.at(i));
+        for (size_t i = 0; i < schemes; ++i) schemesNow.push(got.schemes.at(i));
+        if (!UpdateSettingsFile({{"profiles", profilesNow}, {"schemes", schemesNow}}, &error)) {
+            ShowStatusBanner("The settings could not be saved: " + error, 6000);
+            return true;
+        }
+        ExecuteAction("reloadSettings");
+        ShowStatusBanner("Imported " + std::to_string(profiles) + (profiles == 1 ? " profile" : " profiles") +
+                             " and " + std::to_string(schemes) + (schemes == 1 ? " colour scheme" : " colour schemes") +
+                             " from Windows Terminal", 6000);
+        return true;
+    }
     if (action == "settings") { OpenSettingsDialog(); return true; }
     if (action == "togglePanel") { TogglePanel(); return true; }
     if (action == "exit") { PostMessageW(hwnd_, WM_CLOSE, 0, 0); return true; }
@@ -923,6 +963,7 @@ void AppWindow::RebuildOverlayItems() {
             {"Settings...", "settings"},
             {"Open settings.json in Editor", "openSettings"},
             {"Reload settings.json", "reloadSettings"},
+            {"Import Profiles and Colour Schemes from Windows Terminal", "importWindowsTerminal"},
             {"Close Active Pane", "closePane"},
             {"Show or Hide the Terminal", "togglePanel"},
             {"Exit Termi-nous", "exit"},
