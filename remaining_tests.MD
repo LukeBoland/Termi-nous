@@ -48,7 +48,6 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **File transfers in the running program:** sending several files at once from the picker; *Receive a File with XMODEM...*, which asks for a name; `autoZmodem` off and `folder` set; a transfer under way when the plugin is unloaded or the tab closed; a large file (speed, and the progress line); the hex view in a serial session (its local echo goes through the hex view too).
 - [ ] **Folding output, the rest:** an image in folded output; Oh My Posh itself (not installed; a prompt of the profile's own was imitated).
 - [ ] **Everything Search's *Start Everything*** when Everything isn't running (it would mean closing the user's Everything first).
-- [ ] **Password Managers:** *Password and Enter* and *Type user name*; the refusal while typing goes to all panes; a credential typed into a session that has the in-app command history on (unit-tested only).
 - [ ] **The plugins added since the plugin tests** (AI Agents, Containers, Everything Search, Password Managers) unloaded and loaded again from the Plugins page while running, including AI Agents refusing to unload while it looks in WSL.
 - [ ] **The files sidebar:** dropping files and folders onto it from Explorer, and an actual mouse drag out of it into Explorer.
 - [ ] **The Administrator shells' approval prompt** (Windows is set to approve without asking).
