@@ -409,6 +409,56 @@ def screenshot_rect(left, top, w, h):
     return w, h, buf.raw
 
 
+# --- The clipboard ---------------------------------------------------------------------------------------------------
+CF_UNICODETEXT = 13
+user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+user32.GetClipboardData.restype = ctypes.c_void_p
+user32.SetClipboardData.argtypes = [wintypes.UINT, ctypes.c_void_p]
+kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+kernel32.GlobalLock.restype = ctypes.c_void_p
+kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+kernel32.GlobalAlloc.restype = ctypes.c_void_p
+
+
+def get_clipboard():
+    """The clipboard's text, or None."""
+    if not user32.OpenClipboard(None):
+        return None
+    try:
+        handle = user32.GetClipboardData(CF_UNICODETEXT)
+        if not handle:
+            return None
+        ptr = kernel32.GlobalLock(handle)
+        try:
+            return ctypes.wstring_at(ptr)
+        finally:
+            kernel32.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
+
+
+def set_clipboard(text):
+    """The clipboard set to text (emptied for None), as a test puts it back."""
+    for _ in range(10):
+        if user32.OpenClipboard(None):
+            break
+        time.sleep(0.1)
+    else:
+        return False
+    try:
+        user32.EmptyClipboard()
+        if text is None:
+            return True
+        data = ctypes.create_unicode_buffer(text)
+        handle = kernel32.GlobalAlloc(0x0002, ctypes.sizeof(data))  # GMEM_MOVEABLE
+        ptr = kernel32.GlobalLock(handle)
+        ctypes.memmove(ptr, data, ctypes.sizeof(data))
+        kernel32.GlobalUnlock(handle)
+        return bool(user32.SetClipboardData(CF_UNICODETEXT, handle))
+    finally:
+        user32.CloseClipboard()
+
+
 def colour_rows(w, h, data, r, g, b):
     """Rows where at least a quarter of the sampled pixels (every 4th) are near a colour. Tolerant, for opacity and
     backdrops that tint the window."""

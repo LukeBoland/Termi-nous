@@ -15,60 +15,13 @@ import shutil
 import time
 from ctypes import wintypes
 
-from live_harness import VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT, Live, pane, user32
+from live_harness import (VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT, Live, get_clipboard, pane,
+                          set_clipboard, user32)
 
 VK_H, VK_K, VK_T, VK_Y = 0x48, 0x4B, 0x54, 0x59
 WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON = 0x0201, 0x0202, 0x0001
-CF_UNICODETEXT = 13
 OUT = os.path.join(os.environ['TEMP'], 'tn-live', 'lists')
 WORDS = ['w%02d' % i for i in range(1, 13)]
-
-kernel32 = ctypes.windll.kernel32
-user32.GetDpiForWindow.argtypes = [wintypes.HWND]
-user32.GetClipboardData.restype = ctypes.c_void_p
-user32.SetClipboardData.argtypes = [wintypes.UINT, ctypes.c_void_p]
-kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
-kernel32.GlobalLock.restype = ctypes.c_void_p
-kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
-kernel32.GlobalAlloc.restype = ctypes.c_void_p
-
-
-def get_clipboard():
-    if not user32.OpenClipboard(None):
-        return None
-    try:
-        handle = user32.GetClipboardData(CF_UNICODETEXT)
-        if not handle:
-            return None
-        ptr = kernel32.GlobalLock(handle)
-        try:
-            return ctypes.wstring_at(ptr)
-        finally:
-            kernel32.GlobalUnlock(handle)
-    finally:
-        user32.CloseClipboard()
-
-
-def set_clipboard(text):
-    for _ in range(10):
-        if user32.OpenClipboard(None):
-            break
-        time.sleep(0.1)
-    else:
-        return False
-    try:
-        user32.EmptyClipboard()
-        if text is None:
-            return True
-        data = ctypes.create_unicode_buffer(text)
-        handle = kernel32.GlobalAlloc(0x0002, ctypes.sizeof(data))  # GMEM_MOVEABLE
-        ptr = kernel32.GlobalLock(handle)
-        ctypes.memmove(ptr, data, ctypes.sizeof(data))
-        kernel32.GlobalUnlock(handle)
-        return bool(user32.SetClipboardData(CF_UNICODETEXT, handle))
-    finally:
-        user32.CloseClipboard()
-
 
 def read(path):
     if not os.path.exists(path):
