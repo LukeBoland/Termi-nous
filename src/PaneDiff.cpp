@@ -25,6 +25,15 @@ std::vector<std::u32string> LogicalLines(const Terminal& term) {
     return lines;
 }
 
+std::string SessionText(const Terminal& term) {
+    std::string out;
+    for (const std::u32string& line : LogicalLines(term)) {
+        for (char32_t c : line) AppendUtf8(out, c);
+        out += "\r\n";
+    }
+    return out;
+}
+
 std::vector<DiffLine> DiffLines(const std::vector<std::u32string>& a, const std::vector<std::u32string>& b,
                                 size_t maxEdits) {
     std::vector<DiffLine> out;

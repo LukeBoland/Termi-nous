@@ -20,6 +20,7 @@
 #include "WtImport.h"
 #include "PaneDiff.h"
 #include "Theme.h"
+#include "Secrets.h"
 #include "Elevated.h"
 #include "Utf.h"
 
@@ -714,6 +715,8 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     }
     if (action == "exportSession") { ExportSessionText(false); return true; }
     if (action == "exportAllSessions") { ExportSessionText(true); return true; }
+    if (action == "exportSessionRedacted") { ExportSessionText(false, true); return true; }
+    if (action == "exportAllSessionsRedacted") { ExportSessionText(true, true); return true; }
     if (action == "toggleTabBar") {
         settings_.tabBarAutoHide = !settings_.tabBarAutoHide;
         std::string error;
@@ -986,6 +989,8 @@ void AppWindow::RebuildOverlayItems() {
             {"Session Command History...", "commandHistory"},
             {"Export Active Session Output to File...", "exportSession"},
             {"Export All Sessions Output to File...", "exportAllSessions"},
+            {"Save This Session as Text, Secrets Removed...", "exportSessionRedacted"},
+            {"Save All Sessions as Text, Secrets Removed...", "exportAllSessionsRedacted"},
             {"Toggle Auto-Hide Tab Bar", "toggleTabBar"},
             {"Toggle Pin Panel to This Monitor", "togglePinMonitor"},
             {"Pop Out or Put Back the Window in This Pane", "togglePopOut"},
@@ -1928,39 +1933,64 @@ bool AppWindow::TryOpenSmartLink(PaneSession* pane, int64_t absLine, int col) {
     return false;
 }
 
-void AppWindow::ExportSessionText(bool allSessions) {
-    wchar_t fileBuf[MAX_PATH] = L"session-output.txt";
+void AppWindow::ExportSessionText(bool allSessions, bool redact) {
+    // What goes in it, before asking where: a session without text is said so at once.
+    std::string text;
+    size_t saved = 0;
+    auto hasText = [](const PaneSession* p) { return p && !p->embeddedWindow(); };
+    if (!allSessions) {
+        PaneSession* p = ActivePane();
+        if (!hasText(p)) {
+            ShowStatusBanner("This session has no text to save (it shows another computer's screen)", 4000);
+            return;
+        }
+        text = SessionText(p->terminal());
+        saved = 1;
+    } else {
+        for (size_t ti = 0; ti < tabs_.size(); ++ti) {
+            std::vector<PaneSession*> panes;
+            CollectPanes(tabs_[ti]->root.get(), panes);
+            for (PaneSession* p : panes) {
+                if (!hasText(p)) continue;
+                text += "=== Tab " + std::to_string(ti + 1) + " (" + tabs_[ti]->EffectiveTitle() + ") - " +
+                        p->DisplayTitle() + " ===\r\n" + SessionText(p->terminal()) + "\r\n";
+                ++saved;
+            }
+        }
+        if (saved == 0) {
+            ShowStatusBanner("No session has text to save", 4000);
+            return;
+        }
+    }
+    int secrets = 0;
+    if (redact) text = RedactSecrets(text, &secrets);
+
+    wchar_t fileBuf[MAX_PATH] = L"";
+    wcscpy_s(fileBuf, redact ? L"session-output (secrets removed).txt" : L"session-output.txt");
     OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = hwnd_;
     ofn.lpstrFilter = L"Text Files (*.txt)\0*.txt\0All Files (*.*)\0*.*\0";
     ofn.lpstrFile = fileBuf;
     ofn.nMaxFile = MAX_PATH;
-    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     ofn.lpstrDefExt = L"txt";
+    ofn.lpstrTitle = redact ? L"Save as Text, Secrets Removed" : nullptr;
     if (!GetSaveFileNameW(&ofn)) return;
 
-    std::ofstream out(fileBuf, std::ios::binary);
+    std::ofstream out(fileBuf, std::ios::binary | std::ios::trunc);
+    out << text;
     if (!out) {
-        ShowStatusBanner("Failed to write export file");
+        ShowStatusBanner("Couldn't write " + WideToUtf8(fileBuf), 6000);
         return;
     }
-    if (!allSessions) {
-        if (PaneSession* p = ActivePane()) {
-            out << WideToUtf8(U32ToWide(p->terminal().GetAllText())) << "\r\n";
-        }
-    } else {
-        for (size_t ti = 0; ti < tabs_.size(); ++ti) {
-            std::vector<PaneSession*> panes;
-            CollectPanes(tabs_[ti]->root.get(), panes);
-            for (PaneSession* p : panes) {
-                out << "=== Tab " << (ti + 1) << " (" << tabs_[ti]->EffectiveTitle() << ") - " << p->DisplayTitle()
-                    << " ===\r\n";
-                out << WideToUtf8(U32ToWide(p->terminal().GetAllText())) << "\r\n\r\n";
-            }
-        }
-    }
-    ShowStatusBanner("Exported session output to " + WideToUtf8(fileBuf));
+    std::string what = saved == 1 ? "Saved the session's text to " : "Saved " + std::to_string(saved) + " sessions' text to ";
+    what += WideToUtf8(fileBuf);
+    if (redact)
+        what += secrets == 0 ? std::string("; nothing that looked like a secret was found")
+                             : ", with " + std::to_string(secrets) + (secrets == 1 ? " secret" : " secrets") +
+                                   " replaced by [REDACTED]";
+    ShowStatusBanner(what, 6000);
 }
 
 void AppWindow::SaveWorkspaceState() const {

@@ -46,6 +46,7 @@
 #include "../src/SearchAll.h"
 #include "../src/PaneDiff.h"
 #include "../src/Theme.h"
+#include "../src/Secrets.h"
 #include "../src/ShellIntegration.h"
 #include "../src/WtImport.h"
 #ifdef _WIN32
@@ -498,6 +499,36 @@ static void TestTheme() {
         CHECK(ParseSettings(holder).schemes.back().palette[9] == 0xFF8040);
     }
     CHECK(ParseSchemeFile("<plist><dict></dict></plist>", "x", &error).empty() && !error.empty());
+}
+
+// Saving a session as text with secrets removed: lines as written (so a token the terminal wrapped is still whole),
+// then what looks like a secret replaced.
+static void TestRedactedSessionText() {
+    Terminal t(24, 6);  // narrow: the token below wraps over two rows
+    t.Feed("$ echo $GITHUB_TOKEN\r\n");
+    t.Feed("ghp_0123456789abcdefghijABCDEFGHIJ0123\r\n");
+    t.Feed("$ mysql -u root --password=hunter2 db\r\n");
+    t.Feed("DB_PASSWORD=s3cr3t!\r\n");
+    t.Feed("-----BEGIN OPENSSH PRIVATE KEY-----\r\nb3BlbnNzaC1rZXktdjEAAAAA\r\n-----END OPENSSH PRIVATE KEY-----\r\n");
+    t.Feed("git clone https://me:pa55word@example.com/r.git\r\n");
+    t.Feed("token eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.SflKxwRJSMeKKF2QT4\r\n");
+    t.Feed("Done, 3 files in C:\\work\r\n");
+    const std::string text = SessionText(t);
+    CHECK(text.find("ghp_0123456789abcdefghijABCDEFGHIJ0123\r\n") != std::string::npos);  // joined again
+    CHECK(text.find("\r\n\r\n") == std::string::npos && text.size() > 2 && text.substr(text.size() - 2) == "\r\n");
+    int n = 0;
+    const std::string clean = RedactSecrets(text, &n);
+    for (const char* secret : {"ghp_0123", "hunter2", "s3cr3t", "b3BlbnNzaC1rZXkt", "pa55word", "eyJhbGci"})
+        CHECK(clean.find(secret) == std::string::npos);
+    CHECK(n == 6);
+    CHECK(clean.find("--password=[REDACTED] db") != std::string::npos && clean.find("DB_PASSWORD=[REDACTED]") != std::string::npos);
+    CHECK(clean.find("[REDACTED PRIVATE KEY]") != std::string::npos && clean.find("https://me:[REDACTED]@example.com") != std::string::npos);
+    // What isn't a secret is kept as it was.
+    CHECK(clean.find("$ echo $GITHUB_TOKEN\r\n") != std::string::npos && clean.find("Done, 3 files in C:\\work\r\n") != std::string::npos);
+    int none = -1;
+    CHECK(RedactSecrets("nothing to see\r\nhere\r\n", &none) == "nothing to see\r\nhere\r\n" && none == 0);
+    // The same function the AI assistant masks with.
+    CHECK(ai::RedactSecrets("x --token abc") == RedactSecrets("x --token abc"));
 }
 
 static void TestDsr() {
@@ -4548,6 +4579,7 @@ int main() {
     TestSearchAll();
     TestPaneDiff();
     TestTheme();
+    TestRedactedSessionText();
     TestDsr();
     TestWideAndSearch();
     TestScrollRegion();

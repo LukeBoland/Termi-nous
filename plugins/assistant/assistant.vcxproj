@@ -33,6 +33,7 @@
     <ClCompile Include="AiCore.cpp" />
     <ClCompile Include="Markdown.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
+    <ClCompile Include="..\..\src\Secrets.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="AiCore.h" />

@@ -7,7 +7,8 @@
 #   - "Import Colour Schemes from a File..." reads an iTerm2 .itermcolors file into settings.json's schemes, and the
 #     same again adds nothing.
 #
-# The file boxes are filled in by messages (the file name box's text, then OK), not typed. settings.json is put back.
+# Typed with the real keyboard, Termi-nous in front (Windows brings a file box to the front only for the program in
+# front), checking before each key that it still is. settings.json is put back.
 #
 #   python tests\live_theme_test.py
 import ctypes
@@ -16,7 +17,7 @@ import os
 import time
 from ctypes import wintypes
 
-from live_harness import CTRL, SHIFT, VK_RETURN, Live, save_png, user32
+from live_harness import CTRL, SHIFT, VK_RETURN, Live, fill_file_box, save_png, user32
 
 VK_P = 0x50
 WM_HOTKEY, WM_SETTEXT, WM_COMMAND = 0x0312, 0x000C, 0x0111
@@ -85,31 +86,9 @@ def palette(t, text):
     t.press(VK_RETURN, wait=1.0)
 
 
-def fill_file_box(title, path):
-    """Windows' open or save box, by its title: the file name put in its box, then OK."""
-    box = wait_until(lambda: user32.FindWindowW('#32770', title))
-    if not box:
-        return False
-    combo = user32.GetDlgItem(box, 1148)  # the file name box (a ComboBoxEx, or an Edit in a save box)
-    edit = combo and (user32.FindWindowExW(user32.FindWindowExW(combo, None, 'ComboBox', None), None, 'Edit', None)
-                      or user32.FindWindowExW(combo, None, 'Edit', None) or combo)
-    if not edit:
-        return False
-    user32.SendMessageW(edit, WM_SETTEXT, 0, ctypes.cast(ctypes.c_wchar_p(path), ctypes.c_void_p).value)
-    time.sleep(0.3)
-    user32.PostMessageW(box, WM_COMMAND, 1, 0)  # IDOK
-    return wait_until(lambda: not user32.FindWindowW('#32770', title))
 
 
-with Live(start_wait=5, settings={'backgroundImage': PICTURE, 'backgroundImageOpacity': 0.5}) as t:
-    def give_back():
-        """If the file box left Termi-nous in front: dismissed, it gives the focus back (the show-or-hide hotkey's
-        message)."""
-        if user32.GetForegroundWindow() in (t.hwnd, t.bar()):
-            user32.PostMessageW(t.hwnd, WM_HOTKEY, 1, 0)
-            wait_until(lambda: user32.GetForegroundWindow() not in (t.hwnd, t.bar()), 3.0)
-            time.sleep(0.8)
-
+with Live(start_wait=5, settings={'backgroundImage': PICTURE, 'backgroundImageOpacity': 0.5}, keyboard=True) as t:
     shown = pixel(t)
     t.shot('theme-background')
     t.check(magenta(shown), 'the background picture shows behind the pane', repr(shown))
@@ -122,18 +101,16 @@ with Live(start_wait=5, settings={'backgroundImage': PICTURE, 'backgroundImageOp
             repr(gone))
 
     palette(t, 'Choose a Background Picture')
-    t.check(fill_file_box('Choose a Background Picture', PICTURE), 'the open box took the picture')
+    t.check(fill_file_box('Choose a Background Picture', PICTURE, check_idle=False), 'the open box took the picture')
     time.sleep(1.0)
     t.check(settings(t).get('backgroundImage') == PICTURE, 'settings.json names it',
             repr(settings(t).get('backgroundImage')))
-    give_back()
 
     if os.path.exists(EXPORTED):
         os.remove(EXPORTED)
     palette(t, "Export This Pane's Colour Scheme")
-    t.check(fill_file_box('Export Colour Scheme', EXPORTED), 'the save box took the name')
+    t.check(fill_file_box('Export Colour Scheme', EXPORTED, check_idle=False), 'the save box took the name')
     time.sleep(0.8)
-    give_back()
     try:
         exported = json.load(open(EXPORTED, encoding='utf-8'))
     except (OSError, ValueError):
@@ -142,9 +119,8 @@ with Live(start_wait=5, settings={'backgroundImage': PICTURE, 'backgroundImageOp
             'the scheme was exported as JSON', json.dumps(exported)[:200])
 
     palette(t, 'Import Colour Schemes from a File')
-    t.check(fill_file_box('Import Colour Schemes', ITERM), 'the open box took the .itermcolors file')
+    t.check(fill_file_box('Import Colour Schemes', ITERM, check_idle=False), 'the open box took the .itermcolors file')
     time.sleep(1.0)
-    give_back()
     names = [s.get('name') for s in settings(t).get('schemes', [])]
     t.check(names.count('Live Deep Sea') == 1, 'the iTerm2 scheme is in settings.json, named after its file',
             repr(names))
@@ -152,9 +128,8 @@ with Live(start_wait=5, settings={'backgroundImage': PICTURE, 'backgroundImageOp
     t.check(deep.get('background') == '#011627' and deep.get('brightWhite') == '#FF8000',
             'with its colours', json.dumps(deep)[:200])
     palette(t, 'Import Colour Schemes from a File')
-    fill_file_box('Import Colour Schemes', ITERM)
+    fill_file_box('Import Colour Schemes', ITERM, check_idle=False)
     time.sleep(1.0)
-    give_back()
     names = [s.get('name') for s in settings(t).get('schemes', [])]
     t.check(names.count('Live Deep Sea') == 1, 'importing it again adds nothing', repr(names))
 
@@ -166,6 +141,5 @@ with Live(start_wait=5, settings={'backgroundImage': PICTURE, 'backgroundImageOp
         again = pixel(t)
     t.shot('theme-chosen')
     t.check(magenta(again), 'the picture chosen in the box shows', repr(again))
-    give_back()
     failures = t.failures
 raise SystemExit(1 if failures else 0)

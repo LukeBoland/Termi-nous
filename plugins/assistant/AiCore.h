@@ -8,15 +8,14 @@
 #include <vector>
 
 #include "Json.h"
+#include "Secrets.h"
 
 namespace tn::ai {
 
 // --- Secrets
 
-// The text with what looks like a secret replaced by [REDACTED]: private key blocks, API keys and tokens with known
-// forms (Anthropic, OpenAI, GitHub, GitLab, AWS, Google, Slack, Stripe, JSON web tokens), Authorization headers,
-// passwords in URLs, and the values of settings named like password, secret, token or key. `count` gets how many.
-std::string RedactSecrets(const std::string& text, int* count = nullptr);
+// Masking secrets in what is sent: Secrets.h, shared with saving sessions to files.
+using tn::RedactSecrets;
 
 // --- Commands
 

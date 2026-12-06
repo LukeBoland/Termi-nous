@@ -11,6 +11,8 @@ namespace tn {
 
 // Scrollback and screen, a line each as written (wrapped rows joined), trailing blank lines left out.
 std::vector<std::u32string> LogicalLines(const Terminal& term);
+// The same as UTF-8 text for a file, lines ending in \r\n.
+std::string SessionText(const Terminal& term);
 
 struct DiffLine {
     char op = ' ';      // ' ' in both, '-' only in the first, '+' only in the second

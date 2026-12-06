@@ -420,3 +420,62 @@ def colour_rows(w, h, data, r, g, b):
         if hits * 4 >= samples:
             rows.append(y)
     return rows
+
+
+class LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [('cbSize', ctypes.c_uint), ('dwTime', ctypes.c_uint)]
+
+
+_EnumChildProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+user32.EnumChildWindows.argtypes = [wintypes.HWND, _EnumChildProc, wintypes.LPARAM]
+user32.GetDlgCtrlID.argtypes = [wintypes.HWND]
+user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.FindWindowExW.restype = wintypes.HWND
+user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.SendMessageW.restype = wintypes.LPARAM
+
+
+def fill_file_box(title, path, seconds=8.0, check_idle=True):
+    """Windows' open or save box, found by its title: the path typed into it with the real keyboard and Enter
+    pressed, as a person would (the newer boxes keep their own copy of the file name, so text put into their windows
+    by messages isn't used). The box is brought to the front first; before each key it is checked to be there still,
+    and the test stops if it isn't, or if the PC is being used (check_idle=False for a test that types itself, as
+    its own keys count as use). True once the box has closed."""
+    start = time.time()
+    box = None
+    while time.time() - start < seconds and not box:
+        box = user32.FindWindowW('#32770', title)
+        time.sleep(0.2)
+    if not box:
+        return False
+    time.sleep(0.8)  # made and showing
+    info = LASTINPUTINFO(ctypes.sizeof(LASTINPUTINFO), 0)
+    user32.GetLastInputInfo(ctypes.byref(info))
+    if check_idle and (kernel32.GetTickCount() - info.dwTime) < 2000:
+        user32.PostMessageW(box, 0x0111, 2, 0)  # IDCANCEL
+        raise SystemExit('The PC is being used: stopping before typing into the file box.')
+    if user32.GetForegroundWindow() != box:
+        user32.SetForegroundWindow(box)  # allowed: the test's input is attached to Termi-nous's thread
+        time.sleep(0.5)
+
+    def key(inputs):
+        if user32.GetForegroundWindow() != box:
+            user32.PostMessageW(box, 0x0111, 2, 0)
+            raise SystemExit('The file box is not in front: stopping before typing.')
+        _send(inputs)
+        time.sleep(0.01)
+
+    VK_A = 0x41
+    key([_key(VK_CONTROL), _key(VK_A), _key(VK_A, 0, KEYEVENTF_KEYUP), _key(VK_CONTROL, 0, KEYEVENTF_KEYUP)])
+    for ch in path:
+        key([_key(0, ord(ch), KEYEVENTF_UNICODE), _key(0, ord(ch), KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)])
+    time.sleep(0.3)
+    key([_key(VK_RETURN), _key(VK_RETURN, 0, KEYEVENTF_KEYUP)])
+    start = time.time()
+    while time.time() - start < seconds:
+        if not user32.FindWindowW('#32770', title):
+            return True
+        time.sleep(0.2)
+    user32.PostMessageW(box, 0x0111, 2, 0)  # still open: cancelled, so that it doesn't block what follows
+    return False
