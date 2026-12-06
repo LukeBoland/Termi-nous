@@ -992,6 +992,18 @@ static void TestJumpList() {
     CHECK(withWs.size() == 7 && withWs[2].workspace == "Dev" && withWs[2].title == "Workspace: Dev" &&
           withWs[2].profile.empty() && withWs[3].workspace == "B" && withWs[6].workspace == "E");
 
+    // launchers.json, for the PowerToys Run plugin: the same profiles, with no limit and their sections, and every
+    // workspace a command line can carry.
+    profiles[4].kind = "wsl";
+    Json index;
+    CHECK(Json::Parse(LaunchIndexJson(profiles, {"Dev", "Bad \"one\"", "B", "C", "D", "E", "F"}, "C:\\T\\Termi-nous.exe"),
+                      index));
+    CHECK(index["version"].asInt(0) == 1 && index["exe"].asString() == "C:\\T\\Termi-nous.exe");
+    CHECK(index["profiles"].size() == 2 && index["profiles"].at(0)["name"].asString() == "Windows PowerShell" &&
+          index["profiles"].at(0)["section"].asString() == "PowerShell" &&
+          index["profiles"].at(1)["section"].asString() == "WSL");
+    CHECK(index["workspaces"].size() == 6 && index["workspaces"].at(5).asString() == "F");
+
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const auto startedAt = std::filesystem::file_time_type::clock::now() - std::chrono::seconds(2);
     std::string error;

@@ -2865,7 +2865,9 @@ void AppWindow::ImportColorSchemes() {
 }
 
 void AppWindow::RefreshJumpList() {
-    UpdateJumpList(JumpListTasks(settings_.profiles, 10, WorkspaceNames(LoadWorkspaceBook())));
+    const std::vector<std::string> workspaces = WorkspaceNames(LoadWorkspaceBook());
+    UpdateJumpList(JumpListTasks(settings_.profiles, 10, workspaces));
+    WriteLaunchIndex(settings_.profiles, workspaces);  // for the PowerToys Run plugin
 }
 
 void AppWindow::ApplyWindowBackdrop() {

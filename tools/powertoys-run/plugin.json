@@ -1,0 +1,13 @@
+{
+  "ID": "6A1D3C9E4B7F4E2A9C58D0F1B2E3A4C5",
+  "ActionKeyword": "tn",
+  "IsGlobal": false,
+  "Name": "Termi-nous",
+  "Author": "Termi-nous",
+  "Version": "1.0.0",
+  "Language": "csharp",
+  "Website": "",
+  "ExecuteFileName": "Community.PowerToys.Run.Plugin.TermiNous.dll",
+  "IcoPathDark": "Images\\termi-nous.png",
+  "IcoPathLight": "Images\\termi-nous.png"
+}

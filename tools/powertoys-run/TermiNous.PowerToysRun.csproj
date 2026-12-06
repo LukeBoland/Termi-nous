@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The Termi-nous plugin for PowerToys Run. PowerToys (0.102 and later) runs on .NET 10, so this needs the .NET 10
+       SDK. Wox.Plugin.dll comes from the PowerToys installed here; it isn't copied, as PowerToys loads its own. Built and
+       installed by install.py. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Community.PowerToys.Run.Plugin.TermiNous</AssemblyName>
+    <RootNamespace>TermiNous.PowerToysRun</RootNamespace>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <PowerToysDir Condition="'$(PowerToysDir)' == ''">$(ProgramFiles)\PowerToys</PowerToysDir>
+    <!-- Wox.Plugin's own references (WPF and the like) are PowerToys' business. -->
+    <NoWarn>$(NoWarn);MSB3277</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Wox.Plugin">
+      <HintPath>$(PowerToysDir)\Wox.Plugin.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="plugin.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Images\termi-nous.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

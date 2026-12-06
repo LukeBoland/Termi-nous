@@ -128,6 +128,18 @@ WSL sessions are named after their distribution, PowerShell sessions after their
 
 `Termi-nous.exe --dir <folder>` opens a new session in that folder, and `--profile <name>` one of that profile (both may be given). `--workspace <name>` opens the sessions of a named workspace (see below). If Termi-nous is running already, the new sessions open there. Explorer's *Open in Termi-nous* uses `--dir`, and the Jump List (right-click Termi-nous pinned to the taskbar or Start) offers a new session of each of the first ten profiles with `--profile`, then the first five named workspaces.
 
+### PowerToys Run
+
+A plugin for [PowerToys Run](https://learn.microsoft.com/windows/powertoys/run) opens Termi-nous profiles and named workspaces from it: type `tn`, a space and part of a name, such as `tn ubu` or `tn ssh build`, and press `Enter` for a new session of that profile, or the workspace's sessions, in Termi-nous (started if it isn't running). It lists every profile the Jump List could, plugins' ones too (SSH, Telnet and RDP hosts and so on), with their sections, and every named workspace. Several words must all match, a name or its section. The keyword can be changed, or the plugin made to answer without one, in PowerToys' settings.
+
+It reads `%APPDATA%\Termi-nous\launchers.json`, which Termi-nous writes as its profiles and workspaces change, so start Termi-nous once first (and again after moving it). To build and install it, with PowerToys and the .NET 10 SDK installed (PowerToys 0.102 and later run on .NET 10):
+
+```
+python tools\powertoys-run\install.py --restart
+```
+
+`--restart` closes PowerToys while the plugin is copied into `%LOCALAPPDATA%\Microsoft\PowerToys\PowerToys Run\Plugins\Termi-nous`, and starts it again, as PowerToys loads plugins when it starts. `--remove` takes it away.
+
 ## Saving sessions as text
 
 *Export Active Session Output to File...* (`Ctrl+Shift+E`) and *Export All Sessions Output to File...*, in the command palette, save what a session shows and its scrollback as a .txt file, a line as written each (lines the terminal wrapped are joined again). Any session with text can be saved this way: local shells, WSL, SSH, telnet and serial.
@@ -635,6 +647,7 @@ Before relying on this, know that:
 | `plugins/vnc` | VNC: the RFB protocol (sign-in, screen updates including ZRLE, keys), zlib decompression, hosts and addresses, and the session's window |
 | `plugins/rdp` | Remote Desktop: hosts and addresses, and the Remote Desktop control hosted in a window of its own, shown in the pane |
 | `plugins/transfer` | XMODEM, YMODEM and ZMODEM, running a transfer over a line, and the commands the Serial and Telnet plugins share |
+| `tools/powertoys-run` | The PowerToys Run plugin (C#, .NET 10): reading `launchers.json`, searching it, and starting Termi-nous with `--profile` or `--workspace`; `install.py` builds and installs it |
 | `tests/core_tests.cpp` | Unit tests |
 
 Setting `TN_DEBUG_LOG` to a file name makes Termi-nous write to it what it does with windows shown in panes.

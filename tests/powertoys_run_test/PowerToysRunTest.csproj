@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Tests of the PowerToys Run plugin (tools\powertoys-run) without PowerToys Run's window: "dotnet run" with this
+       project for the checks, or with "launch <title>" to open one of launchers.json's items as PowerToys Run
+       would (used by tests\live_powertoys_run_test.py). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <PowerToysDir Condition="'$(PowerToysDir)' == ''">$(ProgramFiles)\PowerToys</PowerToysDir>
+    <NoWarn>$(NoWarn);MSB3277</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\tools\powertoys-run\TermiNous.PowerToysRun.csproj" />
+    <!-- Copied here, as PowerToys isn't the one loading it. -->
+    <Reference Include="Wox.Plugin">
+      <HintPath>$(PowerToysDir)\Wox.Plugin.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

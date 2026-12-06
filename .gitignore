@@ -10,3 +10,9 @@
 
 # Python
 __pycache__/
+
+# .NET (the PowerToys Run plugin and its tests)
+/tools/powertoys-run/bin/
+/tools/powertoys-run/obj/
+/tests/powertoys_run_test/bin/
+/tests/powertoys_run_test/obj/

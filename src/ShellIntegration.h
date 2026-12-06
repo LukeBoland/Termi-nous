@@ -50,4 +50,13 @@ std::vector<JumpTask> JumpListTasks(const std::vector<Profile>& profiles, size_t
 // Replaces the tasks (none: the list is removed). COM must be initialised on the thread.
 bool UpdateJumpList(const std::vector<JumpTask>& tasks, std::string* error = nullptr);
 
+// What launchers outside Termi-nous (its PowerToys Run plugin) may open, as launchers.json holds it: this program's
+// path, every profile the Jump List could offer (with its section), and every named workspace:
+// {"version": 1, "exe": "...", "profiles": [{"name", "section"}], "workspaces": ["..."]}.
+std::string LaunchIndexJson(const std::vector<Profile>& profiles, const std::vector<std::string>& workspaces,
+                            const std::string& exe);
+// Writes it to %APPDATA%\Termi-nous\launchers.json, unless it holds that already.
+bool WriteLaunchIndex(const std::vector<Profile>& profiles, const std::vector<std::string>& workspaces,
+                      std::string* error = nullptr);
+
 }  // namespace tn

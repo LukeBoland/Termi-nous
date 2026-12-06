@@ -58,6 +58,7 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **Tab bar scrolling by mouse and real keys**: clicking the arrows (and a dimmed one doing nothing), the real `Ctrl+Alt+F1`/`F12` with the bar hidden (auto-hide on), and the arrows' dots for a bell or new output in a tab scrolled out of view.
 - [ ] **RDP *Password from***: a host signing in with its saved password (needs a Remote Desktop server), with and without NLA, and a missing entry saying so before Windows asks.
 - [ ] **The *Password from* boxes** in the RDP, VNC and FTP host editors: the entries listed, one chosen and saved, and one that can't name an entry refused.
+- [ ] **The PowerToys Run plugin in PowerToys Run itself**: `install.py --restart`, then `tn` and part of a name in its window (the real keyboard), the results' picture, `Enter` opening the session, and the plugin in PowerToys' settings (needs PowerToys restarted, so not done while it is in use).
 - [ ] **The plugins added since the plugin tests** (AI Agents, Containers, Everything Search, Password Managers) unloaded and loaded again from the Plugins page while running, including AI Agents refusing to unload while it looks in WSL.
 - [ ] **The files sidebar:** dropping files and folders onto it from Explorer, and an actual mouse drag out of it into Explorer.
 - [ ] **The Administrator shells' approval prompt** (Windows is set to approve without asking).

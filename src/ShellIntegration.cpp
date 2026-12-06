@@ -5,7 +5,12 @@
 #include <shobjidl.h>
 #include <propkey.h>
 
+#include <fstream>
+#include <iterator>
+
+#include "Json.h"
 #include "Utf.h"
+#include "Workspace.h"
 
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "shell32.lib")
@@ -128,24 +133,82 @@ bool SetExplorerMenu(bool on, std::string* error, const wchar_t* verb) {
     return status == ERROR_SUCCESS;
 }
 
+namespace {
+
+// A name that can go on a command line in quotes.
+bool LaunchableName(const std::string& name) {
+    return !name.empty() && name.size() <= 100 && name.find_first_of("\"\r\n") == std::string::npos && name.back() != '\\';
+}
+
+bool LaunchableProfile(const Profile& p) {
+    return !p.hidden && !p.chooseVariant && p.elevated == ElevatedShell::None && LaunchableName(p.name);
+}
+
+}  // namespace
+
 std::vector<JumpTask> JumpListTasks(const std::vector<Profile>& profiles, size_t limit,
                                     const std::vector<std::string>& workspaces) {
     std::vector<JumpTask> tasks;
     for (const Profile& p : profiles) {
         if (tasks.size() >= limit) break;
-        if (p.hidden || p.chooseVariant || p.elevated != ElevatedShell::None || p.name.empty() || p.name.size() > 100 ||
-            p.name.find_first_of("\"\r\n") != std::string::npos || p.name.back() == '\\')
-            continue;
-        tasks.push_back({p.name, p.name});
+        if (LaunchableProfile(p)) tasks.push_back({p.name, p.name});
     }
     size_t added = 0;
     for (const std::string& w : workspaces) {
         if (added >= 5) break;
-        if (w.empty() || w.size() > 100 || w.find_first_of("\"\r\n") != std::string::npos || w.back() == '\\') continue;
+        if (!LaunchableName(w)) continue;
         tasks.push_back({"Workspace: " + w, "", w});
         ++added;
     }
     return tasks;
+}
+
+std::string LaunchIndexJson(const std::vector<Profile>& profiles, const std::vector<std::string>& workspaces,
+                            const std::string& exe) {
+    Json root = Json::MakeObject();
+    root.set("version", 1);
+    root.set("exe", exe);
+    Json list = Json::MakeArray();
+    for (const Profile& p : profiles) {
+        if (!LaunchableProfile(p)) continue;
+        Json item = Json::MakeObject();
+        item.set("name", p.name);
+        item.set("section", SectionNameFor(p));
+        list.push(item);
+    }
+    root.set("profiles", list);
+    Json names = Json::MakeArray();
+    for (const std::string& w : workspaces)
+        if (LaunchableName(w)) names.push(w);
+    root.set("workspaces", names);
+    return root.Dump(2);
+}
+
+bool WriteLaunchIndex(const std::vector<Profile>& profiles, const std::vector<std::string>& workspaces,
+                      std::string* error) {
+    const std::wstring dir = SettingsDirectory();
+    if (dir.empty()) return false;
+    const std::wstring path = dir + L"\\launchers.json";
+    const std::string text = LaunchIndexJson(profiles, workspaces, WideToUtf8(SelfPath()));
+    if (std::ifstream in(path, std::ios::binary); in) {
+        const std::string old((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (old == text) return true;
+    }
+    // Written beside and moved over, so that a reader never sees half of it.
+    const std::wstring temp = path + L".tmp";
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        if (!out || !out.write(text.data(), static_cast<std::streamsize>(text.size()))) {
+            if (error) *error = "launchers.json couldn't be written";
+            return false;
+        }
+    }
+    if (!MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileW(temp.c_str());
+        if (error) *error = "launchers.json couldn't be replaced";
+        return false;
+    }
+    return true;
 }
 
 bool UpdateJumpList(const std::vector<JumpTask>& tasks, std::string* error) {
