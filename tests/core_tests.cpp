@@ -3154,9 +3154,26 @@ static void TestContainers() {
     CHECK(ParsePs("").empty());
     for (const char* ok : {"web", "my_app.1-blue", "0abc"}) CHECK(IsContainerName(ok));
     for (const char* bad : {"", "-x", ".x", "a b", "a;b", "a\"b", "a&b"}) CHECK(!IsContainerName(bad));
-    CHECK(std::string(PsFormat()) == "{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}");
+    CHECK(list.size() == 2 && list[0].running() && list[1].running());  // the older four columns: taken as running
+    CHECK(std::string(PsFormat()) == "{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.State}}");
     CHECK(ShellCommandLine("C:\\Docker\\docker.exe", "web") ==
           "\"C:\\Docker\\docker.exe\" exec -it web sh -c \"if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi\"");
+    // ps -a with the state: running and stopped ones.
+    const auto all = ParsePs("aa\tweb\tnginx\tUp 3 hours\trunning\n"
+                             "bb\tcache\tredis\tExited (0) 2 days ago\texited\n"
+                             "cc\tfresh\talpine\tCreated\tcreated\n"
+                             "dd\tflaky\talpine\tRestarting (1) 5 seconds ago\tRestarting\n");
+    CHECK(all.size() == 4 && all[0].running() && !all[1].running() && all[1].status == "Exited (0) 2 days ago" &&
+          !all[2].running() && all[3].running() && all[3].state == "restarting");
+    CHECK(ContainerCommandLine("C:\\D\\docker.exe", true, "cache") == "\"C:\\D\\docker.exe\" start cache");
+    CHECK(ContainerCommandLine("C:\\D\\docker.exe", false, "web") == "\"C:\\D\\docker.exe\" stop web");
+    CHECK(ContainerCommandLine("C:\\D\\docker.exe", false, "-x").empty() &&
+          ContainerCommandLine("C:\\D\\docker.exe", true, "a;b").empty());
+    CHECK(EngineCommandLine("docker", "C:\\D\\docker.exe", true) == "\"C:\\D\\docker.exe\" desktop start --timeout 180");
+    CHECK(EngineCommandLine("docker", "C:\\D\\docker.exe", false) == "\"C:\\D\\docker.exe\" desktop stop --timeout 180");
+    CHECK(EngineCommandLine("podman", "C:\\P\\podman.exe", true) == "\"C:\\P\\podman.exe\" machine start");
+    CHECK(EngineCommandLine("podman", "C:\\P\\podman.exe", false) == "\"C:\\P\\podman.exe\" machine stop");
+    CHECK(EngineCommandLine("other", "x", true).empty());
 }
 
 static void TestVaultParsing() {
