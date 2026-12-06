@@ -217,8 +217,9 @@ std::string ServerText(const Server& s) {
 }
 
 std::vector<std::string> LocalServers() {
-    // Ollama's, then LM Studio's. 127.0.0.1 rather than localhost: both listen on IPv4 only unless told otherwise.
-    return {"http://127.0.0.1:11434", "http://127.0.0.1:1234"};
+    // Ollama's, then LM Studio's, then Foundry Local's (ONNX Runtime models) as tools/foundry_local_server.py starts
+    // it. 127.0.0.1 rather than localhost: they listen on IPv4 only unless told otherwise.
+    return {"http://127.0.0.1:11434", "http://127.0.0.1:1234", "http://127.0.0.1:5272"};
 }
 
 Server ServerFor(Provider p, const std::string& local) {
@@ -737,7 +738,10 @@ std::string ErrorText(Provider p, int status, const std::string& body) {
         else if (status == 404 && Lower(message).find("model") != std::string::npos)
             lead = "The local server doesn't have that model (for Ollama, `ollama pull` and its name fetches it). ";
         else if (status == 404)
-            lead = "Nothing at that address takes chat requests: is it Ollama's or LM Studio's server? ";
+            lead = "Nothing at that address takes chat requests: is it Ollama's, LM Studio's or Foundry Local's server? ";
+        else if (status == 400 && Lower(message).find("must be loaded") != std::string::npos)
+            lead = "Foundry Local has that model but hasn't loaded it: choose the model tools/foundry_local_server.py "
+                   "says it is serving, or start the script with this one. ";
         else if (status >= 500)
             lead = "The local server had a problem (it may be out of memory for that model). ";
         if (message.size() > 400) message = message.substr(0, 400) + "...";
@@ -806,12 +810,25 @@ std::vector<Model> ParseModels(Provider p, const std::string& body) {
     return out;
 }
 
-std::string DefaultModel(Provider p, const std::vector<Model>& available) {
+std::string ServedModel(const std::string& stateJson, const Server& server) {
+    Json d;
+    Server at;
+    if (!Json::Parse(stateJson, d) || !ParseServer(d["url"].asString(), at)) return {};
+    if (at.port != server.port || at.secure != server.secure || at.base != server.base) return {};
+    // 127.0.0.1 and localhost are the same place.
+    if (Lower(at.host) != Lower(server.host) && !(IsLoopback(at.host) && IsLoopback(server.host))) return {};
+    return d["model"].asString();
+}
+
+std::string DefaultModel(Provider p, const std::vector<Model>& available, const std::string& preferred) {
+    if (!preferred.empty())
+        for (const Model& m : available)
+            if (m.id == preferred) return m.id;
     if (p == Provider::Local) return available.empty() ? std::string() : available.front().id;
     if (p == Provider::Anthropic) {
-        const std::string preferred = "claude-opus-5-5";
-        if (available.empty() || std::any_of(available.begin(), available.end(), [&](const Model& m) { return m.id == preferred; }))
-            return preferred;
+        const std::string fallback = "claude-opus-5-5";
+        if (available.empty() || std::any_of(available.begin(), available.end(), [&](const Model& m) { return m.id == fallback; }))
+            return fallback;
         return available.front().id;
     }
     // Google's name for its current Flash model, which the free tier includes (it has no Pro); then its current Pro;

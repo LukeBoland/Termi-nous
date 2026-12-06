@@ -1,9 +1,11 @@
-// The AI Assistant plugin: a chat with Claude (Anthropic), Gemini (Google) or a local model (Ollama, LM Studio) in a
-// panel beside the terminal, that can be shown the active session's output with secrets masked; commands suggested
-// from a description, typed at the prompt for the user to run; commands run by the assistant itself in a session the
-// user grants it, each one approved first and written to a log; and its settings, with the API key kept in Windows
-// Credential Manager.
+// The AI Assistant plugin: a chat with Claude (Anthropic), Gemini (Google) or a local model (Ollama, LM Studio,
+// Foundry Local) in a panel beside the terminal, that can be shown the active session's output with secrets masked;
+// commands suggested from a description, typed at the prompt for the user to run; commands run by the assistant itself
+// in a session the user grants it, each one approved first and written to a log; and its settings, with the API key
+// kept in Windows Credential Manager.
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -61,7 +63,7 @@ enum : int {
 struct Settings {
     Provider provider = Provider::Anthropic;
     std::string anthropicModel, geminiModel, localModel;
-    std::string localServer;  // empty: Ollama's or LM Studio's, whichever answers
+    std::string localServer;  // empty: Ollama's, LM Studio's or Foundry Local's, whichever answers
     std::string& model() { return ModelFor(provider); }
     std::string& ModelFor(Provider p) {
         return p == Provider::Anthropic ? anthropicModel : p == Provider::Gemini ? geminiModel : localModel;
@@ -196,7 +198,7 @@ struct Job {
     Server server;            // where the request goes
     bool suggestion = false;  // a command from a description, not part of the conversation
     bool pickModel = false;   // Gemini or a local model with no model chosen: one from the list
-    bool findServer = false;  // a local model with no server set: Ollama's or LM Studio's, whichever answers now
+    bool findServer = false;  // a local model with no server set: Ollama's, LM Studio's or Foundry Local's, whichever answers now
     HttpCall http;
     std::thread thread;
     // Shared with the thread, under `lock`.
@@ -1071,11 +1073,25 @@ bool FetchModels(HttpCall& call, const Server& server, Provider p, const std::st
                     status, error);
 }
 
-// Why no local server could be used: none of Ollama's and LM Studio's answered, or the one set didn't.
+// The model tools/foundry_local_server.py says it is serving at `server`, from the file it keeps beside settings.json
+// while it runs; "" if it isn't running there.
+std::string ServedModelAt(const Server& server) {
+    wchar_t* appData = nullptr;
+    std::string text;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appData))) {
+        std::ifstream f(std::filesystem::path(appData) / L"Termi-nous" / L"foundry-local.json", std::ios::binary);
+        text.assign(std::istreambuf_iterator<char>(f), {});
+    }
+    CoTaskMemFree(appData);
+    return ServedModel(text, server);
+}
+
+// Why no local server could be used: none of Ollama's, LM Studio's and Foundry Local's answered, or the one set didn't.
 std::string NoLocalServer(bool searched, const Server& server, const std::string& error) {
     if (searched)
-        return "Neither Ollama (127.0.0.1:11434) nor LM Studio (127.0.0.1:1234) answered. Start one of them (in LM Studio, "
-               "turn on its server under Developer), or enter the server's address in Settings.";
+        return "None of Ollama (127.0.0.1:11434), LM Studio (127.0.0.1:1234) and Foundry Local (127.0.0.1:5272) answered. "
+               "Start one of them (in LM Studio, turn on its server under Developer; for Foundry Local, run "
+               "tools/foundry_local_server.py), or enter the server's address in Settings.";
     return "Nothing answered at " + ServerText(server) + ": is the local model's server running? (" + error + ")";
 }
 
@@ -1090,7 +1106,7 @@ void RunJob(Job* job) {
         PostMessageW(g_panel, kMsgUpdate, 0, 0);
     };
     // Gemini with no model chosen: Google's current Flash the key can use. A local model: the server, if none is set
-    // (Ollama's, then LM Studio's), and its first model, if none is chosen.
+    // (Ollama's, LM Studio's, then Foundry Local's), and its served or first model, if none is chosen.
     if (job->pickModel || job->findServer) {
         std::vector<Server> servers{job->server};
         if (job->findServer) {
@@ -1123,7 +1139,8 @@ void RunJob(Job* job) {
             return fail(error.empty() ? "No Gemini model could be found for this key." : error);
         }
         if (job->pickModel) {
-            job->request.model = DefaultModel(provider, ParseModels(provider, body));
+            const std::string served = provider == Provider::Local ? ServedModelAt(job->server) : std::string();
+            job->request.model = DefaultModel(provider, ParseModels(provider, body), served);
             if (job->request.model.empty())
                 return fail(provider == Provider::Local
                                 ? "The local server at " + ServerText(job->server) +
@@ -1754,7 +1771,7 @@ struct SettingsDialog {
         SetText(hwnd, kIdModelBox, model.empty() ? (p == Provider::Anthropic ? DefaultModel(p, {}) : std::string()) : model);
         SendDlgItemMessageW(hwnd, kIdModelBox, CB_SETCUEBANNER, 0,
                             reinterpret_cast<LPARAM>(p == Provider::Gemini ? L"(the latest Gemini Flash)"
-                                                     : p == Provider::Local ? L"(the server's first model)"
+                                                     : p == Provider::Local ? L"(the server's default model)"
                                                                             : L""));
         // The server is a local model's alone.
         EnableWindow(GetDlgItem(hwnd, kIdServer), p == Provider::Local);
@@ -1769,7 +1786,7 @@ struct SettingsDialog {
             MessageBoxW(hwnd, L"Enter an API key first.", L"Termi-nous", MB_ICONINFORMATION);
             return;
         }
-        // Where to ask: the provider's server; for a local model, the address given, or else Ollama's and LM Studio's.
+        // Where to ask: the provider's server; for a local model, the address given, or else Ollama's, LM Studio's and Foundry Local's.
         std::vector<Server> servers;
         const std::string serverText = GetText(hwnd, kIdServer);
         if (p != Provider::Local) {
@@ -1828,7 +1845,8 @@ struct SettingsDialog {
         for (const Model& m : listed)
             SendDlgItemMessageW(hwnd, kIdModelBox, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(m.id).c_str()));
         // The model in use (or the one to start with) chosen in the list, so the box and the list agree.
-        const std::wstring chosen = Utf8ToWide(current.empty() ? DefaultModel(p, listed) : current);
+        const std::string served = (p == Provider::Local && used) ? ServedModelAt(*used) : std::string();
+        const std::wstring chosen = Utf8ToWide(current.empty() ? DefaultModel(p, listed, served) : current);
         const LRESULT at = SendDlgItemMessageW(hwnd, kIdModelBox, CB_FINDSTRINGEXACT, static_cast<WPARAM>(-1),
                                                reinterpret_cast<LPARAM>(chosen.c_str()));
         if (at != CB_ERR) SendDlgItemMessageW(hwnd, kIdModelBox, CB_SETCURSEL, static_cast<WPARAM>(at), 0);
@@ -1869,12 +1887,12 @@ struct SettingsDialog {
             auto* self = reinterpret_cast<SettingsDialog*>(lParam);
             self->hwnd = hwnd;
             CenterOnOwner(hwnd);
-            for (const wchar_t* p : {L"Claude (Anthropic)", L"Gemini (Google)", L"Local model (Ollama, LM Studio)"})
+            for (const wchar_t* p : {L"Claude (Anthropic)", L"Gemini (Google)", L"Local model (Ollama, LM Studio, Foundry Local)"})
                 SendDlgItemMessageW(hwnd, kIdProvider, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(p));
             SendDlgItemMessageW(hwnd, kIdProvider, CB_SETCURSEL, static_cast<WPARAM>(ProviderIndex(self->settings.provider)), 0);
             SetText(hwnd, kIdServer, self->settings.localServer);
             SendDlgItemMessageW(hwnd, kIdServer, EM_SETCUEBANNER, TRUE,
-                                reinterpret_cast<LPARAM>(L"Ollama's or LM Studio's, whichever answers"));
+                                reinterpret_cast<LPARAM>(L"Ollama's, LM Studio's or Foundry Local's"));
             self->ShowProvider();
             return TRUE;
         }
@@ -2208,7 +2226,7 @@ const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "assistant",
     "AI Assistant",
-    "A chat with Claude, Gemini or a local model (Ollama, LM Studio) beside the terminal, that can be shown the session's "
+    "A chat with Claude, Gemini or a local model (Ollama, LM Studio, Foundry Local) beside the terminal, that can be shown the session's "
     "output with secrets masked, suggest commands for you to run, and run commands itself in a session you let it use, "
     "each one approved by you first.",
     "1.0",

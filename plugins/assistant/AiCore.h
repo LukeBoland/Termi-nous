@@ -1,6 +1,7 @@
 // The AI assistant's parts that don't need a window or the network: masking secrets in text sent to a provider, the
-// requests for Anthropic's Messages API, Google's Gemini API and local models (Ollama, LM Studio and other servers that
-// speak OpenAI's chat completions API), reading their streamed answers (server-sent events), and their lists of models.
+// requests for Anthropic's Messages API, Google's Gemini API and local models (Ollama, LM Studio, Foundry Local and
+// other servers that speak OpenAI's chat completions API), reading their streamed answers (server-sent events), and
+// their lists of models.
 #pragma once
 
 #include <cstddef>
@@ -46,7 +47,8 @@ bool ParseServer(const std::string& text, Server& out, std::string* error = null
 std::string ServerText(const Server& s);
 // The provider's own server; for a local model, the one in `local` (or Ollama's, if that is empty or unusable).
 Server ServerFor(Provider p, const std::string& local);
-// Where Ollama and LM Studio listen unless told otherwise, in the order they are tried.
+// Where Ollama and LM Studio listen unless told otherwise, then Foundry Local as tools/foundry_local_server.py starts
+// it, in the order they are tried.
 std::vector<std::string> LocalServers();
 // localhost, an IPv4 address 127.x.x.x (also written ::ffff:127.x.x.x) or ::1. Not names such as 127.example.com.
 bool IsLoopback(const std::string& host);
@@ -184,7 +186,11 @@ std::vector<Model> ParseModels(Provider p, const std::string& body);
 // `base`: a local server's path in front of /v1.
 std::string ModelsPath(Provider p, const std::string& base = std::string());
 // The model to start with when none is chosen: Anthropic's default, Google's current Flash (or else Pro) in the list,
-// or the first one a local server has.
-std::string DefaultModel(Provider p, const std::vector<Model>& available);
+// or the first one a local server has. `preferred`, if it is in the list, comes before all of these: the model a local
+// server says it is serving (Foundry Local's lists its whole catalog, though only the loaded model answers).
+std::string DefaultModel(Provider p, const std::vector<Model>& available, const std::string& preferred = std::string());
+// What tools/foundry_local_server.py writes while it serves ({"url": ..., "model": ...}): the model, if it is serving
+// at `server`'s address, else "".
+std::string ServedModel(const std::string& stateJson, const Server& server);
 
 }  // namespace tn::ai

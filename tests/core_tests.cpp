@@ -3849,7 +3849,8 @@ static void TestAssistantCore() {
         }
         why.clear();
     }
-    CHECK(LocalServers().size() == 2 && LocalServers()[0] == "http://127.0.0.1:11434" && LocalServers()[1] == "http://127.0.0.1:1234");
+    CHECK(LocalServers().size() == 3 && LocalServers()[0] == "http://127.0.0.1:11434" &&
+          LocalServers()[1] == "http://127.0.0.1:1234" && LocalServers()[2] == "http://127.0.0.1:5272");
     CHECK(ServerFor(Provider::Local, "").port == 11434 && ServerFor(Provider::Local, "nonsense:x").port == 11434);
     CHECK(ServerFor(Provider::Local, "http://10.0.0.5:1234").host == "10.0.0.5");
     CHECK(ServerFor(Provider::Anthropic, "ignored").host == "api.anthropic.com" && ServerFor(Provider::Gemini, "").secure);
@@ -3975,6 +3976,29 @@ static void TestAssistantCore() {
     CHECK(localModels.size() == 3 && localModels[0].id == "qwen3:8b" && localModels[1].name == "llama3.2:latest" &&
           localModels[2].id == "embedder-chat");
     CHECK(DefaultModel(Provider::Local, localModels) == "qwen3:8b" && DefaultModel(Provider::Local, {}).empty());
+    CHECK(DefaultModel(Provider::Local, localModels, "llama3.2:latest") == "llama3.2:latest");
+    CHECK(DefaultModel(Provider::Local, localModels, "not-in-list") == "qwen3:8b");
+    {
+        // Foundry Local's state file: matches by scheme, port, base and host (with loopback names treated alike).
+        Server fl, flLocalhost, flV6, flOtherPort, flSecure, flBase, flRemote;
+        CHECK(ParseServer("http://127.0.0.1:5272", fl));
+        CHECK(ParseServer("http://localhost:5272", flLocalhost));
+        CHECK(ParseServer("http://[::1]:5272", flV6));
+        CHECK(ParseServer("http://127.0.0.1:11434", flOtherPort));
+        CHECK(ParseServer("https://127.0.0.1:5272", flSecure));
+        CHECK(ParseServer("http://127.0.0.1:5272/fl", flBase));
+        CHECK(ParseServer("http://GPU-Box:5272/fl", flRemote));
+        const std::string state = R"({"url":"http://127.0.0.1:5272/v1","model":"qwen2.5-0.5b-instruct-generic-cpu:4"})";
+        CHECK(ServedModel(state, fl) == "qwen2.5-0.5b-instruct-generic-cpu:4");
+        CHECK(ServedModel(state, flLocalhost) == "qwen2.5-0.5b-instruct-generic-cpu:4");
+        CHECK(ServedModel(state, flV6) == "qwen2.5-0.5b-instruct-generic-cpu:4");
+        CHECK(ServedModel(state, flOtherPort).empty() && ServedModel(state, flSecure).empty() &&
+              ServedModel(state, flBase).empty() && ServedModel(state, flRemote).empty());
+        CHECK(ServedModel(R"({"url":"http://gpu-box:5272/fl","model":"phi-4-mini"})", flRemote) == "phi-4-mini");
+        CHECK(ServedModel("", fl).empty() && ServedModel("not json", fl).empty() &&
+              ServedModel(R"({"url":"not://valid","model":"x"})", fl).empty() &&
+              ServedModel(R"({"url":"http://127.0.0.1:5272"})", fl).empty());
+    }
     CHECK(ParseModels(Provider::Local, R"({"object":"list","data":[]})").empty() && ParseModels(Provider::Local, "not json").empty());
     CHECK(ErrorText(Provider::Local, 404, R"({"error":{"message":"model \"mistral\" not found, try pulling it first","type":"api_error"}})")
               .rfind("The local server doesn't have that model (for Ollama, `ollama pull`", 0) == 0);
@@ -3982,6 +4006,8 @@ static void TestAssistantCore() {
     CHECK(ErrorText(Provider::Local, 401, R"({"error":"Unauthorized"})") ==
           "The local server wants an API key: enter the one it was given in Settings. (HTTP 401) Unauthorized");
     CHECK(ErrorText(Provider::Local, 500, R"({"error":{"message":"out of memory"}})").find("(HTTP 500) out of memory") != std::string::npos);
+    CHECK(ErrorText(Provider::Local, 400, R"({"error":{"message":"Model phi-4-mini must be loaded before inference"}})")
+              .rfind("Foundry Local has that model but hasn't loaded it:", 0) == 0);
     CHECK(ErrorText(Provider::Local, 400, R"({"error":{"message":"bad"}})") == "(HTTP 400) bad");
 
     // Tools: a command run in a session the user granted, offered to each provider, called, and answered.
@@ -4254,13 +4280,15 @@ static void TestLocalModelServer() {
         "data: {\"model\":\"llama3.2:latest\",\"choices\":[],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":6}}\n\n"
         "data: [DONE]\n\n";
     FakeModelServer server;
-    CHECK(server.Start({HttpResponse(200, "application/json", R"({"object":"list","data":[{"id":"llama3.2:latest"},{"id":"nomic-embed-text"}]})"),
+    CHECK(server.Start({HttpResponse(200, "application/json",
+                                     R"({"object":"list","data":[{"id":"phi-4-mini"},{"id":"llama3.2:latest"},{"id":"nomic-embed-text"}]})"),
                         HttpResponse(200, "text/event-stream", stream),
-                        HttpResponse(404, "application/json", R"({"error":{"message":"model \"nope\" not found, try pulling it first"}})")}));
+                        HttpResponse(404, "application/json", R"({"error":{"message":"model \"nope\" not found, try pulling it first"}})"),
+                        HttpResponse(400, "application/json", R"({"error":{"message":"Model phi-4-mini must be loaded first"}})")}));
     Server where;
     CHECK(ParseServer("http://127.0.0.1:" + std::to_string(server.port), where));
 
-    // The list of models.
+    // The list of models, with the served model from foundry-local.json preferred over the catalog's first entry.
     HttpCall call;
     std::string body, error;
     int status = 0;
@@ -4271,12 +4299,14 @@ static void TestLocalModelServer() {
                    },
                    status, error));
     const auto models = ParseModels(Provider::Local, body);
-    CHECK(status == 200 && models.size() == 1 && DefaultModel(Provider::Local, models) == "llama3.2:latest");
+    const std::string state = "{\"url\":\"http://localhost:" + std::to_string(server.port) + "\",\"model\":\"llama3.2:latest\"}";
+    CHECK(status == 200 && models.size() == 2 && DefaultModel(Provider::Local, models) == "phi-4-mini" &&
+          DefaultModel(Provider::Local, models, ServedModel(state, where)) == "llama3.2:latest");
 
     // A chat, streamed.
     Request r;
     r.provider = Provider::Local;
-    r.model = DefaultModel(Provider::Local, models);
+    r.model = DefaultModel(Provider::Local, models, ServedModel(state, where));
     r.system = "Be brief.";
     r.turns.push_back({true, "Say hello", Json()});
     SseParser parser;
@@ -4306,11 +4336,23 @@ static void TestLocalModelServer() {
                    },
                    status, error));
     CHECK(status == 404 && ErrorText(Provider::Local, status, body).rfind("The local server doesn't have that model", 0) == 0);
+
+    // A catalog model that Foundry Local hasn't loaded.
+    r.model = "phi-4-mini";
+    body.clear();
+    status = 0;
+    CHECK(call.Run(where.host, where.port, where.secure, "POST", RequestPath(r), RequestHeaders(r, ""), RequestBody(r),
+                   [&](const char* d, size_t n) {
+                       body.append(d, n);
+                       return true;
+                   },
+                   status, error));
+    CHECK(status == 400 && ErrorText(Provider::Local, status, body).rfind("Foundry Local has that model but hasn't loaded it:", 0) == 0);
     server.Stop();
 
     // What the server was sent: the paths, no key, and the chat as OpenAI's API has it.
-    CHECK(server.requests.size() == 3);
-    if (server.requests.size() == 3) {
+    CHECK(server.requests.size() == 4);
+    if (server.requests.size() == 4) {
         CHECK(server.requests[0].rfind("GET /v1/models HTTP/1.1\r\n", 0) == 0);
         CHECK(server.requests[1].rfind("POST /v1/chat/completions HTTP/1.1\r\n", 0) == 0 &&
               server.requests[1].find("Authorization") == std::string::npos);
