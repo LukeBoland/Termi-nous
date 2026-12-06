@@ -1,5 +1,6 @@
 // The FTP plugin: a window for the files on an FTP server, over TLS (FTPS) unless a site is set to plain FTP. Sites are
-// saved under "ftpSites" in settings.json; passwords are asked for each time and kept in memory only while connected.
+// saved under "ftpSites" in settings.json; passwords are asked for, or read from the saved entry a site names (passwordFrom),
+// and kept in memory only while connected.
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
@@ -15,6 +16,7 @@
 #include "FileNames.h"
 #include "FtpClient.h"
 #include "FtpCore.h"
+#include "SecretVault.h"
 #include "Utf.h"
 
 #include <commctrl.h>
@@ -38,7 +40,7 @@ enum : WORD {
     kIdDownload = 130, kIdUpload, kIdNewFolder, kIdRename, kIdDelete, kIdCancel,
     kIdStatus = 140,
     // The site box.
-    kIdName = 200, kIdHost, kIdPort, kIdUser, kIdSecurity, kIdFolder,
+    kIdName = 200, kIdHost, kIdPort, kIdUser, kIdSecurity, kIdFolder, kIdPasswordFrom,
     // Asking for a password or a name.
     kIdAnswer = 300,
 };
@@ -330,26 +332,33 @@ void Disconnect() {
     SetStatus("Not connected.");
 }
 
-void Connect(const std::string& passwordGiven = std::string(), bool asked = false) {
+// Connects to the chosen site: with the password given, or its saved one (passwordFrom) unless `skipSaved`, or one asked
+// for. A saved password that is refused leads to asking.
+void Connect(const std::string& passwordGiven = std::string(), bool asked = false, bool skipSaved = false) {
     const int index = static_cast<int>(SendMessageW(Item(kIdSite), CB_GETCURSEL, 0, 0));
     if (index < 0 || index >= static_cast<int>(g_sites.size())) return;
     if (g_connected) Disconnect();
     const Site site = g_sites[static_cast<size_t>(index)];
     std::string password = passwordGiven;
-    if (!site.user.empty() && !asked) {
+    bool fromRef = false;
+    if (!site.user.empty() && !asked && !skipSaved && !site.passwordFrom.empty()) {
+        fromRef = ReadCredentialRef(site.passwordFrom, password);
+        if (!fromRef) SetStatus("There is no saved password " + site.passwordFrom + ".");
+    }
+    if (!site.user.empty() && !asked && !fromRef) {
         if (!Ask(L"Connect to " + Utf8ToWide(site.name), L"The password of " + Utf8ToWide(site.user) + L" on " +
                      Utf8ToWide(site.host) + L":", true, password))
             return;
     }
     g_site = index;
     SetStatus("Connecting to " + site.host + "...");
-    Run([site, password]() mutable {
+    Run([site, password, fromRef]() mutable {
         std::string error;
         const bool ok = g_client->Connect(site, password, error);
         const Failure failure = g_client->failure();
         const std::string fingerprint = g_client->fingerprint(), home = g_client->home();
         const bool tls = site.security != Security::kNone, windowsTrusted = g_client->windowsTrusted();
-        Hand([ok, error, failure, fingerprint, home, site, password, tls, windowsTrusted]() mutable {
+        Hand([ok, error, failure, fingerprint, home, site, password, tls, windowsTrusted, fromRef]() mutable {
             if (ok) {
                 g_password = password;
                 g_connected = true;
@@ -372,6 +381,9 @@ void Connect(const std::string& passwordGiven = std::string(), bool asked = fals
                 } else {
                     SetStatus("Not connected: the certificate isn't trusted.");
                 }
+            } else if (failure == Failure::kLogin && fromRef) {
+                SetStatus("The password from " + site.passwordFrom + " was refused.");
+                Connect(std::string(), false, true);  // ask instead
             } else {
                 SetStatus(error);
             }
@@ -593,6 +605,10 @@ bool EditSite(int index) {
                 SetText(hwnd, kIdPort, std::to_string(s.port));
                 SetText(hwnd, kIdUser, s.user);
                 SetText(hwnd, kIdFolder, s.folder);
+                for (const std::string& ref : ListCredentialRefs())
+                    SendDlgItemMessageW(hwnd, kIdPasswordFrom, CB_ADDSTRING, 0,
+                                        reinterpret_cast<LPARAM>(Utf8ToWide(ref).c_str()));
+                SetText(hwnd, kIdPasswordFrom, s.passwordFrom);
                 HWND sec = GetDlgItem(hwnd, kIdSecurity);
                 for (const wchar_t* label : {L"FTP over TLS, required (explicit)", L"FTP over TLS from the start (implicit)",
                                              L"Plain FTP: password and files unprotected"})
@@ -618,6 +634,7 @@ bool EditSite(int index) {
                 s.host = GetText(hwnd, kIdHost);
                 s.user = GetText(hwnd, kIdUser);
                 s.folder = GetText(hwnd, kIdFolder);
+                s.passwordFrom = GetText(hwnd, kIdPasswordFrom);
                 const int sel = static_cast<int>(SendDlgItemMessageW(hwnd, kIdSecurity, CB_GETCURSEL, 0, 0));
                 s.security = sel == 1 ? Security::kImplicitTls : sel == 2 ? Security::kNone : Security::kExplicitTls;
                 const std::string port = GetText(hwnd, kIdPort);
@@ -629,6 +646,10 @@ bool EditSite(int index) {
                 else if (!s.user.empty() && !SafeArgument(s.user)) problem = L"The user name can't hold a line break.";
                 if (problem) {
                     MessageBoxW(hwnd, problem, L"FTP Site", MB_OK | MB_ICONINFORMATION);
+                    return TRUE;
+                }
+                if (const std::string bad = ValidateCredentialRef(s.passwordFrom); !bad.empty()) {
+                    MessageBoxW(hwnd, Utf8ToWide(bad).c_str(), L"FTP Site", MB_OK | MB_ICONINFORMATION);
                     return TRUE;
                 }
                 if (s.name.empty()) s.name = s.host;
@@ -646,7 +667,7 @@ bool EditSite(int index) {
     } box;
     if (index >= 0) box.site = g_sites[static_cast<size_t>(index)];
     TemplateBuilder t(index >= 0 ? L"Edit FTP Site" : L"New FTP Site", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME,
-                      0, 0, 252, 148);
+                      0, 0, 252, 182);
     const short lx = 8, fx = 72, fw = 172;
     t.Add(kStatic, L"&Name:", kNoId, SS_LEFT, lx, 10, 60, 9);
     t.Add(kEditBox, L"", kIdName, WS_TABSTOP | ES_AUTOHSCROLL, fx, 8, fw, 13, WS_EX_CLIENTEDGE);
@@ -656,14 +677,18 @@ bool EditSite(int index) {
     t.Add(kEditBox, L"", kIdPort, WS_TABSTOP | ES_AUTOHSCROLL | ES_NUMBER, 216, 26, 28, 13, WS_EX_CLIENTEDGE);
     t.Add(kStatic, L"&User name:", kNoId, SS_LEFT, lx, 46, 60, 9);
     t.Add(kEditBox, L"", kIdUser, WS_TABSTOP | ES_AUTOHSCROLL, fx, 44, fw, 13, WS_EX_CLIENTEDGE);
-    t.Add(kStatic, L"Empty to log in as anonymous. The password is asked for each time.", kNoId, SS_LEFT, fx, 59, fw, 9);
+    t.Add(kStatic, L"Empty to log in as anonymous.", kNoId, SS_LEFT, fx, 59, fw, 9);
     t.Add(kStatic, L"&Security:", kNoId, SS_LEFT, lx, 76, 60, 9);
     t.Add(kComboBox, L"", kIdSecurity, WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, fx, 74, fw, 80);
     t.Add(kStatic, L"Start &folder:", kNoId, SS_LEFT, lx, 94, 60, 9);
     t.Add(kEditBox, L"", kIdFolder, WS_TABSTOP | ES_AUTOHSCROLL, fx, 92, fw, 13, WS_EX_CLIENTEDGE);
     t.Add(kStatic, L"Empty for the login's own folder.", kNoId, SS_LEFT, fx, 107, fw, 9);
-    t.Add(kButton, L"Save", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 132, 126, 54, 15);
-    t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 190, 126, 54, 15);
+    t.Add(kStatic, L"Pass&word from:", kNoId, SS_LEFT, lx, 124, 60, 9);
+    t.Add(kComboBox, L"", kIdPasswordFrom, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, fx, 122, fw, 120);
+    t.Add(kStatic, L"A Secret Vault (vault:) or Credential Manager (cred:) entry. Empty: asked for each time.", kNoId,
+          SS_LEFT, fx, 137, fw, 18);
+    t.Add(kButton, L"Save", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 132, 160, 54, 15);
+    t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 190, 160, 54, 15);
     if (DialogBoxIndirectParamW(plugin::Module(), t.get(), g_window, Box::Proc, reinterpret_cast<LPARAM>(&box)) != IDOK)
         return false;
     if (index >= 0) g_sites[static_cast<size_t>(index)] = box.site;

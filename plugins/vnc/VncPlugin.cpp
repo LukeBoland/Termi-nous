@@ -52,14 +52,15 @@ struct Running {
 };
 std::set<Running*> g_running;
 
-int Start(const std::string& name, const std::string& host, int port, bool viewOnly, const TnSessionIo* io,
-          TnSession* out, char* error, size_t errorSize) {
+int Start(const std::string& name, const std::string& host, int port, bool viewOnly, const std::string& passwordFrom,
+          const TnSessionIo* io, TnSession* out, char* error, size_t errorSize) {
     auto* r = new Running;
     r->io = *io;
     VncConnection c;
     c.host = host;
     c.port = port;
     c.viewOnly = viewOnly;
+    c.passwordFrom = passwordFrom;
     c.title = Utf8ToWide("VNC - " + name);
     r->view = std::make_unique<VncView>(
         c,
@@ -185,10 +186,11 @@ int OpenSession(const char* profileId, const char* variant, int, int, const TnSe
             plugin::CopyOut("Choose a computer to connect to.", error, errorSize);
             return 0;
         }
-        return Start(VncAddress(host, port), host, port, false, io, out, error, errorSize);
+        return Start(VncAddress(host, port), host, port, false, "", io, out, error, errorSize);
     }
     for (const VncHost& h : g_hosts)
-        if (id == "host:" + h.name) return Start(h.name, h.host, h.port, h.viewOnly, io, out, error, errorSize);
+        if (id == "host:" + h.name)
+            return Start(h.name, h.host, h.port, h.viewOnly, h.passwordFrom, io, out, error, errorSize);
     plugin::CopyOut("That VNC host is no longer saved.", error, errorSize);
     return 0;
 }

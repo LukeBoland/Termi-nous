@@ -33,6 +33,7 @@
     <ClCompile Include="RdpControl.cpp" />
     <ClCompile Include="RdpHosts.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
+    <ClCompile Include="..\..\src\SecretVault.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="RdpHosts.h" />

@@ -3333,6 +3333,10 @@ static void TestFtpParsing() {
           back.security == Security::kExplicitTls && back.port == 21 && back.name == "h");
     CHECK(Json::Parse(R"([{"host": "bad host"}, {"host": "h", "user": "a\nb"}, {"host": "ok", "port": 70000}, {"host": "fine"}])", j) &&
           SitesFromJson(j).size() == 1);
+    // A saved password named: kept; one that can't name an entry is dropped rather than the site.
+    site.passwordFrom = "vault:ftp-files";
+    CHECK(SiteFromJson(SiteToJson(site), back) && back == site && SiteToJson(site)["passwordFrom"].asString() == "vault:ftp-files");
+    CHECK(Json::Parse(R"({"host": "h", "passwordFrom": "nonsense"})", j) && SiteFromJson(j, back) && back.passwordFrom.empty());
     const unsigned char bytes[] = {0xab, 0x01};
     CHECK(FormatFingerprint(bytes, 2) == "AB:01");
 }
@@ -3937,6 +3941,15 @@ static void TestRdp() {
     Json one = Json::MakeArray();
     one.push(RdpHostToJson(h));
     CHECK(LoadRdpHosts(one, nullptr).size() == 1 && !LoadRdpHosts(one, nullptr)[0].nla);
+    // A saved password to sign in with.
+    CHECK(!RdpHostToJson(h).has("passwordFrom"));
+    h.passwordFrom = "cred:rdp/build";
+    CHECK(ValidateRdpHost(h).empty() && RdpHostToJson(h)["passwordFrom"].asString() == "cred:rdp/build");
+    Json withPassword = Json::MakeArray();
+    withPassword.push(RdpHostToJson(h));
+    CHECK(LoadRdpHosts(withPassword, nullptr).size() == 1 && LoadRdpHosts(withPassword, nullptr)[0] == h);
+    h.passwordFrom = "plain text";
+    CHECK(!ValidateRdpHost(h).empty());
 }
 
 // VNC: addresses, saved hosts, and the RFB protocol against bytes written out by hand.
@@ -4004,7 +4017,15 @@ static void TestVnc() {
     CHECK(hosts.size() == 1 && hosts[0] == h && warnings.size() == 1);
     h.port = 5900;
     h.viewOnly = false;
-    CHECK(!VncHostToJson(h).has("port") && !VncHostToJson(h).has("viewOnly"));
+    CHECK(!VncHostToJson(h).has("port") && !VncHostToJson(h).has("viewOnly") && !VncHostToJson(h).has("passwordFrom"));
+    h.passwordFrom = "vault:lab-vnc";
+    Json withPassword = Json::MakeArray();
+    withPassword.push(VncHostToJson(h));
+    CHECK(ValidateVncHost(h).empty() && LoadVncHosts(withPassword, nullptr).size() == 1 &&
+          LoadVncHosts(withPassword, nullptr)[0].passwordFrom == "vault:lab-vnc");
+    h.passwordFrom = "vault:";
+    CHECK(!ValidateVncHost(h).empty());
+    h.passwordFrom.clear();
     h.host = "a b";
     CHECK(!ValidateVncHost(h).empty());
 

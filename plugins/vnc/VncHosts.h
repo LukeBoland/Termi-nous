@@ -13,9 +13,11 @@ struct VncHost {
     std::string host;      // a host name or IP address; IPv6 in brackets
     int port = 5900;
     bool viewOnly = false; // shows the screen without sending the keyboard and mouse
+    std::string passwordFrom;  // the server's password, saved elsewhere ("vault:<name>" or "cred:<target>"), or none
 
     bool operator==(const VncHost& o) const {
-        return name == o.name && host == o.host && port == o.port && viewOnly == o.viewOnly;
+        return name == o.name && host == o.host && port == o.port && viewOnly == o.viewOnly &&
+               passwordFrom == o.passwordFrom;
     }
 };
 

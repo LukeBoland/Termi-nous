@@ -368,39 +368,41 @@ A tunnel that needs a password, a key's passphrase or a decision about a new hos
 
 ## Remote Desktop
 
-The *RDP* tab (`Ctrl+Alt+F11`) opens Remote Desktop sessions in panes. *Remote Desktop Connection* offers the computers Remote Desktop Connection has connected to lately, and *Another computer...* asks for one (`name`, `name:port` or `[IPv6]:port`). *Add a host...* and *Remote Desktop Hosts...* in the command palette keep hosts with a name, the port, a user name to suggest, the administrative session (`/admin`) and whether to sign in through Windows first.
+The *RDP* tab (`Ctrl+Alt+F11`) opens Remote Desktop sessions in panes. *Remote Desktop Connection* offers the computers Remote Desktop Connection has connected to lately, and *Another computer...* asks for one (`name`, `name:port` or `[IPv6]:port`). *Add a host...* and *Remote Desktop Hosts...* in the command palette keep hosts with a name, the port, a user name to suggest, a saved password to sign in with, the administrative session (`/admin`) and whether to sign in through Windows first.
 
 It is Windows' own Remote Desktop control (`mstscax.dll`, what Remote Desktop Connection itself is built on) at work, in the pane:
 
 - The remote desktop fills the pane, and follows it when the pane or the window changes size (dynamic resolution, where the computer supports it, as Windows and xrdp do). *Pop Out or Put Back the Window in This Pane* in the command palette makes it a window of its own, which can be resized, maximized or moved to another monitor, and puts it back.
 - The keyboard goes to the remote computer while its pane is the active one. The clipboard is shared both ways.
 - The certificate warning, for a computer whose certificate can't be checked, comes up over the pane, as in Remote Desktop Connection.
-- **Sign in through Windows first** (Network Level Authentication, the usual for Windows computers, and what *Another computer...* uses) has Windows ask for the password before connecting, and save it if you let it (in Windows Credential Manager). Turn it off for computers that show their own sign-in screen, such as Linux with xrdp: you then sign in on the remote screen, in the pane. Either way the password is never seen by Termi-nous. A host's user name is filled in for you.
+- **Sign in through Windows first** (Network Level Authentication, the usual for Windows computers, and what *Another computer...* uses) has Windows ask for the password before connecting, and save it if you let it (in Windows Credential Manager). Turn it off for computers that show their own sign-in screen, such as Linux with xrdp: you then sign in on the remote screen, in the pane. Either way the password is never seen by Termi-nous, unless the host names one. A host's user name is filled in for you.
+- **Password from** names a saved password for a host to sign in with, so that Windows needn't ask: a Secret Vault entry, `vault:<name>`, or a generic Windows Credential Manager entry, `cred:<name>`, as `cmdkey /generic` saves them; the box lists those there are. Termi-nous reads it as the session starts, hands it to Remote Desktop and wipes its own copy. `settings.json` holds only the name (`"passwordFrom"`). If the entry isn't there, the pane says so and Windows asks as usual.
 - Closing the tab disconnects, as closing Remote Desktop Connection does: the remote session goes on, to be connected to again. When the session ends there (you sign out, or the computer ends it) or the connection fails, the pane says why.
 
 ```jsonc
 "rdpHosts": [
   { "name": "Build server", "host": "build01.example.com", "user": "EXAMPLE\\builder" },
-  { "name": "Lab", "host": "10.0.0.20", "port": 3390, "admin": true },
+  { "name": "Lab", "host": "10.0.0.20", "port": 3390, "admin": true, "passwordFrom": "vault:lab-admin" },
   { "name": "Linux desktop", "host": "192.0.2.30", "user": "me", "nla": false }
 ]
 ```
 
 ## VNC
 
-The *VNC* tab (`Ctrl+Alt+F12`) opens VNC sessions in panes, with a VNC client of Termi-nous's own. *VNC Connection* asks for a computer, written as VNC writes it: `name` (display 0, port 5900), `name:1` (display 1, port 5901), `name::5999` (a port), and IPv6 in brackets (`[fe80::1]:1`). *Add a host...* and *VNC Hosts...* in the command palette keep hosts with a name, the port, and whether to only view the screen.
+The *VNC* tab (`Ctrl+Alt+F12`) opens VNC sessions in panes, with a VNC client of Termi-nous's own. *VNC Connection* asks for a computer, written as VNC writes it: `name` (display 0, port 5900), `name:1` (display 1, port 5901), `name::5999` (a port), and IPv6 in brackets (`[fe80::1]:1`). *Add a host...* and *VNC Hosts...* in the command palette keep hosts with a name, the port, a saved password, and whether to only view the screen.
 
 - The remote screen is scaled to fit the pane, keeping its shape, with black bands around it where the shapes differ. *Pop Out or Put Back the Window in This Pane* makes it a window of its own, which can be resized or maximized.
 - The keyboard and mouse go to the remote computer while its pane is the active one: Ctrl and Alt shortcuts as they are, AltGr characters, characters made with dead keys (such as ´ then e for é, composed by Windows), and the mouse wheel. *VNC: Send Ctrl+Alt+Del* in the command palette sends that. A host marked *view only* gets neither.
 - The clipboard is shared both ways. VNC's clipboard carries Latin-1 only, so characters outside it (such as `€`) arrive as `?`.
 - When the server wants a password, a box asks for it, and *Remember it* keeps it in Windows Credential Manager (as `Termi-nous VNC host:port`) so it isn't asked for again. A password that is refused is asked for again, up to three times, and a remembered one that is refused is forgotten. VNC passwords are 8 characters at most.
+- A host's **Password from** names the server's password saved elsewhere, tried before any other: a Secret Vault entry, `vault:<name>`, or a generic Windows Credential Manager entry, `cred:<name>`, as `cmdkey /generic` saves them; the box lists those there are. If the server refuses it, the pane says so and the box asks; the entry itself is left alone.
 - Sign-in is VNC's password or none. Servers that insist on another kind (VeNCrypt or TLS, as TigerVNC does by default, or Apple's) say so when connecting; set them to allow a VNC password (TigerVNC: `-SecurityTypes VncAuth`). VNC's password sign-in doesn't encrypt the session, so outside your own network use it through an SSH tunnel (see [SSH](#ssh-tunnels)).
 - The screen comes compressed with ZRLE where the server offers it (as TigerVNC, x11vnc, RealVNC and most others do), with a zlib decompressor of Termi-nous's own, and otherwise as Hextile, RRE, CopyRect or Raw. Tight isn't supported.
 - Closing the tab disconnects. When the server ends the session or the connection fails, the pane says why.
 
 ```jsonc
 "vncHosts": [
-  { "name": "Lab Linux", "host": "10.0.0.30", "port": 5901 },
+  { "name": "Lab Linux", "host": "10.0.0.30", "port": 5901, "passwordFrom": "cred:lab-vnc" },
   { "name": "Kiosk", "host": "kiosk.example.com", "viewOnly": true }
 ]
 ```
@@ -449,7 +451,7 @@ Over telnet, the bytes are sent as telnet needs them (0xFF doubled, a lone CR fo
 
 ## FTP
 
-Choose *FTP Sites...* in the command palette, or in the SSH tab's menu, to browse the files on an FTP server in a window of their own. *New Site...* saves a site: its host and port, a user name (empty to log in as anonymous), how it is protected, and a folder to start in. Sites are kept under `ftpSites` in `settings.json`. Passwords aren't saved: *Connect* asks for one, and Termi-nous keeps it in memory only while connected, to connect again when the server drops an idle connection.
+Choose *FTP Sites...* in the command palette, or in the SSH tab's menu, to browse the files on an FTP server in a window of their own. *New Site...* saves a site: its host and port, a user name (empty to log in as anonymous), how it is protected, a folder to start in, and where its password is saved, if it is. Sites are kept under `ftpSites` in `settings.json`. Passwords aren't saved there: *Connect* asks for one, or reads the one the site's *Password from* names (a Secret Vault entry, `vault:<name>`, or a generic Windows Credential Manager entry, `cred:<name>`, as `cmdkey /generic` saves them; the box lists those there are; `"passwordFrom"`), asking instead if the server refuses it. Termi-nous keeps the password in memory only while connected, to connect again when the server drops an idle connection.
 
 - **Protection:** *FTP over TLS, required* (explicit FTPS, `AUTH TLS`, the default) won't go on if the server doesn't offer TLS. *FTP over TLS from the start* is implicit FTPS, usually on port 990. *Plain FTP* sends the password and files unprotected, so choose it only for a server that offers nothing else, on a network you trust. TLS is Windows' own, and covers the files as well as the commands.
 - **Certificates:** a certificate Windows trusts for the host is accepted. For any other, such as a device's self-signed one, Termi-nous shows why it isn't trusted and its SHA-256 fingerprint, and asks whether to trust it for that site. Saying yes saves the fingerprint with the site (`certificate`), and from then on that certificate alone is accepted.

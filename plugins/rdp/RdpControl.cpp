@@ -249,8 +249,21 @@ void RdpControl::Connect() {
         nonScriptable->put_PromptForCredentials(VARIANT_FALSE);
         nonScriptable->put_NegotiateSecurityLayer(VARIANT_TRUE);
         nonScriptable->put_AllowCredentialSaving(VARIANT_TRUE);
+        if (!connection_.password.empty()) {
+            // The host's saved password (passwordFrom), so that Windows needn't ask.
+            std::wstring wide = Utf8ToWide(connection_.password);
+            BSTR secret = SysAllocStringLen(wide.data(), static_cast<UINT>(wide.size()));
+            SecureZeroMemory(wide.data(), wide.size() * sizeof(wchar_t));
+            if (secret) {
+                nonScriptable->put_ClearTextPassword(secret);
+                SecureZeroMemory(secret, SysStringByteLen(secret));
+                SysFreeString(secret);
+            }
+        }
         nonScriptable->Release();
     }
+    SecureZeroMemory(connection_.password.data(), connection_.password.size());
+    connection_.password.clear();
     const HRESULT hr = client->Connect();
     client->Release();
     if (FAILED(hr)) {

@@ -1,5 +1,7 @@
 #include "VncHosts.h"
 
+#include "SecretVault.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -35,6 +37,7 @@ std::string ValidateVncHost(const VncHost& h) {
     if (h.host.empty()) return "Enter the computer's name or IP address.";
     if (!ValidHostName(h.host)) return "The computer must be a host name or IP address (IPv6 in brackets), without spaces.";
     if (h.port < 1 || h.port > 65535) return "The port must be between 1 and 65535.";
+    if (std::string bad = ValidateCredentialRef(h.passwordFrom); !bad.empty()) return bad;
     return {};
 }
 
@@ -44,6 +47,7 @@ Json VncHostToJson(const VncHost& h) {
     j.set("host", h.host);
     if (h.port != 5900) j.set("port", h.port);
     if (h.viewOnly) j.set("viewOnly", true);
+    if (!h.passwordFrom.empty()) j.set("passwordFrom", h.passwordFrom);
     return j;
 }
 
@@ -56,6 +60,7 @@ std::vector<VncHost> LoadVncHosts(const Json& list, std::vector<std::string>* wa
         h.name = j["name"].asString(h.host);
         h.port = j["port"].asInt(5900);
         h.viewOnly = j["viewOnly"].asBool(false);
+        h.passwordFrom = j["passwordFrom"].asString();
         std::string error = ValidateVncHost(h);
         if (error.empty() && std::any_of(out.begin(), out.end(), [&](const VncHost& o) { return o.name == h.name; }))
             error = "The name is used more than once.";

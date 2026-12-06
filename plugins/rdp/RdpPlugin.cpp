@@ -12,6 +12,7 @@
 #include "RdpControl.h"
 #include "RdpDialog.h"
 #include "RdpHosts.h"
+#include "SecretVault.h"
 #include "Utf.h"
 
 namespace {
@@ -74,7 +75,7 @@ struct Running {
 std::set<Running*> g_running;
 
 int Start(const std::string& name, const std::string& host, int port, const std::string& user, bool admin, bool nla,
-          const TnSessionIo* io, TnSession* out, char* error, size_t errorSize) {
+          const std::string& passwordFrom, const TnSessionIo* io, TnSession* out, char* error, size_t errorSize) {
     auto* r = new Running;
     r->io = *io;
     RdpConnection c;
@@ -84,6 +85,10 @@ int Start(const std::string& name, const std::string& host, int port, const std:
     c.admin = admin;
     c.nla = nla;
     c.title = Utf8ToWide("Remote Desktop - " + name);
+    std::string note;
+    if (!passwordFrom.empty() && !ReadCredentialRef(passwordFrom, c.password))
+        note = "There is no saved password " + passwordFrom + ", so it is asked for instead.\r\n";
+    const bool saved = !c.password.empty();
     const std::string address = RdpAddress(host, port);
     r->control = std::make_unique<RdpControl>(
         c,
@@ -92,6 +97,7 @@ int Start(const std::string& name, const std::string& host, int port, const std:
             r->io.Output(r->io.context, line.data(), line.size());
         },
         [r](int reason) { r->io.Exited(r->io.context, reason); });
+    SecureZeroMemory(c.password.data(), c.password.size());  // the control has its own copy
     std::string problem;
     if (!r->control->Start(plugin::MainWindow(), problem)) {
         delete r;
@@ -99,8 +105,10 @@ int Start(const std::string& name, const std::string& host, int port, const std:
         return 0;
     }
     const std::string intro = "\x1b[90mRemote Desktop to " + address + (admin ? " (administrative session)" : "") +
-                              (nla ? ". Windows asks for the password if it hasn't saved it.\r\n" : ". The computer asks you to sign in.\r\n") +
-                              "Closing this tab disconnects, leaving the remote session as it is.\x1b[0m\r\n";
+                              (saved ? ", signing in with the password from " + passwordFrom + ".\r\n"
+                               : nla ? ". Windows asks for the password if it hasn't saved it.\r\n"
+                                     : ". The computer asks you to sign in.\r\n") +
+                              note + "Closing this tab disconnects, leaving the remote session as it is.\x1b[0m\r\n";
     r->io.Output(r->io.context, intro.data(), intro.size());
     plugin::Host()->EmbedWindow(plugin::Host()->host, r->io.context, r->control->window());
     g_running.insert(r);
@@ -207,10 +215,11 @@ int OpenSession(const char* profileId, const char* variant, int, int, const TnSe
             plugin::CopyOut("Choose a computer to connect to.", error, errorSize);
             return 0;
         }
-        return Start(RdpAddress(host, port), host, port, "", false, true, io, out, error, errorSize);
+        return Start(RdpAddress(host, port), host, port, "", false, true, "", io, out, error, errorSize);
     }
     for (const RdpHost& h : g_hosts)
-        if (id == "host:" + h.name) return Start(h.name, h.host, h.port, h.user, h.admin, h.nla, io, out, error, errorSize);
+        if (id == "host:" + h.name)
+            return Start(h.name, h.host, h.port, h.user, h.admin, h.nla, h.passwordFrom, io, out, error, errorSize);
     plugin::CopyOut("That Remote Desktop host is no longer saved.", error, errorSize);
     return 0;
 }

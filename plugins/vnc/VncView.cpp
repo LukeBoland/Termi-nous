@@ -8,6 +8,7 @@
 #include <windowsx.h>
 #include <ws2tcpip.h>
 
+#include "SecretVault.h"
 #include "Utf.h"
 
 #pragma comment(lib, "ws2_32.lib")
@@ -244,18 +245,27 @@ void VncView::Run() {
     const std::wstring target = CredentialTarget(connection_.host, connection_.port);
     std::string error;
     int code = 1;  // 0 for an ordinary end: the server closing a session, or the password box cancelled
-    bool useSaved = true, finished = false;
+    bool useSaved = true, useFrom = !connection_.passwordFrom.empty(), finished = false;
     for (int attempt = 0; attempt < kTries && !stopping_ && !finished; ++attempt) {
         Status("Connecting to " + address + "...");
         if (!Connect(error)) break;
         SocketReader reader(socket_);
         ViewWriter writer([this](const std::string& bytes) { return Send(bytes); });
         std::string password;
-        bool remember = false, fromSaved = false;
+        bool remember = false, fromSaved = false, fromRef = false;
         RfbServerInfo info;
         const auto result = RfbHandshake(
             reader, writer,
             [&](std::string& secret) {
+                // The host's own saved password first, then one remembered here, then the box.
+                if (useFrom) {
+                    if (ReadCredentialRef(connection_.passwordFrom, secret)) {
+                        fromRef = true;
+                        return true;
+                    }
+                    Status("There is no saved password " + connection_.passwordFrom + ".");
+                    useFrom = false;
+                }
                 if (useSaved && SavedPassword(target, secret)) {
                     fromSaved = true;
                     return true;
@@ -268,7 +278,11 @@ void VncView::Run() {
         if (result == RfbHandshakeResult::WrongPassword) {
             SecureZeroMemory(password.data(), password.size());
             CloseSocket();
-            if (fromSaved) {
+            if (fromRef) {
+                Status("The password from " + connection_.passwordFrom + " was refused.");
+                useFrom = false;
+                --attempt;  // that one wasn't asked for
+            } else if (fromSaved) {
                 CredDeleteW(target.c_str(), CRED_TYPE_GENERIC, 0);
                 Status("The saved password was refused, so it has been forgotten.");
                 useSaved = false;

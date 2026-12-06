@@ -4,6 +4,8 @@
 #include <cctype>
 #include <sstream>
 
+#include "SecretVault.h"
+
 namespace tn::ftp {
 
 namespace {
@@ -378,6 +380,7 @@ Json SiteToJson(const Site& s) {
     j.set("security", SecurityName(s.security));
     if (!s.folder.empty()) j.set("folder", s.folder);
     if (!s.certificate.empty()) j.set("certificate", s.certificate);
+    if (!s.passwordFrom.empty()) j.set("passwordFrom", s.passwordFrom);
     return j;
 }
 
@@ -395,6 +398,8 @@ bool SiteFromJson(const Json& j, Site& out) {
     s.folder = j["folder"].asString();
     if (!s.folder.empty() && !SafeArgument(s.folder)) s.folder.clear();
     s.certificate = j["certificate"].asString();
+    s.passwordFrom = j["passwordFrom"].asString();
+    if (!ValidateCredentialRef(s.passwordFrom).empty()) s.passwordFrom.clear();
     out = s;
     return true;
 }

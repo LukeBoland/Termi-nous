@@ -74,13 +74,15 @@ enum class Security {
     kNone,         // plain FTP: the password and files cross the network as they are
 };
 
-// A saved site, under "ftpSites" in settings.json. The password is never saved.
+// A saved site, under "ftpSites" in settings.json. The password is never saved there: it is asked for, or read from
+// the Secret Vault or Windows Credential Manager entry `passwordFrom` names.
 struct Site {
     std::string name, host, user;  // an empty user logs in as "anonymous"
     int port = 21;
     Security security = Security::kExplicitTls;
     std::string folder;        // where to start, if not the login's own folder
     std::string certificate;   // the SHA-256 fingerprint of a certificate the user chose to trust for this site
+    std::string passwordFrom;  // "vault:<name>" or "cred:<target>", or empty to ask
     bool operator==(const Site&) const = default;
 };
 

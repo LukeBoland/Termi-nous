@@ -56,6 +56,8 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **Everything Search's *Start Everything*** (now a command-palette entry) when Everything isn't running (it would mean closing the user's Everything first).
 - [ ] **Find Files with the Everything plugin unloaded** from the Plugins page while Termi-nous runs, so the built-in Windows Search answers at once.
 - [ ] **Tab bar scrolling by mouse and real keys**: clicking the arrows (and a dimmed one doing nothing), the real `Ctrl+Alt+F1`/`F12` with the bar hidden (auto-hide on), and the arrows' dots for a bell or new output in a tab scrolled out of view.
+- [ ] **RDP *Password from***: a host signing in with its saved password (needs a Remote Desktop server), with and without NLA, and a missing entry saying so before Windows asks.
+- [ ] **The *Password from* boxes** in the RDP, VNC and FTP host editors: the entries listed, one chosen and saved, and one that can't name an entry refused.
 - [ ] **The plugins added since the plugin tests** (AI Agents, Containers, Everything Search, Password Managers) unloaded and loaded again from the Plugins page while running, including AI Agents refusing to unload while it looks in WSL.
 - [ ] **The files sidebar:** dropping files and folders onto it from Explorer, and an actual mouse drag out of it into Explorer.
 - [ ] **The Administrator shells' approval prompt** (Windows is set to approve without asking).

@@ -35,6 +35,7 @@
     <ClCompile Include="Rfb.cpp" />
     <ClCompile Include="Inflate.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
+    <ClCompile Include="..\..\src\SecretVault.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="VncHosts.h" />

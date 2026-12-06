@@ -17,6 +17,7 @@ struct RdpConnection {
     bool admin = false;
     bool nla = true;     // Windows' sign-in (CredSSP) before connecting
     std::wstring title;  // the window's, when it is a window of its own
+    std::string password;  // a saved one to sign in with, given to Remote Desktop and wiped; empty lets Windows ask
 };
 
 class RdpControl {
