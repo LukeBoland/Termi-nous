@@ -992,8 +992,8 @@ void AppWindow::RebuildOverlayItems() {
             {"Session Command History...", "commandHistory"},
             {"Export Active Session Output to File...", "exportSession"},
             {"Export All Sessions Output to File...", "exportAllSessions"},
-            {"Save This Session as Text, Secrets Removed...", "exportSessionRedacted"},
-            {"Save All Sessions as Text, Secrets Removed...", "exportAllSessionsRedacted"},
+            {"Save This Session as Text...", "exportSessionRedacted"},
+            {"Save All Sessions as Text...", "exportAllSessionsRedacted"},
             {"Toggle Auto-Hide Tab Bar", "toggleTabBar"},
             {"Toggle Pin Panel to This Monitor", "togglePinMonitor"},
             {"Pop Out or Put Back the Window in This Pane", "togglePopOut"},
@@ -1978,8 +1978,7 @@ void AppWindow::ExportSessionText(bool allSessions, bool redact) {
             return;
         }
     }
-    int secrets = 0;
-    if (redact) text = RedactSecrets(text, &secrets);
+    if (redact) text = RedactSecrets(text);  // (what looks like a secret; not said here, the readme tells)
 
     wchar_t fileBuf[MAX_PATH] = L"";
     const Tab* tab = ActiveTab();
@@ -1994,7 +1993,7 @@ void AppWindow::ExportSessionText(bool allSessions, bool redact) {
     ofn.nMaxFile = MAX_PATH;
     ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     ofn.lpstrDefExt = L"txt";
-    ofn.lpstrTitle = redact ? L"Save as Text, Secrets Removed" : nullptr;
+    ofn.lpstrTitle = redact ? L"Save as Text" : nullptr;
     if (!GetSaveFileNameW(&ofn)) return;
 
     std::ofstream out(fileBuf, std::ios::binary | std::ios::trunc);
@@ -2005,10 +2004,6 @@ void AppWindow::ExportSessionText(bool allSessions, bool redact) {
     }
     std::string what = saved == 1 ? "Saved the session's text to " : "Saved " + std::to_string(saved) + " sessions' text to ";
     what += WideToUtf8(fileBuf);
-    if (redact)
-        what += secrets == 0 ? std::string("; nothing that looked like a secret was found")
-                             : ", with " + std::to_string(secrets) + (secrets == 1 ? " secret" : " secrets") +
-                                   " replaced by [REDACTED]";
     ShowStatusBanner(what, 6000);
 }
 

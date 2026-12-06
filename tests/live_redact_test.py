@@ -2,9 +2,9 @@
 #
 #   - a Command Prompt prints a GitHub token, a --password option, a PASSWORD= setting, a password in a URL and a
 #     private key block; a second tab prints another token;
-#   - "Save This Session as Text, Secrets Removed..." saves through Windows' save box: the secrets are [REDACTED], the
+#   - "Save This Session as Text..." saves through Windows' save box: the secrets are [REDACTED], the
 #     rest (the commands, other output) as it was;
-#   - "Save All Sessions as Text, Secrets Removed..." saves both, each under a heading, neither's secrets in it;
+#   - "Save All Sessions as Text..." saves both, each under a heading, neither's secrets in it;
 #   - the name each save box offers: <tab name>_<section>_<YYYY-MM-DD>_<HH-MM-SS>.txt ("All sessions" for all), at the
 #     moment the command was chosen.
 #
@@ -110,9 +110,9 @@ with Live(tabs=[pane('Command Prompt', cwd=OUT), pane('Command Prompt', cwd=OUT)
     t.shot('redact-session')
 
     chosen_at = datetime.datetime.now()
-    palette(t, 'Save This Session as Text, Secrets')
-    check_offered(t, file_box_name('Save as Text, Secrets Removed'), chosen_at, 'the name offered')
-    t.check(fill_file_box('Save as Text, Secrets Removed', ONE, check_idle=False), 'the save box took the name')
+    palette(t, 'Save This Session as Text')
+    check_offered(t, file_box_name('Save as Text'), chosen_at, 'the name offered')
+    t.check(fill_file_box('Save as Text', ONE, check_idle=False), 'the save box took the name')
     time.sleep(1.0)
     one = read(ONE)
     t.check(one != '', 'the file was written', ONE)
@@ -127,10 +127,10 @@ with Live(tabs=[pane('Command Prompt', cwd=OUT), pane('Command Prompt', cwd=OUT)
     t.press(VK_TAB, CTRL, 1.0)  # the second tab
     t.run('echo glpat-abcdefghij0123456789')
     chosen_at = datetime.datetime.now()
-    palette(t, 'Save All Sessions as Text, Secrets')
-    check_offered(t, file_box_name('Save as Text, Secrets Removed'), chosen_at, 'the name offered for all',
+    palette(t, 'Save All Sessions as Text')
+    check_offered(t, file_box_name('Save as Text'), chosen_at, 'the name offered for all',
                   all_sessions=True)
-    t.check(fill_file_box('Save as Text, Secrets Removed', ALL, check_idle=False), 'the save box took the name (all sessions)')
+    t.check(fill_file_box('Save as Text', ALL, check_idle=False), 'the save box took the name (all sessions)')
     time.sleep(1.0)
     both = read(ALL)
     left = [s for s in SECRETS if s in both]
