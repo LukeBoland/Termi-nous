@@ -21,6 +21,7 @@
 #include "../plugins/tftp/Tftp.h"
 #include "../plugins/telnet/Telnet.h"
 #include "../plugins/telnet/TelnetHosts.h"
+#include "../src/Accessibility.h"
 #include "../src/AuditLog.h"
 #include "../src/ConnectionBook.h"
 #include "../src/IconPack.h"
@@ -2298,6 +2299,56 @@ static void TestTunnels() {
 
     CHECK(RetryDelayMs(1) == 2000 && RetryDelayMs(2) == 4000 && RetryDelayMs(5) == 32000);
     CHECK(RetryDelayMs(6) == 60000 && RetryDelayMs(100) == 60000);
+}
+
+static void TestAccessibility() {
+    // Accessible window names and privacy masking.
+    CHECK(BuildAccessibleWindowName("cmd.exe", "Command Prompt", "C:\\work", false, false, false) ==
+          "Termi-nous - cmd.exe, Command Prompt (C:\\work)");
+    CHECK(BuildAccessibleWindowName("PowerShell", "PowerShell", "C:\\secret\\dir", true, true, true) ==
+          "Termi-nous - PowerShell [Admin] [Recording] [Privacy]");
+    CHECK(BuildAccessibleWindowName("", "SSH", "", false, false, false) == "Termi-nous - SSH");
+
+    // Overlay navigation announcements.
+    CHECK(BuildOverlayAnnouncement("Command Palette", "Settings...", 0, 42) == "Command Palette: Settings..., 1 of 42");
+    CHECK(BuildOverlayAnnouncement("Find", "", 0, 0) == "Find");
+
+    // Terminal text snapshot: scrollback tail, visible viewport offsets, and cursor offset.
+    {
+        Terminal term(40, 4, 100);
+        term.Feed("line1\r\nline2\r\nline3\r\nline4\r\nline5\r\nprompt> hi");
+        const AccessibleSnapshot snap = BuildTerminalSnapshot(term, 10);
+        CHECK(snap.text.find(L"line1") != std::wstring::npos);
+        CHECK(snap.text.find(L"prompt> hi") != std::wstring::npos);
+        CHECK(snap.visibleStart > 0 && snap.visibleEnd == static_cast<int>(snap.text.size()));
+        const std::wstring visible = snap.text.substr(static_cast<size_t>(snap.visibleStart));
+        CHECK(visible.find(L"line1") == std::wstring::npos && visible.find(L"prompt> hi") != std::wstring::npos);
+        CHECK(snap.cursorOffset == static_cast<int>(snap.text.size()));
+
+        // Bounded scrollback tail.
+        const AccessibleSnapshot capped = BuildTerminalSnapshot(term, 1);
+        CHECK(capped.text.find(L"line1") == std::wstring::npos && capped.text.find(L"line2") != std::wstring::npos);
+    }
+
+    // Text-range expansion and cursor movement across Character, Word, Line, Document.
+    {
+        const std::wstring sample = L"hello world\nsecond_line here\nthird";
+        int s = 1, e = 1;
+        ExpandAccessibleRange(sample, s, e, AccessibleTextUnit::Word);
+        CHECK(sample.substr(static_cast<size_t>(s), static_cast<size_t>(e - s)) == L"hello");
+        s = 14;
+        e = 14;
+        ExpandAccessibleRange(sample, s, e, AccessibleTextUnit::Line);
+        CHECK(sample.substr(static_cast<size_t>(s), static_cast<size_t>(e - s)) == L"second_line here\n");
+        ExpandAccessibleRange(sample, s, e, AccessibleTextUnit::Document);
+        CHECK(s == 0 && e == static_cast<int>(sample.size()));
+
+        CHECK(MoveAccessibleOffset(sample, 0, AccessibleTextUnit::Character, 3) == 3);
+        CHECK(MoveAccessibleOffset(sample, 0, AccessibleTextUnit::Word, 1) == 6);  // "world"
+        CHECK(MoveAccessibleOffset(sample, 0, AccessibleTextUnit::Line, 1) == 12);  // "second_line"
+        CHECK(MoveAccessibleOffset(sample, 12, AccessibleTextUnit::Line, -1) == 0);
+        CHECK(MoveAccessibleOffset(sample, 5, AccessibleTextUnit::Document, 1) == static_cast<int>(sample.size()));
+    }
 }
 
 static void TestIconPacks() {
@@ -5481,6 +5532,7 @@ int main() {
     TestSecretVault();
     TestConnectionBook();
     TestIconPacks();
+    TestAccessibility();
     TestTunnels();
     TestPowerShellVersions();
     TestSftp();

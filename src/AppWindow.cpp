@@ -141,6 +141,7 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const La
     HWND hwnd = CreateWindowExW(exStyle, wc.lpszClassName, L"Termi-nous", WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN, 0, 0, 1280, 800,
                                 nullptr, nullptr, hInstance, this);
     if (!hwnd) return false;
+    accessibility_.Attach(hwnd_, [this] { return BuildAccessibilitySnapshot(); });
 
     ApplyWindowBackdrop();
 
@@ -469,7 +470,14 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             DestroyWindow(hwnd_);
             return 0;
 
+        case WM_GETOBJECT: {
+            LRESULT uiaRes = 0;
+            if (accessibility_.HandleGetObject(wParam, lParam, uiaRes)) return uiaRes;
+            return DefWindowProcW(hwnd_, msg, wParam, lParam);
+        }
+
         case WM_DESTROY:
+            accessibility_.Detach();
             keyHook_.Stop();
             settingsDialog_.Close();
             if (bar_) DestroyWindow(bar_);
@@ -596,6 +604,8 @@ void AppWindow::CloseTab(size_t index) {
     }
     ResizeAllPanesToLayout();
     InvalidateRect(hwnd_, nullptr, FALSE);
+    accessibility_.NotifyNameChanged();
+    accessibility_.NotifyTextChanged();
 }
 
 void AppWindow::CloseActivePane() {
@@ -984,6 +994,19 @@ void AppWindow::OpenOverlay(OverlayMode mode) {
     }
     if (mode == OverlayMode::CommandPalette) workspaceNames_ = WorkspaceNames(LoadWorkspaceBook());
     RebuildOverlayItems();
+    const char* modeLabel = mode == OverlayMode::CommandPalette ? "Command Palette"
+                          : mode == OverlayMode::NewSessionLauncher ? "Session Launcher"
+                          : mode == OverlayMode::SearchBar ? "Find"
+                          : mode == OverlayMode::SearchAll ? "Find in All Sessions"
+                          : mode == OverlayMode::ClipboardHistory ? "Clipboard History"
+                          : mode == OverlayMode::CommandHistory ? "Command History"
+                          : mode == OverlayMode::ComparePanes ? "Compare Panes"
+                          : mode == OverlayMode::IconPacks ? "Choose Icon Pack"
+                          : mode == OverlayMode::SectionMenu ? "Section Menu"
+                                                             : "Dialog";
+    const std::string firstItem = renderState_.overlayItems.empty() ? std::string() : renderState_.overlayItems.front().label;
+    accessibility_.Announce(BuildOverlayAnnouncement(modeLabel, firstItem, 0,
+                                                     static_cast<int>(renderState_.overlayItems.size())));
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -2563,6 +2586,8 @@ void AppWindow::SwitchToTab(size_t index) {
     if (ActivePane()) ActivePane()->ClearAlerts();
     ResizeAllPanesToLayout();
     InvalidateRect(hwnd_, nullptr, FALSE);
+    accessibility_.NotifyNameChanged();
+    accessibility_.NotifyTextChanged();
 }
 
 // Moves to the next or previous open session, in the order the sections list them.
@@ -2583,7 +2608,23 @@ void AppWindow::ShowStatusBanner(const std::string& msg, UINT durationMs) {
     renderState_.statusBanner = msg;
     // Long enough to read, however long the caller asked for.
     SetTimer(hwnd_, kTimerStatus, BannerDuration(Utf8ToWide(msg).size(), durationMs), nullptr);
+    accessibility_.Announce(msg);
     InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+AccessibleSnapshot AppWindow::BuildAccessibilitySnapshot() {
+    const PaneSession* pane = ActivePane();
+    const Tab* tab = ActiveTab();
+    if (!pane) {
+        AccessibleSnapshot snap;
+        snap.name = L"Termi-nous";
+        return snap;
+    }
+    AccessibleSnapshot snap = BuildTerminalSnapshot(pane->terminal());
+    snap.name = Utf8ToWide(BuildAccessibleWindowName(pane->DisplayTitle(), tab ? tab->section : "",
+                                                     pane->terminal().workingDirectory(), renderState_.privacyMode,
+                                                     pane->isRecording(), pane->isElevated()));
+    return snap;
 }
 
 void AppWindow::DismissStatusBanner() {

@@ -32,6 +32,7 @@ add_library(terminous_core STATIC
     src/PaneDiff.cpp
     src/Theme.cpp
     src/IconPack.cpp
+    src/Accessibility.cpp
     src/Secrets.cpp
     src/SecretVault.cpp
     src/AuditLog.cpp
@@ -160,6 +161,8 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         comdlg32
         windowscodecs
         ole32
+        oleaut32
+        uiautomationcore
         advapi32
         user32
         gdi32

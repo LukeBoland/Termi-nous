@@ -153,6 +153,10 @@ Share SSH hosts, SSH tunnels, RDP/VNC/Telnet hosts, serial ports, FTP sites and 
 
 *Choose Icon Pack...* in the command palette switches between built-in icon packs (`none`, `minimal` Unicode symbols, `emoji` colour glyphs, and `nerd` Nerd Font glyphs) and any custom packs defined in `"iconPacks"` or imported via *Import Icon Pack from a File...*. Icons appear on section tabs and pane headers (resolution order: pack profile override → profile's `"icon"` → pack section → pack kind → pack fallback).
 
+## Accessibility (screen readers)
+
+Termi-nous exposes a Windows UI Automation provider (`IRawElementProviderSimple`, `ITextProvider`, `ITextRangeProvider`) for screen readers such as Narrator and NVDA: the terminal appears as a keyboard-focusable `terminal` document whose accessible name tracks the active session (hiding working directories in privacy mode), exposes its visible viewport and recent scrollback through `TextPattern`, and sends live announcements for status banners, tab switches and overlay menus (with zero overhead when no UI Automation client is listening).
+
 ## Comparing panes
 
 *Compare This Pane with Another...*, in the command palette, lists the other panes (this session's first) and opens a tab showing how the two differ: each pane's text line by line, as written (rows the terminal wrapped are joined again), the lines only in this pane red, those only in the other green, with three lines either side of each change in grey and a heading (`@@ -12,7 +12,7 @@`) giving where they are. Two command outputs, configurations printed from two servers, or a log before and after are quick to compare this way. The comparison is a snapshot: it doesn't follow the panes as they go on. Close its tab when done; it isn't saved with the sessions.

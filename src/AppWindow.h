@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "Accessibility.h"
 #include "Config.h"
 #include "KeyHook.h"
 #include "Renderer.h"
@@ -90,6 +91,7 @@ private:
     void ImportConnectionBook();
     void SyncConnectionBooks();
     void ImportIconPack();
+    AccessibleSnapshot BuildAccessibilitySnapshot();
     void SaveWorkspaceState() const;
     bool RestoreWorkspaceState();
     // Adds the tabs of a layout from SerializeWorkspace, after those open, and switches to the layout's active one;
@@ -211,6 +213,7 @@ private:
     Settings settings_;
     Renderer renderer_;
     KeyHook keyHook_;
+    TerminalAccessibility accessibility_;
     SettingsDialog settingsDialog_;
     std::unique_ptr<PluginManager> plugins_;
     std::map<HWND, Embedded> embedded_;
