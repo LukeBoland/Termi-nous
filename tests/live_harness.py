@@ -369,20 +369,7 @@ class Live:
             p = wintypes.POINT(0, 0)
             user32.ClientToScreen(self.hwnd, ctypes.byref(p))
             w, h = max(1, r.right), max(1, r.bottom)
-        screen = user32.GetDC(None)
-        mem = gdi32.CreateCompatibleDC(screen)
-        bmp = gdi32.CreateCompatibleBitmap(screen, w, h)
-        old = gdi32.SelectObject(mem, bmp)
-        gdi32.BitBlt(mem, 0, 0, w, h, screen, p.x, p.y, 0x00CC0020)  # SRCCOPY
-        gdi32.SelectObject(mem, old)
-        header = struct.pack('<IiiHHIIiiII', 40, w, -h, 1, 32, 0, 0, 0, 0, 0, 0)  # BITMAPINFOHEADER, top-down
-        info = ctypes.create_string_buffer(header, 40 + 16)
-        buf = ctypes.create_string_buffer(w * h * 4)
-        gdi32.GetDIBits(mem, bmp, 0, h, buf, info, 0)  # DIB_RGB_COLORS
-        gdi32.DeleteObject(bmp)
-        gdi32.DeleteDC(mem)
-        user32.ReleaseDC(None, screen)
-        return w, h, buf.raw
+        return screenshot_rect(p.x, p.y, w, h)
 
     def shot(self, name, folder=None, whole_monitor=False):
         """A screenshot saved as a PNG in %TEMP%\\tn-live (or folder), to look at; returns its path."""
@@ -402,6 +389,24 @@ class Live:
             self.failures += 1
             print('FAILED %s%s' % (what, ': ' + problem if problem else ''), flush=True)
         return ok
+
+
+def screenshot_rect(left, top, w, h):
+    """A rectangle of the screen, in real pixels, as (width, height, BGRA bytes top-down)."""
+    screen = user32.GetDC(None)
+    mem = gdi32.CreateCompatibleDC(screen)
+    bmp = gdi32.CreateCompatibleBitmap(screen, w, h)
+    old = gdi32.SelectObject(mem, bmp)
+    gdi32.BitBlt(mem, 0, 0, w, h, screen, left, top, 0x00CC0020)  # SRCCOPY
+    gdi32.SelectObject(mem, old)
+    header = struct.pack('<IiiHHIIiiII', 40, w, -h, 1, 32, 0, 0, 0, 0, 0, 0)  # BITMAPINFOHEADER, top-down
+    info = ctypes.create_string_buffer(header, 40 + 16)
+    buf = ctypes.create_string_buffer(w * h * 4)
+    gdi32.GetDIBits(mem, bmp, 0, h, buf, info, 0)  # DIB_RGB_COLORS
+    gdi32.DeleteObject(bmp)
+    gdi32.DeleteDC(mem)
+    user32.ReleaseDC(None, screen)
+    return w, h, buf.raw
 
 
 def colour_rows(w, h, data, r, g, b):

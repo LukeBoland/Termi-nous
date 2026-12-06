@@ -129,6 +129,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         src/SettingsDialog.cpp
         src/TabBar.cpp
         src/Renderer.cpp
+        src/Termi-nous.rc
     )
     target_link_libraries(Termi-nous PRIVATE
         terminous_core
