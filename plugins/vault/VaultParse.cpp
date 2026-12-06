@@ -142,6 +142,82 @@ std::vector<Entry> ParseDashlaneList(const std::string& json) {
     return out;
 }
 
+bool IsKeeperUid(const std::string& uid) {
+    if (uid.empty() || uid.size() > 64) return false;
+    for (unsigned char c : uid) {
+        if (!std::isalnum(c) && c != '_' && c != '-') return false;
+    }
+    return true;
+}
+
+std::string KeeperArguments(const std::string& command, const std::string& configPath) {
+    if (configPath.empty()) return command;
+    return "--config " + QuoteArgument(configPath) + " " + command;
+}
+
+namespace {
+
+bool IsKeeperCredentialType(const std::string& type) {
+    const std::string t = Lower(type);
+    return t.empty() || t == "login" || t == "general" || t == "servercredentials" || t == "databasecredentials" ||
+           t == "sshkeys" || t == "pamuser" || t == "pammachine" || t == "pamdatabase" || t == "pamdirectory";
+}
+
+bool ExtractKeeperFieldPassword(const Json& arr, std::string& out) {
+    if (!arr.isArray()) return false;
+    for (size_t i = 0; i < arr.size(); ++i) {
+        const Json& f = arr.at(i);
+        if (!f.isObject()) continue;
+        const std::string type = Lower(f["type"].asString());
+        if (type != "password" && type != "secret") continue;
+        const Json& val = f["value"];
+        if (val.isString() && !val.asString().empty()) {
+            out = val.asString();
+            return true;
+        }
+        if (val.isArray() && val.size() > 0 && val.at(0).isString() && !val.at(0).asString().empty()) {
+            out = val.at(0).asString();
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+std::vector<Entry> ParseKeeperList(const std::string& json) {
+    std::vector<Entry> out;
+    Json root;
+    if (!Json::Parse(json, root) || !root.isArray()) return out;
+    for (size_t i = 0; i < root.size(); ++i) {
+        const Json& item = root.at(i);
+        if (!item.isObject()) continue;
+        std::string uid = item["record_uid"].asString();
+        if (uid.empty()) uid = item["uid"].asString();
+        if (!IsKeeperUid(uid)) continue;
+        if (!IsKeeperCredentialType(item["type"].asString())) continue;
+        std::string title = item["title"].asString();
+        if (title.empty()) title = uid;
+        std::string user = item["login"].asString();
+        if (user.empty()) user = item["description"].asString();
+        out.push_back({"keeper", uid, title, user});
+    }
+    return out;
+}
+
+bool ParseKeeperPassword(const std::string& json, std::string& passwordOut) {
+    Wipe(passwordOut);
+    Json root;
+    if (!Json::Parse(json, root) || !root.isObject()) return false;
+    if (root["password"].isString() && !root["password"].asString().empty()) {
+        passwordOut = root["password"].asString();
+        return true;
+    }
+    if (ExtractKeeperFieldPassword(root["fields"], passwordOut)) return true;
+    if (ExtractKeeperFieldPassword(root["custom"], passwordOut)) return true;
+    return false;
+}
+
 std::string QuoteArgument(const std::string& arg) {
     if (!arg.empty() && arg.find_first_of(" \t\"") == std::string::npos) return arg;
     std::string out = "\"";

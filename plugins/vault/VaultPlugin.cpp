@@ -1,5 +1,5 @@
 // The Password Managers plugin: type a password or user name from Windows Credential Manager, 1Password, Bitwarden,
-// KeePassXC or Dashlane into the session in use, such as at a login or sudo prompt. Choosing an entry is the approval
+// KeePassXC, Dashlane or Keeper into the session in use, such as at a login or sudo prompt. Choosing an entry is the approval
 // for that one use. KeePass databases' master passwords, once given, are kept in memory until locked again.
 // Nothing it gets is kept, logged, put on the clipboard or shown: it is typed into the session and wiped.
 #include <atomic>
@@ -30,8 +30,9 @@ enum : WORD { kIdQuery = 100, kIdList, kIdStatus, kIdEnter, kIdUser, kIdUnlock, 
 enum : WPARAM { kListed = 1, kFetched, kUnlocked };
 constexpr UINT_PTR kTimerFilter = 1;
 
-std::wstring g_op, g_bw, g_kp, g_dl;   // the tools, where they are installed (g_kp: keepassxc-cli, g_dl: dcli)
-std::string g_bwSession;               // Bitwarden's session key once unlocked, in memory only
+std::wstring g_op, g_bw, g_kp, g_dl, g_kc;  // the tools, where they are installed (g_kp: keepassxc-cli, g_dl: dcli, g_kc: keeper)
+std::string g_kcConfig;                     // optional Keeper Commander config.json path from settings
+std::string g_bwSession;                    // Bitwarden's session key once unlocked, in memory only
 bool g_bwLocked = false;
 
 // A KeePass database from settings.json, and its master password once given, in memory only. `open` once unlocked:
@@ -69,6 +70,7 @@ std::wstring Expand(const wchar_t* s) {
 std::wstring FindTool(const wchar_t* name, std::initializer_list<const wchar_t*> usual) {
     wchar_t found[MAX_PATH];
     if (SearchPathW(nullptr, name, L".exe", MAX_PATH, found, nullptr)) return found;
+    if (SearchPathW(nullptr, name, L".cmd", MAX_PATH, found, nullptr)) return found;
     for (const wchar_t* u : usual) {
         const std::wstring p = Expand(u);
         const DWORD a = GetFileAttributesW(p.c_str());
@@ -83,10 +85,15 @@ void FindTools() {
     g_kp = FindTool(L"keepassxc-cli", {L"%ProgramFiles%\\KeePassXC\\keepassxc-cli.exe",
                                        L"%LOCALAPPDATA%\\Programs\\KeePassXC\\keepassxc-cli.exe"});
     g_dl = FindTool(L"dcli", {L"%APPDATA%\\npm\\dcli.cmd", L"%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\dcli.exe"});
+    g_kc = FindTool(L"keeper", {L"%ProgramFiles%\\Keeper Commander\\keeper.exe",
+                                L"%ProgramFiles(x86)%\\Keeper Commander\\keeper.exe",
+                                L"%LOCALAPPDATA%\\Programs\\Keeper Commander\\keeper.exe"});
+    const Json pmSettings = plugin::Setting("passwordManagers");
+    g_kcConfig = pmSettings["keeperConfig"].asString();
 
     // The KeePass databases named in settings.json, keeping the passwords given for those still there.
     std::vector<KeePassDb> dbs;
-    const Json list = plugin::Setting("passwordManagers")["keepassDatabases"];
+    const Json list = pmSettings["keepassDatabases"];
     for (size_t i = 0; list.isArray() && i < list.size(); ++i) {
         KeePassDb db;
         if (list.at(i).isObject()) {
@@ -251,6 +258,7 @@ std::wstring SourceName(const Entry& e) {
     if (e.source == "1password") return L"1Password";
     if (e.source == "bitwarden") return L"Bitwarden";
     if (e.source == "dashlane") return L"Dashlane";
+    if (e.source == "keeper") return L"Keeper";
     if (e.source == "keepass") return Utf8ToWide(FileName(e.where));
     return L"Windows";
 }
@@ -339,7 +347,7 @@ void List() {
     for (const KeePassDb& db : kpOpen) touch = touch || IsYubiKeySlot(db.options.yubikey);
     StartJob(touch ? L"Looking in your password managers... Touch your YubiKey if it flashes."
                    : L"Looking in your password managers...", [local, op = g_op, bw = g_bw, env = BitwardenEnv(), kp = g_kp,
-                                                        kpOpen, dl = g_dl]() mutable {
+                                                        kpOpen, dl = g_dl, kc = g_kc, kcConfig = g_kcConfig]() mutable {
         std::vector<Entry> all = local;
         std::vector<std::string> problems, kpFailed;
         bool bwLocked = false;
@@ -365,6 +373,16 @@ void List() {
                 problems.push_back("Dashlane didn't answer: run dcli sync once in a terminal, so that it is logged in.");
             }
             Wipe(out);  // it lists the passwords too
+        }
+        if (!kc.empty()) {
+            std::string out;
+            if (RunTool(kc, Utf8ToWide(KeeperArguments("list -l --format json", kcConfig)), {}, out)) {
+                for (Entry& e : ParseKeeperList(out)) all.push_back(e);
+            } else {
+                problems.push_back(
+                    "Keeper didn't answer: run keeper shell and turn on persistent login (this-device persistent_login on).");
+            }
+            Wipe(out);
         }
         if (!op.empty()) {
             std::string out;
@@ -454,13 +472,20 @@ void Use(int how) {
     }
     const bool touch = e.source == "keepass" && IsYubiKeySlot(db.options.yubikey);
     StartJob(L"Getting it from " + SourceName(e) + (touch ? L"... Touch your YubiKey if it flashes." : L"..."), [e, op = g_op, bw = g_bw, env = BitwardenEnv(), kp = g_kp,
-                                                            dl = g_dl, db]() mutable {
+                                                            dl = g_dl, kc = g_kc, kcConfig = g_kcConfig, db]() mutable {
         std::string secret;
         bool ok = false;
         if (e.source == "1password") ok = RunTool(op, L"item get " + Utf8ToWide(e.id) + L" --fields label=password --reveal", {}, secret);
         else if (e.source == "bitwarden") ok = RunTool(bw, L"get password " + Utf8ToWide(e.id), env, secret);
         else if (e.source == "dashlane")
             ok = RunTool(dl, L"password " + Utf8ToWide(QuoteArgument("id=" + e.id)) + L" --output password", {}, secret);
+        else if (e.source == "keeper" && IsKeeperUid(e.id)) {
+            std::string out;
+            if (RunTool(kc, Utf8ToWide(KeeperArguments("get --format json -- " + e.id, kcConfig)), {}, out)) {
+                ok = ParseKeeperPassword(out, secret);
+            }
+            Wipe(out);
+        }
         else if (e.source == "keepass")
             ok = RunTool(kp, KeePassArgs("show -s -a Password", db) + L" " + Utf8ToWide(QuoteArgument(e.id)), {}, secret,
                          60000, db.options.noPassword ? nullptr : &db.password);
@@ -777,7 +802,7 @@ const TnPlugin kPlugin = {
     "vault",
     "Password Managers",
     "Types a password or user name from Windows Credential Manager, 1Password (op), Bitwarden (bw), KeePassXC "
-    "(keepassxc-cli) or Dashlane (dcli) into the session "
+    "(keepassxc-cli), Dashlane (dcli) or Keeper (keeper) into the session "
     "in use, such as at a login or sudo prompt. Nothing is kept, logged or put on the clipboard. Ctrl+Shift+U.",
     "1.0",
     Load,

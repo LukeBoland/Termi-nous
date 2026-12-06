@@ -494,6 +494,7 @@ Press `Ctrl+Shift+U` at a password prompt, find the entry, and choose *Type pass
 - **Bitwarden,** through its CLI, `bw`, logged in once with `bw login`. When the vault is locked, *Unlock...* asks for the master password and passes it to `bw unlock` in its environment. Termi-nous keeps the key it gets in memory only, until it exits or you choose *Lock the Password Managers Again*.
 - **KeePass databases,** through `keepassxc-cli`, which comes with KeePassXC. Add each database with *Add a KeePass Database to the Password Managers...* in the command palette, which lists it under `passwordManagers` in `settings.json` as `"keepassDatabases": ["C:\\Users\\me\\Passwords.kdbx"]`; for one with a key file or a YubiKey, write an object instead: `{"database": "...", "keyFile": "...", "yubikey": "2"}`, where `yubikey` is the challenge-response slot (`1` or `2`, or `2:12345678` to choose a key by its serial number), and add `"noPassword": true` for a database with no master password. With a YubiKey, Termi-nous says when to touch it, if it is set to need a touch: once to list the entries and once for each password typed. A database is locked until *Unlock...* is given its master password (or, with no password, until *Unlock...* is chosen), which goes to `keepassxc-cli` on its standard input, never on a command line. Termi-nous keeps it in memory only, until it exits or you choose *Lock the Password Managers Again*. The recycle bin's entries are left out.
 - **Dashlane,** through its CLI, `dcli`, logged in once in a terminal (`dcli sync`), with the master password kept by it as it offers to.
+- **Keeper,** through Keeper Commander's CLI (`keeper`), with persistent login turned on (`keeper shell`, then `this-device persistent_login on`). Set `"passwordManagers": { "keeperConfig": "C:\\path\\to\\config.json" }` if your Keeper config file isn't in the default location. Supports both v2 and v3 typed Keeper login/server/database/PAM records.
 
 Choosing an entry is the approval for that one use. The password is typed into that session alone: not into other panes (it refuses while typing goes to all of them), not into the command history, not onto the clipboard, and never shown or saved. Buffers that held it are wiped. A program that shows what you type, such as a serial session with local echo, shows it as it would show your typing.
 
@@ -541,13 +542,14 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 | AI Agents | `agents.dll` | The AI Agents tab: AI coding agents installed in Windows or WSL, each started in a folder you choose |
 | DOSBox | `dosbox.dll` | The DOSBox tab: DOSBox, DOSBox-X and DOSBox Staging, with a folder or a saved game as C: |
 | Containers | `containers.dll` | The Containers tab: a shell in each running Docker or Podman container |
+| Cloud & VMs | `cloud.dll` | The Cloud & VMs tab: running Hyper-V VMs, AWS SSM, Azure Bastion / Azure CLI and GCP IAP targets |
 | Everything Search | `everything.dll` | Finding files by name with Everything, or Windows Search and the active folder as a fallback, for their paths in the terminal |
 | Output Inspector | `inspector.dll` | JSON, YAML, CSV, column tables and Markdown from a session, as a tree or a table |
 | Git Bash | `gitbash.dll` | The Git Bash tab, and Git Bash as administrator |
 | AI Assistant | `assistant.dll` | The AI Assistant panel, suggested commands, and the assistant's settings |
 | VNC | `vnc.dll` | The VNC tab: VNC sessions with a client of its own, in their panes, and the VNC Hosts window |
 | Remote Desktop | `rdp.dll` | The RDP tab: Remote Desktop sessions through Windows' own Remote Desktop control, in their panes, and the Remote Desktop Hosts window |
-| Password Managers | `vault.dll` | Typing a password from Windows Credential Manager, 1Password, Bitwarden, KeePassXC or Dashlane |
+| Password Managers | `vault.dll` | Typing a password from Windows Credential Manager, 1Password, Bitwarden, KeePassXC, Dashlane or Keeper |
 | Serial | `serial.dll` | The Serial tab, saved serial configurations, the Serial Ports window, file transfers and the hex view |
 | SSH | `ssh.dll` | The SSH tab, saved hosts and those in `~/.ssh/config`, tunnels and the remote files sidebar |
 | Telnet | `telnet.dll` | The Telnet tab, its client, the Telnet Hosts window, file transfers and the hex view |

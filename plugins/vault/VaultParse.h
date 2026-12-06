@@ -8,7 +8,7 @@
 namespace tn::vault {
 
 struct Entry {
-    std::string source;  // "credman", "1password", "bitwarden", "keepass", "dashlane"
+    std::string source;  // "credman", "1password", "bitwarden", "keepass", "dashlane", "keeper"
     std::string id;      // what the source finds it by
     std::string title, user;
     std::string where;   // for KeePassXC, the database it is in
@@ -29,6 +29,14 @@ std::string BitwardenStatus(const std::string& json);
 std::vector<Entry> ParseKeePassCsv(const std::string& csv, const std::string& database);
 // `dcli password --output json`: Dashlane's logins. Their passwords are in what it prints, and are left there.
 std::vector<Entry> ParseDashlaneList(const std::string& json);
+// `keeper list -l --format json`: Keeper Commander logins and credential records (both v2 and v3 schemas).
+std::vector<Entry> ParseKeeperList(const std::string& json);
+// Extracts the password field from `keeper get --format json -- <uid>` (v2 top-level "password" or v3 "fields"/"custom").
+bool ParseKeeperPassword(const std::string& json, std::string& passwordOut);
+// Keeper record UID: 1..64 URL-safe Base64 characters [A-Za-z0-9_-].
+bool IsKeeperUid(const std::string& uid);
+// Keeper Commander command arguments, prepending `--config <path>` when configured.
+std::string KeeperArguments(const std::string& command, const std::string& configPath = {});
 
 // How a KeePass database is opened, besides its master password: a key file, a YubiKey's challenge-response slot
 // ("2", or "2:12345678" for the key with that serial number), and whether it has no password at all.

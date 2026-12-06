@@ -3136,6 +3136,30 @@ static void TestVaultParsing() {
         {"title": "No id"}])");
     CHECK(dl.size() == 2 && dl[0] == (Entry{"dashlane", "{AB-1}", "Shop", "buyer"}));
     CHECK(dl.size() == 2 && dl[1].title == "https://example.com" && dl[1].user == "me@example.com");
+    // As `keeper list -l --format json` and `keeper get --format json -- <uid>` print them.
+    CHECK(IsKeeperUid("AbCd_1234-xyz") && IsKeeperUid("-leadingDashOk") &&
+          !IsKeeperUid("") && !IsKeeperUid("bad uid") && !IsKeeperUid("uid;whoami"));
+    CHECK(KeeperArguments("list -l --format json") == "list -l --format json");
+    CHECK(KeeperArguments("list -l --format json", "C:\\My Keeper\\config.json") ==
+          "--config \"C:\\My Keeper\\config.json\" list -l --format json");
+    const auto kc = ParseKeeperList(R"([
+        {"record_uid": "UID_Login1", "type": "login", "title": "Prod Bastion", "description": "ops@corp"},
+        {"uid": "UID_Server2", "type": "serverCredentials", "title": "DB Host", "login": "dbadmin"},
+        {"record_uid": "UID_Card3", "type": "paymentCard", "title": "Corp Card", "description": "4111"},
+        {"record_uid": "bad uid!", "type": "login", "title": "Unsafe"},
+        {"record_uid": "UID_V2", "title": "Legacy Box", "login": "root"}])");
+    CHECK(kc.size() == 3 && kc[0] == (Entry{"keeper", "UID_Login1", "Prod Bastion", "ops@corp"}));
+    CHECK(kc.size() == 3 && kc[1] == (Entry{"keeper", "UID_Server2", "DB Host", "dbadmin"}));
+    CHECK(kc.size() == 3 && kc[2] == (Entry{"keeper", "UID_V2", "Legacy Box", "root"}));
+    CHECK(ParseKeeperList("not json").empty());
+    std::string kpw;
+    CHECK(ParseKeeperPassword(R"({"password": "v2-secret!"})", kpw) && kpw == "v2-secret!");
+    CHECK(ParseKeeperPassword(R"({"fields": [{"type": "login", "value": ["ops"]}, {"type": "password", "value": ["v3-secret#9"]}]})", kpw) &&
+          kpw == "v3-secret#9");
+    CHECK(ParseKeeperPassword(R"({"fields": [], "custom": [{"type": "secret", "value": "custom-pw"}]})", kpw) &&
+          kpw == "custom-pw");
+    CHECK(!ParseKeeperPassword(R"({"fields": [{"type": "login", "value": ["ops"]}]})", kpw) && kpw.empty());
+    CHECK(!ParseKeeperPassword("invalid", kpw) && kpw.empty());
     // Arguments as Windows programs read them back.
     CHECK(QuoteArgument("Router") == "Router" && QuoteArgument("") == "\"\"");
     CHECK(QuoteArgument("Work/Mail \"main\"") == "\"Work/Mail \\\"main\\\"\"");
