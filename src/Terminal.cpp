@@ -1109,6 +1109,22 @@ void Terminal::Resize(int cols, int rows) {
         ReflowMain(cols, rows);  // the main screen's rows and columns
         resizeLines(altScreen_);
         altScreen_.resize(static_cast<size_t>(rows), blank);
+    } else if (cols != cols_) {
+        // The main screen is re-wrapped behind the alternate one too (vim, less), as other terminals do, with the
+        // cursor saved as the program switched. Only cut and padded, its rows kept their marks as wrapped, and the
+        // next re-wrap joined them with the padding inside.
+        std::swap(screen_, altScreen_);
+        const int altX = cx_, altY = cy_;
+        cx_ = std::clamp(saved_.x, 0, cols_ - 1);
+        cy_ = std::clamp(saved_.y, 0, rows_ - 1);
+        ReflowMain(cols, rows);
+        saved_.x = cx_;
+        saved_.y = cy_;
+        cx_ = altX;
+        cy_ = altY;
+        std::swap(screen_, altScreen_);
+        resizeLines(screen_);  // the alternate screen: cut, for the program to draw again
+        screen_.resize(static_cast<size_t>(rows), blank);
     } else {
         resizeLines(screen_);
         resizeLines(altScreen_);

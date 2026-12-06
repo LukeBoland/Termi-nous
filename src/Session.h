@@ -86,9 +86,18 @@ public:
     bool Start(HWND notifyHwnd, std::string* errorOut = nullptr);
     void Terminate();
 
-    // Drain queued output from the reader thread into the VT emulator (call on UI thread).
+    // Drain queued output from the reader thread into the VT emulator (call on UI thread), at most maxBytes of it.
     // Returns true if any output was processed.
-    bool DrainOutput(bool isActivePane, std::string* triggerAlertOut = nullptr);
+    bool DrainOutput(bool isActivePane, std::string* triggerAlertOut = nullptr, size_t maxBytes = SIZE_MAX);
+    // Output is still queued after a DrainOutput that was given less than all of it. No message comes for it: the
+    // window drains the rest a slice at a time, painting and taking keys in between.
+    bool HasPendingOutput() {
+        std::lock_guard<std::mutex> lock(outMutex_);
+        return !pendingOut_.empty();
+    }
+    // How much output waits for the window before the reader stops reading, leaving the program to wait (as a pipe
+    // makes it), rather than queueing more than can be shown: a flood such as `yes` kept the window from painting.
+    static constexpr size_t kMaxPendingOutput = 1 << 20;
 
     // Send user input bytes to the underlying session (handles command history & serial options).
     void SendInput(const std::string& data);
@@ -187,6 +196,9 @@ private:
 
     std::mutex outMutex_;
     std::string pendingOut_;
+    std::condition_variable outSpace_;  // pendingOut_ drained below kMaxPendingOutput, or closing_
+    bool closing_ = false;              // under outMutex_: a reader waiting for room stops waiting
+    std::thread::id uiThread_;          // output written there (a plugin echoing typing) is never held up
     std::atomic<bool> postPending_{false};
     std::atomic<bool> exited_{false};
     std::atomic<int> exitCode_{0};

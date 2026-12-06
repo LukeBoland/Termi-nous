@@ -167,10 +167,15 @@ void SectionMenu(const char* section, void* context, void (*add)(void*, const Tn
     if (std::string(section) != kSection) return;
     const TnMenuItem item{"add", "Add a host...", nullptr};
     add(context, &item);
+    // Whether this PC can be connected to.
+    const TnMenuItem windows{"windowsSettings", "Remote Desktop on this PC...", "Windows"};
+    add(context, &windows);
 }
 
 void MenuItemChosen(const char* id) {
     if (std::string(id) == "add") EditHosts(true);
+    else if (std::string(id) == "windowsSettings")
+        plugin::OpenWindowsSettings(L"ms-settings:remotedesktop", "Remote Desktop settings");
 }
 
 // Which computer, for Remote Desktop Connection: those it connected to lately, or another.

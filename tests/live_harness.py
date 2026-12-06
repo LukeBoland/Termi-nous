@@ -93,10 +93,11 @@ user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
 user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFOEXW)]
 
 KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 0x1, 0x2, 0x4
-VK_BACK, VK_RETURN, VK_SHIFT, VK_CONTROL, VK_ESCAPE, VK_PRIOR, VK_NEXT = 0x08, 0x0D, 0x10, 0x11, 0x1B, 0x21, 0x22
+VK_BACK, VK_RETURN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_ESCAPE, VK_PRIOR, VK_NEXT = 0x08, 0x0D, 0x10, 0x11, 0x12, 0x1B, 0x21, 0x22
+VK_TAB, VK_DOWN, VK_F1 = 0x09, 0x28, 0x70
 VK_OEM_PLUS, VK_OEM_MINUS, VK_0 = 0xBB, 0xBD, 0x30
 EXTENDED = {VK_PRIOR, VK_NEXT}
-CTRL, SHIFT = [VK_CONTROL], [VK_SHIFT]
+CTRL, SHIFT, CTRL_ALT = [VK_CONTROL], [VK_SHIFT], [VK_CONTROL, VK_MENU]
 WM_KEYDOWN, WM_KEYUP, WM_CHAR, WM_CLOSE = 0x0100, 0x0101, 0x0102, 0x0010
 
 
@@ -117,6 +118,9 @@ def _key_lparam(vk, up):
     scan = user32.MapVirtualKeyW(vk, 0)  # MAPVK_VK_TO_VSC
     lp = 1 | (scan << 16) | ((1 << 24) if vk in EXTENDED else 0)
     return lp | (0xC0000000 if up else 0)
+
+
+_first_foreground = user32.GetForegroundWindow()  # the terminal the test was started from, as a rule
 
 
 def termi_nous_running():
@@ -157,12 +161,17 @@ class Live:
             t.shot('listed')
     """
 
-    def __init__(self, tabs=None, exe=DEFAULT_EXE, monitor=r'\\.\DISPLAY1', keyboard=False, start_wait=3.0):
+    def __init__(self, tabs=None, exe=DEFAULT_EXE, monitor=r'\\.\DISPLAY1', keyboard=False, start_wait=3.0,
+                 settings=None, keep=()):
+        """settings: values put into settings.json for the run (a dict, or a function of the user's settings giving
+        one). keep: more files to put back afterwards, as a test may change them (such as ~/.ssh/known_hosts)."""
         self.exe = os.path.abspath(exe)
         self.monitor = monitor
         self.keyboard = keyboard
         self.tabs = tabs
         self.start_wait = start_wait
+        self.extra_settings = settings
+        self.keep = list(keep)
         self.hwnd = None
         self.proc = None
         self.attached_to = 0
@@ -194,9 +203,13 @@ class Live:
         return kind is not None and not issubclass(kind, SystemExit)  # reported; the exit code says it failed
 
     def _start(self):
-        for path in (self.settings_path, self.workspace_path):
+        for path in [self.settings_path, self.workspace_path] + self.keep:
             self.saved[path] = open(path, 'rb').read() if os.path.exists(path) else None
         settings = json.loads(self.saved[self.settings_path] or b'{}')
+        if callable(self.extra_settings):
+            settings.update(self.extra_settings(settings))
+        elif self.extra_settings:
+            settings.update(self.extra_settings)
         settings['tabBarMonitor'] = 'terminal'
         settings['tabBarAutoHide'] = False
         settings['restoreSession'] = True
@@ -206,7 +219,9 @@ class Live:
         with open(self.workspace_path, 'w', encoding='utf-8') as f:
             json.dump({'activeTab': 0, 'monitor': self.monitor, 'tabs': tabs}, f, indent=2)
 
-        previous = user32.GetForegroundWindow()
+        # Where the user was, to give the focus back to: the window in front when the test began, when the last run's
+        # Termi-nous, closing, left none in front.
+        previous = user32.GetForegroundWindow() or _first_foreground
         self.proc = subprocess.Popen([self.exe], cwd=os.path.dirname(self.exe))
         for _ in range(100):
             time.sleep(0.1)
@@ -223,19 +238,24 @@ class Live:
             time.sleep(0.5)
             self.assert_in_front()
         else:
-            if user32.GetForegroundWindow() == self.hwnd and previous:
-                user32.SetForegroundWindow(previous)  # back to where the user was; the panel stays open
-                time.sleep(0.5)
             thread = user32.GetWindowThreadProcessId(self.hwnd, None)
             if not user32.AttachThreadInput(kernel32.GetCurrentThreadId(), thread, True):
                 raise RuntimeError('AttachThreadInput failed (%d)' % ctypes.get_last_error())
             self.attached_to = thread
+            if user32.GetForegroundWindow() == self.hwnd and previous:
+                # Back to where the user was; the panel stays open. Only once attached: Windows lets a program that
+                # isn't in front move the foreground no other way, and a Termi-nous started straight after another
+                # one closed comes up in front.
+                user32.SetForegroundWindow(previous)
+                time.sleep(0.5)
+                if user32.GetForegroundWindow() == self.hwnd:
+                    raise RuntimeError('Termi-nous started in front, and the focus could not be given back.')
         print('panel on %s, %s' % (self.monitor, 'real keyboard' if self.keyboard else 'keys posted to it'), flush=True)
 
     def _stop(self):
         if self.attached_to:
             try:
-                self._set_mods([VK_CONTROL, VK_SHIFT], False)
+                self._set_mods([VK_CONTROL, VK_SHIFT, VK_MENU], False)
             finally:
                 user32.AttachThreadInput(kernel32.GetCurrentThreadId(), self.attached_to, False)
                 self.attached_to = 0
@@ -277,7 +297,7 @@ class Live:
         user32.GetKeyboardState(state)
         for m in mods:
             state[m] = 0x80 if down else 0
-            side = {VK_CONTROL: (0xA2, 0xA3), VK_SHIFT: (0xA0, 0xA1)}[m]
+            side = {VK_CONTROL: (0xA2, 0xA3), VK_SHIFT: (0xA0, 0xA1), VK_MENU: (0xA4, 0xA5)}[m]
             for s in side:
                 state[s] = 0x80 if down and s == side[0] else 0
         if not user32.SetKeyboardState(state):
@@ -293,12 +313,13 @@ class Live:
                 user32.PostMessageW(self.hwnd, WM_CHAR, ord(ch), 1)
             time.sleep(0.005)
 
-    def press(self, vk, mods=(), wait=0.6):
+    def press(self, vk, mods=(), wait=0.6, to=None):
         """One key with modifiers held (e.g. press(VK_OEM_PLUS, CTRL))."""
-        self.press_many(vk, mods, 1, wait)
+        self.press_many(vk, mods, 1, wait, to)
 
-    def press_many(self, vk, mods, times, wait=0.3):
-        """Several of a key at once, as Ctrl and a fast wheel make."""
+    def press_many(self, vk, mods, times, wait=0.3, to=None):
+        """Several of a key at once, as Ctrl and a fast wheel make. to: another of Termi-nous's windows to post
+        them to, such as bar() while a section's menu is open."""
         if self.keyboard:
             self.assert_in_front()
             seq = [_key(m) for m in mods]
@@ -312,8 +333,8 @@ class Live:
             try:
                 # Through Termi-nous's message loop, as typed keys are (TranslateMessage makes the WM_CHAR, if any).
                 for _ in range(times):
-                    user32.PostMessageW(self.hwnd, WM_KEYDOWN, vk, _key_lparam(vk, False))
-                    user32.PostMessageW(self.hwnd, WM_KEYUP, vk, _key_lparam(vk, True))
+                    user32.PostMessageW(to or self.hwnd, WM_KEYDOWN, vk, _key_lparam(vk, False))
+                    user32.PostMessageW(to or self.hwnd, WM_KEYUP, vk, _key_lparam(vk, True))
                 time.sleep(0.15)  # read while the modifiers are still down
             finally:
                 self._set_mods(mods, False)
@@ -324,14 +345,28 @@ class Live:
         self.send_text(command)
         self.press(VK_RETURN, wait=wait)
 
+    @staticmethod
+    def bar():
+        """The tab bar's window, which a section's menu is drawn in and takes the keys while open."""
+        return user32.FindWindowW('TermiNousTabBar', None)
+
     # --- Screenshots and checks --------------------------------------------------------------------------------------
-    def screenshot(self):
-        """The window's client area as (width, height, BGRA bytes top-down). It must not be covered (it is on top)."""
-        r = wintypes.RECT()
-        user32.GetClientRect(self.hwnd, ctypes.byref(r))
-        p = wintypes.POINT(0, 0)
-        user32.ClientToScreen(self.hwnd, ctypes.byref(p))
-        w, h = max(1, r.right), max(1, r.bottom)
+    def screenshot(self, whole_monitor=False):
+        """The window's client area, or its whole monitor, as (width, height, BGRA bytes top-down). The window must
+        not be covered (it is on top)."""
+        if whole_monitor:
+            mi = MONITORINFOEXW()
+            mi.cbSize = ctypes.sizeof(mi)
+            user32.GetMonitorInfoW(user32.MonitorFromWindow(self.hwnd, 2), ctypes.byref(mi))
+            m = mi.rcMonitor
+            p = wintypes.POINT(m.left, m.top)
+            w, h = m.right - m.left, m.bottom - m.top
+        else:
+            r = wintypes.RECT()
+            user32.GetClientRect(self.hwnd, ctypes.byref(r))
+            p = wintypes.POINT(0, 0)
+            user32.ClientToScreen(self.hwnd, ctypes.byref(p))
+            w, h = max(1, r.right), max(1, r.bottom)
         screen = user32.GetDC(None)
         mem = gdi32.CreateCompatibleDC(screen)
         bmp = gdi32.CreateCompatibleBitmap(screen, w, h)
@@ -347,11 +382,11 @@ class Live:
         user32.ReleaseDC(None, screen)
         return w, h, buf.raw
 
-    def shot(self, name, folder=None):
+    def shot(self, name, folder=None, whole_monitor=False):
         """A screenshot saved as a PNG in %TEMP%\\tn-live (or folder), to look at; returns its path."""
         folder = folder or os.path.join(os.environ['TEMP'], 'tn-live')
         os.makedirs(folder, exist_ok=True)
-        w, h, data = self.screenshot()
+        w, h, data = self.screenshot(whole_monitor)
         path = os.path.join(folder, name + '.png')
         save_png(path, w, h, data)
         print('shot   %s (%s)' % (name, path), flush=True)

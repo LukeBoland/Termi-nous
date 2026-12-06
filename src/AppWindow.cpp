@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <commdlg.h>
 #include <dwmapi.h>
@@ -68,6 +69,16 @@ constexpr ElevatedChoice kElevatedChoices[] = {
     {ElevatedShell::PwshPreview, "PowerShell", "PowerShell 7 Preview", "pwsh.exe"},
     {ElevatedShell::PowerShellX86, "PowerShell", "Windows PowerShell (x86)", "powershell.exe"},
 };
+
+// The WSL Settings app, installed with WSL from the Store or GitHub (not with the older WSL built into Windows), or "".
+std::wstring WslSettingsApp() {
+    wchar_t* folder = nullptr;
+    std::wstring path;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, 0, nullptr, &folder)))
+        path = std::wstring(folder) + L"\\WSL\\wslsettings\\wslsettings.exe";
+    CoTaskMemFree(folder);
+    return !path.empty() && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES ? path : std::wstring();
+}
 
 uint8_t CurrentModifiers() {
     uint8_t m = 0;
@@ -254,6 +265,13 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_TIMER: {
             if (wParam == kTimerTabBar) {
                 TickPanel();
+                // The rest of a flood of output, a slice each time, after the painting and keys waiting meanwhile.
+                for (auto& tab : tabs_) {
+                    std::vector<PaneSession*> panes;
+                    CollectPanes(tab->root.get(), panes);
+                    for (PaneSession* p : panes)
+                        if (p->HasPendingOutput()) TakeOutput(p);
+                }
             } else if (wParam == kTimerCursorBlink) {
                 InvalidateBar();  // Also keeps the bar's session counts and activity dots current.
                 bool late = false;
@@ -277,36 +295,11 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_APP_SESSION_OUTPUT: {
             uint64_t id = static_cast<uint64_t>(wParam);
-            PaneSession* active = ActivePane();
             for (auto& tab : tabs_) {
                 std::vector<PaneSession*> panes;
                 CollectPanes(tab->root.get(), panes);
-                for (PaneSession* p : panes) {
-                    if (p->id() == id) {
-                        std::string alertLine;
-                        bool isFocused = (p == active) && (GetForegroundWindow() == hwnd_);
-                        if (p->DrainOutput(isFocused, &alertLine)) {
-                            std::string noteTitle, noteBody;
-                            if (p->TakeNotification(noteTitle, noteBody)) {
-                                // Such as an AI agent waiting for approval: told where the user is looking.
-                                const std::string title = noteTitle.empty() ? p->DisplayTitle() : noteTitle;
-                                if (!isFocused && GetForegroundWindow() != hwnd_) {
-                                    if (settings_.notifications) ShowToastNotification(title, noteBody.empty() ? title : noteBody);
-                                } else if (!isFocused) {
-                                    ShowStatusBanner(title + (noteBody.empty() ? "" : ": " + noteBody), 6000);
-                                }
-                            }
-                            if (p == active) p->ClearAlerts();
-                            if (!alertLine.empty()) {
-                                ShowStatusBanner("Trigger: " + alertLine);
-                                if (settings_.notifications && !isFocused) {
-                                    ShowToastNotification("Termi-nous Alert (" + p->DisplayTitle() + ")", alertLine);
-                                }
-                            }
-                            InvalidateRect(hwnd_, nullptr, FALSE);
-                        }
-                    }
-                }
+                for (PaneSession* p : panes)
+                    if (p->id() == id) TakeOutput(p);
             }
             return 0;
         }
@@ -1005,11 +998,22 @@ void AppWindow::RebuildOverlayItems() {
             item.detail = p.elevatedTarget;
             renderState_.overlayItems.push_back(std::move(item));
         }
-        if (renderState_.overlayItems.empty()) {
+        const bool empty = renderState_.overlayItems.empty();
+        if (empty) {
             OverlayItem item;
             item.label = section.emptyHint;
             item.actionId = "hint";
             renderState_.overlayItems.push_back(std::move(item));
+        }
+        // Windows' own settings for what the section runs on. Plugins add theirs, as SSH does, among their rows.
+        if (section.name == "WSL") {
+            OverlayItem item;
+            const std::wstring app = WslSettingsApp();
+            item.label = !app.empty() ? "WSL Settings..." : empty ? "Turn on WSL in Windows Features..." : "";
+            item.badge = "Windows";
+            item.actionId = "windowsSettings";
+            item.detail = !app.empty() ? WideToUtf8(app) : "optionalfeatures.exe";
+            if (!item.label.empty()) renderState_.overlayItems.push_back(std::move(item));
         }
     } else if (renderState_.overlay == OverlayMode::ClipboardHistory) {
         for (int i = static_cast<int>(clipboardHistory_.size()) - 1; i >= 0; --i) {
@@ -1068,7 +1072,8 @@ void AppWindow::ActivateOverlaySelection() {
         return;
     }
     CloseOverlay();
-    const bool opensDialog = chosen.actionId == "pluginItem" || chosen.actionId == "act:plugins";
+    const bool opensDialog =
+        chosen.actionId == "pluginItem" || chosen.actionId == "act:plugins" || chosen.actionId == "windowsSettings";
     const bool asksPort = chosen.actionId == "newProfileTab" && chosen.indexPayload >= 0 &&
                           chosen.indexPayload < static_cast<int>(settings_.profiles.size()) &&
                           settings_.profiles[static_cast<size_t>(chosen.indexPayload)].chooseVariant;
@@ -1097,6 +1102,10 @@ void AppWindow::ActivateOverlaySelection() {
         const size_t split = chosen.detail.find('\n');
         if (plugins_ && split != std::string::npos)
             plugins_->MenuItemChosen(chosen.detail.substr(0, split), chosen.detail.substr(split + 1));
+    } else if (chosen.actionId == "windowsSettings") {
+        const auto opened = reinterpret_cast<INT_PTR>(
+            ShellExecuteW(hwnd_, L"open", Utf8ToWide(chosen.detail).c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+        if (opened <= 32) ShowStatusBanner("Windows couldn't open " + chosen.detail, 5000);
     } else if (chosen.actionId == "newElevatedTab") {
         CreateElevatedTab(static_cast<ElevatedShell>(chosen.indexPayload), chosen.detail);
     } else if (chosen.actionId == "newProfileTab") {
@@ -1130,6 +1139,42 @@ bool AppWindow::OnKeyMessage(HWND hwnd, WPARAM wParam, LPARAM lParam) {
     if (hasChar) DispatchMessageW(&ch);
     if (hasSysChar) DispatchMessageW(&sys);
     return false;
+}
+
+// Output a session has sent, fed to its terminal for up to a few milliseconds at a time: a program printing as fast
+// as it can (`yes`) kept the window from painting or taking keys for seconds, as Windows hands posted messages over
+// before either. What is left is taken on the tab bar's timer, after them.
+void AppWindow::TakeOutput(PaneSession* p) {
+    constexpr size_t kSlice = 64 * 1024;
+    constexpr auto kBudget = std::chrono::milliseconds(12);
+    const auto start = std::chrono::steady_clock::now();
+    PaneSession* active = ActivePane();
+    std::string alertLine;
+    bool isFocused = (p == active) && (GetForegroundWindow() == hwnd_);
+    bool any = false;
+    while (p->DrainOutput(isFocused, &alertLine, kSlice)) {
+        any = true;
+        if (std::chrono::steady_clock::now() - start >= kBudget) break;
+    }
+    if (!any) return;
+    std::string noteTitle, noteBody;
+    if (p->TakeNotification(noteTitle, noteBody)) {
+        // Such as an AI agent waiting for approval: told where the user is looking.
+        const std::string title = noteTitle.empty() ? p->DisplayTitle() : noteTitle;
+        if (!isFocused && GetForegroundWindow() != hwnd_) {
+            if (settings_.notifications) ShowToastNotification(title, noteBody.empty() ? title : noteBody);
+        } else if (!isFocused) {
+            ShowStatusBanner(title + (noteBody.empty() ? "" : ": " + noteBody), 6000);
+        }
+    }
+    if (p == active) p->ClearAlerts();
+    if (!alertLine.empty()) {
+        ShowStatusBanner("Trigger: " + alertLine);
+        if (settings_.notifications && !isFocused) {
+            ShowToastNotification("Termi-nous Alert (" + p->DisplayTitle() + ")", alertLine);
+        }
+    }
+    InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {

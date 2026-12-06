@@ -9,6 +9,7 @@
 #include <string>
 #include <thread>
 
+#include <shellapi.h>
 #include <shobjidl.h>
 
 namespace tn::plugin {
@@ -35,6 +36,12 @@ inline void Banner(const std::string& text, int milliseconds = 5000) {
 }
 
 // A top-level key of settings.json; null if it isn't there.
+// Opens a page of Windows' settings ("ms-settings:..."), or a tool such as "devmgmt.msc", for a section's menu row.
+inline void OpenWindowsSettings(const wchar_t* target, const std::string& name) {
+    const auto opened = reinterpret_cast<INT_PTR>(ShellExecuteW(MainWindow(), L"open", target, nullptr, nullptr, SW_SHOWNORMAL));
+    if (opened <= 32) Banner("Windows couldn't open " + name);
+}
+
 inline Json Setting(const char* key) {
     Json value;
     if (!Host()) return value;

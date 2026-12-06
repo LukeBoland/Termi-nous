@@ -104,7 +104,8 @@ public:
 
     // A change of width re-wraps the main screen and its scrollback (reflow): lines the terminal wrapped are joined
     // and wrapped again at the new width, the cursor, marks and images following their text. Lines that fit are cut
-    // or padded, as are those of the alternate screen (and the main one while it is shown).
+    // or padded, as are those of the alternate screen. The main screen is re-wrapped while the alternate one shows
+    // too, its cursor being the one saved as the program switched.
     void Resize(int cols, int rows);
     // Where a line (absolute) before the last Resize is after it; unchanged when it didn't reflow.
     int64_t RemapLine(int64_t oldAbsLine) const;

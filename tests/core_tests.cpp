@@ -374,6 +374,21 @@ static void TestReflow() {
         t.Resize(20, 3);
         CHECK(Row(t, 0) == "abcdefghij" && Row(t, 1) == "KL");
     }
+    {  // the main screen re-wrapped behind it, so that a width change while vim shows leaves no gaps in its lines
+        Terminal t(10, 5, 100);
+        t.Feed("abcdefghijKLMNOPQRST12345\r\n$ ");
+        t.Feed("\x1b[?1049h");
+        t.Resize(25, 5);  // wider while the alternate screen shows
+        t.Feed("\x1b[?1049l");
+        CHECK(Row(t, 0) == "abcdefghijKLMNOPQRST12345" && Row(t, 1) == "$");
+        CHECK(t.cursorY() == 1 && t.cursorX() == 2);  // the cursor saved as it switched, after the prompt
+        t.Feed("\x1b[?1049h");
+        t.Resize(8, 5);  // and narrower
+        t.Feed("\x1b[?1049l");
+        t.Resize(10, 5);  // back, on the main screen
+        CHECK(Row(t, 0) == "abcdefghij" && Row(t, 1) == "KLMNOPQRST" && Row(t, 2) == "12345" && Row(t, 3) == "$");
+        CHECK(t.cursorY() == 3 && t.cursorX() == 2);
+    }
 }
 
 static void TestJson() {
@@ -3846,6 +3861,47 @@ static void TestTelnetSession() {
         char c;
         CHECK(recv(peer, &c, 1, 0) <= 0 && WSAGetLastError() != WSAETIMEDOUT);
         closesocket(peer);
+    }
+    {  // A flood of output waits for the window, which takes it a slice at a time, rather than queueing without end.
+        PaneSession pane(1, prof, 80, 24, 1000, {}, "");
+        CHECK(pane.Start(nullptr));
+        SOCKET peer = accept(listener, nullptr, nullptr);
+        const size_t total = size_t(64) << 20;
+        std::atomic<size_t> sent{0};
+        std::thread sender([&] {
+            const std::string block(64 * 1024, 'y');
+            while (sent < total) {
+                const int n = send(peer, block.data(), static_cast<int>(block.size()), 0);
+                if (n <= 0) return;
+                sent += static_cast<size_t>(n);
+            }
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        CHECK(sent < total);  // held up, as nothing has been drained
+        CHECK(pane.HasPendingOutput());
+        CHECK(pane.DrainOutput(true, nullptr, 4096) && pane.HasPendingOutput());  // a slice, and more left
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while ((sent < total || pane.HasPendingOutput()) && std::chrono::steady_clock::now() < deadline)
+            if (!pane.DrainOutput(true, nullptr, 64 * 1024)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK(sent == total && !pane.HasPendingOutput());  // all of it came, as it was taken
+        sender.join();
+        closesocket(peer);
+    }
+    {  // Closed while its reader waits for room: it still closes, at once.
+        auto pane = std::make_unique<PaneSession>(1, prof, 80, 24, 1000, std::vector<Trigger>{}, "");
+        CHECK(pane->Start(nullptr));
+        SOCKET peer = accept(listener, nullptr, nullptr);
+        std::thread sender([&] {
+            const std::string block(64 * 1024, 'y');
+            while (send(peer, block.data(), static_cast<int>(block.size()), 0) > 0) {
+            }
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        const auto start = std::chrono::steady_clock::now();
+        pane.reset();
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(3));
+        closesocket(peer);
+        sender.join();
     }
     closesocket(listener);
     {  // Nothing is listening any more.

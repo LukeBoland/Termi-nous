@@ -138,10 +138,14 @@ void SectionMenu(const char* section, void* context, void (*add)(void*, const Tn
     if (std::string(section) != "Serial") return;
     const TnMenuItem item{"add", "Add a serial port...", nullptr};
     add(context, &item);
+    // The ports' drivers and COM numbers, under "Ports (COM & LPT)".
+    const TnMenuItem windows{"windowsSettings", "Ports in Device Manager...", "Windows"};
+    add(context, &windows);
 }
 
 void MenuItemChosen(const char* id) {
     if (std::string(id) == "add") EditPresets(plugin::MainWindow(), true);
+    else if (std::string(id) == "windowsSettings") plugin::OpenWindowsSettings(L"devmgmt.msc", "Device Manager");
 }
 
 // The computer's ports, for a configuration that asks which.

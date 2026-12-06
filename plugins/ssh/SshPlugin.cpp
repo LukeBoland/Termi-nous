@@ -174,6 +174,9 @@ void SectionMenu(const char* section, void* context, void (*add)(void*, const Tn
     add(context, &host);
     const TnMenuItem tunnel{"addTunnel", "Add a tunnel...", nullptr};
     add(context, &tunnel);
+    // ssh.exe is Windows' OpenSSH client, added or removed among its optional features.
+    const TnMenuItem windows{"windowsSettings", "OpenSSH Client in Optional Features...", "Windows"};
+    add(context, &windows);
 }
 
 void MenuItemChosen(const char* id) {
@@ -181,6 +184,7 @@ void MenuItemChosen(const char* id) {
     if (item == "addHost") EditSettings(plugin::MainWindow(), SshDialogStart::AddHost);
     else if (item == "addTunnel") EditSettings(plugin::MainWindow(), SshDialogStart::AddTunnel);
     else if (item.rfind("tunnel:", 0) == 0) ToggleTunnel(std::strtoul(item.c_str() + 7, nullptr, 10));
+    else if (item == "windowsSettings") plugin::OpenWindowsSettings(L"ms-settings:optionalfeatures", "Optional Features");
 }
 
 void Commands(void* context, void (*add)(void*, const TnCommand*)) {

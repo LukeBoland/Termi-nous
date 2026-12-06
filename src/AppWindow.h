@@ -103,6 +103,7 @@ private:
     void OnPanelSized();
     LRESULT HitTestPanel(LPARAM lParam) const;
     void SummonPanel();
+    void TakeOutput(PaneSession* pane);
     void DismissPanel();
     void TogglePanel();
     void TogglePanelFromTray();

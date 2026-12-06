@@ -441,6 +441,7 @@ PaneSession::PaneSession(uint64_t id, const Profile& profile, int cols, int rows
 PaneSession::~PaneSession() { Terminate(); }
 
 bool PaneSession::Start(HWND notifyHwnd, std::string* errorOut) {
+    uiThread_ = std::this_thread::get_id();
 #ifdef _WIN32
     notifyHwnd_ = notifyHwnd;
     auto onData = [this](const char* data, size_t len) { OnRawDataFromThread(data, len); };
@@ -478,6 +479,12 @@ bool PaneSession::Start(HWND notifyHwnd, std::string* errorOut) {
 }
 
 void PaneSession::Terminate() {
+    {
+        // A reader waiting for room must not keep the session from ending.
+        std::lock_guard<std::mutex> lock(outMutex_);
+        closing_ = true;
+    }
+    outSpace_.notify_all();
     if (session_) {
         session_->Terminate();
         session_.reset();
@@ -487,7 +494,10 @@ void PaneSession::Terminate() {
 
 void PaneSession::OnRawDataFromThread(const char* data, size_t len) {
     {
-        std::lock_guard<std::mutex> lock(outMutex_);
+        std::unique_lock<std::mutex> lock(outMutex_);
+        // Room first: the program then waits for the window, as for a pipe, instead of the queue outgrowing it.
+        if (std::this_thread::get_id() != uiThread_)
+            outSpace_.wait(lock, [&] { return pendingOut_.size() < kMaxPendingOutput || closing_; });
         pendingOut_.append(data, len);
     }
 #ifdef _WIN32
@@ -505,14 +515,21 @@ void PaneSession::OnExitFromThread(int code) {
 #endif
 }
 
-bool PaneSession::DrainOutput(bool isActivePane, std::string* triggerAlertOut) {
+bool PaneSession::DrainOutput(bool isActivePane, std::string* triggerAlertOut, size_t maxBytes) {
     std::string chunk;
     {
         std::lock_guard<std::mutex> lock(outMutex_);
-        postPending_ = false;
-        if (pendingOut_.empty()) return false;
-        chunk.swap(pendingOut_);
+        if (pendingOut_.size() <= maxBytes) {
+            postPending_ = false;  // the next output posts a message again
+            if (pendingOut_.empty()) return false;
+            chunk.swap(pendingOut_);
+        } else {
+            // Some stays; the window comes back for it (HasPendingOutput), so no message is posted meanwhile.
+            chunk.assign(pendingOut_, 0, maxBytes);
+            pendingOut_.erase(0, maxBytes);
+        }
     }
+    outSpace_.notify_all();
 
     WriteLogEvent(chunk);  // as it came
     // An update the program marked as one is shown once it is all here.
