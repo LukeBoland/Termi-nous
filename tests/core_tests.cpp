@@ -1188,6 +1188,52 @@ static void TestWslTitles() {
     CHECK(psTab.EffectiveTitle() == "Windows PowerShell (x86)");
 }
 
+// Scrolled up, output arriving below leaves the view where it is; at the bottom, the view follows the output.
+static void TestScrolledViewStays() {
+    Profile p;
+    p.name = "Command Prompt";
+    p.commandLine = "cmd.exe";
+    auto lines = [](int from, int count) {
+        std::string s;
+        for (int i = from; i < from + count; ++i) s += "line " + std::to_string(i) + "\r\n";
+        return s;
+    };
+    PaneSession pane(1, p, 80, 24, 1000, std::vector<Trigger>{}, "");
+    pane.FeedOutput(lines(0, 100));
+    pane.FeedOutput(lines(100, 5));  // at the bottom: still there
+    CHECK(pane.scrollOffset() == 0);
+    pane.ScrollBy(10);
+    const int64_t top = pane.ViewRows().front().line;
+    pane.FeedOutput(lines(105, 7));
+    CHECK(pane.ViewRows().front().line == top);
+    CHECK(pane.scrollOffset() == 17);
+    pane.FeedOutput("no newline yet");  // a line not finished: nothing added below
+    CHECK(pane.ViewRows().front().line == top);
+
+    // With a fold above the view, and one made below it.
+    PaneSession folded(2, p, 80, 24, 1000, std::vector<Trigger>{}, "");
+    auto command = [&](int from, int count) {
+        folded.FeedOutput("\x1b]133;A\x07> \x1b]133;B\x07go\r\n\x1b]133;C\x07" + lines(from, count) + "\x1b]133;D;0\x07");
+    };
+    command(0, 40);
+    CHECK(folded.ToggleLastFold());
+    command(40, 60);
+    folded.ScrollBy(20);
+    const int64_t foldedTop = folded.ViewRows().front().line;
+    command(100, 30);
+    CHECK(folded.ViewRows().front().line == foldedTop);
+    CHECK(folded.ToggleLastFold());  // the newest folded, below the view
+    CHECK(folded.ViewRows().front().line == foldedTop);
+
+    // The top line gone from the scrollback: the oldest kept is at the top.
+    PaneSession shortPane(3, p, 80, 24, 50, std::vector<Trigger>{}, "");
+    shortPane.FeedOutput(lines(0, 70));
+    shortPane.ScrollToTop();
+    shortPane.FeedOutput(lines(70, 30));
+    CHECK(shortPane.scrollOffset() > 0);
+    CHECK(shortPane.ViewRows().front().line == shortPane.terminal().firstLine());
+}
+
 static void TestTabNumbers() {
     std::vector<std::shared_ptr<PaneSession>> panes;
     std::vector<std::unique_ptr<Tab>> tabs;
@@ -4629,6 +4675,7 @@ int main() {
     TestWtImport();
     TestShortcutSettings();
     TestWslTitles();
+    TestScrolledViewStays();
     TestTabNumbers();
     TestHosts();
     TestTunnels();

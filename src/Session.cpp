@@ -536,7 +536,7 @@ bool PaneSession::DrainOutput(bool isActivePane, std::string* triggerAlertOut, s
     const std::string shown = sync_.Pass(chunk, NowMs());
     if (shown.empty()) return false;
     int64_t prevEnd = term_.endLine();
-    term_.Feed(shown);
+    FeedOutput(shown);
 
     if (!isActivePane) unreadActivity_ = true;
 
@@ -564,10 +564,42 @@ bool PaneSession::TakeNotification(std::string& title, std::string& body) {
     return true;
 }
 
+void PaneSession::FeedOutput(const std::string& text) {
+    if (scrollOffset_ <= 0 || term_.altScreen()) {
+        term_.Feed(text);
+        return;
+    }
+    // The view's offset counts from the bottom, so lines added below would move it: kept on its top line instead.
+    const int64_t top = TopLine();
+    term_.Feed(text);
+    KeepTop(top);
+}
+
+int64_t PaneSession::TopLine() const {
+    if (scrollOffset_ <= 0 || term_.altScreen()) return -1;
+    const std::vector<ViewRow> rows = ViewRows();
+    return rows.empty() ? -1 : rows.front().line;
+}
+
+void PaneSession::KeepTop(int64_t topLine) {
+    if (topLine < 0 || term_.altScreen()) {
+        scrollOffset_ = std::clamp(scrollOffset_, 0, MaxScroll());
+        return;
+    }
+    if (topLine < term_.firstLine()) {  // gone from the scrollback: the oldest there is instead
+        scrollOffset_ = MaxScroll();
+        return;
+    }
+    const auto ranges = Ranges();
+    const int64_t total = ViewLineCount(term_.firstLine(), term_.endLine(), ranges);
+    const int64_t top = ViewIndexOf(topLine, term_.firstLine(), ranges);
+    scrollOffset_ = std::clamp(static_cast<int>(total - term_.rows() - top), 0, MaxScroll());
+}
+
 bool PaneSession::FlushHeldOutput() {
     const std::string late = sync_.Expire(NowMs());
     if (late.empty()) return false;
-    term_.Feed(late);
+    FeedOutput(late);
     return true;
 }
 
@@ -649,14 +681,16 @@ std::vector<ViewRow> PaneSession::ViewRows() const {
 bool PaneSession::ToggleFold(int64_t promptLine) {
     // Folds of commands gone from the scrollback go too.
     for (auto it = folded_.begin(); it != folded_.end() && *it < term_.firstLine();) it = folded_.erase(it);
+    // Scrolled up, the view stays on the line at its top (a fold opening there shows its first line there).
+    const int64_t top = TopLine();
     if (folded_.erase(promptLine)) {
-        scrollOffset_ = std::clamp(scrollOffset_, 0, MaxScroll());
+        KeepTop(top);
         return true;
     }
     for (const CommandMark& m : term_.commandMarks()) {
         if (m.promptLine != promptLine || !Foldable(m)) continue;
         folded_.insert(promptLine);
-        scrollOffset_ = std::clamp(scrollOffset_, 0, MaxScroll());
+        KeepTop(top);
         return true;
     }
     return false;
@@ -672,13 +706,14 @@ bool PaneSession::ToggleLastFold() {
 
 bool PaneSession::FoldAll(bool fold) {
     const size_t before = folded_.size();
+    const int64_t top = TopLine();
     if (!fold) {
         folded_.clear();
     } else {
         for (const CommandMark& m : term_.commandMarks())
             if (Foldable(m) && m.promptLine >= term_.firstLine()) folded_.insert(m.promptLine);
     }
-    scrollOffset_ = std::clamp(scrollOffset_, 0, MaxScroll());
+    KeepTop(top);
     return folded_.size() != before;
 }
 

@@ -89,6 +89,9 @@ public:
     // Drain queued output from the reader thread into the VT emulator (call on UI thread), at most maxBytes of it.
     // Returns true if any output was processed.
     bool DrainOutput(bool isActivePane, std::string* triggerAlertOut = nullptr, size_t maxBytes = SIZE_MAX);
+    // Output put into the terminal. Scrolled up, the view stays on the lines it shows while output arrives below
+    // (until they leave the scrollback); at the bottom, it follows the output.
+    void FeedOutput(const std::string& text);
     // Output is still queued after a DrainOutput that was given less than all of it. No message comes for it: the
     // window drains the rest a slice at a time, painting and taking keys in between.
     bool HasPendingOutput() {
@@ -186,6 +189,10 @@ private:
 
     std::vector<FoldRange> Ranges() const;
     int MaxScroll() const;
+    // The line at the top of the view when scrolled up (-1 at the bottom), and the view put back on it after what
+    // was shown changed, as output or a fold would move it: the offset counts from the bottom.
+    int64_t TopLine() const;
+    void KeepTop(int64_t topLine);
 
     uint64_t id_;
     Profile profile_;
