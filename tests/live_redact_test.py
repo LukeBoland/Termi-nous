@@ -4,18 +4,22 @@
 #     private key block; a second tab prints another token;
 #   - "Save This Session as Text, Secrets Removed..." saves through Windows' save box: the secrets are [REDACTED], the
 #     rest (the commands, other output) as it was;
-#   - "Save All Sessions as Text, Secrets Removed..." saves both, each under a heading, neither's secrets in it.
+#   - "Save All Sessions as Text, Secrets Removed..." saves both, each under a heading, neither's secrets in it;
+#   - the name each save box offers: <tab name>_<section>_<YYYY-MM-DD>_<HH-MM-SS>.txt ("All sessions" for all), at the
+#     moment the command was chosen.
 #
 # Typed with the real keyboard, Termi-nous in front (Windows brings a file box to the front only for the program in
 # front), checking before each key that it still is. Doesn't start if the PC is being used.
 #
 #   python tests\live_redact_test.py
 import ctypes
+import datetime
 import os
+import re
 import time
 from ctypes import wintypes
 
-from live_harness import CTRL, SHIFT, VK_RETURN, Live, fill_file_box, pane, user32
+from live_harness import CTRL, SHIFT, VK_RETURN, Live, file_box_name, fill_file_box, pane, user32
 
 VK_P, VK_TAB = 0x50, 0x09
 WM_HOTKEY, WM_SETTEXT, WM_COMMAND = 0x0312, 0x000C, 0x0111
@@ -66,6 +70,21 @@ def palette(t, text):
 
 
 
+NAME = re.compile(r'^(?P<tab>.+?)(_(?P<section>[^_]+))?_(?P<date>\d{4}-\d\d-\d\d)_(?P<time>\d\d-\d\d-\d\d)\.txt$')
+
+
+def check_offered(t, offered, chosen_at, what, all_sessions=False):
+    """The offered name: its form, and its date and time those of the moment saving was chosen (to a few seconds)."""
+    m = NAME.match(offered or '')
+    ok = bool(m)
+    if m:
+        stamp = datetime.datetime.strptime(m.group('date') + ' ' + m.group('time'), '%Y-%m-%d %H-%M-%S')
+        ok = abs((stamp - chosen_at).total_seconds()) <= 5
+        ok = ok and (m.group('tab') == 'All sessions' and not m.group('section') if all_sessions
+                     else bool(m.group('section')) and ':' not in offered and '\\' not in offered)
+    t.check(ok, '%s: %s' % (what, offered), repr(offered))
+
+
 def read(path):
     try:
         return open(path, encoding='utf-8').read()
@@ -90,7 +109,9 @@ with Live(tabs=[pane('Command Prompt', cwd=OUT), pane('Command Prompt', cwd=OUT)
     t.run('echo Done, nothing secret here')
     t.shot('redact-session')
 
+    chosen_at = datetime.datetime.now()
     palette(t, 'Save This Session as Text, Secrets')
+    check_offered(t, file_box_name('Save as Text, Secrets Removed'), chosen_at, 'the name offered')
     t.check(fill_file_box('Save as Text, Secrets Removed', ONE, check_idle=False), 'the save box took the name')
     time.sleep(1.0)
     one = read(ONE)
@@ -105,7 +126,10 @@ with Live(tabs=[pane('Command Prompt', cwd=OUT), pane('Command Prompt', cwd=OUT)
 
     t.press(VK_TAB, CTRL, 1.0)  # the second tab
     t.run('echo glpat-abcdefghij0123456789')
+    chosen_at = datetime.datetime.now()
     palette(t, 'Save All Sessions as Text, Secrets')
+    check_offered(t, file_box_name('Save as Text, Secrets Removed'), chosen_at, 'the name offered for all',
+                  all_sessions=True)
     t.check(fill_file_box('Save as Text, Secrets Removed', ALL, check_idle=False), 'the save box took the name (all sessions)')
     time.sleep(1.0)
     both = read(ALL)

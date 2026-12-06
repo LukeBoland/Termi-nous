@@ -34,6 +34,33 @@ std::string SessionText(const Terminal& term) {
     return out;
 }
 
+namespace {
+
+// A part of a file name: no characters Windows refuses, no spaces or dots at its ends, not too long.
+std::string FileNamePart(const std::string& s) {
+    std::u32string in = DecodeUtf8(s), out;
+    for (char32_t c : in)
+        out += (c < 0x20 || c == 0x7f || std::u32string(U"\\/:*?\"<>|").find(c) != std::u32string::npos) ? U'-' : c;
+    while (!out.empty() && (out.front() == U' ' || out.front() == U'.')) out.erase(0, 1);
+    if (out.size() > 60) out.resize(60);
+    while (!out.empty() && (out.back() == U' ' || out.back() == U'.')) out.pop_back();
+    std::string utf8;
+    for (char32_t c : out) AppendUtf8(utf8, c);
+    return utf8;
+}
+
+}  // namespace
+
+std::string SessionFileName(const std::string& tabName, const std::string& section, const std::tm& when) {
+    char stamp[32];
+    std::strftime(stamp, sizeof(stamp), "%Y-%m-%d_%H-%M-%S", &when);
+    std::string name = FileNamePart(tabName);
+    if (name.empty()) name = "Session";
+    const std::string part = FileNamePart(section);
+    if (!part.empty()) name += "_" + part;
+    return name + "_" + stamp + ".txt";
+}
+
 std::vector<DiffLine> DiffLines(const std::vector<std::u32string>& a, const std::vector<std::u32string>& b,
                                 size_t maxEdits) {
     std::vector<DiffLine> out;

@@ -2,6 +2,7 @@
 // diff as text for a terminal, coloured, with a few lines of context around each change.
 #pragma once
 
+#include <ctime>
 #include <string>
 #include <vector>
 
@@ -13,6 +14,10 @@ namespace tn {
 std::vector<std::u32string> LogicalLines(const Terminal& term);
 // The same as UTF-8 text for a file, lines ending in \r\n.
 std::string SessionText(const Terminal& term);
+// The name a saved session is offered: <tab name>_<section>_<YYYY-MM-DD>_<HH-MM-SS>.txt, at `when` (the moment
+// saving was asked for). Windows allows no colons in names, so the time's are hyphens; other characters it
+// doesn't allow become hyphens too, and each part is kept to 60 characters. An empty section is left out.
+std::string SessionFileName(const std::string& tabName, const std::string& section, const std::tm& when);
 
 struct DiffLine {
     char op = ' ';      // ' ' in both, '-' only in the first, '+' only in the second

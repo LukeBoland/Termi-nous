@@ -479,3 +479,36 @@ def fill_file_box(title, path, seconds=8.0, check_idle=True):
         time.sleep(0.2)
     user32.PostMessageW(box, 0x0111, 2, 0)  # still open: cancelled, so that it doesn't block what follows
     return False
+
+
+def file_box_name(title, seconds=8.0):
+    """The file name an open or save box offers (its file name box's text), or None if the box isn't found."""
+    start = time.time()
+    box = None
+    while time.time() - start < seconds and not box:
+        box = user32.FindWindowW('#32770', title)
+        time.sleep(0.2)
+    if not box:
+        return None
+    time.sleep(0.5)
+    user32.GetParent.restype = wintypes.HWND
+    user32.GetParent.argtypes = [wintypes.HWND]
+    found = []
+
+    def class_of(hwnd):
+        cls = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, cls, 64)
+        return cls.value
+
+    def each(hwnd, _):
+        if class_of(hwnd) == 'Edit' and user32.GetDlgCtrlID(hwnd) in (1001, 1148) and \
+                class_of(user32.GetParent(hwnd)) in ('ComboBox', 'ComboBoxEx32'):
+            found.append(hwnd)
+        return True
+
+    user32.EnumChildWindows(box, _EnumChildProc(each), 0)
+    if not found:
+        return None
+    buf = ctypes.create_unicode_buffer(1024)
+    user32.SendMessageW(found[0], 0x000D, 1024, ctypes.addressof(buf))  # WM_GETTEXT
+    return buf.value

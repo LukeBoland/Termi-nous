@@ -5,6 +5,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <ctime>
 #include <commdlg.h>
 #include <dwmapi.h>
 #include <fstream>
@@ -1934,6 +1935,10 @@ bool AppWindow::TryOpenSmartLink(PaneSession* pane, int64_t absLine, int col) {
 }
 
 void AppWindow::ExportSessionText(bool allSessions, bool redact) {
+    // The moment saving was asked for, for the name offered.
+    const std::time_t now = std::time(nullptr);
+    std::tm when{};
+    localtime_s(&when, &now);
     // What goes in it, before asking where: a session without text is said so at once.
     std::string text;
     size_t saved = 0;
@@ -1966,7 +1971,10 @@ void AppWindow::ExportSessionText(bool allSessions, bool redact) {
     if (redact) text = RedactSecrets(text, &secrets);
 
     wchar_t fileBuf[MAX_PATH] = L"";
-    wcscpy_s(fileBuf, redact ? L"session-output (secrets removed).txt" : L"session-output.txt");
+    const Tab* tab = ActiveTab();
+    const std::string offered = allSessions || !tab ? SessionFileName("All sessions", "", when)
+                                                    : SessionFileName(tab->EffectiveTitle(), tab->section, when);
+    wcsncpy_s(fileBuf, Utf8ToWide(offered).c_str(), _TRUNCATE);
     OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = hwnd_;

@@ -531,6 +531,35 @@ static void TestRedactedSessionText() {
     CHECK(ai::RedactSecrets("x --token abc") == RedactSecrets("x --token abc"));
 }
 
+// The name a saved session is offered: <tab name>_<section>_<YYYY-MM-DD>_<HH-MM-SS>.txt.
+static void TestSessionFileName() {
+    std::tm when{};
+    when.tm_year = 2026 - 1900;
+    when.tm_mon = 11;  // December
+    when.tm_mday = 6;
+    when.tm_hour = 9;
+    when.tm_min = 5;
+    when.tm_sec = 7;
+    CHECK(SessionFileName("Build server", "SSH", when) == "Build server_SSH_2026-12-06_09-05-07.txt");
+    // Characters Windows refuses in names become hyphens: a path as a tab's title, a colon, quotes.
+    CHECK(SessionFileName("C:\\WINDOWS\\system32\\cmd.exe", "Command Prompt", when) ==
+          "C--WINDOWS-system32-cmd.exe_Command Prompt_2026-12-06_09-05-07.txt");
+    CHECK(SessionFileName("me@host: ~/src", "Ubuntu \"WSL\"", when) ==
+          "me@host- ~-src_Ubuntu -WSL-_2026-12-06_09-05-07.txt");
+    // No section: left out; no name: "Session"; spaces and dots at the ends dropped; long names cut.
+    CHECK(SessionFileName("All sessions", "", when) == "All sessions_2026-12-06_09-05-07.txt");
+    CHECK(SessionFileName("", "Local", when) == "Session_Local_2026-12-06_09-05-07.txt");
+    CHECK(SessionFileName(" ..dots.. ", "x", when) == "dots_x_2026-12-06_09-05-07.txt");
+    CHECK(SessionFileName(std::string(100, 'a'), "s", when) == std::string(60, 'a') + "_s_2026-12-06_09-05-07.txt");
+    CHECK(SessionFileName("Caf\xC3\xA9 \xF0\x9F\x90\x8D", "Local", when) ==
+          "Caf\xC3\xA9 \xF0\x9F\x90\x8D_Local_2026-12-06_09-05-07.txt");  // other characters kept
+    // Afternoon, in 24 hours.
+    when.tm_hour = 23;
+    when.tm_min = 59;
+    when.tm_sec = 59;
+    CHECK(SessionFileName("t", "s", when) == "t_s_2026-12-06_23-59-59.txt");
+}
+
 static void TestDsr() {
     Terminal t(10, 5);
     std::string resp;
@@ -4580,6 +4609,7 @@ int main() {
     TestPaneDiff();
     TestTheme();
     TestRedactedSessionText();
+    TestSessionFileName();
     TestDsr();
     TestWideAndSearch();
     TestScrollRegion();
