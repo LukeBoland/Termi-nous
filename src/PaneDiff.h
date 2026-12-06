@@ -35,9 +35,20 @@ struct DiffCounts {
 };
 DiffCounts CountDiff(const std::vector<DiffLine>& diff);
 
-// For a pane: a heading naming both, a summary, then each change in a hunk ("@@ -12,4 +12,5 @@") with `context` lines
-// around it; red for the first's, green for the second's. Lines end in \r\n.
+// For a pane: a heading (`heading`, then a line naming each), a summary, then each change in a hunk
+// ("@@ -12,4 +12,5 @@") with `context` lines around it; red for the first's, green for the second's. Lines end in \r\n.
 std::string RenderDiff(const std::vector<DiffLine>& diff, const std::string& nameA, const std::string& nameB,
-                       size_t context = 3);
+                       size_t context = 3, const std::string& heading = "Comparing two panes");
+
+// Selected text as lines, split at CR LF or LF; a line break at the end makes no empty line after it.
+std::vector<std::u32string> SplitLines(const std::u32string& text);
+
+// The selections of several panes, to copy at once: each under a line naming its pane ("--- name ---"), a blank line
+// between them; one alone is copied as it is. Lines end in CR LF.
+struct NamedText {
+    std::string name;
+    std::u32string text;
+};
+std::u32string CombineSelections(const std::vector<NamedText>& selections);
 
 }  // namespace tn

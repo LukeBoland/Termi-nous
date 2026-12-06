@@ -729,6 +729,8 @@ bool AppWindow::ExecuteAction(const std::string& action) {
         if (ActivePane()) OpenOverlay(OverlayMode::ComparePanes);
         return true;
     }
+    if (action == "copySelections") { CopySelections(); return true; }
+    if (action == "compareSelections") { CompareSelections(); return true; }
     if (action == "exportSession") { ExportSessionText(false); return true; }
     if (action == "exportAllSessions") { ExportSessionText(true); return true; }
     if (action == "exportSessionRedacted") { ExportSessionText(false, true); return true; }
@@ -995,6 +997,8 @@ void AppWindow::RebuildOverlayItems() {
             {"Find in Scrollback...", "find"},
             {"Find in All Sessions...", "findAll"},
             {"Compare This Pane with Another...", "comparePanes"},
+            {"Copy the Selections of All Panes", "copySelections"},
+            {"Compare the Selections of Two Panes", "compareSelections"},
             {"Fold or Unfold the Last Command's Output", "toggleFold"},
             {"Run the Last Command Again", "rerunCommand"},
             {"Copy the Last Command's Output", "copyLastOutput"},
@@ -2156,8 +2160,58 @@ void AppWindow::ComparePanes(PaneSession* first, PaneSession* second) {
     // Named with their session numbers, as two panes often have the same title.
     const std::string nameA = first->DisplayTitle() + " (#" + std::to_string(first->id()) + ")";
     const std::string nameB = second->DisplayTitle() + " (#" + std::to_string(second->id()) + ")";
-    const std::vector<DiffLine> diff = DiffLines(LogicalLines(first->terminal()), LogicalLines(second->terminal()));
-    const std::string text = RenderDiff(diff, nameA, nameB);
+    OpenCompareTab(nameA, LogicalLines(first->terminal()), nameB, LogicalLines(second->terminal()), first->profile(),
+                   "panes");
+}
+
+// Copies the selections of every pane that has one at once, each under its pane's name.
+void AppWindow::CopySelections() {
+    std::vector<NamedText> selections;
+    for (PaneSession* p : PanesWithSelections())
+        selections.push_back({p->DisplayTitle() + " (#" + std::to_string(p->id()) + ")", p->SelectedText()});
+    if (selections.empty()) {
+        ShowStatusBanner("Nothing is selected in any pane: drag across text in each one you want first", 4000);
+        return;
+    }
+    SetClipboardText(U32ToWide(CombineSelections(selections)));
+    ShowStatusBanner(selections.size() == 1 ? std::string("Copied the selection (it is in one pane only)")
+                                            : "Copied the selections of " + std::to_string(selections.size()) + " panes",
+                     3000);
+}
+
+// A diff of what is selected in two panes, in a tab of its own, as Compare This Pane with Another does for all of it.
+void AppWindow::CompareSelections() {
+    const std::vector<PaneSession*> panes = PanesWithSelections();
+    if (panes.size() != 2) {
+        ShowStatusBanner(panes.size() < 2 ? "Select text in two panes first (drag across it in each), then compare them"
+                                          : std::to_string(panes.size()) +
+                                                " panes have a selection: clear the others (a click in a pane clears "
+                                                "its own), keeping two",
+                         5000);
+        return;
+    }
+    const std::string nameA = "the selection in " + panes[0]->DisplayTitle() + " (#" + std::to_string(panes[0]->id()) + ")";
+    const std::string nameB = "the selection in " + panes[1]->DisplayTitle() + " (#" + std::to_string(panes[1]->id()) + ")";
+    OpenCompareTab(nameA, SplitLines(panes[0]->SelectedText()), nameB, SplitLines(panes[1]->SelectedText()),
+                   panes[0]->profile(), "selections");
+}
+
+// The panes with something selected: the active session's first, then the others', each in its layout's order.
+std::vector<PaneSession*> AppWindow::PanesWithSelections() {
+    std::vector<PaneSession*> panes, out;
+    if (Tab* active = ActiveTab()) CollectPanes(active->root.get(), panes);
+    for (const auto& tab : tabs_)
+        if (tab.get() != ActiveTab()) CollectPanes(tab->root.get(), panes);
+    for (PaneSession* p : panes)
+        if (p->hasSelection() && !p->isSelectionEmpty() && !p->SelectedText().empty()) out.push_back(p);
+    return out;
+}
+
+void AppWindow::OpenCompareTab(const std::string& nameA, const std::vector<std::u32string>& linesA,
+                               const std::string& nameB, const std::vector<std::u32string>& linesB,
+                               const Profile& from, const char* what) {
+    const std::vector<DiffLine> diff = DiffLines(linesA, linesB);
+    const std::string text = RenderDiff(diff, nameA, nameB, 3, std::string("Comparing two ") + what);
     const DiffCounts counts = CountDiff(diff);
     // A pane with no program behind it, holding the diff; scrollback enough for all of it.
     Profile profile;
@@ -2173,8 +2227,8 @@ void AppWindow::ComparePanes(PaneSession* first, PaneSession* second) {
     auto tab = std::make_unique<Tab>();
     tab->id = nextTabId_++;
     tab->title = "Compare: " + nameA + " / " + nameB;
-    tab->sessionCategory = first->profile().kind;
-    tab->section = SectionNameFor(first->profile());
+    tab->sessionCategory = from.kind;
+    tab->section = SectionNameFor(from);
     tab->root = std::make_unique<SplitNode>();
     tab->root->pane = pane;
     tab->activePane = pane.get();
@@ -2183,8 +2237,8 @@ void AppWindow::ComparePanes(PaneSession* first, PaneSession* second) {
     pane->ScrollToTop();
     InvalidateRect(hwnd_, nullptr, FALSE);
     ShowStatusBanner(counts.removed + counts.added == 0
-                         ? std::string("The two panes are the same")
-                         : std::to_string(counts.removed) + " lines only in " + nameA + ", " +
+                         ? std::string("The two ") + what + " are the same"
+                         : std::to_string(counts.removed) + (counts.removed == 1 ? " line" : " lines") + " only in " + nameA + ", " +
                                std::to_string(counts.added) + " only in " + nameB, 5000);
 }
 

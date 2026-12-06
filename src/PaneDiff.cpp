@@ -174,7 +174,7 @@ std::string Plural(size_t n, const char* one, const char* many) {
 }  // namespace
 
 std::string RenderDiff(const std::vector<DiffLine>& diff, const std::string& nameA, const std::string& nameB,
-                       size_t context) {
+                       size_t context, const std::string& heading) {
     const char* kRed = "\x1b[31m";
     const char* kGreen = "\x1b[32m";
     const char* kCyan = "\x1b[36m";
@@ -183,7 +183,7 @@ std::string RenderDiff(const std::vector<DiffLine>& diff, const std::string& nam
     const char* kReset = "\x1b[0m";
     const DiffCounts c = CountDiff(diff);
     std::string out;
-    out += std::string(kBold) + "Comparing two panes" + kReset + "\r\n";
+    out += std::string(kBold) + heading + kReset + "\r\n";
     out += std::string(kRed) + "--- " + nameA + " (" + Plural(c.removed + c.same, "line", "lines") + ")" + kReset + "\r\n";
     out += std::string(kGreen) + "+++ " + nameB + " (" + Plural(c.added + c.same, "line", "lines") + ")" + kReset + "\r\n";
     if (c.removed == 0 && c.added == 0) {
@@ -223,6 +223,33 @@ std::string RenderDiff(const std::vector<DiffLine>& diff, const std::string& nam
             out += std::string(colour) + l.op + " " + Text(l.text) + kReset + "\r\n";
         }
         i = end;
+    }
+    return out;
+}
+
+std::vector<std::u32string> SplitLines(const std::u32string& text) {
+    std::vector<std::u32string> lines;
+    std::u32string line;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char32_t c = text[i];
+        if (c == U'\r' && i + 1 < text.size() && text[i + 1] == U'\n') continue;
+        if (c == U'\n' || c == U'\r') {
+            lines.push_back(std::move(line));
+            line.clear();
+        } else {
+            line += c;
+        }
+    }
+    if (!line.empty()) lines.push_back(std::move(line));
+    return lines;
+}
+
+std::u32string CombineSelections(const std::vector<NamedText>& selections) {
+    if (selections.size() == 1) return selections.front().text;
+    std::u32string out;
+    for (const NamedText& s : selections) {
+        if (!out.empty()) out += U"\r\n\r\n";
+        out += U"--- " + DecodeUtf8(s.name) + U" ---\r\n" + s.text;
     }
     return out;
 }

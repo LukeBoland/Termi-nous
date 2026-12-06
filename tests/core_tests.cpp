@@ -1189,6 +1189,21 @@ static void TestWslTitles() {
 }
 
 // Scrolled up, output arriving below leaves the view where it is; at the bottom, the view follows the output.
+// Selections from several panes: split into lines for a diff, and copied together under their panes' names.
+static void TestSelectionsAcrossPanes() {
+    CHECK(SplitLines(U"a\r\nb\nc") == (std::vector<std::u32string>{U"a", U"b", U"c"}));
+    CHECK(SplitLines(U"a\r\n") == (std::vector<std::u32string>{U"a"}));    // no empty line after a last break
+    CHECK(SplitLines(U"a\r\n\r\nb") == (std::vector<std::u32string>{U"a", U"", U"b"}));
+    CHECK(SplitLines(U"").empty());
+    CHECK(CombineSelections({{"one", U"just this"}}) == U"just this");  // alone: as it is
+    CHECK(CombineSelections({{"cmd (#1)", U"x\r\ny"}, {"wsl (#2)", U"z"}}) ==
+          U"--- cmd (#1) ---\r\nx\r\ny\r\n\r\n--- wsl (#2) ---\r\nz");
+    // Two selections compared: what each has that the other hasn't.
+    const auto diff = DiffLines(SplitLines(U"apple\r\nbanana\r\ncherry"), SplitLines(U"apple\r\nblueberry\r\ncherry"));
+    const DiffCounts counts = CountDiff(diff);
+    CHECK(counts.removed == 1 && counts.added == 1 && counts.same == 2);
+}
+
 static void TestScrolledViewStays() {
     Profile p;
     p.name = "Command Prompt";
@@ -4675,6 +4690,7 @@ int main() {
     TestWtImport();
     TestShortcutSettings();
     TestWslTitles();
+    TestSelectionsAcrossPanes();
     TestScrolledViewStays();
     TestTabNumbers();
     TestHosts();

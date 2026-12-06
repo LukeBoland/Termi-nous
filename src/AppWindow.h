@@ -99,6 +99,13 @@ private:
     void RefreshJumpList();
     // A new tab with a line diff of two panes' text (the first's lines red, the second's green).
     void ComparePanes(PaneSession* first, PaneSession* second);
+    void CopySelections();
+    void CompareSelections();
+    std::vector<PaneSession*> PanesWithSelections();
+    // A tab with no program behind it, holding a diff of two texts' lines; `what` names them for the message after
+    // ("panes", "selections").
+    void OpenCompareTab(const std::string& nameA, const std::vector<std::u32string>& linesA, const std::string& nameB,
+                        const std::vector<std::u32string>& linesB, const Profile& from, const char* what);
     // Looks (Theme.h): a background picture chosen or taken away, and colour schemes to and from files.
     void ChooseBackgroundImage();
     void ExportColorScheme();

@@ -63,6 +63,8 @@ const ShortcutInfo kShortcuts[] = {
     {"find", "ctrl+shift+f", "Find"},
     {"findAll", "ctrl+alt+shift+f", "Find in all sessions"},
     {"exportSession", "ctrl+shift+e", "Export output to a file"},
+    {"copySelections", "none", "Copy the selections of all panes"},
+    {"compareSelections", "none", "Compare the selections of two panes"},
     {"exportSessionRedacted", "none", "Save the session as text"},
     {"exportAllSessionsRedacted", "none", "Save all sessions as text"},
     {"scrollUpPage", "shift+pgup", "Scroll up a page"},
