@@ -2525,6 +2525,29 @@ static void TestVaultParsing() {
         {"id": "3", "type": 1, "name": "No login"}])");
     CHECK(bw.size() == 1 && bw[0] == (Entry{"bitwarden", "1", "Switch", "ops"}));
     CHECK(BitwardenStatus(R"({"serverUrl": null, "status": "locked"})") == "locked" && BitwardenStatus("x").empty());
+    // As `keepassxc-cli export -f csv` prints them: the root group's name dropped, the recycle bin left out, quoted
+    // fields with commas, doubled quotes and line breaks.
+    const auto kp = ParseKeePassCsv(
+        "\"Group\",\"Title\",\"Username\",\"Password\",\"URL\",\"Notes\"\r\n"
+        "\"Passwords\",\"Router\",\"admin\",\"pw1\",\"\",\"\"\r\n"
+        "\"Passwords/Work, old\",\"Mail \"\"main\"\"\",\"me@x\",\"pw2\",\"\",\"line one\r\nline two\"\r\n"
+        "\"Passwords/Recycle Bin\",\"Gone\",\"x\",\"pw3\",\"\",\"\"\r\n"
+        "\"Passwords\",\"\",\"untitled\",\"pw4\",\"\",\"\"\r\n",
+        "C:\\db.kdbx");
+    CHECK(kp.size() == 2 && kp[0] == (Entry{"keepass", "Router", "Router", "admin", "C:\\db.kdbx"}));
+    CHECK(kp.size() == 2 && kp[1].id == "Work, old/Mail \"main\"" && kp[1].user == "me@x");
+    CHECK(ParseKeePassCsv("", "x").empty() && ParseKeePassCsv("a,b\r\n1,2\r\n", "x").empty());
+    // As `dcli password --output json` prints them.
+    const auto dl = ParseDashlaneList(R"([
+        {"id": "{AB-1}", "title": "Shop", "login": "buyer", "password": "x"},
+        {"id": "{AB-2}", "title": "", "url": "https://example.com", "email": "me@example.com"},
+        {"title": "No id"}])");
+    CHECK(dl.size() == 2 && dl[0] == (Entry{"dashlane", "{AB-1}", "Shop", "buyer"}));
+    CHECK(dl.size() == 2 && dl[1].title == "https://example.com" && dl[1].user == "me@example.com");
+    // Arguments as Windows programs read them back.
+    CHECK(QuoteArgument("Router") == "Router" && QuoteArgument("") == "\"\"");
+    CHECK(QuoteArgument("Work/Mail \"main\"") == "\"Work/Mail \\\"main\\\"\"");
+    CHECK(QuoteArgument("C:\\My Files\\") == "\"C:\\My Files\\\\\"" && QuoteArgument("C:\\x") == "C:\\x");
     // Finding entries: each word, in the name or user name, whatever the case.
     std::vector<Entry> all = op;
     all.insert(all.end(), bw.begin(), bw.end());

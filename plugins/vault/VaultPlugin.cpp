@@ -1,5 +1,6 @@
-// The Password Managers plugin: type a password or user name from Windows Credential Manager, 1Password or Bitwarden
-// into the session in use, such as at a login or sudo prompt. Choosing an entry is the approval for that one use.
+// The Password Managers plugin: type a password or user name from Windows Credential Manager, 1Password, Bitwarden,
+// KeePassXC or Dashlane into the session in use, such as at a login or sudo prompt. Choosing an entry is the approval
+// for that one use. KeePass databases' master passwords, once given, are kept in memory until locked again.
 // Nothing it gets is kept, logged, put on the clipboard or shown: it is typed into the session and wiped.
 #include <atomic>
 #include <map>
@@ -13,10 +14,12 @@
 #include "VaultParse.h"
 
 #include <commctrl.h>
+#include <commdlg.h>
 #include <wincred.h>
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "comdlg32.lib")
 
 namespace {
 
@@ -27,9 +30,15 @@ enum : WORD { kIdQuery = 100, kIdList, kIdStatus, kIdEnter, kIdUser, kIdUnlock, 
 enum : WPARAM { kListed = 1, kFetched, kUnlocked };
 constexpr UINT_PTR kTimerFilter = 1;
 
-std::wstring g_op, g_bw;               // the tools, where they are installed
+std::wstring g_op, g_bw, g_kp, g_dl;   // the tools, where they are installed (g_kp: keepassxc-cli, g_dl: dcli)
 std::string g_bwSession;               // Bitwarden's session key once unlocked, in memory only
 bool g_bwLocked = false;
+
+// A KeePass database from settings.json, and its master password once given, in memory only.
+struct KeePassDb {
+    std::string path, keyFile, password;
+};
+std::vector<KeePassDb> g_kpDbs;
 std::vector<Entry> g_entries, g_shown;
 std::vector<std::string> g_problems;   // from the last listing
 
@@ -43,6 +52,7 @@ HANDLE g_job = nullptr;
 std::vector<Entry> g_listed;
 std::vector<std::string> g_listProblems;
 bool g_listBwLocked = false;
+std::vector<std::string> g_listKpFailed;  // databases whose password didn't open them
 std::string g_secret, g_secretProblem;  // wiped as soon as it has been typed
 bool g_secretEnter = false;
 std::string g_unlockKey, g_unlockProblem;
@@ -67,12 +77,48 @@ std::wstring FindTool(const wchar_t* name, std::initializer_list<const wchar_t*>
 void FindTools() {
     g_op = FindTool(L"op", {L"%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\op.exe", L"%ProgramFiles%\\1Password CLI\\op.exe"});
     g_bw = FindTool(L"bw", {L"%APPDATA%\\npm\\bw.cmd", L"%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\bw.exe"});
+    g_kp = FindTool(L"keepassxc-cli", {L"%ProgramFiles%\\KeePassXC\\keepassxc-cli.exe",
+                                       L"%LOCALAPPDATA%\\Programs\\KeePassXC\\keepassxc-cli.exe"});
+    g_dl = FindTool(L"dcli", {L"%APPDATA%\\npm\\dcli.cmd", L"%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\dcli.exe"});
+
+    // The KeePass databases named in settings.json, keeping the passwords given for those still there.
+    std::vector<KeePassDb> dbs;
+    const Json list = plugin::Setting("passwordManagers")["keepassDatabases"];
+    for (size_t i = 0; list.isArray() && i < list.size(); ++i) {
+        KeePassDb db;
+        if (list.at(i).isObject()) {
+            db.path = list.at(i)["database"].asString();
+            db.keyFile = list.at(i)["keyFile"].asString();
+        } else {
+            db.path = list.at(i).asString();
+        }
+        if (db.path.empty()) continue;
+        for (KeePassDb& old : g_kpDbs)
+            if (old.path == db.path && old.keyFile == db.keyFile) db.password = std::move(old.password);
+        dbs.push_back(std::move(db));
+    }
+    for (KeePassDb& old : g_kpDbs) Wipe(old.password);
+    g_kpDbs = std::move(dbs);
+}
+
+// A database's file name, as the list shows where an entry is from.
+std::string FileName(const std::string& path) {
+    const size_t slash = path.find_last_of("\\/");
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+// keepassxc-cli's arguments before the database: quiet (no password prompt printed), and the key file if there is one.
+std::wstring KeePassArgs(const std::string& command, const KeePassDb& db) {
+    std::string args = command + " -q";
+    if (!db.keyFile.empty()) args += " -k " + QuoteArgument(db.keyFile);
+    return Utf8ToWide(args + " " + QuoteArgument(db.path));
 }
 
 // Runs a tool without a window, with extra environment variables (how secrets are passed: never on a command line,
-// which other programs can read), and collects what it prints.
+// which other programs can read) or a line on its standard input (`input`, how keepassxc-cli takes a password), and
+// collects what it prints.
 bool RunTool(const std::wstring& tool, const std::wstring& args, const std::vector<std::pair<std::wstring, std::string>>& env,
-             std::string& output, unsigned long timeoutMs = 60000) {
+             std::string& output, unsigned long timeoutMs = 60000, const std::string* input = nullptr) {
     std::wstring block;
     if (wchar_t* current = GetEnvironmentStringsW()) {
         for (const wchar_t* p = current; *p; p += wcslen(p) + 1) {
@@ -91,10 +137,20 @@ bool RunTool(const std::wstring& tool, const std::wstring& args, const std::vect
     if (!CreatePipe(&readEnd, &writeEnd, &sa, 0)) return false;
     SetHandleInformation(readEnd, HANDLE_FLAG_INHERIT, 0);
     HANDLE nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+    HANDLE inRead = nullptr, inWrite = nullptr;
+    if (input) {
+        if (!CreatePipe(&inRead, &inWrite, &sa, 0)) {
+            CloseHandle(readEnd);
+            CloseHandle(writeEnd);
+            if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+            return false;
+        }
+        SetHandleInformation(inWrite, HANDLE_FLAG_INHERIT, 0);
+    }
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = nul;
+    si.hStdInput = input ? inRead : nul;
     si.hStdOutput = writeEnd;
     si.hStdError = nul;
     PROCESS_INFORMATION pi{};
@@ -107,13 +163,23 @@ bool RunTool(const std::wstring& tool, const std::wstring& args, const std::vect
     SecureZeroMemory(block.data(), block.size() * sizeof(wchar_t));
     CloseHandle(writeEnd);
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+    if (inRead) CloseHandle(inRead);
     if (!ok) {
         CloseHandle(readEnd);
+        if (inWrite) CloseHandle(inWrite);
         return false;
     }
     if (g_job) AssignProcessToJobObject(g_job, pi.hProcess);
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
+    if (inWrite) {
+        // A line is far less than the pipe holds, so this doesn't wait for the tool to read it.
+        std::string line = *input + "\n";
+        DWORD wrote = 0;
+        WriteFile(inWrite, line.data(), static_cast<DWORD>(line.size()), &wrote, nullptr);
+        Wipe(line);
+        CloseHandle(inWrite);
+    }
     std::thread reader([&] {
         char buf[4096];
         DWORD got = 0;
@@ -175,10 +241,20 @@ bool CredentialSecret(const std::string& target, std::string& secret) {
     return true;
 }
 
-std::wstring SourceName(const std::string& source) {
-    if (source == "1password") return L"1Password";
-    if (source == "bitwarden") return L"Bitwarden";
+std::wstring SourceName(const Entry& e) {
+    if (e.source == "1password") return L"1Password";
+    if (e.source == "bitwarden") return L"Bitwarden";
+    if (e.source == "dashlane") return L"Dashlane";
+    if (e.source == "keepass") return Utf8ToWide(FileName(e.where));
     return L"Windows";
+}
+
+// The first KeePass database still waiting for its password, or null.
+KeePassDb* LockedKeePass() {
+    if (g_kp.empty()) return nullptr;
+    for (KeePassDb& db : g_kpDbs)
+        if (db.password.empty()) return &db;
+    return nullptr;
 }
 
 HWND Item(int id) { return GetDlgItem(g_window, id); }
@@ -196,7 +272,7 @@ void UpdateButtons() {
     if (!g_window) return;
     const bool any = Selected() >= 0 && !g_busy;
     for (int id : {static_cast<int>(IDOK), static_cast<int>(kIdEnter), static_cast<int>(kIdUser)}) EnableWindow(Item(id), any);
-    ShowWindow(Item(kIdUnlock), g_bwLocked && !g_bw.empty() ? SW_SHOW : SW_HIDE);
+    ShowWindow(Item(kIdUnlock), (g_bwLocked && !g_bw.empty()) || LockedKeePass() ? SW_SHOW : SW_HIDE);
     EnableWindow(Item(kIdUnlock), !g_busy);
 }
 
@@ -207,7 +283,7 @@ void Fill() {
     SendMessageW(list, WM_SETREDRAW, FALSE, 0);
     SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
     for (size_t i = 0; i < g_shown.size(); ++i)
-        SetRow(list, static_cast<int>(i), {Utf8ToWide(g_shown[i].title), Utf8ToWide(g_shown[i].user), SourceName(g_shown[i].source)});
+        SetRow(list, static_cast<int>(i), {Utf8ToWide(g_shown[i].title), Utf8ToWide(g_shown[i].user), SourceName(g_shown[i])});
     SelectRow(list, 0, static_cast<int>(g_shown.size()));
     SendMessageW(list, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(list, nullptr, TRUE);
@@ -215,6 +291,10 @@ void Fill() {
         std::wstring status = g_entries.empty() ? L"Nothing found." : std::to_wstring(g_shown.size()) + L" of " +
                                                                           std::to_wstring(g_entries.size()) + L" entries.";
         if (g_bwLocked) status += L" Bitwarden is locked.";
+        if (!g_kp.empty())
+            for (const KeePassDb& db : g_kpDbs)
+                if (db.password.empty()) status += L" " + Utf8ToWide(FileName(db.path)) + L" is locked.";
+        if (g_kp.empty() && !g_kpDbs.empty()) status += L" KeePassXC's keepassxc-cli wasn't found.";
         for (const std::string& p : g_problems) status += L" " + Utf8ToWide(p);
         SetStatus(status);
     }
@@ -244,10 +324,37 @@ void JobDone() {
 void List() {
     // Credential Manager answers at once; the tools can take a moment, or ask for a fingerprint.
     std::vector<Entry> local = CredentialEntries();
-    StartJob(L"Looking in your password managers...", [local, op = g_op, bw = g_bw, env = BitwardenEnv()] {
+    // The databases with a password, copied for the worker (and wiped there).
+    std::vector<KeePassDb> kpOpen;
+    if (!g_kp.empty())
+        for (const KeePassDb& db : g_kpDbs)
+            if (!db.password.empty()) kpOpen.push_back(db);
+    StartJob(L"Looking in your password managers...", [local, op = g_op, bw = g_bw, env = BitwardenEnv(), kp = g_kp,
+                                                        kpOpen, dl = g_dl]() mutable {
         std::vector<Entry> all = local;
-        std::vector<std::string> problems;
+        std::vector<std::string> problems, kpFailed;
         bool bwLocked = false;
+        for (KeePassDb& db : kpOpen) {
+            std::string out;
+            // The export holds the passwords too; only the group, title and user name are read from it.
+            if (RunTool(kp, KeePassArgs("export -f csv", db), {}, out, 60000, &db.password)) {
+                for (Entry& e : ParseKeePassCsv(out, db.path)) all.push_back(e);
+            } else {
+                kpFailed.push_back(db.path);
+                problems.push_back(FileName(db.path) + " didn't open. Is the password right?");
+            }
+            Wipe(out);
+            Wipe(db.password);
+        }
+        if (!dl.empty()) {
+            std::string out;
+            if (RunTool(dl, L"password --output json", {}, out)) {
+                for (Entry& e : ParseDashlaneList(out)) all.push_back(e);
+            } else {
+                problems.push_back("Dashlane didn't answer: run dcli sync once in a terminal, so that it is logged in.");
+            }
+            Wipe(out);  // it lists the passwords too
+        }
         if (!op.empty()) {
             std::string out;
             if (RunTool(op, L"item list --categories Login --format json", {}, out)) {
@@ -277,8 +384,10 @@ void List() {
         g_listed = std::move(all);
         g_listProblems = std::move(problems);
         g_listBwLocked = bwLocked;
+        g_listKpFailed = std::move(kpFailed);
         g_mailbox.Post(kListed);
     });
+    for (KeePassDb& db : kpOpen) Wipe(db.password);
 }
 
 void Listed() {
@@ -286,6 +395,11 @@ void Listed() {
     g_entries = std::move(g_listed);
     g_problems = std::move(g_listProblems);
     g_bwLocked = g_listBwLocked;
+    // A password that didn't open its database is let go, so that it is asked for again.
+    for (const std::string& path : g_listKpFailed)
+        for (KeePassDb& db : g_kpDbs)
+            if (db.path == path) Wipe(db.password);
+    g_listKpFailed.clear();
     Fill();
 }
 
@@ -315,21 +429,38 @@ void Use(int how) {
         g_mailbox.Post(kFetched);
         return;
     }
-    StartJob(L"Getting it from " + SourceName(e.source) + L"...", [e, op = g_op, bw = g_bw, env = BitwardenEnv()] {
+    KeePassDb db;
+    if (e.source == "keepass") {
+        for (const KeePassDb& d : g_kpDbs)
+            if (d.path == e.where) db = d;
+        if (db.password.empty()) {
+            SetStatus(Utf8ToWide(FileName(e.where)) + L" is locked again; unlock it first.");
+            return;
+        }
+    }
+    StartJob(L"Getting it from " + SourceName(e) + L"...", [e, op = g_op, bw = g_bw, env = BitwardenEnv(), kp = g_kp,
+                                                            dl = g_dl, db]() mutable {
         std::string secret;
         bool ok = false;
         if (e.source == "1password") ok = RunTool(op, L"item get " + Utf8ToWide(e.id) + L" --fields label=password --reveal", {}, secret);
         else if (e.source == "bitwarden") ok = RunTool(bw, L"get password " + Utf8ToWide(e.id), env, secret);
+        else if (e.source == "dashlane")
+            ok = RunTool(dl, L"password " + Utf8ToWide(QuoteArgument("id=" + e.id)) + L" --output password", {}, secret);
+        else if (e.source == "keepass")
+            ok = RunTool(kp, KeePassArgs("show -s -a Password", db) + L" " + Utf8ToWide(QuoteArgument(e.id)), {}, secret,
+                         60000, &db.password);
+        Wipe(db.password);
         TrimLineEnd(secret);
         if (!ok || secret.empty()) {
             Wipe(secret);
-            g_secretProblem = "It couldn't be got from " + WideToUtf8(SourceName(e.source)) + ".";
+            g_secretProblem = "It couldn't be got from " + WideToUtf8(SourceName(e)) + ".";
         } else {
             g_secret = std::move(secret);
             g_secretProblem.clear();
         }
         g_mailbox.Post(kFetched);
     });
+    Wipe(db.password);
 }
 
 void Fetched() {
@@ -351,8 +482,8 @@ void Fetched() {
     if (g_window) PostMessageW(g_window, WM_CLOSE, 0, 0);
 }
 
-// Asks for Bitwarden's master password, in a box that shows only dots. False if cancelled.
-bool AskMasterPassword(std::string& password) {
+// Asks for a master password, in a box that shows only dots. False if cancelled.
+bool AskMasterPassword(const std::wstring& title, const std::wstring& label, std::string& password) {
     struct Box {
         std::string value;
         static INT_PTR CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -378,8 +509,8 @@ bool AskMasterPassword(std::string& password) {
             return FALSE;
         }
     } box;
-    TemplateBuilder t(L"Unlock Bitwarden", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME, 0, 0, 232, 66);
-    t.Add(kStatic, L"Bitwarden's &master password:", kNoId, SS_LEFT, 10, 8, 212, 9);
+    TemplateBuilder t(title.c_str(), WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME, 0, 0, 232, 66);
+    t.Add(kStatic, label.c_str(), kNoId, SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 10, 8, 212, 9);
     t.Add(kEditBox, L"", kIdPassword, WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD, 10, 22, 212, 13, WS_EX_CLIENTEDGE);
     t.Add(kButton, L"Unlock", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 44, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 44, 54, 15);
@@ -393,7 +524,17 @@ bool AskMasterPassword(std::string& password) {
 
 void Unlock() {
     std::string password;
-    if (!AskMasterPassword(password)) return;
+    if (!(g_bwLocked && !g_bw.empty())) {
+        // A KeePass database: its password is kept, and tried by listing its entries again.
+        KeePassDb* db = LockedKeePass();
+        if (!db) return;
+        const std::wstring name = Utf8ToWide(FileName(db->path));
+        if (!AskMasterPassword(L"Unlock " + name, L"The master password of " + name + L":", password)) return;
+        db->password = std::move(password);
+        List();
+        return;
+    }
+    if (!AskMasterPassword(L"Unlock Bitwarden", L"Bitwarden's master password:", password)) return;
     // The password goes to bw in its environment, for --passwordenv, and is wiped here once it has been passed on.
     std::vector<std::pair<std::wstring, std::string>> env = {{L"TN_BW_PASSWORD", password}};
     Wipe(password);
@@ -490,7 +631,7 @@ void Show() {
     t.Add(WC_LISTVIEWW, L"", kIdList,
           WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 24, 304, 130);
     t.Add(kStatic, L"", kIdStatus, SS_LEFT | SS_NOPREFIX, 8, 158, 226, 18);
-    t.Add(kButton, L"&Unlock Bitwarden...", kIdUnlock, WS_TABSTOP | BS_PUSHBUTTON, 238, 157, 74, 14);
+    t.Add(kButton, L"&Unlock...", kIdUnlock, WS_TABSTOP | BS_PUSHBUTTON, 238, 157, 74, 14);
     t.Add(kButton, L"Type &password", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 8, 192, 62, 15);
     t.Add(kButton, L"Password and &Enter", kIdEnter, WS_TABSTOP | BS_PUSHBUTTON, 74, 192, 78, 15);
     t.Add(kButton, L"Type user &name", kIdUser, WS_TABSTOP | BS_PUSHBUTTON, 156, 192, 64, 15);
@@ -542,15 +683,55 @@ void Unload() {
     Wipe(g_secret);
     Wipe(g_bwSession);
     Wipe(g_unlockKey);
+    for (KeePassDb& db : g_kpDbs) Wipe(db.password);
     g_entries.clear();
     plugin::Host() = nullptr;
+}
+
+// Asks for a KeePass database (.kdbx) and adds it to settings.json's list.
+void AddKeePass() {
+    std::wstring path(32768, L'\0');
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = plugin::MainWindow();
+    ofn.lpstrFilter = L"KeePass databases (*.kdbx)\0*.kdbx\0All files\0*.*\0";
+    ofn.lpstrFile = path.data();
+    ofn.nMaxFile = static_cast<DWORD>(path.size());
+    ofn.lpstrTitle = L"Add a KeePass Database";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&ofn)) return;
+    path.resize(wcslen(path.c_str()));
+    const std::string chosen = WideToUtf8(path);
+    Json settings = plugin::Setting("passwordManagers");
+    if (!settings.isObject()) settings = Json::MakeObject();
+    Json list = settings["keepassDatabases"];
+    if (!list.isArray()) list = Json::MakeArray();
+    for (size_t i = 0; i < list.size(); ++i) {
+        const Json& item = list.at(i);
+        if ((item.isObject() ? item["database"].asString() : item.asString()) == chosen) {
+            plugin::Banner(FileName(chosen) + " is already among the password managers.", 4000);
+            return;
+        }
+    }
+    list.push(Json(chosen));
+    settings.set("keepassDatabases", list);
+    std::string error;
+    if (!plugin::SaveSetting("passwordManagers", settings, &error)) {
+        plugin::Banner("It couldn't be saved: " + error, 6000);
+        return;
+    }
+    FindTools();
+    plugin::Banner(FileName(chosen) + (g_kp.empty() ? " added; keepassxc-cli, which comes with KeePassXC, is needed to read it."
+                                                     : " added: Ctrl+Shift+U asks for its password."), 6000);
 }
 
 void Commands(void* context, void (*add)(void*, const TnCommand*)) {
     const TnCommand type{"type", "Type a Password from a Password Manager...", "ctrl+shift+u"};
     add(context, &type);
-    const TnCommand lock{"lock", "Lock Bitwarden Again", nullptr};
+    const TnCommand lock{"lock", "Lock the Password Managers Again", nullptr};
     add(context, &lock);
+    const TnCommand addKeePass{"addKeePass", "Add a KeePass Database to the Password Managers...", nullptr};
+    add(context, &addKeePass);
 }
 
 void RunCommand(const char* id) {
@@ -559,7 +740,10 @@ void RunCommand(const char* id) {
         Show();
     } else if (command == "lock") {
         Wipe(g_bwSession);
-        plugin::Banner("Termi-nous has let go of Bitwarden's key; it asks for the master password next time.", 5000);
+        for (KeePassDb& db : g_kpDbs) Wipe(db.password);
+        plugin::Banner("Termi-nous has let go of Bitwarden's key and the KeePass passwords; it asks for them next time.", 5000);
+    } else if (command == "addKeePass") {
+        AddKeePass();
     }
 }
 
@@ -567,7 +751,8 @@ const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "vault",
     "Password Managers",
-    "Types a password or user name from Windows Credential Manager, 1Password (op) or Bitwarden (bw) into the session "
+    "Types a password or user name from Windows Credential Manager, 1Password (op), Bitwarden (bw), KeePassXC "
+    "(keepassxc-cli) or Dashlane (dcli) into the session "
     "in use, such as at a login or sudo prompt. Nothing is kept, logged or put on the clipboard. Ctrl+Shift+U.",
     "1.0",
     Load,

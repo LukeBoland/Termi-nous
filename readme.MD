@@ -447,7 +447,9 @@ Press `Ctrl+Shift+U` at a password prompt, find the entry, and choose *Type pass
 
 - **Windows Credential Manager:** its generic credentials, as other programs and `cmdkey` save them. Always there.
 - **1Password,** through its CLI, `op`, with *Integrate with 1Password CLI* turned on in the app, so that the app unlocks it, with Windows Hello for example.
-- **Bitwarden,** through its CLI, `bw`, logged in once with `bw login`. When the vault is locked, *Unlock Bitwarden...* asks for the master password and passes it to `bw unlock` in its environment. Termi-nous keeps the key it gets in memory only, until it exits or you choose *Lock Bitwarden Again*.
+- **Bitwarden,** through its CLI, `bw`, logged in once with `bw login`. When the vault is locked, *Unlock...* asks for the master password and passes it to `bw unlock` in its environment. Termi-nous keeps the key it gets in memory only, until it exits or you choose *Lock the Password Managers Again*.
+- **KeePass databases,** through `keepassxc-cli`, which comes with KeePassXC. Add each database with *Add a KeePass Database to the Password Managers...* in the command palette, which lists it under `passwordManagers` in `settings.json` as `"keepassDatabases": ["C:\\Users\\me\\Passwords.kdbx"]`; for one with a key file, write `{"database": "...", "keyFile": "..."}` instead. A database is locked until *Unlock...* is given its master password, which goes to `keepassxc-cli` on its standard input, never on a command line. Termi-nous keeps it in memory only, until it exits or you choose *Lock the Password Managers Again*. The recycle bin's entries are left out.
+- **Dashlane,** through its CLI, `dcli`, logged in once in a terminal (`dcli sync`), with the master password kept by it as it offers to.
 
 Choosing an entry is the approval for that one use. The password is typed into that session alone: not into other panes (it refuses while typing goes to all of them), not into the command history, not onto the clipboard, and never shown or saved. Buffers that held it are wiped. A program that shows what you type, such as a serial session with local echo, shows it as it would show your typing.
 
@@ -501,7 +503,7 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 | AI Assistant | `assistant.dll` | The AI Assistant panel, suggested commands, and the assistant's settings |
 | VNC | `vnc.dll` | The VNC tab: VNC sessions with a client of its own, in their panes, and the VNC Hosts window |
 | Remote Desktop | `rdp.dll` | The RDP tab: Remote Desktop sessions through Windows' own Remote Desktop control, in their panes, and the Remote Desktop Hosts window |
-| Password Managers | `vault.dll` | Typing a password from Windows Credential Manager, 1Password or Bitwarden |
+| Password Managers | `vault.dll` | Typing a password from Windows Credential Manager, 1Password, Bitwarden, KeePassXC or Dashlane |
 | Serial | `serial.dll` | The Serial tab, saved serial configurations, the Serial Ports window, file transfers and the hex view |
 | SSH | `ssh.dll` | The SSH tab, saved hosts and those in `~/.ssh/config`, tunnels and the remote files sidebar |
 | Telnet | `telnet.dll` | The Telnet tab, its client, the Telnet Hosts window, file transfers and the hex view |
@@ -567,7 +569,7 @@ Before relying on this, know that:
 | `tests/xfer_peer.cpp` | A telnet server on loopback that sends and receives files, for testing transfers without a device |
 | `plugins/everything` | Searching with Everything, and paths as each shell wants them |
 | `plugins/gitbash` | Git Bash |
-| `plugins/vault` | Password managers: Credential Manager, 1Password and Bitwarden |
+| `plugins/vault` | Password managers: Credential Manager, 1Password, Bitwarden, KeePassXC and Dashlane |
 | `plugins/serial` | Serial ports: finding them, configurations, sessions and their window |
 | `plugins/ssh` | SSH hosts, tunnels, SFTP and the files sidebar |
 | `plugins/telnet` | Telnet protocol, sessions and hosts |

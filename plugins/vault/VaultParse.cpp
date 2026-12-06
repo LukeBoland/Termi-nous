@@ -48,6 +48,117 @@ std::vector<Entry> ParseBitwardenList(const std::string& json) {
     return out;
 }
 
+namespace {
+
+// One CSV record (RFC 4180: quoted fields may hold commas, quotes doubled, and line breaks) from `pos`, which is moved
+// past it. False at the end.
+bool CsvRecord(const std::string& csv, size_t& pos, std::vector<std::string>& fields) {
+    fields.clear();
+    if (pos >= csv.size()) return false;
+    std::string field;
+    bool quoted = false;
+    while (pos < csv.size()) {
+        const char c = csv[pos++];
+        if (quoted) {
+            if (c == '"') {
+                if (pos < csv.size() && csv[pos] == '"') {
+                    field.push_back('"');
+                    ++pos;
+                } else {
+                    quoted = false;
+                }
+            } else {
+                field.push_back(c);
+            }
+        } else if (c == '"') {
+            quoted = true;
+        } else if (c == ',') {
+            fields.push_back(field);
+            Wipe(field);
+        } else if (c == '\r' || c == '\n') {
+            if (c == '\r' && pos < csv.size() && csv[pos] == '\n') ++pos;
+            break;
+        } else {
+            field.push_back(c);
+        }
+    }
+    fields.push_back(field);
+    Wipe(field);
+    return true;
+}
+
+void WipeAll(std::vector<std::string>& fields) {
+    for (std::string& f : fields) Wipe(f);
+    fields.clear();
+}
+
+}  // namespace
+
+std::vector<Entry> ParseKeePassCsv(const std::string& csv, const std::string& database) {
+    std::vector<Entry> out;
+    size_t pos = 0;
+    std::vector<std::string> fields;
+    if (!CsvRecord(csv, pos, fields)) return out;
+    int group = -1, title = -1, user = -1;
+    for (size_t i = 0; i < fields.size(); ++i) {
+        const std::string name = Lower(fields[i]);
+        if (name == "group") group = static_cast<int>(i);
+        else if (name == "title") title = static_cast<int>(i);
+        else if (name == "username") user = static_cast<int>(i);
+    }
+    if (group < 0 || title < 0) return out;
+    const size_t need = static_cast<size_t>(std::max({group, title, user})) + 1;
+    while (CsvRecord(csv, pos, fields)) {
+        if (fields.size() >= need && !fields[static_cast<size_t>(title)].empty()) {
+            // The group's path starts with the root group's name, which `show` doesn't take.
+            std::string path = fields[static_cast<size_t>(group)];
+            const size_t slash = path.find('/');
+            path = slash == std::string::npos ? std::string() : path.substr(slash + 1);
+            const bool binned = path == "Recycle Bin" || path.rfind("Recycle Bin/", 0) == 0;
+            if (!binned) {
+                const std::string id = (path.empty() ? "" : path + "/") + fields[static_cast<size_t>(title)];
+                out.push_back({"keepass", id, id, user >= 0 ? fields[static_cast<size_t>(user)] : "", database});
+            }
+        }
+        WipeAll(fields);
+    }
+    return out;
+}
+
+std::vector<Entry> ParseDashlaneList(const std::string& json) {
+    std::vector<Entry> out;
+    Json root;
+    if (!Json::Parse(json, root) || !root.isArray()) return out;
+    for (size_t i = 0; i < root.size(); ++i) {
+        const Json& item = root.at(i);
+        const std::string id = item["id"].asString();
+        if (id.empty()) continue;
+        std::string title = item["title"].asString();
+        if (title.empty()) title = item["url"].asString();
+        std::string user = item["login"].asString();
+        if (user.empty()) user = item["email"].asString();
+        out.push_back({"dashlane", id, title, user});
+    }
+    return out;
+}
+
+std::string QuoteArgument(const std::string& arg) {
+    if (!arg.empty() && arg.find_first_of(" \t\"") == std::string::npos) return arg;
+    std::string out = "\"";
+    size_t backslashes = 0;
+    for (const char c : arg) {
+        if (c == '\\') {
+            ++backslashes;
+            continue;
+        }
+        out.append(c == '"' ? backslashes * 2 + 1 : backslashes, '\\');
+        backslashes = 0;
+        out.push_back(c);
+    }
+    out.append(backslashes * 2, '\\');
+    return out + "\"";
+}
+
 std::string BitwardenStatus(const std::string& json) {
     Json root;
     if (!Json::Parse(json, root) || !root.isObject()) return {};
