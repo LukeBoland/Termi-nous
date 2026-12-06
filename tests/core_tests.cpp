@@ -32,6 +32,7 @@
 #include "../plugins/everything/EverythingIpc.h"
 #include "../plugins/everything/ShellPaths.h"
 #include "../plugins/vault/VaultParse.h"
+#include "../plugins/ftp/FtpCore.h"
 #include "../plugins/dosbox/DosBox.h"
 #include "../plugins/inspector/Structured.h"
 #include "../plugins/transfer/FileTransfer.h"
@@ -2568,6 +2569,82 @@ static void TestVaultParsing() {
     CHECK(s.empty());
 }
 
+static void TestFtpParsing() {
+    using namespace tn::ftp;
+    // Replies: one line, and several (the last with the same code and a space); lines that aren't replies ignored.
+    ReplyReader reader;
+    Reply r;
+    CHECK(reader.Feed("230 Logged in.", r) && r.code == 230 && r.text == "Logged in." && r.positive());
+    CHECK(!reader.Feed("211-Features:", r) && !reader.Feed(" MLST type*;size*;modify*;", r) && !reader.Feed(" UTF8", r));
+    CHECK(!reader.Feed("211-not the end", r) && !reader.Feed("200 not the end either", r));
+    CHECK(reader.Feed("211 End", r) && r.code == 211 && r.text.find(" UTF8") != std::string::npos);
+    const auto features = ParseFeatures(r.text);
+    CHECK(std::find(features.begin(), features.end(), "MLST") != features.end() &&
+          std::find(features.begin(), features.end(), "UTF8") != features.end());
+    CHECK(!reader.Feed("hello", r) && reader.Feed("530 Not logged in", r) && r.code == 530 && !r.positive());
+
+    // Passive mode addresses.
+    std::string host;
+    int port = 0;
+    CHECK(ParsePasv("Entering Passive Mode (192,168,1,2,195,80).", host, port) && host == "192.168.1.2" && port == 50000);
+    CHECK(ParsePasv("Entering Passive Mode 10,0,0,1,4,1", host, port) && host == "10.0.0.1" && port == 1025);
+    CHECK(!ParsePasv("Entering Passive Mode (1,2,3,4,5)", host, port) && !ParsePasv("(1,2,3,256,1,1)", host, port));
+    CHECK(ParseEpsv("Entering Extended Passive Mode (|||50001|)", port) && port == 50001);
+    CHECK(!ParseEpsv("Entering Extended Passive Mode (|||x|)", port) && !ParseEpsv("(|1|2|3|)", port));
+    CHECK(ParsePwd("\"/home/me\" is the current directory") == "/home/me");
+    CHECK(ParsePwd("\"/say \"\"hi\"\"\" is current") == "/say \"hi\"" && ParsePwd("no quotes").empty());
+
+    // MLSD: folders first, then by name; the folder itself and its parent left out; times in UTC.
+    const auto mlsd = ParseListing(
+        "type=cdir;modify=20240101000000; .\r\n"
+        "type=pdir;modify=20240101000000; ..\r\n"
+        "type=file;size=12;modify=20240102030405.123; notes.txt\r\n"
+        "type=dir;modify=20240102030405; Docs\r\n"
+        "Type=OS.unix=slink:/etc;modify=20240102030405; etc link\r\n",
+        true, 0);
+    CHECK(mlsd.size() == 3 && mlsd[0].name == "Docs" && mlsd[0].folder && !mlsd[0].hasSize);
+    CHECK(mlsd.size() == 3 && mlsd[1].name == "etc link" && mlsd[1].link && !mlsd[1].folder);
+    CHECK(mlsd.size() == 3 && mlsd[2].name == "notes.txt" && mlsd[2].hasSize && mlsd[2].size == 12 &&
+          mlsd[2].modified == 1704164645 && mlsd[2].modifiedUtc);
+    CHECK(ParseMlsdTime("2024010203040") == -1 && ParseMlsdTime("20241302030405") == -1);
+
+    // LIST, as Unix servers print it (with and without a group, a year or a time) and as IIS does.
+    const int64_t now = 1704164645 + 30 * 86400;  // early February 2024
+    Entry e;
+    CHECK(ParseListLine("drwxr-xr-x    2 me       staff        4096 Jan  2 03:04 My Docs", now, e) && e.folder &&
+          e.name == "My Docs" && e.modified == 1704164640 && !e.modifiedUtc);
+    CHECK(ParseListLine("-rw-r--r--    1 me    1234 Mar 15  2021 old file.txt", now, e) && !e.folder && e.hasSize &&
+          e.size == 1234 && e.name == "old file.txt");
+    CHECK(ParseListLine("-rw-r--r--    1 me me 5 Dec 30 23:00 late.txt", now, e) && e.modified == 1703977200);  // 2023
+    CHECK(ParseListLine("lrwxrwxrwx 1 root root 7 Jan  2 03:04 bin -> usr/bin", now, e) && e.link && e.name == "bin");
+    CHECK(ParseListLine("01-02-24  03:04PM       <DIR>          Web Site", now, e) && e.folder && e.name == "Web Site" &&
+          e.modified == 1704164645 - 5 + 12 * 3600);
+    CHECK(ParseListLine("01-02-24  12:04AM                 2048 a.bin", now, e) && e.size == 2048 && e.name == "a.bin");
+    CHECK(!ParseListLine("total 12", now, e) && !ParseListLine("drwxr-xr-x 2 me me 4096 Jan  2 03:04 .", now, e));
+
+    // Names that can be sent, paths, and sites as saved.
+    CHECK(SafeArgument("a b.txt") && !SafeArgument("a\r\nDELE b") && !SafeArgument(""));
+    CHECK(Join("/", "pub") == "/pub" && Join("/pub", "a") == "/pub/a" && Parent("/pub/a") == "/pub" &&
+          Parent("/pub") == "/" && Parent("/pub/") == "/");
+    Site site;
+    site.name = "Files";
+    site.host = "ftp.example.com";
+    site.user = "me";
+    site.certificate = "AB:CD";
+    Site back;
+    CHECK(SiteFromJson(SiteToJson(site), back) && back == site && !SiteToJson(site).has("port"));
+    site.security = Security::kImplicitTls;
+    site.port = 990;
+    CHECK(SiteFromJson(SiteToJson(site), back) && back == site && !SiteToJson(site).has("port"));
+    Json j;
+    CHECK(Json::Parse(R"({"host": "h", "security": "bogus"})", j) && SiteFromJson(j, back) &&
+          back.security == Security::kExplicitTls && back.port == 21 && back.name == "h");
+    CHECK(Json::Parse(R"([{"host": "bad host"}, {"host": "h", "user": "a\nb"}, {"host": "ok", "port": 70000}, {"host": "fine"}])", j) &&
+          SitesFromJson(j).size() == 1);
+    const unsigned char bytes[] = {0xab, 0x01};
+    CHECK(FormatFingerprint(bytes, 2) == "AB:01");
+}
+
 // What AI agents and other modern terminal programs rely on.
 static void TestAgentTerminalFeatures() {
     Terminal t(40, 5);
@@ -4734,6 +4811,7 @@ int main() {
     TestContainers();
     TestShellPaths();
     TestVaultParsing();
+    TestFtpParsing();
     TestDosBox();
     TestAgentTerminalFeatures();
     TestSyncGate();

@@ -80,6 +80,11 @@ target_include_directories(tn_vault PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/v
 target_link_libraries(tn_vault PUBLIC terminous_core)
 terminous_warnings(tn_vault)
 
+add_library(tn_ftp STATIC plugins/ftp/FtpCore.cpp)
+target_include_directories(tn_ftp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/ftp)
+target_link_libraries(tn_ftp PUBLIC terminous_core)
+terminous_warnings(tn_ftp)
+
 add_library(tn_dosbox STATIC plugins/dosbox/DosBox.cpp)
 target_include_directories(tn_dosbox PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/dosbox)
 target_link_libraries(tn_dosbox PUBLIC tn_folders)
@@ -178,6 +183,12 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     target_link_libraries(plugin_everything PRIVATE tn_everything)
     terminous_plugin(plugin_vault vault plugins/vault/VaultPlugin.cpp)
     target_link_libraries(plugin_vault PRIVATE tn_vault advapi32)
+    terminous_plugin(plugin_ftp ftp plugins/ftp/FtpPlugin.cpp plugins/ftp/FtpClient.cpp)
+    target_link_libraries(plugin_ftp PRIVATE tn_ftp ws2_32 secur32 crypt32)
+    # The FTP client against a real server: run by tests/ftp_client_test.py, which starts one.
+    add_executable(ftp_client_test tests/ftp_client_test.cpp plugins/ftp/FtpClient.cpp)
+    target_link_libraries(ftp_client_test PRIVATE tn_ftp ws2_32 secur32 crypt32)
+    terminous_warnings(ftp_client_test)
     # A stand-in for DOSBox, for the DOSBox plugin's live test.
     add_executable(fake_dosbox WIN32 tests/fake_dosbox.cpp)
     target_link_libraries(fake_dosbox PRIVATE shell32 user32)
@@ -213,7 +224,7 @@ endif()
 # Unit test suite.
 enable_testing()
 add_executable(core_tests tests/core_tests.cpp)
-target_link_libraries(core_tests PRIVATE terminous_core tn_tftp tn_serial tn_telnet tn_ssh tn_agents tn_containers tn_everything tn_vault tn_dosbox tn_inspector tn_transfer tn_rdp tn_vnc tn_ai)
+target_link_libraries(core_tests PRIVATE terminous_core tn_tftp tn_serial tn_telnet tn_ssh tn_agents tn_containers tn_everything tn_vault tn_ftp tn_dosbox tn_inspector tn_transfer tn_rdp tn_vnc tn_ai)
 if(WIN32)
     # The assistant's HTTP, against a stand-in for a local model's server on loopback.
     target_sources(core_tests PRIVATE plugins/assistant/AiHttp.cpp)

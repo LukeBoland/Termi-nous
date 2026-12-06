@@ -12,6 +12,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - [Settings](#settings)
 - [AI agents](#ai-agents)
 - [Password managers](#password-managers)
+- [FTP](#ftp)
 - [Remote Desktop](#remote-desktop)
 - [VNC](#vnc)
 - [AI Assistant](#ai-assistant)
@@ -37,6 +38,7 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - **SSH and telnet hosts** (plugins) saved by name. Hosts in `~/.ssh/config` are listed too. The telnet client is built in.
 - **SSH tunnels** (SSH plugin): local, remote and SOCKS port forwards through a saved SSH host. They run in the background, can start with Termi-nous, and reconnect when the connection drops.
 - **Remote files** (SSH plugin): a sidebar beside an SSH session lists the files on its host and follows the shell's folder. Download, upload by dragging files onto it, rename, delete and make folders. See [Remote files](#remote-files-sftp).
+- **FTP** (plugin): the files on FTP servers in a window, over TLS (FTPS) unless a site is set to plain FTP: download, upload (also by dropping files onto it), rename, delete and make folders. See [FTP](#ftp).
 - **TFTP server** (plugin) for loading firmware and configurations onto network devices and saving them back, with a live list of transfers. See [TFTP server](#tftp-server).
 - **Serial ports** (plugin) saved by name, with all the usual line settings. A saved configuration can use a fixed port or ask which one to open.
 - **Remote Desktop** (plugin): RDP sessions in an RDP tab, through Windows' own Remote Desktop control, in their panes. See [Remote Desktop](#remote-desktop).
@@ -410,6 +412,15 @@ Received files go to your Downloads folder, under the names the other side gives
 
 Over telnet, the bytes are sent as telnet needs them (0xFF doubled, a lone CR followed by NUL), and ZMODEM escapes them anyway. The serial delays after each character and line apply to transfers too, so leave them at 0 for speed.
 
+## FTP
+
+Choose *FTP Sites...* in the command palette, or in the SSH tab's menu, to browse the files on an FTP server in a window of their own. *New Site...* saves a site: its host and port, a user name (empty to log in as anonymous), how it is protected, and a folder to start in. Sites are kept under `ftpSites` in `settings.json`. Passwords aren't saved: *Connect* asks for one, and Termi-nous keeps it in memory only while connected, to connect again when the server drops an idle connection.
+
+- **Protection:** *FTP over TLS, required* (explicit FTPS, `AUTH TLS`, the default) won't go on if the server doesn't offer TLS. *FTP over TLS from the start* is implicit FTPS, usually on port 990. *Plain FTP* sends the password and files unprotected, so choose it only for a server that offers nothing else, on a network you trust. TLS is Windows' own, and covers the files as well as the commands.
+- **Certificates:** a certificate Windows trusts for the host is accepted. For any other, such as a device's self-signed one, Termi-nous shows why it isn't trusted and its SHA-256 fingerprint, and asks whether to trust it for that site. Saying yes saves the fingerprint with the site (`certificate`), and from then on that certificate alone is accepted.
+- **Files:** double-click a folder to open it (`Backspace` goes up, `F5` reads it again), or type a path and press `Enter`. *Download...* asks for a folder and copies the selected files and folders there; *Upload...*, or dropping files and folders from Explorer onto the window, copies them into the folder shown. It asks before replacing what is already there. *Rename* (or `F2`), *Delete* (folders with everything in them, after asking) and *New Folder...* do what they say. *Cancel* stops a transfer: a cancelled download leaves no file, and a cancelled upload is deleted from the server.
+- Passive mode only, binary transfers. Links on the server are listed but not followed when copying folders.
+
 ## TFTP server
 
 Choose *TFTP Server...* in the command palette to serve a folder over TFTP, for switches, routers, phones and other devices that load firmware and configurations that way, or save them back.
@@ -507,6 +518,7 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 | Serial | `serial.dll` | The Serial tab, saved serial configurations, the Serial Ports window, file transfers and the hex view |
 | SSH | `ssh.dll` | The SSH tab, saved hosts and those in `~/.ssh/config`, tunnels and the remote files sidebar |
 | Telnet | `telnet.dll` | The Telnet tab, its client, the Telnet Hosts window, file transfers and the hex view |
+| FTP | `ftp.dll` | FTP sites and their files, over TLS or plain |
 | TFTP Server | `tftp.dll` | The TFTP server and its window |
 
 **Settings > Plugins** lists them. Untick one to unload it at once, and tick it to load it again; Termi-nous remembers which are off. Unloading a plugin takes away its tab, menus, commands and windows. Sessions it runs itself, serial and telnet, are closed after asking; sessions it only started, such as Git Bash or SSH in a terminal, keep running. Unloading the SSH plugin stops its tunnels. The TFTP server won't unload while a transfer is under way.
@@ -573,6 +585,7 @@ Before relying on this, know that:
 | `plugins/serial` | Serial ports: finding them, configurations, sessions and their window |
 | `plugins/ssh` | SSH hosts, tunnels, SFTP and the files sidebar |
 | `plugins/telnet` | Telnet protocol, sessions and hosts |
+| `plugins/ftp` | The FTP client (TLS through SChannel) and its window |
 | `plugins/tftp` | The TFTP server and its window |
 | `plugins/assistant` | AI Assistant: secrets masked, Claude's, Gemini's and local models' requests and streamed answers, HTTP(S), and the panel |
 | `plugins/vnc` | VNC: the RFB protocol (sign-in, screen updates including ZRLE, keys), zlib decompression, hosts and addresses, and the session's window |
