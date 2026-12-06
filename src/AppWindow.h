@@ -272,6 +272,13 @@ private:
     PaneSession* selectingPane_ = nullptr;
     RectF selectingBounds_{};
     SplitNode* draggingDivider_ = nullptr;
+    PaneSession* draggingPane_ = nullptr;
+    float draggingPaneStartX_ = 0.0f;
+    float draggingPaneStartY_ = 0.0f;
+    bool draggingPaneMoved_ = false;
+    int dragSectionIndex_ = -1;
+    float dragSectionStartX_ = 0.0f;
+    bool dragSectionMoved_ = false;
 
     std::vector<std::string> clipboardHistory_;
     NOTIFYICONDATAW nid_{};

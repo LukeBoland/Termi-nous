@@ -458,6 +458,14 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                       static_cast<float>(GET_Y_LPARAM(lParam)) / renderer_.dpiScale());
             return 0;
 
+        case WM_CAPTURECHANGED:
+            draggingPane_ = nullptr;
+            draggingPaneMoved_ = false;
+            draggingDivider_ = nullptr;
+            selecting_ = false;
+            selectingPane_ = nullptr;
+            return 0;
+
         case WM_MOUSEWHEEL: {
             int delta = GET_WHEEL_DELTA_WPARAM(wParam);
             POINT at{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};  // on the screen
@@ -2150,6 +2158,17 @@ void AppWindow::OnMouseDown(float x, float y, bool rightButton) {
             return;
         }
 
+        // Dragging a pane's header swaps panes or tears the pane off into a standalone window.
+        if (y < pl.bounds.top + Renderer::kPaneHeaderHeight) {
+            draggingPane_ = pl.pane;
+            draggingPaneStartX_ = x;
+            draggingPaneStartY_ = y;
+            draggingPaneMoved_ = false;
+            SetCapture(hwnd_);
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            return;
+        }
+
         // A folded command's output: a click unfolds it.
         if (const int64_t fold = FoldAt(pl.pane, pl.bounds, y); fold >= 0) {
             pl.pane->ToggleFold(fold);
@@ -2176,6 +2195,16 @@ void AppWindow::OnMouseDown(float x, float y, bool rightButton) {
 }
 
 void AppWindow::OnMouseMove(float x, float y) {
+    if (draggingPane_) {
+        if (!draggingPaneMoved_ && std::hypot(x - draggingPaneStartX_, y - draggingPaneStartY_) >= 8.0f) {
+            draggingPaneMoved_ = true;
+        }
+        if (draggingPaneMoved_) {
+            SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
+        }
+        return;
+    }
+
     if (draggingDivider_) {
         const RectF& b = draggingDivider_->bounds;
         if (draggingDivider_->axis == SplitAxis::Horizontal && b.width() > 20.0f) {
@@ -2197,7 +2226,38 @@ void AppWindow::OnMouseMove(float x, float y) {
     }
 }
 
-void AppWindow::OnMouseUp(float, float) {
+void AppWindow::OnMouseUp(float x, float y) {
+    if (draggingPane_) {
+        PaneSession* dragged = draggingPane_;
+        const bool moved = draggingPaneMoved_;
+        draggingPane_ = nullptr;
+        draggingPaneMoved_ = false;
+        if (GetCapture() == hwnd_) ReleaseCapture();
+        if (moved) {
+            RECT rc{};
+            GetClientRect(hwnd_, &rc);
+            const float w = static_cast<float>(rc.right - rc.left) / renderer_.dpiScale();
+            const float h = static_cast<float>(rc.bottom - rc.top) / renderer_.dpiScale();
+            if (x < -16.0f || x > w + 16.0f || y < -16.0f || y > h + 16.0f) {
+                if (Tab* tab = ActiveTab()) {
+                    tab->activePane = dragged;
+                    DetachActivePane();
+                }
+            } else if (Tab* tab = ActiveTab()) {
+                for (const auto& pl : renderState_.paneLayouts) {
+                    if (pl.bounds.contains(x, y) && pl.pane != dragged) {
+                        if (SwapPanes(tab->root.get(), dragged, pl.pane)) {
+                            tab->activePane = dragged;
+                            ResizeAllPanesToLayout();
+                            InvalidateRect(hwnd_, nullptr, FALSE);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        return;
+    }
     if (draggingDivider_) {
         draggingDivider_ = nullptr;
         ReleaseCapture();

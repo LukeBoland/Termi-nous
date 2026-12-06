@@ -5799,6 +5799,22 @@ static void TestDetachAndMerge() {
     CHECK(DetachTabAt(tabs, 0, active) != nullptr);
     CHECK(tabs.empty() && active == 0);
     CHECK(DetachTabAt(tabs, 0, active) == nullptr);
+
+    // 6. ReorderSectionNames moves visible sections and refuses hidden/invalid moves.
+    std::vector<SessionSection> secs = {
+        {"PowerShell", 0, "", {}, false},
+        {"Command Prompt", 0, "", {}, false},
+        {"WSL", 0, "", {}, false},
+        {"HiddenSec", 0, "", {}, true},
+    };
+    const auto r1 = ReorderSectionNames(secs, 0, 2);
+    CHECK((r1 == std::vector<std::string>{"Command Prompt", "WSL", "PowerShell"}));
+    const auto r2 = ReorderSectionNames(secs, 2, 0);
+    CHECK((r2 == std::vector<std::string>{"WSL", "PowerShell", "Command Prompt"}));
+    CHECK(ReorderSectionNames(secs, 1, 1).empty());
+    CHECK(ReorderSectionNames(secs, 0, 3).empty());  // hidden target refused
+    CHECK(ReorderSectionNames(secs, 3, 0).empty());  // hidden source refused
+    CHECK(ReorderSectionNames(secs, 0, 99).empty());
 }
 
 int main() {

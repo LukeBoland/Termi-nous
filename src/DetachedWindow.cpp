@@ -331,6 +331,13 @@ LRESULT DetachedWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             OnMouseUp(x, y);
             return 0;
         }
+        case WM_CAPTURECHANGED:
+            draggingPane_ = nullptr;
+            draggingPaneMoved_ = false;
+            draggingDivider_ = nullptr;
+            selecting_ = false;
+            selectingPane_ = nullptr;
+            return 0;
         case WM_MOUSEWHEEL: {
             const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
             if (DetachedModifiers() & kModCtrl) {
@@ -634,6 +641,15 @@ void DetachedWindow::OnMouseDown(float x, float y, bool rightButton) {
             pl.pane->ClearAlerts();
             UpdateTitle();
         }
+        if (y < pl.bounds.top + Renderer::kPaneHeaderHeight && renderState_.paneLayouts.size() > 1) {
+            draggingPane_ = pl.pane;
+            draggingPaneStartX_ = x;
+            draggingPaneStartY_ = y;
+            draggingPaneMoved_ = false;
+            SetCapture(hwnd_);
+            Repaint();
+            return;
+        }
         const int64_t foldPrompt = FoldAt(pl.pane, pl.bounds, y);
         if (foldPrompt >= 0) {
             pl.pane->ToggleFold(foldPrompt);
@@ -655,6 +671,13 @@ void DetachedWindow::OnMouseDown(float x, float y, bool rightButton) {
 }
 
 void DetachedWindow::OnMouseMove(float x, float y) {
+    if (draggingPane_) {
+        if (!draggingPaneMoved_ && std::hypot(x - draggingPaneStartX_, y - draggingPaneStartY_) >= 8.0f) {
+            draggingPaneMoved_ = true;
+        }
+        if (draggingPaneMoved_) SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
+        return;
+    }
     if (draggingDivider_) {
         const RectF& r = draggingDivider_->bounds;
         if (draggingDivider_->axis == SplitAxis::Horizontal && r.width() > 20.0f) {
@@ -676,8 +699,27 @@ void DetachedWindow::OnMouseMove(float x, float y) {
 }
 
 void DetachedWindow::OnMouseUp(float x, float y) {
-    (void)x;
-    (void)y;
+    if (draggingPane_) {
+        PaneSession* dragged = draggingPane_;
+        const bool moved = draggingPaneMoved_;
+        draggingPane_ = nullptr;
+        draggingPaneMoved_ = false;
+        if (GetCapture() == hwnd_) ReleaseCapture();
+        if (moved && tab()) {
+            for (const auto& pl : renderState_.paneLayouts) {
+                if (pl.bounds.contains(x, y) && pl.pane != dragged) {
+                    if (SwapPanes(tab()->root.get(), dragged, pl.pane)) {
+                        tab()->activePane = dragged;
+                        ResizePanesToLayout();
+                        UpdateTitle();
+                        Repaint();
+                    }
+                    break;
+                }
+            }
+        }
+        return;
+    }
     if (draggingDivider_) {
         draggingDivider_ = nullptr;
         ReleaseCapture();

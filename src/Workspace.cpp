@@ -466,6 +466,21 @@ bool MoveTab(std::vector<std::unique_ptr<Tab>>& tabs, size_t from, size_t to, si
     return true;
 }
 
+std::vector<std::string> ReorderSectionNames(const std::vector<SessionSection>& sections, size_t from, size_t to) {
+    if (from >= sections.size() || to >= sections.size() || from == to) return {};
+    if (sections[from].hidden || sections[to].hidden) return {};
+    std::vector<std::string> order;
+    order.reserve(sections.size());
+    for (const SessionSection& s : sections) {
+        if (!s.hidden) order.push_back(s.name);
+    }
+    if (from >= order.size() || to >= order.size()) return {};
+    std::string moved = std::move(order[from]);
+    order.erase(order.begin() + static_cast<ptrdiff_t>(from));
+    order.insert(order.begin() + static_cast<ptrdiff_t>(to), std::move(moved));
+    return order;
+}
+
 PaneSession* FindDirectionalNeighbor(SplitNode* root, PaneSession* current, int dx, int dy) {
     if (!root || !current) return nullptr;
     std::vector<PaneLayout> layouts;

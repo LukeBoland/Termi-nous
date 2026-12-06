@@ -471,6 +471,30 @@ LRESULT AppWindow::BarProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             InvalidateBar();
             return 0;
         case WM_MOUSEMOVE:
+            if (dragSectionIndex_ >= 0) {
+                if (!dragSectionMoved_ && std::fabs(x - dragSectionStartX_) >= 8.0f) {
+                    dragSectionMoved_ = true;
+                    if (renderState_.overlay == OverlayMode::SectionMenu) CancelSectionMenu();
+                }
+                if (dragSectionMoved_) {
+                    SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+                    for (const auto& hit : renderState_.sectionHits) {
+                        if (x >= hit.rect.left && x < hit.rect.right &&
+                            hit.sectionIndex != static_cast<size_t>(dragSectionIndex_)) {
+                            auto order = ReorderSectionNames(renderState_.sections,
+                                                             static_cast<size_t>(dragSectionIndex_), hit.sectionIndex);
+                            if (!order.empty()) {
+                                settings_.sectionOrder = std::move(order);
+                                dragSectionIndex_ = static_cast<int>(hit.sectionIndex);
+                                barDirty_ = true;
+                                PlacePanel();
+                            }
+                            break;
+                        }
+                    }
+                }
+                return 0;
+            }
             if (renderState_.overlay == OverlayMode::SectionMenu) {
                 for (const auto& hit : renderState_.menuHits) {
                     if (hit.rect.contains(x, y) && hit.itemIndex != renderState_.overlaySelected) {
@@ -480,6 +504,30 @@ LRESULT AppWindow::BarProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                     }
                 }
             }
+            return 0;
+        case WM_LBUTTONUP:
+            if (dragSectionIndex_ >= 0) {
+                const size_t idx = static_cast<size_t>(dragSectionIndex_);
+                const bool moved = dragSectionMoved_;
+                dragSectionIndex_ = -1;
+                dragSectionMoved_ = false;
+                if (GetCapture() == bar) ReleaseCapture();
+                if (moved) {
+                    Json arr = Json::MakeArray();
+                    for (const std::string& name : settings_.sectionOrder) arr.push(name);
+                    std::string error;
+                    if (!UpdateSettingsFile({{"sectionOrder", arr}}, &error)) ShowStatusBanner(error, 5000);
+                } else {
+                    const bool menuOpen = renderState_.overlay == OverlayMode::SectionMenu;
+                    if (menuOpen && idx == renderState_.menuSection) CancelSectionMenu();
+                    else OpenSectionMenu(idx);
+                }
+                InvalidateBar();
+            }
+            return 0;
+        case WM_CAPTURECHANGED:
+            dragSectionIndex_ = -1;
+            dragSectionMoved_ = false;
             return 0;
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
@@ -535,6 +583,14 @@ void AppWindow::OnBarMouseDown(float x, float y, bool rightButton) {
     }
     for (const auto& hit : renderState_.sectionHits) {
         if (!hit.rect.contains(x, y)) continue;
+        if (!rightButton && hit.sectionIndex < renderState_.sections.size() &&
+            !renderState_.sections[hit.sectionIndex].hidden) {
+            dragSectionIndex_ = static_cast<int>(hit.sectionIndex);
+            dragSectionStartX_ = x;
+            dragSectionMoved_ = false;
+            SetCapture(bar_);
+            return;
+        }
         if (menuOpen && hit.sectionIndex == renderState_.menuSection) CancelSectionMenu();
         else OpenSectionMenu(hit.sectionIndex);
         return;

@@ -142,6 +142,10 @@ bool SwapPanes(SplitNode* root, PaneSession* a, PaneSession* b);
 // Reorder a tab from `from` to `to`, keeping `activeTab` pointing to the same tab.
 bool MoveTab(std::vector<std::unique_ptr<Tab>>& tabs, size_t from, size_t to, size_t& activeTab);
 
+// Reorder visible (non-hidden) section names by moving `from` to `to`, returning the resulting `sectionOrder`.
+// Returns an empty vector if `from == to`, out of range, or either index refers to a hidden section.
+std::vector<std::string> ReorderSectionNames(const std::vector<SessionSection>& sections, size_t from, size_t to);
+
 // Find the nearest pane in a cardinal direction (dx, dy in {-1, 0, 1}) based on last computed bounds.
 PaneSession* FindDirectionalNeighbor(SplitNode* root, PaneSession* current, int dx, int dy);
 

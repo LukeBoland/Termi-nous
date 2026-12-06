@@ -100,6 +100,10 @@ private:
     PaneSession* selectingPane_ = nullptr;
     RectF selectingBounds_{};
     SplitNode* draggingDivider_ = nullptr;
+    PaneSession* draggingPane_ = nullptr;
+    float draggingPaneStartX_ = 0.0f;
+    float draggingPaneStartY_ = 0.0f;
+    bool draggingPaneMoved_ = false;
     std::wstring lastTitle_;
 };
 
