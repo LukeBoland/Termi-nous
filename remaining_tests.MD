@@ -57,7 +57,7 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **The Session Finished notification** seen on screen.
 - [ ] **Keyboard navigation** in the Settings dialog.
 - [ ] **VNC, the rest:** AltGr characters and dead keys on a keyboard layout that has them, typed for real (dead keys were tested by posting the messages Windows sends); servers other than TigerVNC and x11vnc (RealVNC, UltraVNC, macOS Screen Sharing with a VNC password); ZRLE from x11vnc and other servers; a slow network (the window waits for a message being read before it paints).
-- [ ] **Light and high contrast themes, and backdrops** (Mica, Acrylic), including the files sidebar and the tab bar's switches in the light theme.
+- [ ] **The files sidebar in the light theme** (the rest of the themes and backdrops is tested). Needs an SSH host with SFTP.
 - [ ] **Starting at sign-in for real:** signing out and in with the box ticked (Termi-nous waiting in the notification area, the hotkey working), and the box ticked by a real click and Save by a real key.
 - [ ] **SSH agent forwarding** with an agent running (Windows' ssh-agent service, or 1Password's or Pageant's), the agent used from the host; and a jump host that asks for a password.
 - [ ] **Explorer's menu clicked for real:** *Open in Termi-nous* on a folder, a folder's background and a drive, under Windows 11's *Show more options*, with Termi-nous running and not.
