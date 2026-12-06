@@ -31,10 +31,12 @@
     <ClCompile Include="AssistantPlugin.cpp" />
     <ClCompile Include="AiHttp.cpp" />
     <ClCompile Include="AiCore.cpp" />
+    <ClCompile Include="Markdown.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="AiCore.h" />
+    <ClInclude Include="Markdown.h" />
     <ClInclude Include="AiHttp.h" />
     <ClInclude Include="..\PluginKit.h" />
   </ItemGroup>

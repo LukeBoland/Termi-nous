@@ -1,0 +1,385 @@
+# What the live tests share: Termi-nous started on one monitor and driven there while the PC is used on the others,
+# keys posted to its window, screenshots of it, and settings.json and workspace.json put back afterwards.
+#
+# In Python rather than PowerShell, as Windows Defender's script scanning (AMSI) blocks a PowerShell script that sends
+# keys, captures the screen and calls Win32 as malicious.
+#
+#   - No Termi-nous may be running (only one runs at a time). Run tests from a terminal outside Termi-nous.
+#   - The panel is put on one monitor (\\.\DISPLAY1 by default) and kept there, open and on top: settings.json gets
+#     tabBarMonitor "terminal" and tabBarAutoHide off, and workspace.json the tabs the test asks for, on that monitor.
+#     Both are put back afterwards, byte for byte.
+#   - Keys are posted to Termi-nous's window, not typed, so they can't go anywhere else and it needn't be in front.
+#     Ctrl and Shift are set in the key state Termi-nous reads (GetKeyState), shared with it through AttachThreadInput,
+#     and released after each key. If Termi-nous comes to the front (clicked), the test stops, as the real keyboard
+#     would then be mixed in.
+#   - keyboard=True types with the real keyboard instead (SendInput), checking before each key that Termi-nous is in
+#     front and stopping if not.
+import ctypes
+import json
+import os
+import struct
+import subprocess
+import time
+import zlib
+from ctypes import wintypes
+
+user32 = ctypes.WinDLL('user32', use_last_error=True)
+gdi32 = ctypes.WinDLL('gdi32', use_last_error=True)
+kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+user32.SetProcessDPIAware()  # screen coordinates in real pixels
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_EXE = os.path.join(HERE, '..', 'out', 'build', 'windows-x64-release', 'Termi-nous.exe')
+
+user32.FindWindowW.restype = wintypes.HWND
+user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.GetDC.restype = wintypes.HDC
+user32.GetDC.argtypes = [wintypes.HWND]
+user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+user32.GetKeyboardState.argtypes = [ctypes.c_void_p]
+user32.SetKeyboardState.argtypes = [ctypes.c_void_p]
+user32.MapVirtualKeyW.restype = wintypes.UINT
+user32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
+user32.MonitorFromWindow.restype = wintypes.HMONITOR
+user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+gdi32.CreateCompatibleDC.restype = wintypes.HDC
+gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+gdi32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
+gdi32.CreateCompatibleBitmap.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+gdi32.SelectObject.restype = wintypes.HGDIOBJ
+gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+gdi32.BitBlt.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                         wintypes.HDC, ctypes.c_int, ctypes.c_int, wintypes.DWORD]
+gdi32.GetDIBits.argtypes = [wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT, ctypes.c_void_p,
+                            ctypes.c_void_p, wintypes.UINT]
+gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+gdi32.DeleteDC.argtypes = [wintypes.HDC]
+
+ULONG_PTR = ctypes.c_size_t
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [('wVk', wintypes.WORD), ('wScan', wintypes.WORD), ('dwFlags', wintypes.DWORD),
+                ('time', wintypes.DWORD), ('dwExtraInfo', ULONG_PTR)]
+
+
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [('dx', wintypes.LONG), ('dy', wintypes.LONG), ('mouseData', wintypes.DWORD),
+                ('dwFlags', wintypes.DWORD), ('time', wintypes.DWORD), ('dwExtraInfo', ULONG_PTR)]
+
+
+class INPUTUNION(ctypes.Union):
+    _fields_ = [('ki', KEYBDINPUT), ('mi', MOUSEINPUT)]
+
+
+class INPUT(ctypes.Structure):
+    _fields_ = [('type', wintypes.DWORD), ('u', INPUTUNION)]
+
+
+class MONITORINFOEXW(ctypes.Structure):
+    _fields_ = [('cbSize', wintypes.DWORD), ('rcMonitor', wintypes.RECT), ('rcWork', wintypes.RECT),
+                ('dwFlags', wintypes.DWORD), ('szDevice', wintypes.WCHAR * 32)]
+
+
+user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFOEXW)]
+
+KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 0x1, 0x2, 0x4
+VK_BACK, VK_RETURN, VK_SHIFT, VK_CONTROL, VK_ESCAPE, VK_PRIOR, VK_NEXT = 0x08, 0x0D, 0x10, 0x11, 0x1B, 0x21, 0x22
+VK_OEM_PLUS, VK_OEM_MINUS, VK_0 = 0xBB, 0xBD, 0x30
+EXTENDED = {VK_PRIOR, VK_NEXT}
+CTRL, SHIFT = [VK_CONTROL], [VK_SHIFT]
+WM_KEYDOWN, WM_KEYUP, WM_CHAR, WM_CLOSE = 0x0100, 0x0101, 0x0102, 0x0010
+
+
+def _key(vk=0, scan=0, flags=0):
+    i = INPUT()
+    i.type = 1  # INPUT_KEYBOARD
+    i.u.ki = KEYBDINPUT(vk, scan, flags | (KEYEVENTF_EXTENDEDKEY if vk in EXTENDED else 0), 0, 0)
+    return i
+
+
+def _send(inputs):
+    arr = (INPUT * len(inputs))(*inputs)
+    if user32.SendInput(len(inputs), arr, ctypes.sizeof(INPUT)) != len(inputs):
+        raise RuntimeError('SendInput failed (%d)' % ctypes.get_last_error())
+
+
+def _key_lparam(vk, up):
+    scan = user32.MapVirtualKeyW(vk, 0)  # MAPVK_VK_TO_VSC
+    lp = 1 | (scan << 16) | ((1 << 24) if vk in EXTENDED else 0)
+    return lp | (0xC0000000 if up else 0)
+
+
+def termi_nous_running():
+    out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq Termi-nous.exe', '/NH'], capture_output=True, text=True).stdout
+    return 'Termi-nous.exe' in out
+
+
+def pane(profile, cwd=HERE):
+    """A tab with one pane of a profile, for Live(tabs=...)."""
+    return {'title': '', 'category': 'local', 'broadcast': False, 'tree': {'type': 'pane', 'profile': profile, 'cwd': cwd}}
+
+
+def save_png(path, w, h, bgra):
+    """A screenshot (BGRA rows, top-down) as a PNG, for looking at."""
+    raw = bytearray()
+    for y in range(h):
+        raw.append(0)
+        row = bgra[y * w * 4:(y + 1) * w * 4]
+        rgb = bytearray(w * 3)
+        rgb[0::3] = row[2::4]
+        rgb[1::3] = row[1::4]
+        rgb[2::3] = row[0::4]
+        raw += rgb
+
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    with open(path, 'wb') as f:
+        f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) +
+                chunk(b'IDAT', zlib.compress(bytes(raw), 6)) + chunk(b'IEND', b''))
+
+
+class Live:
+    """Termi-nous running on one monitor, for a test to drive:
+
+        with Live(tabs=[pane('Ubuntu (WSL)')]) as t:
+            t.send_text('ls'); t.press(VK_RETURN)
+            t.shot('listed')
+    """
+
+    def __init__(self, tabs=None, exe=DEFAULT_EXE, monitor=r'\\.\DISPLAY1', keyboard=False, start_wait=3.0):
+        self.exe = os.path.abspath(exe)
+        self.monitor = monitor
+        self.keyboard = keyboard
+        self.tabs = tabs
+        self.start_wait = start_wait
+        self.hwnd = None
+        self.proc = None
+        self.attached_to = 0
+        data_dir = os.path.join(os.environ['APPDATA'], 'Termi-nous')
+        self.settings_path = os.path.join(data_dir, 'settings.json')
+        self.workspace_path = os.path.join(data_dir, 'workspace.json')
+        self.saved = {}  # path -> its bytes before the run, or None if it wasn't there
+        self.checks = 0
+        self.failures = 0
+
+    # --- Starting and stopping ---------------------------------------------------------------------------------------
+    def __enter__(self):
+        if termi_nous_running():
+            raise SystemExit('Termi-nous is running. Close it first (only one runs at a time) and run this from '
+                             'another terminal.')
+        try:
+            self._start()
+        except BaseException:
+            self._stop()
+            raise
+        return self
+
+    def __exit__(self, kind, value, tb):
+        if kind is not None and not issubclass(kind, SystemExit):
+            self.failures += 1
+            print('ERROR: %s' % value, flush=True)
+        self._stop()
+        print('%d checks, %d failed' % (self.checks, self.failures), flush=True)
+        return kind is not None and not issubclass(kind, SystemExit)  # reported; the exit code says it failed
+
+    def _start(self):
+        for path in (self.settings_path, self.workspace_path):
+            self.saved[path] = open(path, 'rb').read() if os.path.exists(path) else None
+        settings = json.loads(self.saved[self.settings_path] or b'{}')
+        settings['tabBarMonitor'] = 'terminal'
+        settings['tabBarAutoHide'] = False
+        settings['restoreSession'] = True
+        with open(self.settings_path, 'w', encoding='utf-8') as f:
+            json.dump(settings, f, indent=2)
+        tabs = self.tabs or [pane(settings.get('defaultProfile') or 'Windows PowerShell')]
+        with open(self.workspace_path, 'w', encoding='utf-8') as f:
+            json.dump({'activeTab': 0, 'monitor': self.monitor, 'tabs': tabs}, f, indent=2)
+
+        previous = user32.GetForegroundWindow()
+        self.proc = subprocess.Popen([self.exe], cwd=os.path.dirname(self.exe))
+        for _ in range(100):
+            time.sleep(0.1)
+            self.hwnd = user32.FindWindowW('TermiNousWindowClass', None)
+            if self.hwnd:
+                break
+        if not self.hwnd:
+            raise RuntimeError("Termi-nous's window did not appear.")
+        time.sleep(self.start_wait)  # the panel slides in and the shell starts
+        if self.monitor_of(self.hwnd) != self.monitor:
+            raise RuntimeError('the panel is on %s, not %s' % (self.monitor_of(self.hwnd), self.monitor))
+        if self.keyboard:
+            user32.SetForegroundWindow(self.hwnd)
+            time.sleep(0.5)
+            self.assert_in_front()
+        else:
+            if user32.GetForegroundWindow() == self.hwnd and previous:
+                user32.SetForegroundWindow(previous)  # back to where the user was; the panel stays open
+                time.sleep(0.5)
+            thread = user32.GetWindowThreadProcessId(self.hwnd, None)
+            if not user32.AttachThreadInput(kernel32.GetCurrentThreadId(), thread, True):
+                raise RuntimeError('AttachThreadInput failed (%d)' % ctypes.get_last_error())
+            self.attached_to = thread
+        print('panel on %s, %s' % (self.monitor, 'real keyboard' if self.keyboard else 'keys posted to it'), flush=True)
+
+    def _stop(self):
+        if self.attached_to:
+            try:
+                self._set_mods([VK_CONTROL, VK_SHIFT], False)
+            finally:
+                user32.AttachThreadInput(kernel32.GetCurrentThreadId(), self.attached_to, False)
+                self.attached_to = 0
+        if self.hwnd:
+            user32.PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
+        if self.proc:
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(5)
+        for path, data in self.saved.items():  # as they were, byte for byte (Termi-nous saves both as it closes)
+            if data is None:
+                if os.path.exists(path):
+                    os.remove(path)
+            else:
+                with open(path, 'wb') as f:
+                    f.write(data)
+
+    @staticmethod
+    def monitor_of(window):
+        mi = MONITORINFOEXW()
+        mi.cbSize = ctypes.sizeof(mi)
+        user32.GetMonitorInfoW(user32.MonitorFromWindow(window, 2), ctypes.byref(mi))  # MONITOR_DEFAULTTONEAREST
+        return mi.szDevice
+
+    # --- Keys --------------------------------------------------------------------------------------------------------
+    def assert_in_front(self):
+        if user32.GetForegroundWindow() != self.hwnd:
+            raise RuntimeError('Another window came to the front (the PC is in use?): stopping before typing into it.')
+
+    def assert_not_in_front(self):
+        if user32.GetForegroundWindow() == self.hwnd:
+            raise RuntimeError('Termi-nous came to the front (clicked?): stopping, as real keys would be mixed in.')
+
+    def _set_mods(self, mods, down):
+        """Ctrl/Shift as Termi-nous's GetKeyState sees them (the key state shared through AttachThreadInput)."""
+        state = (ctypes.c_ubyte * 256)()
+        user32.GetKeyboardState(state)
+        for m in mods:
+            state[m] = 0x80 if down else 0
+            side = {VK_CONTROL: (0xA2, 0xA3), VK_SHIFT: (0xA0, 0xA1)}[m]
+            for s in side:
+                state[s] = 0x80 if down and s == side[0] else 0
+        if not user32.SetKeyboardState(state):
+            raise RuntimeError('SetKeyboardState failed (%d)' % ctypes.get_last_error())
+
+    def send_text(self, text):
+        for ch in text:
+            if self.keyboard:
+                self.assert_in_front()
+                _send([_key(0, ord(ch), KEYEVENTF_UNICODE), _key(0, ord(ch), KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)])
+            else:
+                self.assert_not_in_front()
+                user32.PostMessageW(self.hwnd, WM_CHAR, ord(ch), 1)
+            time.sleep(0.005)
+
+    def press(self, vk, mods=(), wait=0.6):
+        """One key with modifiers held (e.g. press(VK_OEM_PLUS, CTRL))."""
+        self.press_many(vk, mods, 1, wait)
+
+    def press_many(self, vk, mods, times, wait=0.3):
+        """Several of a key at once, as Ctrl and a fast wheel make."""
+        if self.keyboard:
+            self.assert_in_front()
+            seq = [_key(m) for m in mods]
+            for _ in range(times):
+                seq += [_key(vk), _key(vk, 0, KEYEVENTF_KEYUP)]
+            seq += [_key(m, 0, KEYEVENTF_KEYUP) for m in reversed(mods)]
+            _send(seq)
+        else:
+            self.assert_not_in_front()
+            self._set_mods(mods, True)
+            try:
+                # Through Termi-nous's message loop, as typed keys are (TranslateMessage makes the WM_CHAR, if any).
+                for _ in range(times):
+                    user32.PostMessageW(self.hwnd, WM_KEYDOWN, vk, _key_lparam(vk, False))
+                    user32.PostMessageW(self.hwnd, WM_KEYUP, vk, _key_lparam(vk, True))
+                time.sleep(0.15)  # read while the modifiers are still down
+            finally:
+                self._set_mods(mods, False)
+        time.sleep(wait)
+
+    def run(self, command, wait=1.5):
+        """A command typed at the prompt and Enter pressed."""
+        self.send_text(command)
+        self.press(VK_RETURN, wait=wait)
+
+    # --- Screenshots and checks --------------------------------------------------------------------------------------
+    def screenshot(self):
+        """The window's client area as (width, height, BGRA bytes top-down). It must not be covered (it is on top)."""
+        r = wintypes.RECT()
+        user32.GetClientRect(self.hwnd, ctypes.byref(r))
+        p = wintypes.POINT(0, 0)
+        user32.ClientToScreen(self.hwnd, ctypes.byref(p))
+        w, h = max(1, r.right), max(1, r.bottom)
+        screen = user32.GetDC(None)
+        mem = gdi32.CreateCompatibleDC(screen)
+        bmp = gdi32.CreateCompatibleBitmap(screen, w, h)
+        old = gdi32.SelectObject(mem, bmp)
+        gdi32.BitBlt(mem, 0, 0, w, h, screen, p.x, p.y, 0x00CC0020)  # SRCCOPY
+        gdi32.SelectObject(mem, old)
+        header = struct.pack('<IiiHHIIiiII', 40, w, -h, 1, 32, 0, 0, 0, 0, 0, 0)  # BITMAPINFOHEADER, top-down
+        info = ctypes.create_string_buffer(header, 40 + 16)
+        buf = ctypes.create_string_buffer(w * h * 4)
+        gdi32.GetDIBits(mem, bmp, 0, h, buf, info, 0)  # DIB_RGB_COLORS
+        gdi32.DeleteObject(bmp)
+        gdi32.DeleteDC(mem)
+        user32.ReleaseDC(None, screen)
+        return w, h, buf.raw
+
+    def shot(self, name, folder=None):
+        """A screenshot saved as a PNG in %TEMP%\\tn-live (or folder), to look at; returns its path."""
+        folder = folder or os.path.join(os.environ['TEMP'], 'tn-live')
+        os.makedirs(folder, exist_ok=True)
+        w, h, data = self.screenshot()
+        path = os.path.join(folder, name + '.png')
+        save_png(path, w, h, data)
+        print('shot   %s (%s)' % (name, path), flush=True)
+        return path
+
+    def check(self, ok, what, problem=''):
+        self.checks += 1
+        if ok:
+            print('ok     %s' % what, flush=True)
+        else:
+            self.failures += 1
+            print('FAILED %s%s' % (what, ': ' + problem if problem else ''), flush=True)
+        return ok
+
+
+def colour_rows(w, h, data, r, g, b):
+    """Rows where at least a quarter of the sampled pixels (every 4th) are near a colour. Tolerant, for opacity and
+    backdrops that tint the window."""
+    rows = []
+    samples = max(1, w // 4)
+    stride = w * 4
+    for y in range(h):
+        base = y * stride
+        hits = 0
+        for x in range(0, w, 4):
+            i = base + x * 4
+            if abs(data[i + 2] - r) < 70 and abs(data[i + 1] - g) < 70 and abs(data[i] - b) < 70:
+                hits += 1
+        if hits * 4 >= samples:
+            rows.append(y)
+    return rows

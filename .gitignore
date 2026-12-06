@@ -7,3 +7,6 @@
 /x64/
 /Termi-nous/x64/
 *.vcxproj.user
+
+# Python
+__pycache__/

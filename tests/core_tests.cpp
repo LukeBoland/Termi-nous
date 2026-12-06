@@ -39,6 +39,7 @@
 #include "../plugins/vnc/Rfb.h"
 #include "../plugins/vnc/VncHosts.h"
 #include "../plugins/assistant/AiCore.h"
+#include "../plugins/assistant/Markdown.h"
 #include "../src/BannerLayout.h"
 #ifdef _WIN32
 #include "../plugins/assistant/AiHttp.h"
@@ -352,6 +353,20 @@ static void TestReflow() {
         t.Resize(20, 2);
         CHECK(t.LineText(t.firstLine()) == U"abcdefghijKLMNO" && t.LineText(t.firstLine() + 1) == U"x");
         CHECK(Row(t, 0) == "y" && Row(t, 1) == "z" && t.cursorY() == 1);
+    }
+    {  // a row kept out of the scroll region (apt's progress bar) is cleared on a resize, for the program to redraw
+        Terminal t(20, 5);
+        t.Feed("a\r\nb\r\n\x1b[1;4r\x1b[5;1H\x1b[42mProgress\x1b[0m\x1b[3;1H");
+        for (int rows : {8, 6}) {
+            t.Resize(20, rows);
+            for (int y = 0; y < t.rows(); ++y) CHECK(Row(t, y).find("Progress") == std::string::npos);
+            CHECK(Row(t, 0) == "a" && Row(t, 1) == "b");
+            t.Feed("\x1b[1;" + std::to_string(rows - 1) + "r\x1b[" + std::to_string(rows) + ";1HProgress\x1b[3;1H");
+        }
+        Terminal plain(20, 5);  // without a scroll region nothing is cleared
+        plain.Feed("a\r\n\x1b[5;1Hlast\x1b[2;1H");
+        plain.Resize(20, 8);
+        CHECK(Row(plain, 4) == "last");
     }
     {  // the alternate screen is cut, not reflowed
         Terminal t(10, 3);
@@ -2819,6 +2834,66 @@ static void TestAssistantCore() {
     CHECK(CommandFromAnswer("```bash\n$ ls -la\n```") == "ls -la");
     CHECK(CommandFromAnswer("```\nline one\nline two\n```").empty());
     CHECK(CommandFromAnswer("No code here.").empty());
+
+    // Markdown in the chat.
+    {
+        auto spans = ParseInline("Use **bold**, *it*, `ls -la`, ~~old~~ and [docs](https://x.org/a \"t\").");
+        std::string flat;
+        for (const auto& s : spans) flat += s.text;
+        CHECK(flat == "Use bold, it, ls -la, old and docs.");
+        auto find = [&](const char* text) {
+            for (const auto& s : spans)
+                if (s.text == text) return s;
+            return MdSpan{};
+        };
+        CHECK(find("bold").bold && !find("bold").italic);
+        CHECK(find("it").italic && find("ls -la").code && find("old").strike);
+        CHECK(find("docs").link == "https://x.org/a");
+        // What isn't markup stays as written: snake_case, a lone star, bold not closed yet, an escaped star.
+        spans = ParseInline("my_var_name * 2 and **not yet and \\*literal\\*");
+        flat.clear();
+        for (const auto& s : spans) flat += s.text;
+        CHECK(flat == "my_var_name * 2 and **not yet and *literal*" && spans.size() == 1 && !spans[0].bold);
+        spans = ParseInline("See https://example.com/x(1)). Or <http://a.b/c>");
+        CHECK(spans.size() >= 4 && spans[1].link == "https://example.com/x(1)" && spans[2].text == "). Or " &&
+              spans[3].link == "http://a.b/c");
+        spans = ParseInline("***both*** done");
+        CHECK(spans.size() == 2 && spans[0].bold && spans[0].italic && spans[0].text == "both" && !spans[1].bold);
+
+        auto blocks = ParseMarkdown(
+            "# Title\n\nFirst line\nsecond line\n\n- one\n  more\n    - nested\n1. first\n2) second\n> quoted\n> on\n---\n"
+            "| A | B |\n|---|:-:|\n| `x` | y\\|z |\n\n```bash\n$ ls\nfile.txt\n$ cd src\n```\n```python\nprint(1)\n```\n```\nnot closed");
+        CHECK(blocks.size() == 12);
+        if (blocks.size() == 12) {
+            CHECK(blocks[0].kind == MdBlock::Heading && blocks[0].level == 1 && blocks[0].spans[0].text == "Title");
+            CHECK(blocks[1].kind == MdBlock::Paragraph && blocks[1].spans[0].text == "First line\nsecond line");
+            CHECK(blocks[2].kind == MdBlock::Bullet && blocks[2].level == 0 && blocks[2].spans[0].text == "one\nmore");
+            CHECK(blocks[3].kind == MdBlock::Bullet && blocks[3].level == 1 && blocks[3].spans[0].text == "nested");
+            CHECK(blocks[4].kind == MdBlock::Numbered && blocks[4].number == "1" && blocks[5].number == "2");
+            CHECK(blocks[6].kind == MdBlock::Quote && blocks[6].spans[0].text == "quoted\non");
+            CHECK(blocks[7].kind == MdBlock::Rule);
+            CHECK(blocks[8].kind == MdBlock::Table && blocks[8].rows.size() == 2 && blocks[8].rows[1][0] == "x" &&
+                  blocks[8].rows[1][1] == "y|z");
+            CHECK(blocks[9].kind == MdBlock::Code && blocks[9].language == "bash" && blocks[9].closed);
+            CHECK(CommandInBlock(blocks[9]) == "ls\ncd src");  // the prompts' lines, not the output between them
+            CHECK(blocks[10].language == "python" && CommandInBlock(blocks[10]).empty());
+            CHECK(!blocks[11].closed && blocks[11].code == "not closed" && CommandInBlock(blocks[11]).empty());
+        }
+        auto command = [](const char* markdown) {
+            auto b = ParseMarkdown(markdown);
+            return b.size() == 1 ? CommandInBlock(b[0]) : std::string("?");
+        };
+        CHECK(command("```powershell\nGet-ChildItem -Force\n```") == "Get-ChildItem -Force");
+        CHECK(command("```\nPS C:\\src> git status\n```") == "git status");
+        CHECK(command("```\nls -la\n```") == "ls -la");
+        CHECK(command("```\nsome output\nmore output\n```").empty());  // no language and many lines: not a command
+        CHECK(command("```sh\nif true; then\n  echo hi\nfi\n```") == "if true; then\n  echo hi\nfi");
+        CHECK(command("```console\nTotal 3\n```").empty());
+        // A code block in a list item, indented, keeps only its own indentation.
+        blocks = ParseMarkdown("1. Run:\n   ```cmd\n   dir /b\n   ```\n2. Done");
+        CHECK(blocks.size() == 3 && blocks[1].kind == MdBlock::Code && CommandInBlock(blocks[1]) == "dir /b" &&
+              blocks[2].number == "2");
+    }
 
     // Requests: Claude.
     Request r;

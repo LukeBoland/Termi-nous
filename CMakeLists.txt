@@ -101,7 +101,7 @@ target_include_directories(tn_vnc PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/vnc
 target_link_libraries(tn_vnc PUBLIC terminous_core bcrypt)
 terminous_warnings(tn_vnc)
 
-add_library(tn_ai STATIC plugins/assistant/AiCore.cpp)
+add_library(tn_ai STATIC plugins/assistant/AiCore.cpp plugins/assistant/Markdown.cpp)
 target_include_directories(tn_ai PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/assistant)
 target_link_libraries(tn_ai PUBLIC terminous_core)
 terminous_warnings(tn_ai)

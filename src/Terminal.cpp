@@ -1088,6 +1088,17 @@ void Terminal::Resize(int cols, int rows) {
     if (cols == cols_ && rows == rows_) return;
     remap_.clear();
 
+    // Rows a program kept out of its scroll region (apt's progress bar on the bottom row) are its own, drawn again at
+    // the new size: the old ones go, rather than staying where the bottom used to be, a bar more at every resize.
+    if (!usingAlt_ && (scrollTop_ > 0 || scrollBottom_ < rows_ - 1)) {
+        for (int y = 0; y < rows_; ++y)
+            if (y < scrollTop_ || y > scrollBottom_) {
+                Line& l = screen_[static_cast<size_t>(y)];
+                std::fill(l.cells.begin(), l.cells.end(), Cell());
+                l.wrapped = false;
+            }
+    }
+
     auto resizeLines = [&](std::vector<Line>& lines) {
         for (auto& l : lines) l.cells.resize(static_cast<size_t>(cols), Cell());
     };

@@ -13,10 +13,13 @@
 #include "../PluginKit.h"
 #include "AiCore.h"
 #include "AiHttp.h"
+#include "Markdown.h"
 #include "DialogKit.h"
 #include "Utf.h"
 
 #include <commctrl.h>
+#include <richedit.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <uxtheme.h>
 #include <wincred.h>
@@ -154,6 +157,9 @@ HWND g_panel, g_model, g_new, g_settingsButton, g_close, g_transcript, g_type, g
 HFONT g_font, g_mono;
 HBRUSH g_background, g_field;
 COLORREF g_bg, g_fieldBg, g_text, g_dim;
+// The chat's colours: links and names, code and its background, and the "Send to terminal" button.
+COLORREF g_accent, g_codeText, g_codeBg, g_chipBg, g_chipText;
+HMODULE g_richEdit;
 bool g_classRegistered = false;
 int g_width = 0;
 
@@ -207,16 +213,6 @@ COLORREF Rgb(unsigned v) { return RGB((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xF
 float Scale() { return static_cast<float>(GetDpiForWindow(plugin::MainWindow() ? plugin::MainWindow() : GetDesktopWindow())) / 96.0f; }
 int Px(float dip) { return static_cast<int>(dip * Scale() + 0.5f); }
 
-std::wstring ForEdit(const std::string& text) {
-    std::wstring w = Utf8ToWide(text), out;
-    out.reserve(w.size());
-    for (size_t i = 0; i < w.size(); ++i) {
-        if (w[i] == L'\n' && (i == 0 || w[i - 1] != L'\r')) out += L'\r';
-        out += w[i];
-    }
-    return out;
-}
-
 // The end of `text`, at most `most` bytes, starting on a whole UTF-8 character.
 std::string Tail(const std::string& text, size_t most) {
     if (text.size() <= most) return text;
@@ -225,11 +221,479 @@ std::string Tail(const std::string& text, size_t most) {
     return text.substr(at);
 }
 
-void Append(const std::string& text) {
-    const int end = GetWindowTextLengthW(g_transcript);
-    SendMessageW(g_transcript, EM_SETSEL, end, end);
-    SendMessageW(g_transcript, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(ForEdit(text).c_str()));
-    SendMessageW(g_transcript, EM_SCROLLCARET, 0, 0);
+// --- The transcript: the chat shown as Markdown, in a rich edit control
+
+// What the chat says, kept so it can be drawn again: with another theme or text size, and the answer still arriving
+// each time more of it comes. Only the last entry changes.
+struct Entry {
+    enum Kind { User, Answer, Note, Action };
+    Kind kind = Note;
+    std::string speaker;  // the name above a message
+    std::string text;     // Markdown in an answer and an action; as it is in the user's message and a note
+};
+std::vector<Entry> g_log;
+LONG g_liveStart = 0;  // where the last entry starts in the transcript
+bool g_liveDirty = false;  // more of the answer has come than is shown
+ULONGLONG g_lastRender = 0;
+constexpr UINT_PTR kRenderTimer = 63;
+constexpr ULONGLONG kRenderEvery = 80;  // ms between drawings of an answer as it arrives
+
+// Places in the transcript that do something when clicked: a command's "Send to terminal", a link.
+struct Hot {
+    LONG start = 0, end = 0;
+    bool command = false;
+    std::string value;
+};
+std::vector<Hot> g_hot;
+int g_pressedHot = -1;
+LONG g_baseHeight = 180;  // the text's size in twips, as the control has it from the panel's font
+std::wstring g_bodyFace = L"Segoe UI", g_monoFace = L"Cascadia Mono";
+
+void SendCommand(const std::string& command);
+
+struct Look {
+    bool bold = false, italic = false, underline = false, strike = false, mono = false;
+    COLORREF color = 0;
+    bool hasBack = false;
+    COLORREF back = 0;
+    float size = 1.0f;
+};
+
+LONG TextEnd() {
+    GETTEXTLENGTHEX length{GTL_NUMCHARS | GTL_PRECISE, 1200};
+    return static_cast<LONG>(SendMessageW(g_transcript, EM_GETTEXTLENGTHEX, reinterpret_cast<WPARAM>(&length), 0));
+}
+
+void Select(LONG from, LONG to) {
+    CHARRANGE r{from, to};
+    SendMessageW(g_transcript, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&r));
+}
+
+// Adds text at the end. '\n' in it is a line break in the paragraph ('\r' ends one).
+void Put(const std::wstring& text, const Look& look) {
+    if (text.empty()) return;
+    const LONG end = TextEnd();
+    Select(end, end);
+    CHARFORMAT2W f{};
+    f.cbSize = sizeof(f);
+    f.dwMask = CFM_BOLD | CFM_ITALIC | CFM_UNDERLINE | CFM_STRIKEOUT | CFM_COLOR | CFM_BACKCOLOR | CFM_FACE | CFM_SIZE | CFM_LINK;
+    f.dwEffects = (look.bold ? CFE_BOLD : 0) | (look.italic ? CFE_ITALIC : 0) | (look.underline ? CFE_UNDERLINE : 0) |
+                  (look.strike ? CFE_STRIKEOUT : 0) | (look.hasBack ? 0 : CFE_AUTOBACKCOLOR);
+    f.crTextColor = look.color;
+    f.crBackColor = look.back;
+    f.yHeight = static_cast<LONG>(static_cast<float>(g_baseHeight) * look.size);
+    wcsncpy_s(f.szFaceName, look.mono ? g_monoFace.c_str() : g_bodyFace.c_str(), _TRUNCATE);
+    SendMessageW(g_transcript, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&f));
+    std::wstring shown;
+    shown.reserve(text.size());
+    for (wchar_t c : text) shown += c == L'\n' ? L'\v' : c;
+    SendMessageW(g_transcript, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(shown.c_str()));
+}
+
+// Ends the paragraph begun at `start`, with its indents and spacing (twips). `hang` indents its wrapped lines further,
+// past a bullet or number and the tab after it.
+void EndParagraph(LONG start, LONG indent = 0, LONG hang = 0, LONG before = 0, LONG after = 80) {
+    Put(L"\r", Look{});
+    Select(start, TextEnd() - 1);
+    PARAFORMAT2 p{};
+    p.cbSize = sizeof(p);
+    p.dwMask = PFM_STARTINDENT | PFM_OFFSET | PFM_SPACEBEFORE | PFM_SPACEAFTER | PFM_TABSTOPS;
+    p.dxStartIndent = indent;
+    p.dxOffset = hang;
+    p.dySpaceBefore = before;
+    p.dySpaceAfter = after;
+    p.cTabCount = hang ? 1 : 0;
+    p.rgxTabs[0] = indent + hang;
+    SendMessageW(g_transcript, EM_SETPARAFORMAT, 0, reinterpret_cast<LPARAM>(&p));
+}
+
+Look Body() {
+    Look l;
+    l.color = g_text;
+    return l;
+}
+
+void PutSpans(const std::vector<MdSpan>& spans, const Look& base) {
+    for (const MdSpan& s : spans) {
+        Look l = base;
+        l.bold = l.bold || s.bold;
+        l.italic = l.italic || s.italic;
+        l.strike = l.strike || s.strike;
+        if (s.code) {
+            l.mono = true;
+            l.color = g_codeText;
+            l.hasBack = true;
+            l.back = g_codeBg;
+        }
+        const bool web = s.link.rfind("http://", 0) == 0 || s.link.rfind("https://", 0) == 0;
+        if (web) {
+            l.color = g_accent;
+            l.underline = true;
+        }
+        const LONG start = TextEnd();
+        Put(Utf8ToWide(s.text), l);
+        if (web) g_hot.push_back({start, TextEnd(), false, s.link});
+    }
+}
+
+// Lines of monospaced text, each padded to the longest so that their background is a block.
+std::vector<std::wstring> Padded(const std::vector<std::wstring>& lines) {
+    size_t width = 0;
+    for (const auto& l : lines) width = std::max(width, l.size());
+    std::vector<std::wstring> out;
+    for (const auto& l : lines) out.push_back(L" " + l + std::wstring(width - l.size() + 1, L' '));
+    return out;
+}
+
+void PutMarkdown(const std::string& markdown, bool buttons) {
+    static const float kHeadingSizes[] = {1.45f, 1.3f, 1.15f, 1.05f, 1.0f, 1.0f};
+    for (const MdBlock& b : ParseMarkdown(markdown)) {
+        const LONG start = TextEnd();
+        switch (b.kind) {
+            case MdBlock::Paragraph:
+                PutSpans(b.spans, Body());
+                EndParagraph(start);
+                break;
+            case MdBlock::Heading: {
+                Look l = Body();
+                l.bold = true;
+                l.size = kHeadingSizes[std::clamp(b.level, 1, 6) - 1];
+                PutSpans(b.spans, l);
+                EndParagraph(start, 0, 0, 120, 60);
+                break;
+            }
+            case MdBlock::Bullet:
+            case MdBlock::Numbered: {
+                Look marker = Body();
+                marker.color = g_dim;
+                const bool bullet = b.kind == MdBlock::Bullet;
+                Put(bullet ? std::wstring(b.level % 2 ? L"◦" : L"•") + L"\t" : Utf8ToWide(b.number) + L".\t", marker);
+                PutSpans(b.spans, Body());
+                EndParagraph(start, 120 + 360 * b.level, bullet ? 240 : 340, 0, 40);
+                break;
+            }
+            case MdBlock::Quote: {
+                Look l = Body();
+                l.color = g_dim;
+                l.italic = true;
+                PutSpans(b.spans, l);
+                EndParagraph(start, 300);
+                break;
+            }
+            case MdBlock::Code: {
+                Look l;
+                l.mono = true;
+                l.color = g_codeText;
+                l.hasBack = true;
+                l.back = g_codeBg;
+                std::vector<std::wstring> lines;
+                std::wstring code = Utf8ToWide(b.code), line;
+                for (wchar_t c : code) {
+                    if (c == L'\n') {
+                        lines.push_back(line);
+                        line.clear();
+                    } else if (c == L'\t') {
+                        line += L"    ";
+                    } else if (c != L'\r') {
+                        line += c;
+                    }
+                }
+                lines.push_back(line);
+                std::wstring text;
+                for (const auto& p : Padded(lines)) text += (text.empty() ? L"" : L"\n") + p;
+                Put(text, l);
+                EndParagraph(start, 120, 0, 60, 100);
+                const std::string command = buttons ? CommandInBlock(b) : std::string();
+                if (!command.empty()) {
+                    Look chip;
+                    chip.bold = true;
+                    chip.color = g_chipText;
+                    chip.hasBack = true;
+                    chip.back = g_chipBg;
+                    const LONG at = TextEnd();
+                    Put(L" ▶ Send to terminal ", chip);
+                    g_hot.push_back({at, TextEnd(), true, command});
+                    EndParagraph(at, 120, 0, 0, 200);
+                }
+                break;
+            }
+            case MdBlock::Rule: {
+                Look l = Body();
+                l.color = g_dim;
+                Put(std::wstring(24, L'─'), l);
+                EndParagraph(start, 0, 0, 40, 80);
+                break;
+            }
+            case MdBlock::Table: {
+                std::vector<size_t> widths;
+                std::vector<std::vector<std::wstring>> rows;
+                for (const auto& row : b.rows) {
+                    rows.emplace_back();
+                    for (size_t c = 0; c < row.size(); ++c) {
+                        rows.back().push_back(Utf8ToWide(row[c]));
+                        if (widths.size() <= c) widths.push_back(0);
+                        widths[c] = std::max(widths[c], rows.back().back().size());
+                    }
+                }
+                Look l = Body();
+                l.mono = true;
+                for (size_t r = 0; r < rows.size(); ++r) {
+                    std::wstring text;
+                    for (size_t c = 0; c < widths.size(); ++c) {
+                        const std::wstring cell = c < rows[r].size() ? rows[r][c] : L"";
+                        text += (c ? L"  " : L"") + cell + std::wstring(widths[c] - cell.size(), L' ');
+                    }
+                    Look rowLook = l;
+                    rowLook.bold = r == 0;
+                    Put(r + 1 < rows.size() ? text + L"\n" : text, rowLook);
+                    if (r == 0) {
+                        size_t total = 0;
+                        for (size_t w : widths) total += w;
+                        Look rule = l;
+                        rule.color = g_dim;
+                        Put(std::wstring(total + 2 * (widths.size() - 1), L'─') + L"\n", rule);
+                    }
+                }
+                EndParagraph(start);
+                break;
+            }
+        }
+    }
+}
+
+void RenderEntry(const Entry& e) {
+    const LONG start = TextEnd();
+    const LONG gap = start > 0 ? 160 : 0;
+    if (e.kind == Entry::User || e.kind == Entry::Answer) {
+        Look name = Body();
+        name.bold = true;
+        name.color = e.kind == Entry::User ? g_dim : g_accent;
+        Put(Utf8ToWide(e.speaker), name);
+        EndParagraph(start, 0, 0, gap, 20);
+    }
+    const LONG body = TextEnd();
+    switch (e.kind) {
+        case Entry::User:
+            Put(Utf8ToWide(e.text), Body());
+            EndParagraph(body);
+            break;
+        case Entry::Note: {
+            Look l = Body();
+            l.color = g_dim;
+            l.italic = true;
+            Put(Utf8ToWide(e.text), l);
+            EndParagraph(body, 0, 0, gap / 2, 80);
+            break;
+        }
+        case Entry::Answer:
+        case Entry::Action: PutMarkdown(e.text, e.kind == Entry::Answer); break;
+    }
+}
+
+// Keeps what the user sees while the transcript changes: the place they have scrolled to (or the end, if they were
+// there) and their selection, without the drawing in between.
+class Frozen {
+public:
+    Frozen() {
+        // Following the end: its last character is in view. (The scroll bar's numbers can't tell: while everything
+        // fits, they are left from before.)
+        RECT view{};
+        GetClientRect(g_transcript, &view);
+        POINTL last{};
+        SendMessageW(g_transcript, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&last), std::max<LONG>(0, TextEnd() - 1));
+        atEnd_ = last.y <= view.bottom;
+        SendMessageW(g_transcript, EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&scroll_));
+        SendMessageW(g_transcript, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection_));
+        SendMessageW(g_transcript, WM_SETREDRAW, FALSE, 0);
+    }
+    ~Frozen() {
+        // The control scrolls to its caret when the selection is set, so a caret that isn't in the user's way goes to
+        // the end when they were following it, and the scroll position is set after.
+        const LONG end = TextEnd();
+        const bool caret = selection_.cpMin == selection_.cpMax;
+        if (caret && atEnd_) Select(end, end);
+        else Select(std::min(selection_.cpMin, end), std::min(selection_.cpMax, end));
+        SendMessageW(g_transcript, WM_SETREDRAW, TRUE, 0);
+        if (atEnd_) {
+            // Scrolling to the caret lays the text out first; the scroll bar's range isn't up to date before that.
+            if (caret) SendMessageW(g_transcript, EM_SCROLLCARET, 0, 0);
+            SendMessageW(g_transcript, WM_VSCROLL, SB_BOTTOM, 0);
+        } else {
+            SendMessageW(g_transcript, EM_SETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&scroll_));
+        }
+        InvalidateRect(g_transcript, nullptr, TRUE);
+    }
+    Frozen(const Frozen&) = delete;
+    Frozen& operator=(const Frozen&) = delete;
+
+private:
+    bool atEnd_ = true;
+    POINT scroll_{};
+    CHARRANGE selection_{};
+};
+
+// Takes the last entry out of the transcript (not out of the log).
+void EraseLast() {
+    Select(g_liveStart, TextEnd());
+    SendMessageW(g_transcript, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(L""));
+    g_hot.erase(std::remove_if(g_hot.begin(), g_hot.end(), [](const Hot& h) { return h.start >= g_liveStart; }), g_hot.end());
+}
+
+void RenderLive() {
+    if (g_panel) KillTimer(g_panel, kRenderTimer);
+    g_liveDirty = false;
+    g_lastRender = GetTickCount64();
+    if (!g_transcript || g_log.empty()) return;
+    Frozen keep;
+    EraseLast();
+    RenderEntry(g_log.back());
+}
+
+void RenderAll() {
+    if (!g_transcript) return;
+    Frozen keep;
+    SetWindowTextW(g_transcript, L"");
+    g_hot.clear();
+    g_liveStart = 0;
+    for (const Entry& e : g_log) {
+        g_liveStart = TextEnd();
+        RenderEntry(e);
+    }
+    g_liveDirty = false;
+}
+
+bool EmptyAnswerLast() {
+    if (g_log.empty() || g_log.back().kind != Entry::Answer) return false;
+    return g_log.back().text.find_first_not_of(" \r\n\t") == std::string::npos;
+}
+
+void AddEntry(Entry e) {
+    if (g_liveDirty) RenderLive();
+    // An answer that never came (an error, no key) leaves no name behind with nothing under it.
+    if (EmptyAnswerLast()) {
+        if (g_transcript) {
+            Frozen keep;
+            EraseLast();
+        }
+        g_log.pop_back();
+    }
+    g_log.push_back(std::move(e));
+    if (!g_transcript) return;
+    Frozen keep;
+    g_liveStart = TextEnd();
+    RenderEntry(g_log.back());
+}
+
+void Note(const std::string& text) { AddEntry({Entry::Note, "", text}); }
+void Say(const std::string& text) { AddEntry({Entry::User, "You", text}); }
+void BeginAnswer(const std::string& speaker) { AddEntry({Entry::Answer, speaker, ""}); }
+void Action(const std::string& markdown) { AddEntry({Entry::Action, "", markdown}); }
+
+// More of the answer arriving: drawn now, or soon if it was just drawn.
+void Stream(const std::string& text) {
+    if (g_log.empty() || g_log.back().kind != Entry::Answer) BeginAnswer("");
+    g_log.back().text += text;
+    if (!g_transcript) return;
+    if (GetTickCount64() - g_lastRender >= kRenderEvery) {
+        RenderLive();
+    } else if (!g_liveDirty) {
+        g_liveDirty = true;
+        SetTimer(g_panel, kRenderTimer, static_cast<UINT>(kRenderEvery), nullptr);
+    }
+}
+
+// The answer is complete: all of it shown, or nothing if it was empty.
+void EndAnswer() {
+    if (EmptyAnswerLast()) {
+        if (g_transcript) {
+            Frozen keep;
+            EraseLast();
+        }
+        g_log.pop_back();
+        return;
+    }
+    if (g_liveDirty) RenderLive();
+}
+
+void ClearLog() {
+    g_log.clear();
+    g_hot.clear();
+    g_liveStart = 0;
+    g_liveDirty = false;
+    if (g_panel) KillTimer(g_panel, kRenderTimer);
+    if (g_transcript) SetWindowTextW(g_transcript, L"");
+}
+
+// What is under a point in the transcript's window: a place to click, or -1.
+int HotAt(POINT at) {
+    POINTL p{at.x, at.y};
+    const LONG cp = static_cast<LONG>(SendMessageW(g_transcript, EM_CHARFROMPOS, 0, reinterpret_cast<LPARAM>(&p)));
+    for (size_t i = 0; i < g_hot.size(); ++i) {
+        const Hot& h = g_hot[i];
+        if (cp < h.start || cp >= h.end) continue;
+        // The nearest character is found beside a line's end too: the point has to be on the text itself.
+        POINTL first{}, last{};
+        SendMessageW(g_transcript, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&first), h.start);
+        SendMessageW(g_transcript, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&last), h.end - 1);
+        POINTL after{};
+        SendMessageW(g_transcript, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&after), h.end);
+        const LONG right = after.y == last.y && after.x > last.x ? after.x : last.x + Px(8);
+        if (first.y == last.y && (at.x < first.x || at.x > right)) return -1;
+        if (at.y < first.y) return -1;
+        return static_cast<int>(i);
+    }
+    return -1;
+}
+
+void Activate(int index) {
+    if (index < 0 || static_cast<size_t>(index) >= g_hot.size()) return;
+    const Hot h = g_hot[static_cast<size_t>(index)];
+    if (h.command) SendCommand(h.value);
+    else ShellExecuteW(g_panel, L"open", Utf8ToWide(h.value).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+LRESULT CALLBACK TranscriptProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
+    switch (msg) {
+        case WM_SETCURSOR:
+            if (LOWORD(lParam) == HTCLIENT) {
+                POINT at{};
+                GetCursorPos(&at);
+                ScreenToClient(hwnd, &at);
+                if (HotAt(at) >= 0) {
+                    SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                    return TRUE;
+                }
+            }
+            break;
+        case WM_LBUTTONDOWN: g_pressedHot = HotAt({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}); break;
+        case WM_LBUTTONUP: {
+            const int hot = HotAt({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
+            const bool click = hot >= 0 && hot == g_pressedHot;
+            g_pressedHot = -1;
+            const LRESULT r = DefSubclassProc(hwnd, msg, wParam, lParam);
+            if (click) Activate(hot);
+            return r;
+        }
+        case WM_GETDLGCODE:
+            if (lParam && reinterpret_cast<const MSG*>(lParam)->message == WM_KEYDOWN && reinterpret_cast<const MSG*>(lParam)->wParam == VK_RETURN)
+                return DefSubclassProc(hwnd, msg, wParam, lParam) | DLGC_WANTMESSAGE;
+            break;
+        case WM_KEYDOWN:
+            // Enter with the caret on a button or link does what clicking it does.
+            if (wParam == VK_RETURN) {
+                CHARRANGE r{};
+                SendMessageW(hwnd, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&r));
+                for (size_t i = 0; i < g_hot.size(); ++i)
+                    if (r.cpMin >= g_hot[i].start && r.cpMin < g_hot[i].end) {
+                        Activate(static_cast<int>(i));
+                        return 0;
+                    }
+                return 0;
+            }
+            break;
+        default: break;
+    }
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
 void SetStatus(const std::string& text) { SetWindowTextW(g_status, Utf8ToWide(text).c_str()); }
@@ -264,11 +728,21 @@ void ApplyTheme() {
         g_fieldBg = GetSysColor(COLOR_WINDOW);
         g_text = GetSysColor(COLOR_WINDOWTEXT);
         g_dim = GetSysColor(COLOR_GRAYTEXT);
+        g_accent = GetSysColor(COLOR_HOTLIGHT);
+        g_codeText = GetSysColor(COLOR_WINDOWTEXT);
+        g_codeBg = GetSysColor(COLOR_WINDOW);
+        g_chipBg = GetSysColor(COLOR_HIGHLIGHT);
+        g_chipText = GetSysColor(COLOR_HIGHLIGHTTEXT);
     } else {
         g_bg = Rgb(light ? 0xF3F4F6 : 0x181B22);
         g_fieldBg = Rgb(light ? 0xFFFFFF : 0x11141A);
         g_text = Rgb(light ? 0x1F2937 : 0xD6DAE1);
         g_dim = Rgb(light ? 0x6B7280 : 0x8A93A3);
+        g_accent = Rgb(light ? 0x0A63C9 : 0x7AB7FF);
+        g_codeText = Rgb(light ? 0x8A3B12 : 0xE6C07B);
+        g_codeBg = Rgb(light ? 0xEEF0F3 : 0x232833);
+        g_chipBg = Rgb(light ? 0xD6E6FB : 0x2B4A75);
+        g_chipText = Rgb(light ? 0x0A3D7A : 0xFFFFFF);
     }
     if (g_background) DeleteObject(g_background);
     if (g_field) DeleteObject(g_field);
@@ -278,7 +752,23 @@ void ApplyTheme() {
     for (HWND b : {g_new, g_settingsButton, g_close, g_type, g_stop, g_send, g_context, g_grantBox})
         SetWindowTheme(b, dark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
     for (HWND e : {g_transcript, g_input}) SetWindowTheme(e, dark ? L"DarkMode_Explorer" : nullptr, nullptr);
+    if (g_transcript) SendMessageW(g_transcript, EM_SETBKGNDCOLOR, 0, static_cast<LPARAM>(g_fieldBg));
+    RenderAll();
     InvalidateRect(g_panel, nullptr, TRUE);
+}
+
+bool FontInstalled(const wchar_t* face) {
+    LOGFONTW want{};
+    want.lfCharSet = DEFAULT_CHARSET;
+    wcsncpy_s(want.lfFaceName, face, _TRUNCATE);
+    bool found = false;
+    HDC dc = GetDC(nullptr);
+    EnumFontFamiliesExW(dc, &want, [](const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM found) -> int {
+        *reinterpret_cast<bool*>(found) = true;
+        return 0;
+    }, reinterpret_cast<LPARAM>(&found), 0);
+    ReleaseDC(nullptr, dc);
+    return found;
 }
 
 void MakeFonts() {
@@ -292,7 +782,18 @@ void MakeFonts() {
     g_mono = CreateFontIndirectW(&mono);
     for (HWND h : {g_model, g_new, g_settingsButton, g_close, g_type, g_context, g_status, g_stop, g_send, g_input, g_grantBox})
         if (h) SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
-    SendMessageW(g_transcript, WM_SETFONT, reinterpret_cast<WPARAM>(g_mono), TRUE);
+    // The chat in the panel's font, its code in a monospaced one; the size the control takes from the font is the one
+    // the Markdown is drawn at.
+    g_bodyFace = m.lfMessageFont.lfFaceName;
+    g_monoFace = FontInstalled(L"Cascadia Mono") ? L"Cascadia Mono" : L"Consolas";
+    if (g_transcript) {
+        SendMessageW(g_transcript, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
+        CHARFORMAT2W f{};
+        f.cbSize = sizeof(f);
+        SendMessageW(g_transcript, EM_GETCHARFORMAT, SCF_DEFAULT, reinterpret_cast<LPARAM>(&f));
+        if (f.yHeight > 0) g_baseHeight = f.yHeight;
+        RenderAll();
+    }
 }
 
 void Layout() {
@@ -419,7 +920,7 @@ void ShowGrant() {
 void Grant(bool on) {
     g_noAsk = false;  // "don't ask again" was for the session it was given in
     if (!on) {
-        if (g_grant && g_transcript) Append("[The assistant can no longer run commands in " + g_grantName + ".]\n\n");
+        if (g_grant) Note("The assistant can no longer run commands in " + g_grantName + ".");
         g_grant = 0;
         g_grantName.clear();
         ShowGrant();
@@ -435,9 +936,8 @@ void Grant(bool on) {
     g_grantName = s.profile.empty() ? s.kind : s.profile;
     if (g_grantName.empty()) g_grantName = "this session";
     ShowGrant();
-    if (g_transcript)
-        Append("[The assistant can now run commands in " + g_grantName +
-               ", in that session alone: you see and approve each one before it runs. Untick the box to stop it.]\n\n");
+    Note("The assistant can now run commands in " + g_grantName +
+         ", in that session alone: you see and approve each one before it runs. Untick the box to stop it.");
 }
 
 // The record of what the assistant ran: %APPDATA%\Termi-nous\assistant.log, a line for each command, never its output.
@@ -683,15 +1183,15 @@ bool StartJob(Request request, bool suggestion) {
     auto job = std::make_unique<Job>();
     const bool local = request.provider == Provider::Local;
     if (!GetKey(request.provider, job->key) && !local) {
-        Append(std::string("[No API key for ") + ProviderName(request.provider) +
-               " yet. Choose Settings to enter one; it is kept in Windows Credential Manager.]\n\n");
+        Note(std::string("No API key for ") + ProviderName(request.provider) +
+             " yet. Choose Settings to enter one; it is kept in Windows Credential Manager.");
         return false;
     }
     if (local) {
         const Settings s = LoadSettings();
         std::string why;
         if (!s.localServer.empty() && !ParseServer(s.localServer, job->server, &why)) {
-            Append("[The local server's address in Settings can't be used: " + why + "]\n\n");
+            Note("The local server's address in Settings can't be used: " + why);
             return false;
         }
         job->findServer = s.localServer.empty();
@@ -747,7 +1247,7 @@ void Send(const std::string& given = std::string(), bool withOutput = false) {
     // Another provider can't read the last one's answers (their content and tool calls): the chat starts over.
     if (!g_turns.empty() && r.provider != g_turnsProvider) {
         g_turns.clear();
-        Append("[Another provider: the chat starts over from here.]\n\n");
+        Note("Another provider: the chat starts over from here.");
     }
     g_turnsProvider = r.provider;
     r.system = ChatSystem();
@@ -758,7 +1258,8 @@ void Send(const std::string& given = std::string(), bool withOutput = false) {
     const bool merge = !g_turns.empty() && g_turns.back().user && !g_turns.back().results.empty();
     if (merge) r.turns.back().text = message;
     else r.turns.push_back({true, message, Json()});
-    Append("You: " + text + "\n\n" + ProviderName(r.provider) + ": ");
+    Say(text);
+    BeginAnswer(ProviderName(r.provider));
     if (!StartJob(r, false)) return;
     if (merge) g_turns.back().text = message;
     else g_turns.push_back({true, message, Json()});
@@ -803,7 +1304,7 @@ void Suggest(const std::string& description, bool withOutput) {
     schema.set("additionalProperties", false);
     r.schema = std::move(schema);
     r.turns.push_back({true, message, Json()});
-    Append("Command for: " + description + "\n");
+    Say("Command for: " + description);
     if (!StartJob(r, true)) return;
     SetStatus(note + "Working out the command...");
 }
@@ -813,7 +1314,7 @@ void Suggest(const std::string& description, bool withOutput) {
 // Asks the user whether to run `command`. A risky one always asks, with "Don't run" as the default.
 bool Approve(const std::string& command, const std::string& why, const std::string& risk, const std::string& warning) {
     if (g_noAsk && risk.empty()) {
-        Append("[Run without asking, as you chose for this chat.]\n");
+        Note("Run without asking, as you chose for this chat.");
         return true;
     }
     std::wstring content = L"In " + Utf8ToWide(g_grantName) + L":\n\n" + Utf8ToWide(command);
@@ -921,7 +1422,7 @@ void NextCall() {
             SetTimer(g_panel, kRetryTimer, 500, nullptr);
             return;
         } else {
-            Append("[Wants to run in " + g_grantName + "]  " + command + "\n" + (why.empty() ? "" : "  Why: " + why + "\n"));
+            Action("Wants to run in **" + g_grantName + "**:\n````\n" + command + "\n````\n" + (why.empty() ? "" : "Why: " + why));
             const std::string warning = st.atPrompt < 0 ? "This shell doesn't mark its prompt: check that nothing is running "
                                                           "or typed at it before running this."
                                                         : std::string();
@@ -930,15 +1431,15 @@ void NextCall() {
             st = SessionStateOf(g_grant);
             const std::string name = g_grantName;
             if (!approved) {
-                Append("[Not run: you declined it.]\n\n");
+                Note("Not run: you declined it.");
                 LogAction(name, "declined", command);
                 result.content = "The user declined to run it.";
             } else if (!g_grant || !st.found || !st.alive || st.atPrompt == 0 || g_callsStopped) {
-                Append("[Not run: the session closed, was taken back, or became busy meanwhile.]\n\n");
+                Note("Not run: the session closed, was taken back, or became busy meanwhile.");
                 LogAction(name, "failed", command);
                 result.content = "Not run: the session closed, the user stopped letting you use it, or it became busy.";
             } else if (!plugin::Host()->TypeIntoSession(plugin::Host()->host, g_grant, command.c_str(), 1)) {
-                Append("[It couldn't be typed into " + name + ".]\n\n");
+                Note("It couldn't be typed into " + name + ".");
                 LogAction(name, "failed", command);
                 result.content = "It couldn't be typed into the session.";
             } else {
@@ -1003,9 +1504,9 @@ void FinishRun(const StateOf& st, const std::string& note) {
     if (!note.empty()) result.content += note + "\n";
     if (cut) result.content += "[Only the last " + std::to_string(most) + " characters.]\n";
     result.content += output.empty() ? "(no output)" : output;
-    Append("[Ran" + (exitCode >= 0 ? " (exit code " + std::to_string(exitCode) + ")" : std::string()) + (note.empty() ? "" : ": " + note) +
+    Note("Ran" + (exitCode >= 0 ? " (exit code " + std::to_string(exitCode) + ")" : std::string()) + (note.empty() ? "" : ": " + note) +
            " " + std::to_string(output.size()) + " characters of output sent back" +
-           (masked ? ", " + std::to_string(masked) + (masked == 1 ? " secret" : " secrets") + " masked" : std::string()) + ".]\n\n");
+           (masked ? ", " + std::to_string(masked) + (masked == 1 ? " secret" : " secrets") + " masked" : std::string()) + ".");
     if (exitCode >= 0) LogAction(run.sessionName, "exit", run.command, exitCode);
     else if (!note.empty()) LogAction(run.sessionName, "ended waiting", run.command);
     Answered(std::move(result));
@@ -1062,8 +1563,8 @@ void ContinueAfterCalls() {
     g_callsStopped = false;
     UpdateButtons();
     if (stopped || (!g_ranAny && g_steps >= kMaxSteps)) {
-        Append(stopped ? "[Stopped. Say what to do next, and the assistant carries on from here.]\n\n"
-                       : "[The assistant has run " + std::to_string(kMaxSteps) + " commands for this message. Ask it to carry on.]\n\n");
+        Note(stopped ? "Stopped. Say what to do next, and the assistant carries on from here."
+                     : "The assistant has run " + std::to_string(kMaxSteps) + " commands for this message. Ask it to carry on.");
         SetStatus(stopped ? "Stopped." : "Waiting for you.");
         return;
     }
@@ -1073,12 +1574,12 @@ void ContinueAfterCalls() {
     r.tools.push_back(RunCommandTool());
     r.turns = g_turns;
     if (g_job) {  // something else is being asked (such as a command suggested): carried on by the next message
-        Append("[Say what to do next, and the assistant carries on from here.]\n\n");
+        Note("Say what to do next, and the assistant carries on from here.");
         return;
     }
-    Append(std::string(ProviderName(r.provider)) + ": ");
+    BeginAnswer(ProviderName(r.provider));
     if (!StartJob(r, false)) {
-        Append("[Say what to do next, and the assistant carries on from here.]\n\n");
+        Note("Say what to do next, and the assistant carries on from here.");
         return;
     }
     SetStatus("Sending what it came to back...");
@@ -1104,32 +1605,33 @@ void Finished() {
     const bool refused = a.stopReason == "refusal" || a.stopReason == "SAFETY" || a.stopReason == "PROHIBITED_CONTENT" ||
                          a.stopReason == "BLOCKLIST";
     if (!ok) {
-        Append("\n[" + job->error + "]\n\n");
+        Note(job->error);
     } else if (refused) {
         ok = false;
-        Append("\n[The model declined to answer this" + (a.refusalCategory.empty() ? std::string() : " (" + a.refusalCategory + ")") +
-               ". Try putting it another way.]\n\n");
+        Note("The model declined to answer this" + (a.refusalCategory.empty() ? std::string() : " (" + a.refusalCategory + ")") +
+             ". Try putting it another way.");
     } else if (a.stopReason == "max_tokens" || a.stopReason == "MAX_TOKENS" || a.stopReason == "length") {
-        Append("\n[The answer reached its length limit and was cut off.]\n\n");
+        Note("The answer reached its length limit and was cut off.");
     }
     if (job->suggestion) {
         if (ok) {
             Json result;
             if (Json::Parse(a.text, result) && !result["command"].asString().empty()) {
                 g_command = result["command"].asString();
-                std::string risk = RiskyCommand(g_command);
-                Append("  " + g_command + "\n" + result["explanation"].asString() + "\n" +
-                       (risk.empty() ? "" : "Careful: " + risk + "\n") + "Choose \"Type it\" to put it at the prompt.\n\n");
+                const std::string risk = RiskyCommand(g_command);
+                AddEntry({Entry::Answer, ProviderName(job->request.provider),
+                          "````\n" + g_command + "\n````\n" + result["explanation"].asString() +
+                              (risk.empty() ? "" : "\n\n**Careful:** " + risk)});
             } else {
-                Append("[The answer wasn't a command: " + a.text.substr(0, 400) + "]\n\n");
+                Note("The answer wasn't a command: " + a.text.substr(0, 400));
             }
         }
     } else if (ok) {
-        Append(a.text.empty() ? "\n" : "\n\n");
+        EndAnswer();
         // An empty answer (Claude can end a turn with nothing after a tool's result) isn't kept: a provider won't take
         // an empty turn back.
         if (!a.text.empty() || !a.toolCalls.empty()) g_turns.push_back({false, a.text, a.content, {}, a.toolCalls});
-        else Append("[No more to say.]\n\n");
+        else Note("No more to say.");
         const std::string command = CommandFromAnswer(a.text);
         if (!command.empty()) g_command = command;
     } else if (!g_turns.empty() && g_turns.back().user && g_turns.back().results.empty()) {
@@ -1156,7 +1658,7 @@ void OnUpdate() {
         text.swap(g_job->pending);
         finished = g_job->finished;
     }
-    if (!text.empty() && !g_job->suggestion) Append(text);
+    if (!text.empty() && !g_job->suggestion) Stream(text);
     if (finished) Finished();
 }
 
@@ -1165,21 +1667,42 @@ void StopJob() {
     else if (CallsUnderWay()) StopCalls();
 }
 
-void TypeCommand() {
-    if (g_command.empty()) return;
-    const std::string risk = RiskyCommand(g_command);
-    if (!risk.empty()) {
-        const std::wstring question = L"This command could do harm:\n\n" + Utf8ToWide(g_command) + L"\n\n" + Utf8ToWide(risk) +
-                                      L"\n\nType it at the prompt anyway? It won't be run until you press Enter.";
-        if (MessageBoxW(g_panel, question.c_str(), L"Termi-nous", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
+// Types a command at the active session's prompt, for the user to run with Enter: "Type it", and a "Send to terminal"
+// button in the chat. Asks first when it could do harm, or when it has several lines (which some shells run one by one
+// as they arrive).
+void SendCommand(const std::string& command) {
+    if (command.empty()) return;
+    std::string risk;
+    size_t lines = 1;
+    for (size_t at = 0; at <= command.size();) {
+        const size_t end = std::min(command.find('\n', at), command.size());
+        if (risk.empty()) risk = RiskyCommand(command.substr(at, end - at));
+        if (end < command.size()) ++lines;
+        at = end + 1;
     }
-    if (!plugin::Host()->TypeIntoActiveSession(plugin::Host()->host, g_command.c_str(), 0)) {
+    if (!risk.empty() || lines > 1) {
+        std::wstring question = (risk.empty() ? L"" : L"This could do harm:\n\n") + Utf8ToWide(command) + L"\n\n";
+        if (!risk.empty()) question += Utf8ToWide(risk) + L"\n\n";
+        if (lines > 1)
+            question += L"It is " + std::to_wstring(lines) +
+                        L" lines. Some shells run each line as soon as it is typed, without waiting for Enter.\n\n";
+        question += risk.empty() ? L"Type it at the prompt?" : L"Type it at the prompt anyway?";
+        if (lines == 1) question += L" It won't be run until you press Enter.";
+        if (MessageBoxW(g_panel, question.c_str(), L"Termi-nous",
+                        (risk.empty() ? MB_ICONQUESTION : MB_ICONWARNING) | MB_YESNO | MB_DEFBUTTON2) != IDYES)
+            return;
+    }
+    if (!plugin::Host()->TypeIntoActiveSession(plugin::Host()->host, command.c_str(), 0)) {
         plugin::Banner("It couldn't be typed into the active session.", 4000);
         return;
     }
+    g_command = command;
+    UpdateButtons();
     SetStatus("Typed at the prompt: press Enter in the terminal to run it.");
     if (plugin::MainWindow()) SetFocus(plugin::MainWindow());
 }
+
+void TypeCommand() { SendCommand(g_command); }
 
 void NewChat() {
     if (g_job || CallsUnderWay()) return;
@@ -1187,7 +1710,7 @@ void NewChat() {
     g_command.clear();
     g_noAsk = false;
     g_steps = 0;
-    SetWindowTextW(g_transcript, L"");
+    ClearLog();
     SetStatus("");
     UpdateButtons();
 }
@@ -1490,6 +2013,8 @@ LRESULT CALLBACK PanelProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_TIMER:
             if (wParam == kToolTimer) {
                 OnToolTick();
+            } else if (wParam == kRenderTimer) {
+                RenderLive();
             } else if (wParam == kRetryTimer) {
                 KillTimer(hwnd, kRetryTimer);
                 if (!g_running.active && g_callAt < g_calls.size()) NextCall();
@@ -1535,9 +2060,12 @@ bool MakePanel() {
     g_new = Make(WC_BUTTONW, L"&New chat", BS_PUSHBUTTON | WS_TABSTOP, kIdNew);
     g_settingsButton = Make(WC_BUTTONW, L"Se&ttings", BS_PUSHBUTTON | WS_TABSTOP, kIdSettings);
     g_close = Make(WC_BUTTONW, L"✕", BS_PUSHBUTTON | WS_TABSTOP, kIdClose);
-    g_transcript = Make(WC_EDITW, L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, kIdTranscript,
-                        WS_EX_CLIENTEDGE);
-    SendMessageW(g_transcript, EM_SETLIMITTEXT, 0x7FFFFFFE, 0);
+    if (!g_richEdit) g_richEdit = LoadLibraryW(L"Msftedit.dll");
+    g_transcript = Make(MSFTEDIT_CLASS, L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_NOHIDESEL | WS_VSCROLL | WS_TABSTOP,
+                        kIdTranscript, WS_EX_CLIENTEDGE);
+    SendMessageW(g_transcript, EM_EXLIMITTEXT, 0, 0x7FFFFFFE);
+    SendMessageW(g_transcript, EM_SETUNDOLIMIT, 0, 0);
+    SetWindowSubclass(g_transcript, TranscriptProc, 2, 0);
     g_type = Make(WC_BUTTONW, L"T&ype it", BS_PUSHBUTTON | WS_TABSTOP, kIdType);
     g_context = Make(WC_BUTTONW, L"&Include the session's output (secrets masked)", BS_AUTOCHECKBOX | WS_TABSTOP, kIdContext);
     g_grantBox = Make(WC_BUTTONW, L"", BS_AUTOCHECKBOX | WS_TABSTOP, kIdGrant);
@@ -1612,6 +2140,7 @@ void Unload() {
         if (g_width) plugin::Host()->SetSidePanel(plugin::Host()->host, "assistant", nullptr, 0);
         plugin::Host()->RemoveDialog(plugin::Host()->host, g_panel);
         RemoveWindowSubclass(g_input, InputProc, 1);
+        RemoveWindowSubclass(g_transcript, TranscriptProc, 2);
         DestroyWindow(g_panel);
     }
     g_panel = g_model = g_new = g_settingsButton = g_close = g_transcript = g_type = g_context = g_input = g_status = g_stop =
@@ -1626,6 +2155,10 @@ void Unload() {
     g_classRegistered = false;
     g_turns.clear();
     g_command.clear();
+    g_log.clear();
+    g_hot.clear();
+    if (g_richEdit) FreeLibrary(g_richEdit);
+    g_richEdit = nullptr;
     plugin::Host() = nullptr;
 }
 

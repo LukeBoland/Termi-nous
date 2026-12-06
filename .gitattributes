@@ -1,0 +1,2 @@
+# Shell scripts run in WSL, where bash can't take CRLF line endings.
+*.sh text eol=lf
