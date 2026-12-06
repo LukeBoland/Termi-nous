@@ -16,7 +16,8 @@ namespace tn {
 namespace {
 
 enum : WORD {
-    kIdName = 140, kIdHost, kIdPort, kIdUserLabel, kIdUser, kIdKeyLabel, kIdKey, kIdBrowse, kIdNote,
+    kIdName = 140, kIdHost, kIdPort, kIdUserLabel, kIdUser, kIdKeyLabel, kIdKey, kIdBrowse, kIdNote, kIdJump,
+    kIdAgent,
     kIdTunnelHost = 170, kIdLocal, kIdRemote, kIdDynamic, kIdListenLabel, kIdBind, kIdListenPort, kIdTargetLabel,
     kIdTarget, kIdTargetPort,
     kIdAutoStart = 190, kIdTargetPortLabel,
@@ -33,7 +34,7 @@ struct HostEditor {
 
     bool Run(HWND owner) {
         TemplateBuilder t(index < 0 ? L"Add Host" : L"Edit Host",
-                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 232, 146);
+                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 232, 190);
         t.Add(kStatic, L"&Name:", kNoId, SS_LEFT, 10, 12, 48, 9);
         t.Add(kEditBox, L"", kIdName, WS_TABSTOP | ES_AUTOHSCROLL, 62, 10, 160, 13, WS_EX_CLIENTEDGE);
         t.Add(kStatic, L"&Host:", kNoId, SS_LEFT, 10, 30, 48, 9);
@@ -45,10 +46,15 @@ struct HostEditor {
         t.Add(kStatic, L"&Key file:", kIdKeyLabel, SS_LEFT, 10, 66, 48, 9);
         t.Add(kEditBox, L"", kIdKey, WS_TABSTOP | ES_AUTOHSCROLL, 62, 64, 116, 13, WS_EX_CLIENTEDGE);
         t.Add(kButton, L"&Browse...", kIdBrowse, WS_TABSTOP | BS_PUSHBUTTON, 182, 63, 40, 15);
-        t.Add(kStatic, L"User and key file are optional. SSH asks for a password when it needs one; passwords are "
-                       L"not stored.", kIdNote, SS_LEFT, 10, 86, 212, 30);
-        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 123, 54, 15);
-        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 123, 54, 15);
+        t.Add(kStatic, L"&Jump via:", kNoId, SS_LEFT, 10, 84, 48, 9);
+        t.Add(kEditBox, L"", kIdJump, WS_TABSTOP | ES_AUTOHSCROLL, 62, 82, 160, 13, WS_EX_CLIENTEDGE);
+        t.Add(kButton, L"&Forward my SSH agent (only to hosts you trust)", kIdAgent, WS_TABSTOP | BS_AUTOCHECKBOX,
+              10, 100, 212, 11);
+        t.Add(kStatic, L"All but the host are optional. Jump via: [user@]host[:port] to go through first, several "
+                       L"separated by commas. SSH asks for a password when it needs one; passwords are not stored.",
+              kIdNote, SS_LEFT, 10, 118, 212, 40);
+        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 167, 54, 15);
+        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 167, 54, 15);
         return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
@@ -78,6 +84,8 @@ struct HostEditor {
         SetText(hwnd, kIdPort, std::to_string(host.port));
         SetText(hwnd, kIdUser, host.user);
         SetText(hwnd, kIdKey, host.identityFile);
+        SetText(hwnd, kIdJump, host.jumpHost);
+        CheckDlgButton(hwnd, kIdAgent, host.forwardAgent ? BST_CHECKED : BST_UNCHECKED);
     }
 
     void OnBrowse() {
@@ -100,6 +108,8 @@ struct HostEditor {
         h.port = std::atoi(GetText(hwnd, kIdPort).c_str());
         h.user = GetText(hwnd, kIdUser);
         h.identityFile = GetText(hwnd, kIdKey);
+        h.jumpHost = GetText(hwnd, kIdJump);
+        h.forwardAgent = IsDlgButtonChecked(hwnd, kIdAgent) == BST_CHECKED;
         if (h.name.empty()) h.name = h.host;
         std::string error = h.host.empty() ? "Enter the host's name or IP address." : ValidateHost(h);
         for (size_t i = 0; error.empty() && i < all->size(); ++i) {
@@ -325,6 +335,7 @@ struct ListDialog {
             const Host& h = values.hosts[i];
             std::string address = (h.user.empty() ? "" : h.user + "@") + h.host;
             if (h.port != 22) address += " port " + std::to_string(h.port);
+            if (!h.jumpHost.empty()) address += " via " + h.jumpHost;
             SetRow(list, static_cast<int>(i), {Utf8ToWide(h.name), Utf8ToWide(address)});
         }
         SelectRow(list, selected, static_cast<int>(values.hosts.size()));

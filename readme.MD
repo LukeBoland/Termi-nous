@@ -184,7 +184,7 @@ Press `Ctrl+Alt+Space`.
 
 The plugins have windows of their own for what they keep, opened with *Settings...* on the Plugins page, from the command palette, or with *Add a host...* and the like in their tab's submenu:
 
-- **SSH Hosts and Tunnels:** SSH hosts, with an optional user name and key file, and port forwards through them. Passwords are never stored. See [SSH tunnels](#ssh-tunnels).
+- **SSH Hosts and Tunnels:** SSH hosts, with an optional user name and key file, jump hosts to go through first (*Jump via*, as `ssh -J` takes them: `[user@]host[:port]`, several separated by commas) and agent forwarding, and port forwards through them. The jump hosts' keys come from `~/.ssh/config`, the SSH agent or the usual key files (`~/.ssh/id_*`), as ssh uses the key file for the host itself only. Tunnels and the files sidebar go through the jump hosts too. Passwords are never stored. See [SSH tunnels](#ssh-tunnels).
 - **Telnet Hosts:** telnet hosts and their ports.
 - **Serial Ports:** named serial configurations, with a fixed port or *Ask each time*.
 - **TFTP Server:** see [TFTP server](#tftp-server).

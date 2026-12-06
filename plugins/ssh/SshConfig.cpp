@@ -28,6 +28,14 @@ std::string ValidateHost(const Host& h) {
         (h.identityFile.size() > 1000 || h.identityFile[0] == '-' || h.identityFile.back() == '\\' ||
          has(h.identityFile, control) || h.identityFile.find('"') != std::string::npos))
         return "The key file's path has characters that can't be used.";
+    // [user@]host[:port] and commas between them; IPv6 addresses in brackets.
+    auto notJump = [](char c) {
+        return !std::isalnum(static_cast<unsigned char>(c)) && std::string(".-_:%@,[]+").find(c) == std::string::npos;
+    };
+    if (!h.jumpHost.empty() && (h.jumpHost.size() > 1000 || h.jumpHost[0] == '-' || h.jumpHost.front() == ',' ||
+                                h.jumpHost.back() == ',' || h.jumpHost.find(",,") != std::string::npos ||
+                                h.jumpHost.find(",-") != std::string::npos || has(h.jumpHost, notJump)))
+        return "The jump hosts must be [user@]host[:port], separated by commas, without spaces.";
     return {};
 }
 
@@ -46,6 +54,8 @@ Json HostToJson(const Host& h) {
     j.set("port", h.port);
     if (!h.user.empty()) j.set("user", h.user);
     if (!h.identityFile.empty()) j.set("identityFile", h.identityFile);
+    if (!h.jumpHost.empty()) j.set("jumpHost", h.jumpHost);
+    if (h.forwardAgent) j.set("forwardAgent", true);
     return j;
 }
 
@@ -53,6 +63,8 @@ std::string HostCommandLine(const Host& h) {
     std::string cmd = "ssh.exe -p " + std::to_string(h.port);
     if (!h.user.empty()) cmd += " -l " + h.user;
     if (!h.identityFile.empty()) cmd += " -i \"" + h.identityFile + "\"";
+    if (!h.jumpHost.empty()) cmd += " -J " + h.jumpHost;
+    if (h.forwardAgent) cmd += " -A";
     return cmd + " -- " + h.host;  // Nothing after this can be taken for an option.
 }
 
@@ -71,6 +83,8 @@ SshSettings LoadSshSettings(const Json& hosts, const Json& tunnels, std::vector<
         h.port = j["port"].asInt(22);
         h.user = j["user"].asString();
         h.identityFile = j["identityFile"].asString();
+        h.jumpHost = j["jumpHost"].asString();
+        h.forwardAgent = j["forwardAgent"].asBool(false);
         std::string error = protocol == "ssh" ? ValidateHost(h) : "Unknown protocol: " + protocol;
         if (error.empty() && std::any_of(s.hosts.begin(), s.hosts.end(), [&](const Host& o) { return o.name == h.name; }))
             error = "The name is used more than once.";
@@ -213,6 +227,7 @@ std::string TunnelCommandLine(const Tunnel& t, const Host& h) {
         std::to_string(h.port);
     if (!h.user.empty()) cmd += " -l " + h.user;
     if (!h.identityFile.empty()) cmd += " -i \"" + h.identityFile + "\"";
+    if (!h.jumpHost.empty()) cmd += " -J " + h.jumpHost;  // not -A: a tunnel runs nothing there to use it
     std::string spec = t.bindAddress.empty() ? "" : ForwardAddress(t.bindAddress) + ":";
     spec += std::to_string(t.listenPort);
     if (t.type != TunnelType::Dynamic) spec += ":" + ForwardAddress(t.targetHost) + ":" + std::to_string(t.targetPort);

@@ -57,6 +57,7 @@ Also tried in the running program on Windows 11. What hasn't been tried yet is l
 | Administrator shells | Tested, with Windows set to approve without asking. The approval prompt itself is untested |
 | Every PowerShell as administrator | The PowerShell menu offering *(Administrator)* for Windows PowerShell, its 32-bit copy and PowerShell 7 (Store); the Store one running elevated from `Program Files\WindowsApps\Microsoft.PowerShell_7.7.0.0_x64__8wekyb3d8bbwe`, and the 32-bit one from SysWOW64 (`Is64BitProcess` False), both in the Administrators role. Unit tests for the names the helper accepts, refusing `..`, slashes, spaces, other packages and other places |
 | SSH | Key and passphrase logins, refused logins, disconnecting. Password login is untested |
+| SSH jump hosts | Unit tests: what *Jump via* accepts, the command lines of a tab, a tunnel (without `-A`) and the files sidebar, saving and loading. Live ([tests/live_jump_test.py](tests/live_jump_test.py)): a tab through the WSL test sshd to itself, two logins in its log; the Add Host box laid out. Agent forwarding with a running agent is untested (Windows' ssh-agent service is disabled here) |
 | SSH tunnels | Local, remote and SOCKS forwards against a test server; an unknown host key, a port in use, starting and stopping from the menu, the server going away and coming back, no ssh left running after exit |
 | Remote files | Against a test server through both OpenSSH clients: following `cd`, opening folders, the up button, downloads (checked byte for byte), making a folder; whole folders both ways (from the menu and the folder picker), the upload question and replacing. Dragging out: the shell's own drop target, as Explorer uses on a drop, copied a folder with nothing fetched until the drop; an actual mouse drag hasn't been tried by a test. Dropping files on the sidebar is untested |
 | Askpass | Both OpenSSH clients: a new host key, then a key passphrase, directly and through a tunnel and the sidebar; cancelling stops a tunnel without asking again. Password logins untested (the test server can't check passwords) |
@@ -131,7 +132,7 @@ Also in the specification and not found in the code (a search by name, so some m
 - [ ] FTP (SFTP and TFTP exist)
 - [ ] KeePass/KeePassXC, Dashlane and Keeper in the Password Managers plugin (1Password, Bitwarden and Credential Manager exist)
 - [ ] ONNX Runtime as a local AI endpoint (Ollama and LM Studio exist)
-- [ ] SSH host settings for jump hosts (ProxyJump) and agent forwarding (they may already work through `~/.ssh/config`, as connections go through OpenSSH)
+- [x] SSH host settings for jump hosts (`-J`, also for tunnels and the files sidebar) and agent forwarding (`-A`)
 - [x] Command blocks: how long each command took (in the pane's header and on folded output), running the last command again (`Ctrl+Shift+.`), and copying the last command or its output
 - [ ] Background images, importing and exporting themes, and icon packs
 - [ ] Named saved workspaces and session groups (one workspace is saved and restored)

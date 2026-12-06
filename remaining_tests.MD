@@ -59,4 +59,5 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **VNC, the rest:** AltGr characters and dead keys on a keyboard layout that has them, typed for real (dead keys were tested by posting the messages Windows sends); servers other than TigerVNC and x11vnc (RealVNC, UltraVNC, macOS Screen Sharing with a VNC password); ZRLE from x11vnc and other servers; a slow network (the window waits for a message being read before it paints).
 - [ ] **Light and high contrast themes, and backdrops** (Mica, Acrylic), including the files sidebar and the tab bar's switches in the light theme.
 - [ ] **Starting at sign-in for real:** signing out and in with the box ticked (Termi-nous waiting in the notification area, the hotkey working), and the box ticked by a real click and Save by a real key.
+- [ ] **SSH agent forwarding** with an agent running (Windows' ssh-agent service, or 1Password's or Pageant's), the agent used from the host; and a jump host that asks for a password.
 - [ ] **Dragging and dropping files** onto a terminal pane, with WSL path translation.

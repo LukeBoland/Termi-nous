@@ -1803,6 +1803,32 @@ static void TestHosts() {
     CHECK(bad([&](Host& b) { b.name = ""; }));
     for (const char* v : {"10.0.0.1", "::1", "fe80::1%eth0", "my_host-1"}) CHECK(!bad([&](Host& b) { b.host = v; }));
 
+    // Jump hosts (-J) and agent forwarding (-A); a tunnel goes through the jump hosts but doesn't forward the agent.
+    for (const char* v : {"bastion", "me@bastion:2200", "a@b,c@d:22", "[fe80::1]:22", "CORP+me@j"})
+        CHECK(!bad([&](Host& b) { b.jumpHost = v; }));
+    for (const char* v : {"-oProxyCommand=calc", "a b", "a;b", ",a", "a,", "a,,b", "a,-x", "a\"b", "a/b", "a\nb"})
+        CHECK(bad([&](Host& b) { b.jumpHost = v; }));
+    Host j = h;
+    j.jumpHost = "me@bastion:2200,inner";
+    j.forwardAgent = true;
+    CHECK(HostCommandLine(j) ==
+          "ssh.exe -p 2222 -l CORP\\me -i \"C:/Users/me/my keys/id\" -J me@bastion:2200,inner -A -- web.example.com");
+    Tunnel tj;
+    tj.host = j.name;
+    tj.listenPort = 8080;
+    tj.targetPort = 80;
+    const std::string tunnelCmd = TunnelCommandLine(tj, j);
+    CHECK(tunnelCmd.find(" -J me@bastion:2200,inner ") != std::string::npos && tunnelCmd.find(" -A") == std::string::npos);
+    // The files sidebar's sftp, from the tab's command line, keeps them.
+    CHECK(SftpCommandLine(HostCommandLine(j)).find("-J me@bastion:2200,inner -A -- web.example.com sftp") !=
+          std::string::npos);
+    Json saved = HostToJson(j);
+    Json savedList = Json::MakeArray();
+    savedList.push(saved);
+    CHECK(saved["jumpHost"].asString() == j.jumpHost && saved["forwardAgent"].asBool(false));
+    CHECK(LoadSshSettings(savedList, Json(), nullptr).hosts.at(0) == j);
+    CHECK(!HostToJson(h)["jumpHost"].isString() && !HostToJson(h)["forwardAgent"].isBool());
+
     Json root;
     CHECK(Json::Parse(R"({"hosts": [
         {"name": "Switch", "protocol": "telnet", "host": "10.0.0.2"},

@@ -15,10 +15,14 @@ struct Host {
     int port = 22;
     std::string user;          // optional
     std::string identityFile;  // optional: private key
+    // optional: the hosts to go through first, as ssh's -J takes them: [user@]host[:port], several separated by
+    // commas. Their keys come from ~/.ssh/config or the SSH agent, as -i is for this host alone.
+    std::string jumpHost;
+    bool forwardAgent = false;  // -A: the SSH agent here can be used from the host (for hosts that are trusted)
 
     bool operator==(const Host& o) const {
         return name == o.name && host == o.host && port == o.port && user == o.user &&
-               identityFile == o.identityFile;
+               identityFile == o.identityFile && jumpHost == o.jumpHost && forwardAgent == o.forwardAgent;
     }
 };
 
