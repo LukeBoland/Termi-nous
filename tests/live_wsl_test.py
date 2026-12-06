@@ -1,8 +1,8 @@
 # Live test with WSL's Ubuntu, in the running program, on one monitor (see live_harness.py for how it is driven):
 #
-#   apt    apt installing C++ tools (gdb, clang, ninja-build) and the test's servers (openssh-server, busybox) in a
+#   apt    apt installing C++ tools (gdb, clang, ninja-build) and the test's sshd (openssh-server) in a
 #          tab running as root (WSL's `-u root`, from a test profile, so no password is typed), zoomed in and out while
-#          apt's progress bar shows. Ubuntu's own ssh service is masked first, so it never starts.
+#          apt's progress bar shows. Ubuntu's own ssh service is disabled and stopped after (installing turns it on).
 #   menu   the "Windows" rows of the WSL, SSH, Serial and RDP menus open WSL Settings, Optional Features, Device
 #          Manager and Remote Desktop's settings (each closed again).
 #   tools  vim (editing, a resize while it shows, quitting), the C++ tools building and running a program, and
@@ -118,17 +118,17 @@ def finish(t):
 
 # --- apt in a root tab ---------------------------------------------------------------------------------------------
 def phase_apt():
-    packages = 'gdb clang ninja-build openssh-server busybox'
+    packages = 'gdb clang ninja-build openssh-server'
     with Live(tabs=[pane(ROOT_PROFILE['name'])], exe=args.exe, monitor=args.monitor, start_wait=6,
               settings=lambda s: {'profiles': s.get('profiles', []) + [ROOT_PROFILE]}) as t:
         done, done_wsl = marker('wsl-apt-done')
-        t.run('clear; systemctl mask ssh.service ssh.socket', wait=3)
+        t.run('clear', wait=1)
         # dpkg --configure -a first, finishing an install cut short before (apt refuses to start otherwise). Installed
         # already, they are installed again from apt's cache, for its progress bar to show through the resizes.
         rc, out = wsl('dpkg-query', '-W', '-f=${db:Status-Abbrev}\\n', *packages.split())
         again = '--reinstall ' if out.split().count('ii') == len(packages.split()) else ''
-        t.run('dpkg --configure -a && apt update && apt install -y %s%s; echo $? > "%s"' % (again, packages, done_wsl),
-              wait=1)
+        t.run('dpkg --configure -a && apt update && apt install -y %s%s; r=$?; '
+              'systemctl disable --now ssh.service ssh.socket; echo $r > "%s"' % (again, packages, done_wsl), wait=1)
         steps = [(3, 'bigger-3'), (-5, 'smaller-2'), (2, 'normal')]
         count = [0]
 
