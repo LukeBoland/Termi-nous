@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "Config.h"
+
 namespace tn {
 
 // A new session asked for on the command line: --dir <folder> and/or --profile <name or guid>.
@@ -32,5 +34,16 @@ bool SetExplorerMenu(bool on, std::string* error = nullptr, const wchar_t* verb 
 void RefreshExplorerMenu(const wchar_t* verb = L"TermiNous");
 // The command it runs for a folder: this program, --dir and Explorer's %V.
 std::wstring ExplorerMenuCommand();
+
+// The Jump List's tasks (right-clicking Termi-nous pinned to the taskbar or Start): a new session of a profile each.
+struct JumpTask {
+    std::string title;    // what the list shows
+    std::string profile;  // passed as --profile
+};
+// The profiles worth a task, in order, at most `limit`: not hidden, not asking for a port or folder first, not run
+// as administrator, and with names that can go on a command line.
+std::vector<JumpTask> JumpListTasks(const std::vector<Profile>& profiles, size_t limit = 10);
+// Replaces the tasks (none: the list is removed). COM must be initialised on the thread.
+bool UpdateJumpList(const std::vector<JumpTask>& tasks, std::string* error = nullptr);
 
 }  // namespace tn

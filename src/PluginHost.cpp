@@ -255,6 +255,12 @@ void AppWindow::OpenPluginProfileElevated(const std::string& pluginId, const std
 
 void AppWindow::ApplyPluginContributions() {
     if (!plugins_) return;
+    struct JumpListAfter {  // the profiles as they end up, in the Jump List
+        AppWindow* self;
+        ~JumpListAfter() {
+            if (!self->applyingPlugins_) UpdateJumpList(JumpListTasks(self->settings_.profiles));
+        }
+    } jumpList{this};
     // Profiles: the settings' and discovered ones, then the plugins', unless one by that name is there already.
     settings_.profiles = baseProfiles_;
     for (Profile& p : plugins_->Profiles()) {

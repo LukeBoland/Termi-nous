@@ -2,11 +2,14 @@
 
 #include <windows.h>
 #include <shlobj.h>
+#include <shobjidl.h>
+#include <propkey.h>
 
 #include "Utf.h"
 
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "ole32.lib")
 
 namespace tn {
 
@@ -113,6 +116,79 @@ bool SetExplorerMenu(bool on, std::string* error, const wchar_t* verb) {
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     if (status != ERROR_SUCCESS && error) *error = Describe(status);
     return status == ERROR_SUCCESS;
+}
+
+std::vector<JumpTask> JumpListTasks(const std::vector<Profile>& profiles, size_t limit) {
+    std::vector<JumpTask> tasks;
+    for (const Profile& p : profiles) {
+        if (tasks.size() >= limit) break;
+        if (p.hidden || p.chooseVariant || p.elevated != ElevatedShell::None || p.name.empty() || p.name.size() > 100 ||
+            p.name.find_first_of("\"\r\n") != std::string::npos || p.name.back() == '\\')
+            continue;
+        tasks.push_back({p.name, p.name});
+    }
+    return tasks;
+}
+
+bool UpdateJumpList(const std::vector<JumpTask>& tasks, std::string* error) {
+    auto fail = [&](const char* what, HRESULT hr) {
+        if (error) *error = std::string(what) + " failed (" + std::to_string(static_cast<long>(hr)) + ")";
+        return false;
+    };
+    ICustomDestinationList* list = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_DestinationList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&list));
+    if (FAILED(hr)) return fail("CoCreateInstance(DestinationList)", hr);
+    if (tasks.empty()) {
+        hr = list->DeleteList(nullptr);
+        list->Release();
+        return SUCCEEDED(hr) || fail("DeleteList", hr);
+    }
+    UINT slots = 0;
+    IObjectArray* removed = nullptr;
+    hr = list->BeginList(&slots, IID_PPV_ARGS(&removed));
+    if (removed) removed->Release();
+    if (FAILED(hr)) {
+        list->Release();
+        return fail("BeginList", hr);
+    }
+    IObjectCollection* items = nullptr;
+    hr = CoCreateInstance(CLSID_EnumerableObjectCollection, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&items));
+    const std::wstring self = SelfPath();
+    for (size_t i = 0; SUCCEEDED(hr) && i < tasks.size(); ++i) {
+        IShellLinkW* link = nullptr;
+        if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) continue;
+        const std::wstring title = Utf8ToWide(tasks[i].title);
+        link->SetPath(self.c_str());
+        link->SetArguments((L"--profile \"" + Utf8ToWide(tasks[i].profile) + L"\"").c_str());
+        link->SetIconLocation(self.c_str(), 0);
+        link->SetDescription((L"New " + title + L" session").c_str());
+        // A task's name is the link's title property.
+        IPropertyStore* props = nullptr;
+        if (SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&props)))) {
+            PROPVARIANT value;
+            PropVariantInit(&value);
+            value.vt = VT_LPWSTR;
+            value.pwszVal = static_cast<wchar_t*>(CoTaskMemAlloc((title.size() + 1) * sizeof(wchar_t)));
+            if (value.pwszVal) {
+                wcscpy_s(value.pwszVal, title.size() + 1, title.c_str());
+                props->SetValue(PKEY_Title, value);
+                props->Commit();
+            }
+            PropVariantClear(&value);
+            props->Release();
+        }
+        items->AddObject(link);
+        link->Release();
+    }
+    IObjectArray* array = nullptr;
+    if (SUCCEEDED(hr)) hr = items->QueryInterface(IID_PPV_ARGS(&array));
+    if (SUCCEEDED(hr)) hr = list->AddUserTasks(array);
+    if (SUCCEEDED(hr)) hr = list->CommitList();
+    else list->AbortList();
+    if (array) array->Release();
+    if (items) items->Release();
+    list->Release();
+    return SUCCEEDED(hr) || fail("Jump List", hr);
 }
 
 void RefreshExplorerMenu(const wchar_t* verb) {

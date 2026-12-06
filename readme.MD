@@ -120,7 +120,7 @@ WSL sessions are named after their distribution, PowerShell sessions after their
 
 ## Command line
 
-`Termi-nous.exe --dir <folder>` opens a new session in that folder, and `--profile <name>` one of that profile (both may be given). If Termi-nous is running already, the new session opens there. Explorer's *Open in Termi-nous* uses `--dir`.
+`Termi-nous.exe --dir <folder>` opens a new session in that folder, and `--profile <name>` one of that profile (both may be given). If Termi-nous is running already, the new session opens there. Explorer's *Open in Termi-nous* uses `--dir`, and the Jump List (right-click Termi-nous pinned to the taskbar or Start) offers a new session of each of the first ten profiles with `--profile`.
 
 ## Keyboard shortcuts
 

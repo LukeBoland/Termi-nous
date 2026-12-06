@@ -682,6 +682,54 @@ static void TestShellIntegration() {
     CHECK(SetExplorerMenu(false, &error, verb) && !ExplorerMenuInstalled(verb) && command(L"Drive") == L"(none)");
 }
 
+// The Jump List: which profiles get a task, and the list Windows keeps for this program (core_tests.exe's own).
+static void TestJumpList() {
+    std::vector<Profile> profiles(6);
+    profiles[0].name = "Windows PowerShell";
+    profiles[1].name = "Hidden";
+    profiles[1].hidden = true;
+    profiles[2].name = "Serial";
+    profiles[2].chooseVariant = true;
+    profiles[3].name = "Odd \"quoted\"";
+    profiles[4].name = "Ubuntu (WSL)";
+    profiles[5].name = "Admin";
+    profiles[5].elevated = ElevatedShell::Cmd;
+    const auto tasks = JumpListTasks(profiles);
+    CHECK(tasks.size() == 2 && tasks[0].profile == "Windows PowerShell" && tasks[1].title == "Ubuntu (WSL)");
+    CHECK(JumpListTasks(profiles, 1).size() == 1);
+
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const auto startedAt = std::filesystem::file_time_type::clock::now() - std::chrono::seconds(2);
+    std::string error;
+    const std::string title = "TN core_tests " + std::to_string(GetCurrentProcessId());
+    CHECK(UpdateJumpList({{title, "Command Prompt"}}, &error));
+    // Windows keeps it in a file of its own, which holds the task's name and its arguments.
+    wchar_t appData[MAX_PATH] = {};
+    GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
+    const std::filesystem::path folder =
+        std::filesystem::path(appData) / L"Microsoft" / L"Windows" / L"Recent" / L"CustomDestinations";
+    auto utf16 = [](const std::string& s) {
+        std::string out;
+        for (wchar_t c : Utf8ToWide(s)) {
+            out += static_cast<char>(c & 0xFF);
+            out += static_cast<char>(c >> 8);
+        }
+        return out;
+    };
+    bool found = false;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
+        if (entry.last_write_time(ec) < startedAt) continue;
+        std::ifstream in(entry.path(), std::ios::binary);
+        const std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        found = found || (data.find(utf16(title)) != std::string::npos &&
+                          data.find(utf16("--profile \"Command Prompt\"")) != std::string::npos);
+    }
+    CHECK(found);
+    CHECK(UpdateJumpList({}, &error));  // taken away again
+    CoUninitialize();
+}
+
 static void TestHiddenSections() {
     std::vector<std::unique_ptr<Tab>> tabs;
     auto names = [&](const std::vector<std::string>& order, const std::vector<std::string>& hidden) {
@@ -4233,6 +4281,7 @@ int main() {
     TestHiddenSections();
     TestStartAtLogin();
     TestShellIntegration();
+    TestJumpList();
     TestShortcutSettings();
     TestWslTitles();
     TestTabNumbers();

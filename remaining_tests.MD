@@ -61,4 +61,5 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **Starting at sign-in for real:** signing out and in with the box ticked (Termi-nous waiting in the notification area, the hotkey working), and the box ticked by a real click and Save by a real key.
 - [ ] **SSH agent forwarding** with an agent running (Windows' ssh-agent service, or 1Password's or Pageant's), the agent used from the host; and a jump host that asks for a password.
 - [ ] **Explorer's menu clicked for real:** *Open in Termi-nous* on a folder, a folder's background and a drive, under Windows 11's *Show more options*, with Termi-nous running and not.
+- [ ] **The Jump List seen:** Termi-nous pinned to the taskbar (and Start), right-clicked, and a task chosen, with Termi-nous running and not.
 - [ ] **Dragging and dropping files** onto a terminal pane, with WSL path translation.
