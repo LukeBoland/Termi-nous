@@ -67,6 +67,8 @@ const ShortcutInfo kShortcuts[] = {
     {"compareSelections", "none", "Compare the selections of two panes"},
     {"exportSessionRedacted", "none", "Save the session as text"},
     {"exportAllSessionsRedacted", "none", "Save all sessions as text"},
+    {"toggleRecording", "none", "Toggle session recording (asciicast)"},
+    {"openLogsFolder", "none", "Open session logs folder"},
     {"scrollUpPage", "shift+pgup", "Scroll up a page"},
     {"scrollDownPage", "shift+pgdn", "Scroll down a page"},
     {"scrollToTop", "ctrl+shift+home", "Scroll to the top"},
@@ -114,6 +116,7 @@ Profile ProfileFromJson(const Json& j) {
     p.startupCommand = j["startupCommand"].asString();
     p.commandHistory = j["commandHistory"].asBool(false);
     p.logging = j["logging"].asBool(false);
+    p.auditLogging = j["auditLogging"].asBool(false);
     p.hidden = j["hidden"].asBool(false);
     return p;
 }
@@ -526,6 +529,7 @@ Settings ParseSettings(const Json& root) {
         s.warnings.push_back("Invalid settingsHotkey: " + hk);
     s.editorCommand = root["editorCommand"].asString(s.editorCommand);
     s.logDirectory = root["logDirectory"].asString();
+    s.auditLogging = root["auditLogging"].asBool(false);
 
     // Schemes: built-ins, overridden/extended by user schemes.
     s.schemes = BuiltinSchemes();

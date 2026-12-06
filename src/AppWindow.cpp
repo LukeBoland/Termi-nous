@@ -1,4 +1,5 @@
 #include "AppWindow.h"
+#include "AuditLog.h"
 #include "KittyKeys.h"
 
 #include <algorithm>
@@ -488,7 +489,7 @@ std::shared_ptr<PaneSession> AppWindow::CreatePaneSession(const Profile& profile
     if (!overrideCwd.empty()) effective.startingDirectory = overrideCwd;
     effective.shellIntegration = settings_.shellIntegration;
     auto pane = std::make_shared<PaneSession>(nextPaneId_++, effective, 80, 24, settings_.scrollback,
-                                              settings_.triggers, settings_.logDirectory);
+                                              settings_.triggers, settings_.logDirectory, settings_.auditLogging);
     std::string err;
     if (!pane->Start(hwnd_, &err)) {
         ShowStatusBanner("Failed to start " + effective.name + ": " + err, 5000);
@@ -735,6 +736,8 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "exportAllSessions") { ExportSessionText(true); return true; }
     if (action == "exportSessionRedacted") { ExportSessionText(false, true); return true; }
     if (action == "exportAllSessionsRedacted") { ExportSessionText(true, true); return true; }
+    if (action == "toggleRecording") { ToggleSessionRecording(); return true; }
+    if (action == "openLogsFolder") { OpenLogsFolder(); return true; }
     if (action == "toggleTabBar") {
         settings_.tabBarAutoHide = !settings_.tabBarAutoHide;
         std::string error;
@@ -1011,6 +1014,8 @@ void AppWindow::RebuildOverlayItems() {
             {"Export All Sessions Output to File...", "exportAllSessions"},
             {"Save This Session as Text...", "exportSessionRedacted"},
             {"Save All Sessions as Text...", "exportAllSessionsRedacted"},
+            {"Toggle Session Recording (Asciicast)", "toggleRecording"},
+            {"Open Session Logs Folder", "openLogsFolder"},
             {"Toggle Auto-Hide Tab Bar", "toggleTabBar"},
             {"Toggle Pin Panel to This Monitor", "togglePinMonitor"},
             {"Pop Out or Put Back the Window in This Pane", "togglePopOut"},
@@ -1960,6 +1965,33 @@ bool AppWindow::TryOpenSmartLink(PaneSession* pane, int64_t absLine, int col) {
         return true;
     }
     return false;
+}
+
+void AppWindow::ToggleSessionRecording() {
+    PaneSession* p = ActivePane();
+    if (!p || p->embeddedWindow()) {
+        ShowStatusBanner("This session can't be recorded as an asciicast", 4000);
+        return;
+    }
+    if (p->isRecording()) {
+        const std::string saved = p->recordingPath();
+        p->StopRecording();
+        ShowStatusBanner("Stopped recording: " + saved, 5000);
+        return;
+    }
+    std::string err;
+    if (!p->StartRecording(&err)) {
+        ShowStatusBanner("Couldn't start recording: " + err, 5000);
+        return;
+    }
+    ShowStatusBanner("Recording session to " + p->recordingPath(), 5000);
+}
+
+void AppWindow::OpenLogsFolder() {
+    const std::wstring dir = ResolveLogsDirectory(settings_.logDirectory);
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    ShellExecuteW(hwnd_, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 void AppWindow::ExportSessionText(bool allSessions, bool redact) {

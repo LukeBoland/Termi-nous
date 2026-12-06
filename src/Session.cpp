@@ -1,9 +1,11 @@
 #include "Session.h"
+#include "AuditLog.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
+#include <filesystem>
 #include <utility>
 
 #include "Utf.h"
@@ -410,8 +412,12 @@ bool BundledConPtyInUse() { return ConPtyApi::Get().bundled; }
 #endif
 
 PaneSession::PaneSession(uint64_t id, const Profile& profile, int cols, int rows, int scrollback,
-                         const std::vector<Trigger>& triggers, const std::string& logDir)
-    : id_(id), profile_(profile), term_(cols, rows, static_cast<size_t>(std::max(0, scrollback))) {
+                         const std::vector<Trigger>& triggers, const std::string& logDir, bool auditLogging)
+    : id_(id),
+      profile_(profile),
+      term_(cols, rows, static_cast<size_t>(std::max(0, scrollback))),
+      logDir_(logDir),
+      auditEnabled_(auditLogging || profile.auditLogging || profile.logging) {
     term_.onResponse = [this](const std::string& resp) {
         if (session_) session_->Write(resp);
     };
@@ -473,6 +479,8 @@ bool PaneSession::Start(HWND notifyHwnd, std::string* errorOut) {
         if (errorOut) *errorOut = err;
         return false;
     }
+    auditStarted_ = true;
+    LogAuditEvent("session_start");
     return true;
 #else
     (void)notifyHwnd;
@@ -492,7 +500,10 @@ void PaneSession::Terminate() {
         session_->Terminate();
         session_.reset();
     }
-    if (logStream_.is_open()) logStream_.close();
+    if (auditStarted_ && !auditEnded_.exchange(true)) {
+        LogAuditEvent("session_end", {}, exited_.load(), exitCode_.load());
+    }
+    StopRecording();
 }
 
 void PaneSession::OnRawDataFromThread(const char* data, size_t len) {
@@ -513,6 +524,9 @@ void PaneSession::OnRawDataFromThread(const char* data, size_t len) {
 void PaneSession::OnExitFromThread(int code) {
     exitCode_ = code;
     exited_ = true;
+    if (auditStarted_ && !auditEnded_.exchange(true)) {
+        LogAuditEvent("session_end", {}, true, code);
+    }
 #ifdef _WIN32
     if (notifyHwnd_) PostMessageW(notifyHwnd_, WM_APP_SESSION_EXIT, static_cast<WPARAM>(id_), static_cast<LPARAM>(code));
 #endif
@@ -613,6 +627,9 @@ void PaneSession::SendInput(const std::string& data) {
     if (profile_.commandHistory) {
         RecordInputCharForHistory(data);
     }
+    if (auditEnabled_) {
+        RecordInputForAudit(data);
+    }
     // Enter at a marked prompt: how long the command takes is counted from here.
     if (data.find('\r') != std::string::npos) term_.NoteCommandStarted();
 
@@ -623,6 +640,7 @@ void PaneSession::SendSecret(std::string data) {
     if (session_ && session_->IsAlive()) {
         scrollOffset_ = 0;
         currentInputLine_.clear();  // what was typed before it isn't a command line of its own either
+        auditInputLine_.clear();    // secrets never enter the audit log
         session_->Write(data);
     }
 #ifdef _WIN32
@@ -732,6 +750,7 @@ void PaneSession::Resize(int cols, int rows) {
     const bool widthChanged = cols != term_.cols();
     term_.Resize(cols, rows);
     if (session_) session_->Resize(cols, rows);
+    WriteLogResize(cols, rows);
     if (widthChanged) {
         // The lines were re-wrapped: folds follow their prompts; a selection's columns no longer mean the same text.
         std::set<int64_t> folded;
@@ -859,49 +878,97 @@ std::string PaneSession::DisplayTitle() const {
     return profile_.name;
 }
 
-void PaneSession::OpenLogFile(const std::string& logDir) {
-#ifdef _WIN32
-    std::wstring dir = Utf8ToWide(logDir);
-    if (dir.empty()) {
-        PWSTR docs = nullptr;
-        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs))) {
-            dir = std::wstring(docs) + L"\\Termi-nous Logs";
-            CoTaskMemFree(docs);
-        } else {
-            dir = L".\\logs";
+void PaneSession::RecordInputForAudit(const std::string& data) {
+    for (char c : data) {
+        if (c == '\r' || c == '\n') {
+            if (!auditInputLine_.empty()) {
+                LogAuditEvent("command", auditInputLine_);
+                auditInputLine_.clear();
+            }
+        } else if (c == 0x7F || c == 0x08) {
+            if (!auditInputLine_.empty()) auditInputLine_.pop_back();
+        } else if (c == 0x03 || c == 0x15) {
+            auditInputLine_.clear();
+        } else if (static_cast<unsigned char>(c) >= 0x20) {
+            auditInputLine_ += c;
         }
     }
-    CreateDirectoryW(dir.c_str(), nullptr);
-    std::time_t now = std::time(nullptr);
-    char ts[64];
-    std::tm tm{};
-    localtime_s(&tm, &now);
-    std::strftime(ts, sizeof(ts), "%Y%m%d-%H%M%S", &tm);
-    std::wstring file = dir + L"\\session-" + std::to_wstring(id_) + L"-" + Utf8ToWide(ts) + L".cast";
-    logStream_.open(file, std::ios::binary);
-    if (logStream_.is_open()) {
-        logStartTick_ = static_cast<int64_t>(GetTickCount64());
-        logStream_ << "{\"version\": 2, \"width\": " << term_.cols() << ", \"height\": " << term_.rows()
-                   << ", \"timestamp\": " << static_cast<long long>(now) << "}\n";
+}
+
+void PaneSession::LogAuditEvent(const std::string& type, const std::string& detail, bool hasExit, int code) {
+    if (!auditEnabled_) return;
+    AuditEvent ev;
+    ev.type = type;
+    ev.sessionId = id_;
+    ev.profile = profile_.name;
+    ev.kind = profile_.kind;
+    ev.cwd = !term_.workingDirectory().empty() ? term_.workingDirectory() : profile_.startingDirectory;
+    ev.elevated = isElevated() || profile_.elevated != ElevatedShell::None;
+    ev.detail = detail;
+    ev.hasExitCode = hasExit;
+    ev.exitCode = code;
+    AppendAuditEvent(logDir_, ev);
+}
+
+bool PaneSession::StartRecording(std::string* errorOut) {
+    if (logStream_.is_open()) return true;
+    const std::wstring file = MakeRecordingPath(logDir_, id_, profile_.name);
+    std::error_code ec;
+    const std::filesystem::path p(file);
+    if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path(), ec);
+    logStream_.open(p, std::ios::binary | std::ios::trunc);
+    if (!logStream_.is_open()) {
+        if (errorOut) *errorOut = "Couldn't open recording file.";
+        return false;
     }
-#else
-    (void)logDir;
-#endif
+    logStartTick_ = static_cast<int64_t>(NowMs());
+    recordingPath_ = WideToUtf8(file);
+    Json header = Json::MakeObject();
+    header.set("version", 2);
+    header.set("width", term_.cols());
+    header.set("height", term_.rows());
+    header.set("timestamp", static_cast<double>(std::time(nullptr)));
+    if (!profile_.name.empty()) header.set("title", profile_.name);
+    logStream_ << header.Dump(0) << "\n";
+    logStream_.flush();
+    LogAuditEvent("recording_start", recordingPath_);
+    return true;
+}
+
+void PaneSession::StopRecording() {
+    if (!logStream_.is_open()) return;
+    logStream_.flush();
+    logStream_.close();
+    const std::string closed = std::move(recordingPath_);
+    recordingPath_.clear();
+    if (!closed.empty()) LogAuditEvent("recording_stop", closed);
+}
+
+void PaneSession::OpenLogFile(const std::string& logDir) {
+    logDir_ = logDir;
+    StartRecording();
 }
 
 void PaneSession::WriteLogEvent(const std::string& data) {
-#ifdef _WIN32
     if (!logStream_.is_open() || data.empty()) return;
-    double elapsed = static_cast<double>(static_cast<int64_t>(GetTickCount64()) - logStartTick_) / 1000.0;
+    const double elapsed = static_cast<double>(std::max<int64_t>(0, static_cast<int64_t>(NowMs()) - logStartTick_)) / 1000.0;
     Json ev = Json::MakeArray();
     ev.push(Json(elapsed));
     ev.push(Json("o"));
     ev.push(Json(data));
     logStream_ << ev.Dump(0) << "\n";
-#else
-    (void)data;
-    (void)logStartTick_;
-#endif
+    logStream_.flush();
+}
+
+void PaneSession::WriteLogResize(int cols, int rows) {
+    if (!logStream_.is_open()) return;
+    const double elapsed = static_cast<double>(std::max<int64_t>(0, static_cast<int64_t>(NowMs()) - logStartTick_)) / 1000.0;
+    Json ev = Json::MakeArray();
+    ev.push(Json(elapsed));
+    ev.push(Json("r"));
+    ev.push(Json(std::to_string(cols) + "x" + std::to_string(rows)));
+    logStream_ << ev.Dump(0) << "\n";
+    logStream_.flush();
 }
 
 }  // namespace tn

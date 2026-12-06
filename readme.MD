@@ -132,6 +132,11 @@ The name offered is `<tab name>_<section>_<YYYY-MM-DD>_<HH-MM-SS>.txt`, such as 
 
 *Save This Session as Text...* and *Save All Sessions as Text...* do the same, but strip secrets: what looks like one is replaced by `[REDACTED]`, so the file can be shared. The commands and their messages don't say so; this is what they remove: private key blocks, API keys and tokens of known forms (Anthropic, OpenAI, GitHub, GitLab, AWS, Google, Slack, Stripe, JSON web tokens), `Authorization` headers and bearer tokens, passwords in URLs (`https://user:[REDACTED]@host`), options such as `--password` and `--token`, and the values of settings named like password, secret, token or key (`DB_PASSWORD=[REDACTED]`). The rest of each line is kept. It is the same masking the AI Assistant uses for what it sends, and like it, it goes by the look of things: a password with nothing around it to say so (one typed at a prompt that echoes it, say) can't be told from other text, so read the file before sharing it. Both have no shortcut at first; give them one under *Shortcuts* in Settings.
 
+## Session recording and audit logging
+
+- **Asciicast v2 recordings:** *Toggle Session Recording (Asciicast)* in the command palette starts or stops recording the active session to a `.cast` file in `logDirectory` (recording output frames and resize events, flushed as they arrive). Setting `"logging": true` on a profile records its sessions automatically from the start. *Open Session Logs Folder* opens `logDirectory` in Explorer.
+- **Audit logging:** set `"auditLogging": true` at the top level of `settings.json` (for all sessions) or on specific profiles (inherited via `"inherits"`, and also enabled whenever a profile sets `"logging": true`) to append timestamped UTC JSON Lines to `audit.jsonl` in `logDirectory`: `session_start`, `session_end` (with exit code), `recording_start`, `recording_stop`, and `command` events. Secrets in logged commands are masked with `[REDACTED]` before reaching disk, and secrets typed via the Password Managers plugin are never recorded in `audit.jsonl`.
+
 ## Comparing panes
 
 *Compare This Pane with Another...*, in the command palette, lists the other panes (this session's first) and opens a tab showing how the two differ: each pane's text line by line, as written (rows the terminal wrapped are joined again), the lines only in this pane red, those only in the other green, with three lines either side of each change in grey and a heading (`@@ -12,7 +12,7 @@`) giving where they are. Two command outputs, configurations printed from two servers, or a log before and after are quick to compare this way. The comparison is a snapshot: it doesn't follow the panes as they go on. Close its tab when done; it isn't saved with the sessions.
@@ -249,7 +254,8 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `globalHotkey`, `settingsHotkey` | `` "ctrl+alt+`" ``, `"ctrl+alt+space"` | Or `"none"` |
 | `keybindings` | | Action to shortcut, or `"none"` |
 | `editorCommand` | `code -g "{path}:{line}"` | Used to open files that are clicked |
-| `logDirectory` | `Documents\Termi-nous Logs` | Where recordings go |
+| `logDirectory` | `Documents\Termi-nous Logs` | Where asciicast recordings and `audit.jsonl` go |
+| `auditLogging` | `false` | Append timestamped session lifecycle and redacted command events to `audit.jsonl` (also per-profile) |
 | `hosts`, `tunnels`, `telnetHosts`, `serialPorts`, `tftp` | | Written by the plugins' windows |
 | `disabledPlugins` | | Plugins not to load, by id, written by the Plugins page |
 | `profiles`, `defaults` | | Your own profiles, and settings they all share |

@@ -32,6 +32,7 @@ add_library(terminous_core STATIC
     src/PaneDiff.cpp
     src/Theme.cpp
     src/Secrets.cpp
+    src/AuditLog.cpp
     src/ShellIntegration.cpp
     src/WtImport.cpp
     src/Workspace.cpp

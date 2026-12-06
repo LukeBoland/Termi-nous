@@ -46,6 +46,7 @@ struct Profile {
     std::string startupCommand;        // typed into the shell once it is ready
     bool commandHistory = false;       // in-app history for shells without native history
     bool logging = false;              // record session output (asciicast v2)
+    bool auditLogging = false;         // record session lifecycle & redacted commands to audit.jsonl
     // Run as administrator instead of commandLine; only ever set by the user's command, never by settings.
     ElevatedShell elevated = ElevatedShell::None;
     // Which PowerShell, for ElevatedShell::PwshOther (see ParseElevatedTarget), in `elevated` or `elevatable`.
@@ -149,6 +150,7 @@ struct Settings {
 
     std::string editorCommand = "code -g \"{path}:{line}\"";
     std::string logDirectory;          // empty = %USERPROFILE%\Documents\Termi-nous Logs
+    bool auditLogging = false;         // record all sessions' lifecycle & redacted commands to audit.jsonl
 
     std::vector<std::string> disabledPlugins;  // plugins not to load
     std::vector<Trigger> triggers;

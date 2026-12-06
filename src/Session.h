@@ -80,7 +80,7 @@ struct TriggerHighlight {
 class PaneSession {
 public:
     PaneSession(uint64_t id, const Profile& profile, int cols, int rows, int scrollback,
-                const std::vector<Trigger>& triggers, const std::string& logDir);
+                const std::vector<Trigger>& triggers, const std::string& logDir, bool auditLogging = false);
     ~PaneSession();
 
     bool Start(HWND notifyHwnd, std::string* errorOut = nullptr);
@@ -178,14 +178,23 @@ public:
     // Regex trigger highlights for a given absolute line.
     std::vector<TriggerHighlight> EvaluateTriggers(int64_t absLine, bool* notifyOut = nullptr) const;
 
+    // Asciicast v2 session recording (on demand or automatic via profile.logging).
+    bool isRecording() const { return logStream_.is_open(); }
+    const std::string& recordingPath() const { return recordingPath_; }
+    bool StartRecording(std::string* errorOut = nullptr);
+    void StopRecording();
+
     std::string DisplayTitle() const;
 
 private:
     void OnRawDataFromThread(const char* data, size_t len);
     void OnExitFromThread(int code);
     void RecordInputCharForHistory(const std::string& data);
+    void RecordInputForAudit(const std::string& data);
+    void LogAuditEvent(const std::string& type, const std::string& detail = {}, bool hasExit = false, int code = 0);
     void OpenLogFile(const std::string& logDir);
     void WriteLogEvent(const std::string& data);
+    void WriteLogResize(int cols, int rows);
 
     std::vector<FoldRange> Ranges() const;
     int MaxScroll() const;
@@ -235,6 +244,12 @@ private:
 
     std::vector<CompiledTrigger> triggers_;
 
+    std::string logDir_;
+    bool auditEnabled_ = false;
+    bool auditStarted_ = false;
+    std::atomic<bool> auditEnded_{false};
+    std::string auditInputLine_;
+    std::string recordingPath_;
     std::ofstream logStream_;
     int64_t logStartTick_ = 0;
 };

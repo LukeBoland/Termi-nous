@@ -84,6 +84,8 @@ private:
     // Each pane's text (wrapped lines joined) to a .txt file; with `redact`, what looks like a secret is replaced by
     // [REDACTED] (Secrets.h). Panes without text (remote desktops) are left out.
     void ExportSessionText(bool allSessions, bool redact = false);
+    void ToggleSessionRecording();
+    void OpenLogsFolder();
     void SaveWorkspaceState() const;
     bool RestoreWorkspaceState();
     // Adds the tabs of a layout from SerializeWorkspace, after those open, and switches to the layout's active one;

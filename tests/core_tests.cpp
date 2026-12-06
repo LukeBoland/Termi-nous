@@ -21,6 +21,7 @@
 #include "../plugins/tftp/Tftp.h"
 #include "../plugins/telnet/Telnet.h"
 #include "../plugins/telnet/TelnetHosts.h"
+#include "../src/AuditLog.h"
 #include "../src/Terminal.h"
 #include "../src/KittyKeys.h"
 #include "../src/Images.h"
@@ -2294,6 +2295,144 @@ static void TestTunnels() {
 
     CHECK(RetryDelayMs(1) == 2000 && RetryDelayMs(2) == 4000 && RetryDelayMs(5) == 32000);
     CHECK(RetryDelayMs(6) == 60000 && RetryDelayMs(100) == 60000);
+}
+
+static void TestAuditLog() {
+    // Timestamp formatting and JSONL serialization with secret redaction.
+    CHECK(FormatAuditTimestamp(0) == "1970-01-01T00:00:00Z");
+    {
+        AuditEvent start;
+        start.timestamp = "2026-12-06T12:00:00Z";
+        start.type = "session_start";
+        start.sessionId = 7;
+        start.profile = "Prod SSH";
+        start.kind = "ssh";
+        start.cwd = "C:\\work";
+        start.elevated = true;
+        Json j;
+        CHECK(Json::Parse(FormatAuditLine(start), j));
+        CHECK(j["ts"].asString() == "2026-12-06T12:00:00Z" && j["event"].asString() == "session_start" &&
+              j["session"].asInt() == 7 && j["profile"].asString() == "Prod SSH" && j["kind"].asString() == "ssh" &&
+              j["cwd"].asString() == "C:\\work" && j["elevated"].asBool());
+    }
+    {
+        AuditEvent cmd;
+        cmd.timestamp = "2026-12-06T12:00:05Z";
+        cmd.type = "command";
+        cmd.sessionId = 7;
+        cmd.detail = "curl -H \"Authorization: Bearer tok_secret99\" --password=hunter2 https://u:pass@host/api && set DB_PASSWORD=topsecret";
+        Json j;
+        CHECK(Json::Parse(FormatAuditLine(cmd), j));
+        const std::string logged = j["command"].asString();
+        CHECK(logged.find("tok_secret99") == std::string::npos && logged.find("hunter2") == std::string::npos &&
+              logged.find(":pass@") == std::string::npos && logged.find("topsecret") == std::string::npos &&
+              logged.find("[REDACTED]") != std::string::npos && logged.find("curl") != std::string::npos);
+    }
+    {
+        AuditEvent end;
+        end.timestamp = "2026-12-06T12:01:00Z";
+        end.type = "session_end";
+        end.sessionId = 7;
+        end.hasExitCode = true;
+        end.exitCode = 42;
+        Json j;
+        CHECK(Json::Parse(FormatAuditLine(end), j) && j["exitCode"].asInt() == 42);
+    }
+
+    // Config parsing and profile inheritance for auditLogging.
+    {
+        Json root;
+        CHECK(Json::Parse(R"({
+            "auditLogging": true,
+            "logDirectory": "C:\\Logs\\Termi-nous",
+            "profiles": [
+                {"name": "Base", "commandLine": "cmd.exe", "auditLogging": true},
+                {"name": "Prod", "inherits": "Base", "logging": true}
+            ]
+        })", root));
+        const Settings cfg = ParseSettings(root);
+        CHECK(cfg.auditLogging && cfg.logDirectory == "C:\\Logs\\Termi-nous");
+        const Profile* prod = cfg.FindProfile("Prod");
+        CHECK(prod && prod->auditLogging && prod->logging);
+    }
+
+    // Nested log directory creation, audit.jsonl appending, and unique .cast path generation.
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / L"tn_audit_unit_test";
+    const fs::path nested = root / L"deep" / L"logs";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+
+    const std::string nestedUtf8 = WideToUtf8(nested.wstring());
+    std::string err;
+    AuditEvent ev;
+    ev.timestamp = "2026-12-06T12:00:00Z";
+    ev.type = "session_start";
+    ev.sessionId = 1;
+    ev.profile = "Prod: API / v2";
+    CHECK(AppendAuditEvent(nestedUtf8, ev, &err));
+    const fs::path auditFile(ResolveAuditLogPath(nestedUtf8));
+    CHECK(fs::is_regular_file(auditFile, ec));
+
+    const std::time_t fixedTime = 1765022400;
+    const std::wstring cast1 = MakeRecordingPath(nestedUtf8, 1, "Prod: API / v2", fixedTime);
+    CHECK(cast1.find(L"session-1-prod-api-v2-") != std::wstring::npos && cast1.rfind(L".cast") == cast1.size() - 5);
+    { std::ofstream(fs::path(cast1)) << "{}\n"; }
+    const std::wstring cast2 = MakeRecordingPath(nestedUtf8, 1, "Prod: API / v2", fixedTime);
+    CHECK(cast2 != cast1 && cast2.find(L"-2.cast") != std::wstring::npos);
+
+#ifdef _WIN32
+    // Real PaneSession with audit logging, secret input exclusion, on-demand asciicast recording and resize event.
+    {
+        const fs::path liveDir = root / L"pane";
+        Profile p;
+        p.name = "Audit CMD";
+        p.kind = "local";
+        p.commandLine = "cmd.exe";
+        p.shellIntegration = false;
+        PaneSession pane(99, p, 80, 24, 1000, {}, WideToUtf8(liveDir.wstring()), true);
+        CHECK(pane.Start(nullptr, &err));
+        CHECK(!pane.isRecording());
+        CHECK(pane.StartRecording(&err) && pane.isRecording());
+        const std::string castPath = pane.recordingPath();
+        pane.Resize(92, 28);
+        pane.SendInput("echo hello DB_PASSWORD=MyUnitSecret99\r");
+        pane.SendSecret("VaultSecretPass42\r");
+        pane.SendInput("exit 0\r");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+        while (!pane.hasExited() && std::chrono::steady_clock::now() < deadline) {
+            pane.DrainOutput(true);
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        }
+        pane.DrainOutput(true);
+        pane.StopRecording();
+        pane.Terminate();
+
+        // Check audit.jsonl content.
+        std::ifstream af(ResolveAuditLogPath(WideToUtf8(liveDir.wstring())), std::ios::binary);
+        std::string auditText((std::istreambuf_iterator<char>(af)), {});
+        CHECK(auditText.find("\"event\":\"session_start\"") != std::string::npos);
+        CHECK(auditText.find("\"event\":\"recording_start\"") != std::string::npos);
+        CHECK(auditText.find("\"event\":\"recording_stop\"") != std::string::npos);
+        CHECK(auditText.find("\"event\":\"session_end\"") != std::string::npos);
+        CHECK(auditText.find("\"event\":\"command\"") != std::string::npos);
+        CHECK(auditText.find("DB_PASSWORD=[REDACTED]") != std::string::npos);
+        CHECK(auditText.find("MyUnitSecret99") == std::string::npos);
+        CHECK(auditText.find("VaultSecretPass42") == std::string::npos);
+
+        // Check asciicast v2 header, output events, and resize event.
+        std::ifstream cf(Utf8ToWide(castPath), std::ios::binary);
+        std::string firstLine, rest;
+        CHECK(static_cast<bool>(std::getline(cf, firstLine)));
+        Json header;
+        CHECK(Json::Parse(firstLine, header) && header["version"].asInt() == 2 && header["width"].asInt() == 80 &&
+              header["height"].asInt() == 24 && header["title"].asString() == "Audit CMD");
+        rest.assign((std::istreambuf_iterator<char>(cf)), {});
+        CHECK(rest.find(",\"r\",\"92x28\"]") != std::string::npos);
+        CHECK(rest.find(",\"o\",") != std::string::npos);
+    }
+#endif
+    fs::remove_all(root, ec);
 }
 
 static void TestSshKeys() {
@@ -5082,6 +5221,7 @@ int main() {
     TestTabNumbers();
     TestHosts();
     TestSshKeys();
+    TestAuditLog();
     TestTunnels();
     TestPowerShellVersions();
     TestSftp();
