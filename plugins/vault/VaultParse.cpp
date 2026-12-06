@@ -159,6 +159,21 @@ std::string QuoteArgument(const std::string& arg) {
     return out + "\"";
 }
 
+bool IsYubiKeySlot(const std::string& slot) {
+    if (slot.empty() || (slot[0] != '1' && slot[0] != '2')) return false;
+    if (slot.size() == 1) return true;
+    if (slot[1] != ':' || slot.size() == 2 || slot.size() > 14) return false;
+    return std::all_of(slot.begin() + 2, slot.end(), [](char c) { return c >= '0' && c <= '9'; });
+}
+
+std::string KeePassArguments(const std::string& command, const std::string& database, const KeePassOptions& options) {
+    std::string args = command + " -q";
+    if (!options.keyFile.empty()) args += " -k " + QuoteArgument(options.keyFile);
+    if (IsYubiKeySlot(options.yubikey)) args += " -y " + options.yubikey;
+    if (options.noPassword) args += " --no-password";
+    return args + " " + QuoteArgument(database);
+}
+
 std::string BitwardenStatus(const std::string& json) {
     Json root;
     if (!Json::Parse(json, root) || !root.isObject()) return {};

@@ -30,6 +30,21 @@ std::vector<Entry> ParseKeePassCsv(const std::string& csv, const std::string& da
 // `dcli password --output json`: Dashlane's logins. Their passwords are in what it prints, and are left there.
 std::vector<Entry> ParseDashlaneList(const std::string& json);
 
+// How a KeePass database is opened, besides its master password: a key file, a YubiKey's challenge-response slot
+// ("2", or "2:12345678" for the key with that serial number), and whether it has no password at all.
+struct KeePassOptions {
+    std::string keyFile, yubikey;
+    bool noPassword = false;
+    bool operator==(const KeePassOptions&) const = default;
+};
+
+// A YubiKey slot as keepassxc-cli's -y takes it: 1 or 2, then optionally a colon and the key's serial number.
+bool IsYubiKeySlot(const std::string& slot);
+
+// keepassxc-cli's command line after the program: the command (with its own options), quiet (no password prompt
+// printed), the key file, the YubiKey slot (left out unless IsYubiKeySlot), --no-password, then the database.
+std::string KeePassArguments(const std::string& command, const std::string& database, const KeePassOptions& options);
+
 // A command-line argument as Windows programs read it back: in quotes when it has a space or quote, with quotes and the
 // backslashes before them escaped.
 std::string QuoteArgument(const std::string& arg);

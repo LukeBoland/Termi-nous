@@ -2,7 +2,8 @@
 # made-up databases made by keepassxc-cli for the test (nothing real is typed), named in the settings:
 #
 #   - both locked at first, the window saying so; *Unlock...* given a wrong password (refused, still locked), then the
-#     right ones, the second database also needing its key file;
+#     right ones, the second database also needing its key file; a third with a key file and no password ("noPassword",
+#     as one with a YubiKey alone would be) opened by Unlock... without asking;
 #   - the entries listed, the recycle bin's left out;
 #   - Password and Enter from an entry in a group whose name has a space, its password having a space and quotes,
 #     answering `set /p`; Type user name;
@@ -15,6 +16,7 @@
 import ctypes
 import os
 import shutil
+import stat
 import subprocess
 import time
 from ctypes import wintypes
@@ -29,6 +31,7 @@ TITLE = 'Type a Password'
 CLI = os.path.join(os.environ.get('ProgramFiles', r'C:\Program Files'), 'KeePassXC', 'keepassxc-cli.exe')
 OUT = os.path.join(os.environ['TEMP'], 'tn-live', 'keepass')
 DB, KEYED, KEY = os.path.join(OUT, 'test.kdbx'), os.path.join(OUT, 'keyed.kdbx'), os.path.join(OUT, 'keyed.key')
+KEY_ONLY, ONLY_KEY = os.path.join(OUT, 'keyonly.kdbx'), os.path.join(OUT, 'keyonly.key')
 PASS, KEYED_PASS = 'tn-test-pass', 'tn-keyed-pass'
 MAIL_PW, MAIL_USER = 'mail pw "quoted"', 'me@example.com'
 
@@ -44,8 +47,17 @@ def cli(args, lines):
         raise SystemExit('keepassxc-cli %s failed: %s' % (args[0], r.stderr.strip()))
 
 
+def remove_out():
+    """keepassxc-cli makes key files read-only, which rmtree can't delete as they are."""
+    def writable(func, path, _):
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+    if os.path.exists(OUT):
+        shutil.rmtree(OUT, onerror=writable)
+
+
 def make_databases():
-    shutil.rmtree(OUT, ignore_errors=True)
+    remove_out()
     os.makedirs(OUT)
     cli(['db-create', '-q', '-p', '-t', '100', DB], [PASS, PASS])
     cli(['mkdir', '-q', DB, 'Work Stuff'], [PASS])
@@ -55,6 +67,8 @@ def make_databases():
     cli(['rm', '-q', DB, 'Binned entry'], [PASS])  # into the recycle bin
     cli(['db-create', '-q', '-p', '-t', '100', '--set-key-file', KEY, KEYED], [KEYED_PASS, KEYED_PASS])
     cli(['add', '-q', '-k', KEY, '-u', 'keyed-user', '-p', KEYED, 'Keyed entry'], [KEYED_PASS, 'keyed-pw'])
+    cli(['db-create', '-q', '-t', '100', '--set-key-file', ONLY_KEY, KEY_ONLY], [])
+    cli(['add', '-q', '-k', ONLY_KEY, '--no-password', '-u', 'only-user', '-p', KEY_ONLY, 'Key only entry'], ['only-pw'])
 
 
 def set_text(hwnd, value):
@@ -87,7 +101,8 @@ if not os.path.exists(CLI):
     raise SystemExit('KeePassXC is not installed (no %s).' % CLI)
 make_databases()
 user_window = user32.GetForegroundWindow()
-settings = {'passwordManagers': {'keepassDatabases': [DB, {'database': KEYED, 'keyFile': KEY}]}}
+settings = {'passwordManagers': {'keepassDatabases': [DB, {'database': KEYED, 'keyFile': KEY},
+                                                    {'database': KEY_ONLY, 'keyFile': ONLY_KEY, 'noPassword': True}]}}
 with Live(tabs=[pane('Command Prompt', OUT)], start_wait=6, settings=settings) as t:
     def give_back():
         time.sleep(0.4)
@@ -144,8 +159,18 @@ with Live(tabs=[pane('Command Prompt', OUT)], start_wait=6, settings=settings) a
 
     t.check(unlock(window, 'keyed.kdbx', KEYED_PASS), 'keyed.kdbx\'s password')
     s = status(window)
-    t.check('is locked' not in s, 'keyed.kdbx open too, with its key file', s)
+    t.check('keyed.kdbx is locked' not in s and 'keyonly.kdbx is locked' in s, 'keyed.kdbx open too, with its key file', s)
     t.check(count(window, 'Keyed entry keyed-user') == 1, 'its entry listed')
+
+    user32.PostMessageW(user32.GetDlgItem(window, ID_UNLOCK), BM_CLICK, 0, 0)
+    asked = wait_until(lambda: user32.FindWindowW('#32770', 'Unlock keyonly.kdbx'), 2.0)
+    t.check(not asked, "keyonly.kdbx, with no password: Unlock... asks for none")
+    if asked:
+        user32.PostMessageW(asked, WM_CLOSE, 0, 0)
+    time.sleep(0.5)
+    listed(window)
+    s = status(window)
+    t.check('is locked' not in s and count(window, 'Key only entry only-user') == 1, 'and opens it, its entry listed', s)
     t.shot('keepass-1-listed')
     user32.PostMessageW(window, WM_CLOSE, 0, 0)
     wait_until(lambda: not user32.FindWindowW('#32770', TITLE), 3.0)
@@ -181,16 +206,13 @@ with Live(tabs=[pane('Command Prompt', OUT)], start_wait=6, settings=settings) a
     give_back()
     window = open_window()
     s = status(window)
-    t.check('test.kdbx is locked' in s and 'keyed.kdbx is locked' in s, 'Lock the Password Managers Again: both locked', s)
+    t.check('test.kdbx is locked' in s and 'keyed.kdbx is locked' in s and 'keyonly.kdbx is locked' in s,
+            'Lock the Password Managers Again: all locked', s)
     t.check(count(window, 'Mail server') == 0, 'and their entries gone')
     t.shot('keepass-2-locked')
     user32.PostMessageW(window, WM_CLOSE, 0, 0)
     wait_until(lambda: not user32.FindWindowW('#32770', TITLE), 3.0)
     give_back()
     failures = t.failures
-for _ in range(10):  # keepassxc-cli can still be letting go of the key file
-    shutil.rmtree(OUT, ignore_errors=True)
-    if not os.path.exists(OUT):
-        break
-    time.sleep(0.5)
+remove_out()
 raise SystemExit(1 if failures else 0)

@@ -2537,6 +2537,13 @@ static void TestVaultParsing() {
     CHECK(kp.size() == 2 && kp[0] == (Entry{"keepass", "Router", "Router", "admin", "C:\\db.kdbx"}));
     CHECK(kp.size() == 2 && kp[1].id == "Work, old/Mail \"main\"" && kp[1].user == "me@x");
     CHECK(ParseKeePassCsv("", "x").empty() && ParseKeePassCsv("a,b\r\n1,2\r\n", "x").empty());
+    // keepassxc-cli's command line: a key file, a YubiKey's slot (only as -y takes one), and no password.
+    for (const char* ok : {"1", "2", "2:12345678"}) CHECK(IsYubiKeySlot(ok));
+    for (const char* bad : {"", "0", "3", "2:", "2:12a", "12", "2 --help", "2:123456789012345"}) CHECK(!IsYubiKeySlot(bad));
+    CHECK(KeePassArguments("export -f csv", "C:\\db.kdbx", {}) == "export -f csv -q C:\\db.kdbx");
+    CHECK(KeePassArguments("export -f csv", "C:\\My Files\\db.kdbx", {"C:\\k.key", "2:1234", true}) ==
+          "export -f csv -q -k C:\\k.key -y 2:1234 --no-password \"C:\\My Files\\db.kdbx\"");
+    CHECK(KeePassArguments("show", "db.kdbx", {"", "2 -k evil", false}) == "show -q db.kdbx");
     // As `dcli password --output json` prints them.
     const auto dl = ParseDashlaneList(R"([
         {"id": "{AB-1}", "title": "Shop", "login": "buyer", "password": "x"},

@@ -34,9 +34,12 @@ std::wstring g_op, g_bw, g_kp, g_dl;   // the tools, where they are installed (g
 std::string g_bwSession;               // Bitwarden's session key once unlocked, in memory only
 bool g_bwLocked = false;
 
-// A KeePass database from settings.json, and its master password once given, in memory only.
+// A KeePass database from settings.json, and its master password once given, in memory only. `open` once unlocked:
+// with a password given, or, for one with no password (a key file or YubiKey alone), once asked to.
 struct KeePassDb {
-    std::string path, keyFile, password;
+    std::string path, password;
+    KeePassOptions options;
+    bool open = false;
 };
 std::vector<KeePassDb> g_kpDbs;
 std::vector<Entry> g_entries, g_shown;
@@ -88,13 +91,18 @@ void FindTools() {
         KeePassDb db;
         if (list.at(i).isObject()) {
             db.path = list.at(i)["database"].asString();
-            db.keyFile = list.at(i)["keyFile"].asString();
+            db.options.keyFile = list.at(i)["keyFile"].asString();
+            db.options.yubikey = list.at(i)["yubikey"].asString();
+            db.options.noPassword = list.at(i)["noPassword"].asBool(false);
         } else {
             db.path = list.at(i).asString();
         }
         if (db.path.empty()) continue;
         for (KeePassDb& old : g_kpDbs)
-            if (old.path == db.path && old.keyFile == db.keyFile) db.password = std::move(old.password);
+            if (old.path == db.path && old.options == db.options) {
+                db.password = std::move(old.password);
+                db.open = old.open;
+            }
         dbs.push_back(std::move(db));
     }
     for (KeePassDb& old : g_kpDbs) Wipe(old.password);
@@ -109,9 +117,7 @@ std::string FileName(const std::string& path) {
 
 // keepassxc-cli's arguments before the database: quiet (no password prompt printed), and the key file if there is one.
 std::wstring KeePassArgs(const std::string& command, const KeePassDb& db) {
-    std::string args = command + " -q";
-    if (!db.keyFile.empty()) args += " -k " + QuoteArgument(db.keyFile);
-    return Utf8ToWide(args + " " + QuoteArgument(db.path));
+    return Utf8ToWide(KeePassArguments(command, db.path, db.options));
 }
 
 // Runs a tool without a window, with extra environment variables (how secrets are passed: never on a command line,
@@ -253,7 +259,7 @@ std::wstring SourceName(const Entry& e) {
 KeePassDb* LockedKeePass() {
     if (g_kp.empty()) return nullptr;
     for (KeePassDb& db : g_kpDbs)
-        if (db.password.empty()) return &db;
+        if (!db.open) return &db;
     return nullptr;
 }
 
@@ -293,7 +299,7 @@ void Fill() {
         if (g_bwLocked) status += L" Bitwarden is locked.";
         if (!g_kp.empty())
             for (const KeePassDb& db : g_kpDbs)
-                if (db.password.empty()) status += L" " + Utf8ToWide(FileName(db.path)) + L" is locked.";
+                if (!db.open) status += L" " + Utf8ToWide(FileName(db.path)) + L" is locked.";
         if (g_kp.empty() && !g_kpDbs.empty()) status += L" KeePassXC's keepassxc-cli wasn't found.";
         for (const std::string& p : g_problems) status += L" " + Utf8ToWide(p);
         SetStatus(status);
@@ -328,8 +334,11 @@ void List() {
     std::vector<KeePassDb> kpOpen;
     if (!g_kp.empty())
         for (const KeePassDb& db : g_kpDbs)
-            if (!db.password.empty()) kpOpen.push_back(db);
-    StartJob(L"Looking in your password managers...", [local, op = g_op, bw = g_bw, env = BitwardenEnv(), kp = g_kp,
+            if (db.open) kpOpen.push_back(db);
+    bool touch = false;
+    for (const KeePassDb& db : kpOpen) touch = touch || IsYubiKeySlot(db.options.yubikey);
+    StartJob(touch ? L"Looking in your password managers... Touch your YubiKey if it flashes."
+                   : L"Looking in your password managers...", [local, op = g_op, bw = g_bw, env = BitwardenEnv(), kp = g_kp,
                                                         kpOpen, dl = g_dl]() mutable {
         std::vector<Entry> all = local;
         std::vector<std::string> problems, kpFailed;
@@ -337,11 +346,13 @@ void List() {
         for (KeePassDb& db : kpOpen) {
             std::string out;
             // The export holds the passwords too; only the group, title and user name are read from it.
-            if (RunTool(kp, KeePassArgs("export -f csv", db), {}, out, 60000, &db.password)) {
+            if (RunTool(kp, KeePassArgs("export -f csv", db), {}, out, 60000, db.options.noPassword ? nullptr : &db.password)) {
                 for (Entry& e : ParseKeePassCsv(out, db.path)) all.push_back(e);
             } else {
                 kpFailed.push_back(db.path);
-                problems.push_back(FileName(db.path) + " didn't open. Is the password right?");
+                problems.push_back(FileName(db.path) + (IsYubiKeySlot(db.options.yubikey)
+                                                            ? " didn't open. Is the password right, and the YubiKey in?"
+                                                            : " didn't open. Is the password right?"));
             }
             Wipe(out);
             Wipe(db.password);
@@ -398,7 +409,10 @@ void Listed() {
     // A password that didn't open its database is let go, so that it is asked for again.
     for (const std::string& path : g_listKpFailed)
         for (KeePassDb& db : g_kpDbs)
-            if (db.path == path) Wipe(db.password);
+            if (db.path == path) {
+                Wipe(db.password);
+                db.open = false;
+            }
     g_listKpFailed.clear();
     Fill();
 }
@@ -433,12 +447,13 @@ void Use(int how) {
     if (e.source == "keepass") {
         for (const KeePassDb& d : g_kpDbs)
             if (d.path == e.where) db = d;
-        if (db.password.empty()) {
+        if (!db.open) {
             SetStatus(Utf8ToWide(FileName(e.where)) + L" is locked again; unlock it first.");
             return;
         }
     }
-    StartJob(L"Getting it from " + SourceName(e) + L"...", [e, op = g_op, bw = g_bw, env = BitwardenEnv(), kp = g_kp,
+    const bool touch = e.source == "keepass" && IsYubiKeySlot(db.options.yubikey);
+    StartJob(L"Getting it from " + SourceName(e) + (touch ? L"... Touch your YubiKey if it flashes." : L"..."), [e, op = g_op, bw = g_bw, env = BitwardenEnv(), kp = g_kp,
                                                             dl = g_dl, db]() mutable {
         std::string secret;
         bool ok = false;
@@ -448,7 +463,7 @@ void Use(int how) {
             ok = RunTool(dl, L"password " + Utf8ToWide(QuoteArgument("id=" + e.id)) + L" --output password", {}, secret);
         else if (e.source == "keepass")
             ok = RunTool(kp, KeePassArgs("show -s -a Password", db) + L" " + Utf8ToWide(QuoteArgument(e.id)), {}, secret,
-                         60000, &db.password);
+                         60000, db.options.noPassword ? nullptr : &db.password);
         Wipe(db.password);
         TrimLineEnd(secret);
         if (!ok || secret.empty()) {
@@ -525,12 +540,16 @@ bool AskMasterPassword(const std::wstring& title, const std::wstring& label, std
 void Unlock() {
     std::string password;
     if (!(g_bwLocked && !g_bw.empty())) {
-        // A KeePass database: its password is kept, and tried by listing its entries again.
+        // A KeePass database: its password is kept, and tried by listing its entries again. One with no password (a
+        // key file or YubiKey alone) is just tried.
         KeePassDb* db = LockedKeePass();
         if (!db) return;
         const std::wstring name = Utf8ToWide(FileName(db->path));
-        if (!AskMasterPassword(L"Unlock " + name, L"The master password of " + name + L":", password)) return;
-        db->password = std::move(password);
+        if (!db->options.noPassword) {
+            if (!AskMasterPassword(L"Unlock " + name, L"The master password of " + name + L":", password)) return;
+            db->password = std::move(password);
+        }
+        db->open = true;
         List();
         return;
     }
@@ -683,7 +702,10 @@ void Unload() {
     Wipe(g_secret);
     Wipe(g_bwSession);
     Wipe(g_unlockKey);
-    for (KeePassDb& db : g_kpDbs) Wipe(db.password);
+    for (KeePassDb& db : g_kpDbs) {
+        Wipe(db.password);
+        db.open = false;
+    }
     g_entries.clear();
     plugin::Host() = nullptr;
 }
@@ -740,7 +762,10 @@ void RunCommand(const char* id) {
         Show();
     } else if (command == "lock") {
         Wipe(g_bwSession);
-        for (KeePassDb& db : g_kpDbs) Wipe(db.password);
+        for (KeePassDb& db : g_kpDbs) {
+            Wipe(db.password);
+            db.open = false;
+        }
         plugin::Banner("Termi-nous has let go of Bitwarden's key and the KeePass passwords; it asks for them next time.", 5000);
     } else if (command == "addKeePass") {
         AddKeePass();
