@@ -69,6 +69,7 @@ Also tried in the running program on Windows 11. What hasn't been tried yet is l
 | Serial | Settings and errors only. Untested with a device |
 | Panel, monitors, mixed scaling, full-screen programs | Tested at 100% and 150% |
 | Splits, selection, copy and paste | Tested |
+| Detached windows and merging back | Unit tests ([tests/core_tests.cpp](tests/core_tests.cpp) `TestDetachAndMerge`): `ExtractPaneNode` and `DetachPaneToTab` (single-pane refusal, multi-pane extraction updating `activePane` and clearing `zoomedPane`), `SwapPanes`, `MergePaneIntoTab`, `DetachTabAt`, `MergeTabInto`, `MoveTab`, and `SerializeTab`. Live ([tests/live_detach_test.py](tests/live_detach_test.py)): split Command Prompt tab, *Detach Active Pane into New Window* opening a native `WS_OVERLAPPEDWINDOW` (`TermiNousDetachedWindowClass` with Snap Layouts chrome and system menu merge entries), resizing it and executing live commands directly inside it, merging it back into the main window's active tab as a split pane while keeping the shell alive, detaching and merging back an entire tab, and closing a detached window cleanly while keeping the main window alive (13 checks, 0 failed) |
 | Settings dialog | Tested. Keyboard navigation in it is mostly untested |
 | Starting at sign-in | Unit tests (a Run value of the test's own name): on, off, Task Manager's switch both ways, a moved program re-pointed and another copy left alone. Live ([tests/live_autostart_test.py](tests/live_autostart_test.py)): the box showing the Run value, Save writing and removing it, the box unticked when Task Manager has turned it off; started with `--at-login`, pinned and auto-hide, nothing comes down or takes the focus, and the hotkey brings it down. An actual sign-in is untested |
 | Plugins | Each one unloaded and loaded again while running: its tab, menus, commands and windows go and come back, its own sessions are closed after asking, Git Bash and SSH tabs keep running, tunnels stop and autostart again, the TFTP server releases its port, the sidebar's connection ends, and the DLL leaves the process. Settings from before the split (telnet hosts in `hosts`, serial profiles) are read and moved |
@@ -150,10 +151,10 @@ None known. Fixed most recently: SSH tunnels being taken for dropped as soon as 
 
 In the specification but not yet in a phase:
 
-- [ ] Detaching tabs and panes into their own windows
+- [x] Detaching tabs and panes into their own windows, merging them back as tabs or split panes, and swapping panes ([DetachedWindow.cpp](src/DetachedWindow.cpp), [Workspace.cpp](src/Workspace.cpp))
 - [x] Explorer menu (*Open in Termi-nous*, a Settings box) and the command line's `--dir` and `--profile`, handed to the copy running ([ShellIntegration.cpp](src/ShellIntegration.cpp))
 - [x] Jump List: a task for a new session of each of the first ten profiles, kept up to date as profiles change
-- [ ] Snap Layouts (the panel is a drop-down rather than a window that snaps, so possibly not wanted)
+- [x] Snap Layouts on detached windows (`WS_OVERLAPPEDWINDOW` with native maximize box and per-monitor DPI; the main drop-down panel remains a top-edge drop-down by design)
 - [x] Secret vault backed by Windows Credential Manager for `vault:<name>` profile environment injection ([SecretVault.cpp](src/SecretVault.cpp), [SecretVaultDialog.cpp](src/SecretVaultDialog.cpp))
 - [x] Audit logging and on-demand asciicast v2 session recording ([AuditLog.cpp](src/AuditLog.cpp), [Session.cpp](src/Session.cpp))
 - [x] SSH key management and `known_hosts` ([SshKeys.cpp](plugins/ssh/SshKeys.cpp), [SshKeysDialog.cpp](plugins/ssh/SshKeysDialog.cpp))

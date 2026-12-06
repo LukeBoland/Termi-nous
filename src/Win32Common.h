@@ -35,6 +35,11 @@ constexpr UINT WM_APP_SESSION_EXIT = WM_APP + 2;
 constexpr UINT WM_APP_TRAY = WM_APP + 3;
 // Posted by KeyHook with the hotkey id in wParam, like WM_HOTKEY.
 constexpr UINT WM_APP_HOTKEY = WM_APP + 4;
+// Posted by a DetachedWindow to AppWindow when closed or merging back (wParam = action, lParam = DetachedWindow*).
+constexpr UINT WM_APP_DETACHED_ACTION = WM_APP + 5;
+constexpr WPARAM kDetachedActionClosed = 1;
+constexpr WPARAM kDetachedActionMergeTab = 2;
+constexpr WPARAM kDetachedActionMergePane = 3;
 // The registered message a second copy of Termi-nous posts to the running one, to show it before it exits.
 inline constexpr const wchar_t* kShowRunningInstance = L"TermiNous.ShowRunningInstance";
 

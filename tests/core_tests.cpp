@@ -5681,6 +5681,102 @@ static void TestCloudDiscovery() {
     }
 }
 
+static void TestDetachAndMerge() {
+    Profile prof;
+    prof.name = "Command Prompt";
+    prof.kind = "local";
+    prof.commandLine = "cmd.exe";
+
+    auto makePane = [&](uint64_t id) {
+        return std::make_shared<PaneSession>(id, prof, 80, 24, 200, std::vector<Trigger>{}, "");
+    };
+    auto makeTab = [&](uint64_t id, std::shared_ptr<PaneSession> p, const std::string& title = {}) {
+        auto t = std::make_unique<Tab>();
+        t->id = id;
+        t->title = title;
+        t->sessionCategory = prof.kind;
+        t->section = SectionNameFor(prof);
+        t->root = std::make_unique<SplitNode>();
+        t->root->pane = p;
+        t->activePane = p.get();
+        return t;
+    };
+
+    // 1. Detaching a pane from a single-pane tab returns nullptr (caller detaches tab instead).
+    auto p1 = makePane(1);
+    auto p2 = makePane(2);
+    auto p3 = makePane(3);
+    auto tab1 = makeTab(10, p1, "Main");
+    CHECK(DetachPaneToTab(*tab1, p1.get(), 99) == nullptr);
+    CHECK(ExtractPaneNode(tab1->root, p1.get()) == nullptr);
+
+    // 2. Split tab1 into 3 panes, zoom p2, then detach p2 into its own tab.
+    CHECK(SplitPaneNode(tab1->root.get(), p1.get(), SplitAxis::Horizontal, p2));
+    CHECK(SplitPaneNode(tab1->root.get(), p2.get(), SplitAxis::Vertical, p3));
+    tab1->activePane = p2.get();
+    tab1->zoomedPane = p2.get();
+
+    auto detachedPaneTab = DetachPaneToTab(*tab1, p2.get(), 11);
+    CHECK(detachedPaneTab != nullptr);
+    CHECK(detachedPaneTab->id == 11 && detachedPaneTab->root && detachedPaneTab->root->isLeaf() &&
+          detachedPaneTab->activePane == p2.get());
+    CHECK(tab1->zoomedPane == nullptr);
+    CHECK(tab1->activePane == p1.get());
+    std::vector<PaneSession*> rem;
+    CollectPanes(tab1->root.get(), rem);
+    CHECK(rem.size() == 2 && rem[0] == p1.get() && rem[1] == p3.get());
+
+    // 3. SwapPanes swaps p1 and p3 in place.
+    CHECK(SwapPanes(tab1->root.get(), p1.get(), p3.get()));
+    rem.clear();
+    CollectPanes(tab1->root.get(), rem);
+    CHECK(rem.size() == 2 && rem[0] == p3.get() && rem[1] == p1.get());
+    CHECK(!SwapPanes(tab1->root.get(), p1.get(), p1.get()));
+    CHECK(!SwapPanes(tab1->root.get(), p1.get(), p2.get()));  // p2 is not in tab1
+
+    // 4. MergePaneIntoTab merges p2 back into tab1 as a split pane and focuses it.
+    std::shared_ptr<PaneSession> p2Back = std::move(detachedPaneTab->root->pane);
+    CHECK(MergePaneIntoTab(*tab1, p2Back, SplitAxis::Horizontal));
+    CHECK(tab1->activePane == p2.get() && tab1->zoomedPane == nullptr);
+    rem.clear();
+    CollectPanes(tab1->root.get(), rem);
+    CHECK(rem.size() == 3);
+
+    // 5. DetachTabAt, MergeTabInto, MoveTab, and SerializeTab.
+    std::vector<std::unique_ptr<Tab>> tabs;
+    auto p4 = makePane(4);
+    auto p5 = makePane(5);
+    tabs.push_back(std::move(tab1));
+    tabs.push_back(makeTab(12, p4, "Second"));
+    tabs.push_back(makeTab(13, p5, "Third"));
+    size_t active = 2;
+
+    // Detaching index 1 shifts active from 2 -> 1.
+    auto detachedTab = DetachTabAt(tabs, 1, active);
+    CHECK(detachedTab != nullptr && detachedTab->title == "Second");
+    CHECK(tabs.size() == 2 && active == 1 && tabs[active]->title == "Third");
+
+    // SerializeTab works directly on a detached Tab.
+    Json sj = SerializeTab(*detachedTab);
+    CHECK(sj.isObject() && sj["title"].asString() == "Second" && sj["tree"]["type"].asString() == "pane");
+
+    // Merging it back appends and activates it.
+    size_t mergedIdx = MergeTabInto(tabs, std::move(detachedTab), active);
+    CHECK(mergedIdx == 2 && active == 2 && tabs.size() == 3 && tabs[2]->title == "Second");
+
+    // MoveTab keeps activeTab tracking the same tab ("Second" moves from 2 -> 0).
+    CHECK(MoveTab(tabs, 2, 0, active));
+    CHECK(active == 0 && tabs[0]->title == "Second" && tabs[1]->title == "Main" && tabs[2]->title == "Third");
+    CHECK(!MoveTab(tabs, 0, 0, active) && !MoveTab(tabs, 0, 99, active));
+
+    // Detaching down to empty leaves active == 0 cleanly.
+    CHECK(DetachTabAt(tabs, 0, active) != nullptr);
+    CHECK(DetachTabAt(tabs, 0, active) != nullptr);
+    CHECK(DetachTabAt(tabs, 0, active) != nullptr);
+    CHECK(tabs.empty() && active == 0);
+    CHECK(DetachTabAt(tabs, 0, active) == nullptr);
+}
+
 int main() {
     TestBasicPrint();
     TestWrapAndScroll();
@@ -5759,6 +5855,7 @@ int main() {
 #endif
     TestTelnetCodec();
     TestWorkspaceSplitsAndNavigation();
+    TestDetachAndMerge();
 #ifdef _WIN32
     TestTelnetSession();
     TestConPtyNaturalExit();

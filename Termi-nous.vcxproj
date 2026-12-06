@@ -101,6 +101,7 @@
     <ClCompile Include="src\Theme.cpp" />
     <ClCompile Include="src\IconPack.cpp" />
     <ClCompile Include="src\Accessibility.cpp" />
+    <ClCompile Include="src\DetachedWindow.cpp" />
     <ClCompile Include="src\Secrets.cpp" />
     <ClCompile Include="src\SecretVault.cpp" />
     <ClCompile Include="src\SecretVaultDialog.cpp" />
@@ -124,6 +125,7 @@
     <ClInclude Include="src\Config.h" />
     <ClInclude Include="src\IconPack.h" />
     <ClInclude Include="src\Accessibility.h" />
+    <ClInclude Include="src\DetachedWindow.h" />
     <ClInclude Include="src\SecretVault.h" />
     <ClInclude Include="src\SecretVaultDialog.h" />
     <ClInclude Include="src\AuditLog.h" />

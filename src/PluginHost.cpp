@@ -351,6 +351,12 @@ PaneSession* AppWindow::FindPaneById(uint64_t sessionId, Tab** tabOut) {
                 return p;
             }
     }
+    for (const auto& win : detached_) {
+        if (PaneSession* p = win->FindPane(sessionId)) {
+            if (tabOut) *tabOut = win->tab();
+            return p;
+        }
+    }
     return nullptr;
 }
 

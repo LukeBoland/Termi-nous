@@ -9,6 +9,7 @@
 
 #include "Accessibility.h"
 #include "Config.h"
+#include "DetachedWindow.h"
 #include "KeyHook.h"
 #include "Renderer.h"
 #include "Plugins.h"
@@ -49,7 +50,16 @@ private:
     void DuplicateActivePane();
     void FocusDirection(int dx, int dy);
     void FocusNextPane();
+    void SwapActivePaneNext();
     void ResizeAllPanesToLayout();
+
+    // Detached standalone windows (tabs and panes torn out into resizable top-level windows and merged back).
+    DetachedHost MakeDetachedHost();
+    void DetachActiveTab();
+    void DetachActivePane();
+    void ReattachWindow(DetachedWindow* win, bool asPane);
+    void ReattachAllWindows();
+    void OnDetachedWindowClosed(DetachedWindow* win);
 
     // Actions & overlays.
     bool ExecuteAction(const std::string& action);
@@ -210,6 +220,7 @@ private:
     void TogglePopOut();  // the active pane's
 
     HWND hwnd_ = nullptr;
+    HINSTANCE hInstance_ = nullptr;
     Settings settings_;
     Renderer renderer_;
     KeyHook keyHook_;
@@ -224,6 +235,7 @@ private:
     RenderState renderState_;
 
     std::vector<std::unique_ptr<Tab>> tabs_;
+    std::vector<std::unique_ptr<DetachedWindow>> detached_;
     size_t activeTab_ = 0;
     uint64_t nextPaneId_ = 1;
     uint64_t nextTabId_ = 1;

@@ -145,6 +145,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     add_executable(Termi-nous WIN32
         src/main.cpp
         src/AppWindow.cpp
+        src/DetachedWindow.cpp
         src/KeyHook.cpp
         src/PluginHost.cpp
         src/Plugins.cpp

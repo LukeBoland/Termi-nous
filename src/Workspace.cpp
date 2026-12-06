@@ -349,6 +349,123 @@ bool ClosePaneNode(std::unique_ptr<SplitNode>& node, PaneSession* target) {
     return ClosePaneNode(node->first, target) || ClosePaneNode(node->second, target);
 }
 
+std::shared_ptr<PaneSession> ExtractPaneNode(std::unique_ptr<SplitNode>& node, PaneSession* target) {
+    if (!node || node->isLeaf() || !target) return nullptr;
+    if (node->first && node->first->isLeaf() && node->first->pane.get() == target) {
+        std::shared_ptr<PaneSession> extracted = std::move(node->first->pane);
+        node = std::move(node->second);
+        return extracted;
+    }
+    if (node->second && node->second->isLeaf() && node->second->pane.get() == target) {
+        std::shared_ptr<PaneSession> extracted = std::move(node->second->pane);
+        node = std::move(node->first);
+        return extracted;
+    }
+    if (auto p = ExtractPaneNode(node->first, target)) return p;
+    return ExtractPaneNode(node->second, target);
+}
+
+std::unique_ptr<Tab> DetachPaneToTab(Tab& sourceTab, PaneSession* target, uint64_t newTabId) {
+    if (!target || !sourceTab.root || sourceTab.root->isLeaf()) return nullptr;
+    std::shared_ptr<PaneSession> pane = ExtractPaneNode(sourceTab.root, target);
+    if (!pane) return nullptr;
+    if (sourceTab.zoomedPane == target) sourceTab.zoomedPane = nullptr;
+    if (sourceTab.activePane == target) {
+        std::vector<PaneSession*> remaining;
+        CollectPanes(sourceTab.root.get(), remaining);
+        sourceTab.activePane = remaining.empty() ? nullptr : remaining.front();
+    }
+    auto tab = std::make_unique<Tab>();
+    tab->id = newTabId;
+    tab->sessionCategory = pane->profile().kind;
+    tab->section = SectionNameFor(pane->profile());
+    tab->root = std::make_unique<SplitNode>();
+    tab->root->pane = std::move(pane);
+    tab->activePane = tab->root->pane.get();
+    return tab;
+}
+
+std::unique_ptr<Tab> DetachTabAt(std::vector<std::unique_ptr<Tab>>& tabs, size_t index, size_t& activeTab) {
+    if (index >= tabs.size()) return nullptr;
+    std::unique_ptr<Tab> detached = std::move(tabs[index]);
+    tabs.erase(tabs.begin() + static_cast<ptrdiff_t>(index));
+    if (tabs.empty()) {
+        activeTab = 0;
+    } else if (index < activeTab) {
+        --activeTab;
+    } else if (activeTab >= tabs.size()) {
+        activeTab = tabs.size() - 1;
+    }
+    return detached;
+}
+
+size_t MergeTabInto(std::vector<std::unique_ptr<Tab>>& tabs, std::unique_ptr<Tab> tab, size_t& activeTab) {
+    if (!tab) return activeTab;
+    tabs.push_back(std::move(tab));
+    activeTab = tabs.size() - 1;
+    return activeTab;
+}
+
+bool MergePaneIntoTab(Tab& destTab, std::shared_ptr<PaneSession> pane, SplitAxis axis) {
+    if (!pane) return false;
+    if (!destTab.root) {
+        destTab.root = std::make_unique<SplitNode>();
+        destTab.root->pane = std::move(pane);
+        destTab.activePane = destTab.root->pane.get();
+        destTab.zoomedPane = nullptr;
+        return true;
+    }
+    PaneSession* target = destTab.activePane;
+    if (!target || !ContainsPane(destTab.root.get(), target)) {
+        std::vector<PaneSession*> all;
+        CollectPanes(destTab.root.get(), all);
+        target = all.empty() ? nullptr : all.front();
+    }
+    if (!target) return false;
+    PaneSession* raw = pane.get();
+    if (!SplitPaneNode(destTab.root.get(), target, axis, std::move(pane))) return false;
+    destTab.zoomedPane = nullptr;
+    destTab.activePane = raw;
+    return true;
+}
+
+namespace {
+
+SplitNode* FindLeafNode(SplitNode* node, PaneSession* target) {
+    if (!node || !target) return nullptr;
+    if (node->isLeaf()) return node->pane.get() == target ? node : nullptr;
+    if (SplitNode* f = FindLeafNode(node->first.get(), target)) return f;
+    return FindLeafNode(node->second.get(), target);
+}
+
+}  // namespace
+
+bool SwapPanes(SplitNode* root, PaneSession* a, PaneSession* b) {
+    if (!root || !a || !b || a == b) return false;
+    SplitNode* na = FindLeafNode(root, a);
+    SplitNode* nb = FindLeafNode(root, b);
+    if (!na || !nb) return false;
+    std::swap(na->pane, nb->pane);
+    return true;
+}
+
+bool MoveTab(std::vector<std::unique_ptr<Tab>>& tabs, size_t from, size_t to, size_t& activeTab) {
+    if (from >= tabs.size() || to >= tabs.size() || from == to) return false;
+    Tab* activePtr = activeTab < tabs.size() ? tabs[activeTab].get() : nullptr;
+    std::unique_ptr<Tab> moved = std::move(tabs[from]);
+    tabs.erase(tabs.begin() + static_cast<ptrdiff_t>(from));
+    tabs.insert(tabs.begin() + static_cast<ptrdiff_t>(to), std::move(moved));
+    if (activePtr) {
+        for (size_t i = 0; i < tabs.size(); ++i) {
+            if (tabs[i].get() == activePtr) {
+                activeTab = i;
+                break;
+            }
+        }
+    }
+    return true;
+}
+
 PaneSession* FindDirectionalNeighbor(SplitNode* root, PaneSession* current, int dx, int dy) {
     if (!root || !current) return nullptr;
     std::vector<PaneLayout> layouts;
@@ -400,20 +517,26 @@ bool AdjustSplitRatio(SplitNode* node, PaneSession* target, SplitAxis axis, floa
     return false;
 }
 
+Json SerializeTab(const Tab& tab) {
+    if (IsCompareLeaf(tab.root.get())) return Json();
+    Json tj = Json::MakeObject();
+    tj.set("title", tab.title);
+    tj.set("category", tab.sessionCategory);
+    tj.set("broadcast", tab.broadcastInput);
+    tj.set("tree", SerializeNode(tab.root.get()));
+    return tj;
+}
+
 Json SerializeWorkspace(const std::vector<std::unique_ptr<Tab>>& tabs, size_t activeTab) {
     Json root = Json::MakeObject();
     Json arr = Json::MakeArray();
     int active = 0;
     for (size_t i = 0; i < tabs.size(); ++i) {
         const auto& t = tabs[i];
-        if (IsCompareLeaf(t->root.get())) continue;
+        Json tj = SerializeTab(*t);
+        if (tj.isNull()) continue;
         if (i <= activeTab) active = static_cast<int>(arr.size());
-        Json tj = Json::MakeObject();
-        tj.set("title", t->title);
-        tj.set("category", t->sessionCategory);
-        tj.set("broadcast", t->broadcastInput);
-        tj.set("tree", SerializeNode(t->root.get()));
-        arr.push(tj);
+        arr.push(std::move(tj));
     }
     root.set("activeTab", active);
     root.set("tabs", arr);

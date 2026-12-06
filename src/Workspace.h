@@ -119,6 +119,29 @@ bool SplitPaneNode(SplitNode* root, PaneSession* target, SplitAxis axis, std::sh
 // Remove `target` leaf from the tree, promoting its sibling. Returns false if `root` itself is the leaf.
 bool ClosePaneNode( std::unique_ptr<SplitNode>& root, PaneSession* target);
 
+// Extract `target` leaf from a multi-pane tree, promoting its sibling and returning the extracted pane.
+// Returns nullptr if `root` is null, a single leaf, or does not contain `target`.
+std::shared_ptr<PaneSession> ExtractPaneNode(std::unique_ptr<SplitNode>& root, PaneSession* target);
+
+// Detach `target` out of a multi-pane `sourceTab` into a new standalone Tab (with `newTabId`).
+// Updates sourceTab.activePane and sourceTab.zoomedPane. Returns nullptr if sourceTab only has one pane.
+std::unique_ptr<Tab> DetachPaneToTab(Tab& sourceTab, PaneSession* target, uint64_t newTabId);
+
+// Remove and return tabs[index], updating `activeTab` to stay in range. Returns nullptr if out of range.
+std::unique_ptr<Tab> DetachTabAt(std::vector<std::unique_ptr<Tab>>& tabs, size_t index, size_t& activeTab);
+
+// Append a detached tab back into `tabs`, activating it, and return its new index.
+size_t MergeTabInto(std::vector<std::unique_ptr<Tab>>& tabs, std::unique_ptr<Tab> tab, size_t& activeTab);
+
+// Merge a detached pane into `destTab` by splitting its active pane (or making it the root if empty).
+bool MergePaneIntoTab(Tab& destTab, std::shared_ptr<PaneSession> pane, SplitAxis axis = SplitAxis::Horizontal);
+
+// Swap two leaf panes in place within a split tree.
+bool SwapPanes(SplitNode* root, PaneSession* a, PaneSession* b);
+
+// Reorder a tab from `from` to `to`, keeping `activeTab` pointing to the same tab.
+bool MoveTab(std::vector<std::unique_ptr<Tab>>& tabs, size_t from, size_t to, size_t& activeTab);
+
 // Find the nearest pane in a cardinal direction (dx, dy in {-1, 0, 1}) based on last computed bounds.
 PaneSession* FindDirectionalNeighbor(SplitNode* root, PaneSession* current, int dx, int dy);
 
@@ -129,6 +152,7 @@ bool AdjustSplitRatio(SplitNode* node, PaneSession* target, SplitAxis axis, floa
 constexpr const char* kCompareKind = "diff";
 
 // Serialize/deserialize workspace layout to JSON for session persistence.
+Json SerializeTab(const Tab& tab);
 Json SerializeWorkspace(const std::vector<std::unique_ptr<Tab>>& tabs, size_t activeTab);
 
 // Named workspaces, a saved set of sessions each (workspaces.json: {"workspaces": [{"name", "tabs", "activeTab"}]}),

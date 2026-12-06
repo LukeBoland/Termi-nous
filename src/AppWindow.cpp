@@ -114,6 +114,7 @@ AppWindow::~AppWindow() {
 }
 
 bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const LaunchRequest& request) {
+    hInstance_ = hInstance;
     settings_ = LoadSettings();
     if (!settings_.connectionBooks.empty()) {
         ConnectionBookSummary synced;
@@ -320,6 +321,12 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                     for (PaneSession* p : panes)
                         if (p->HasPendingOutput()) TakeOutput(p);
                 }
+                for (auto& win : detached_) {
+                    std::vector<PaneSession*> panes;
+                    win->CollectAllPanes(panes);
+                    for (PaneSession* p : panes)
+                        if (p->HasPendingOutput()) TakeOutput(p);
+                }
             } else if (wParam == kTimerCursorBlink) {
                 InvalidateBar();  // Also keeps the bar's session counts and activity dots current.
                 bool late = false;
@@ -329,9 +336,17 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                     for (PaneSession* p : panes) late = p->FlushHeldOutput() || late;
                 }
                 if (late) InvalidateRect(hwnd_, nullptr, FALSE);
+                for (auto& win : detached_) {
+                    bool winLate = false;
+                    std::vector<PaneSession*> panes;
+                    win->CollectAllPanes(panes);
+                    for (PaneSession* p : panes) winLate = p->FlushHeldOutput() || winLate;
+                    if (winLate) win->Repaint();
+                }
                 if (settings_.cursorBlink) {
                     renderState_.cursorBlinkOn = !renderState_.cursorBlinkOn;
                     InvalidateRect(hwnd_, nullptr, FALSE);
+                    for (auto& win : detached_) win->SetCursorBlink(renderState_.cursorBlinkOn);
                 }
             } else if (wParam == kTimerStatus) {
                 KillTimer(hwnd_, kTimerStatus);
@@ -348,6 +363,9 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                 CollectPanes(tab->root.get(), panes);
                 for (PaneSession* p : panes)
                     if (p->id() == id) TakeOutput(p);
+            }
+            for (auto& win : detached_) {
+                if (PaneSession* p = win->FindPane(id)) TakeOutput(p);
             }
             return 0;
         }
@@ -370,6 +388,27 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                     }
                 }
             }
+            for (auto& win : detached_) {
+                if (PaneSession* p = win->FindPane(id)) {
+                    const bool focused = (p == win->activePane()) && (GetForegroundWindow() == win->hwnd());
+                    p->DrainOutput(focused);
+                    std::string exitText = "\r\n\x1b[90m[Process exited with code " + std::to_string(code) + "]\x1b[0m\r\n";
+                    p->terminal().Feed(exitText);
+                    if (settings_.notifications && !focused) {
+                        ShowToastNotification("Session Finished", p->DisplayTitle() + " exited (" + std::to_string(code) + ")");
+                    }
+                    win->UpdateTitle();
+                    win->Repaint();
+                }
+            }
+            return 0;
+        }
+
+        case WM_APP_DETACHED_ACTION: {
+            auto* win = reinterpret_cast<DetachedWindow*>(lParam);
+            if (wParam == kDetachedActionClosed) OnDetachedWindowClosed(win);
+            else if (wParam == kDetachedActionMergeTab) ReattachWindow(win, false);
+            else if (wParam == kDetachedActionMergePane) ReattachWindow(win, true);
             return 0;
         }
 
@@ -481,6 +520,8 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             keyHook_.Stop();
             settingsDialog_.Close();
             if (bar_) DestroyWindow(bar_);
+            for (auto& win : detached_) win->DestroySilently();
+            detached_.clear();
             tabs_.clear();
             // After the sessions, some of which are plugins' own.
             plugins_.reset();
@@ -587,8 +628,15 @@ void AppWindow::CloseTab(size_t index) {
     const std::string section = tabs_[index]->section;
     tabs_.erase(tabs_.begin() + static_cast<ptrdiff_t>(index));
     if (tabs_.empty()) {
-        if (settings_.restoreSession) SaveWorkspaceState();
-        DestroyWindow(hwnd_);
+        if (detached_.empty()) {
+            if (settings_.restoreSession) SaveWorkspaceState();
+            DestroyWindow(hwnd_);
+            return;
+        }
+        activeTab_ = 0;
+        InvalidateBar();
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        DismissPanel();
         return;
     }
     if (index < activeTab_) {
@@ -665,6 +713,153 @@ void AppWindow::FocusNextPane() {
     tab->activePane = panes[idx];
     tab->activePane->ClearAlerts();
     InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void AppWindow::SwapActivePaneNext() {
+    Tab* tab = ActiveTab();
+    if (!tab || !tab->activePane) return;
+    std::vector<PaneSession*> panes;
+    CollectPanes(tab->root.get(), panes);
+    if (panes.size() <= 1) {
+        ShowStatusBanner("Split the tab into two or more panes before swapping");
+        return;
+    }
+    auto it = std::find(panes.begin(), panes.end(), tab->activePane);
+    size_t idx = (it == panes.end()) ? 0 : static_cast<size_t>(it - panes.begin());
+    PaneSession* next = panes[(idx + 1) % panes.size()];
+    if (SwapPanes(tab->root.get(), tab->activePane, next)) {
+        ResizeAllPanesToLayout();
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+}
+
+DetachedHost AppWindow::MakeDetachedHost() {
+    DetachedHost h;
+    h.mainHwnd = hwnd_;
+    h.settings = &settings_;
+    h.createPane = [this](const Profile& prof, const std::string& cwd) { return CreatePaneSession(prof, cwd); };
+    h.translateKey = [this](UINT vk, uint8_t mods, bool appCursor) { return TranslateKeyToVt(vk, mods, appCursor); };
+    h.setClipboard = [this](const std::wstring& text) { SetClipboardText(text); };
+    h.checkPasteSafety = [this](const std::wstring& text) { return CheckPasteSafety(text); };
+    return h;
+}
+
+void AppWindow::DetachActiveTab() {
+    Tab* tab = ActiveTab();
+    if (!tab) return;
+    std::vector<PaneSession*> panes;
+    CollectPanes(tab->root.get(), panes);
+    for (PaneSession* p : panes) {
+        if (p->embeddedWindow()) {
+            ShowStatusBanner("Use 'Pop Out or Put Back the Window in This Pane' for embedded windows", 5000);
+            return;
+        }
+    }
+    std::unique_ptr<Tab> extracted = DetachTabAt(tabs_, activeTab_, activeTab_);
+    if (!extracted) return;
+    auto win = std::make_unique<DetachedWindow>();
+    if (!win->Create(hInstance_, MakeDetachedHost(), std::move(extracted))) {
+        ShowStatusBanner("Could not open detached window", 5000);
+        return;
+    }
+    detached_.push_back(std::move(win));
+    if (tabs_.empty()) {
+        DismissPanel();
+    } else {
+        SwitchToTab(activeTab_);
+    }
+    InvalidateBar();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    accessibility_.NotifyNameChanged();
+    accessibility_.NotifyTextChanged();
+}
+
+void AppWindow::DetachActivePane() {
+    Tab* tab = ActiveTab();
+    if (!tab || !tab->activePane) return;
+    if (tab->activePane->embeddedWindow()) {
+        ShowStatusBanner("Use 'Pop Out or Put Back the Window in This Pane' for embedded windows", 5000);
+        return;
+    }
+    if (tab->root && tab->root->isLeaf()) {
+        DetachActiveTab();
+        return;
+    }
+    std::unique_ptr<Tab> extracted = DetachPaneToTab(*tab, tab->activePane, nextTabId_++);
+    if (!extracted) return;
+    auto win = std::make_unique<DetachedWindow>();
+    if (!win->Create(hInstance_, MakeDetachedHost(), std::move(extracted))) {
+        ShowStatusBanner("Could not open detached window", 5000);
+        return;
+    }
+    detached_.push_back(std::move(win));
+    ResizeAllPanesToLayout();
+    InvalidateBar();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    accessibility_.NotifyNameChanged();
+    accessibility_.NotifyTextChanged();
+}
+
+void AppWindow::ReattachWindow(DetachedWindow* win, bool asPane) {
+    if (!win) return;
+    auto it = std::find_if(detached_.begin(), detached_.end(),
+                           [win](const std::unique_ptr<DetachedWindow>& w) { return w.get() == win; });
+    if (it == detached_.end()) return;
+    std::unique_ptr<Tab> tab = (*it)->TakeTab();
+    (*it)->DestroySilently();
+    detached_.erase(it);
+    if (!tab) return;
+
+    if (asPane && tab->root && tab->root->isLeaf() && ActiveTab()) {
+        std::shared_ptr<PaneSession> pane = std::move(tab->root->pane);
+        MergePaneIntoTab(*ActiveTab(), std::move(pane), SplitAxis::Horizontal);
+        ResizeAllPanesToLayout();
+        SummonPanel();
+        ShowStatusBanner("Merged detached pane into active tab");
+    } else {
+        const size_t idx = MergeTabInto(tabs_, std::move(tab), activeTab_);
+        SwitchToTab(idx);
+        SummonPanel();
+        ShowStatusBanner("Merged detached window back into main window");
+    }
+    InvalidateBar();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void AppWindow::ReattachAllWindows() {
+    if (detached_.empty()) {
+        ShowStatusBanner("No detached windows are open");
+        return;
+    }
+    const size_t count = detached_.size();
+    while (!detached_.empty()) {
+        auto win = std::move(detached_.back());
+        detached_.pop_back();
+        std::unique_ptr<Tab> tab = win->TakeTab();
+        win->DestroySilently();
+        if (tab) {
+            MergeTabInto(tabs_, std::move(tab), activeTab_);
+        }
+    }
+    if (!tabs_.empty()) SwitchToTab(activeTab_);
+    SummonPanel();
+    InvalidateBar();
+    ShowStatusBanner("Merged " + std::to_string(count) + (count == 1 ? " detached window" : " detached windows") +
+                     " back into main window");
+}
+
+void AppWindow::OnDetachedWindowClosed(DetachedWindow* win) {
+    if (!win) return;
+    auto it = std::find_if(detached_.begin(), detached_.end(),
+                           [win](const std::unique_ptr<DetachedWindow>& w) { return w.get() == win; });
+    if (it != detached_.end()) {
+        (*it)->DestroySilently();
+        detached_.erase(it);
+    }
+    if (tabs_.empty() && detached_.empty()) {
+        if (settings_.restoreSession) SaveWorkspaceState();
+        DestroyWindow(hwnd_);
+    }
 }
 
 void AppWindow::ResizeAllPanesToLayout() {
@@ -775,6 +970,20 @@ bool AppWindow::ExecuteAction(const std::string& action) {
         TogglePopOut();
         return true;
     }
+    if (action == "detachTab") { DetachActiveTab(); return true; }
+    if (action == "detachPane") { DetachActivePane(); return true; }
+    if (action == "reattachWindow") {
+        if (detached_.empty()) ShowStatusBanner("No detached windows are open");
+        else ReattachWindow(detached_.back().get(), false);
+        return true;
+    }
+    if (action == "reattachAsPane") {
+        if (detached_.empty()) ShowStatusBanner("No detached windows are open");
+        else ReattachWindow(detached_.back().get(), true);
+        return true;
+    }
+    if (action == "reattachAllWindows") { ReattachAllWindows(); return true; }
+    if (action == "swapNextPane") { SwapActivePaneNext(); return true; }
     if (action == "togglePinMonitor") {
         // Pinned, the panel stays on the monitor it is on now; unpinned, it follows as it did before.
         if (settings_.tabBarMonitor == BarMonitor::Terminal) {
@@ -919,6 +1128,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
         ResizeAllPanesToLayout();
         ShowStatusBanner("Reloaded settings.json");
         ApplyHotkeys();
+        for (auto& win : detached_) win->ApplySettings();
         InvalidateBar();
         InvalidateRect(hwnd_, nullptr, FALSE);
         return true;
@@ -1060,6 +1270,12 @@ void AppWindow::RebuildOverlayItems() {
             {"Sync Shared Connection Books", "syncConnectionBooks"},
             {"Toggle Auto-Hide Tab Bar", "toggleTabBar"},
             {"Toggle Pin Panel to This Monitor", "togglePinMonitor"},
+            {"Detach Active Tab into New Window", "detachTab"},
+            {"Detach Active Pane into New Window", "detachPane"},
+            {"Merge Detached Window Back into Main Window", "reattachWindow"},
+            {"Merge Detached Window into Active Tab as Split Pane", "reattachAsPane"},
+            {"Merge All Detached Windows Back", "reattachAllWindows"},
+            {"Swap Active Pane with Next Pane", "swapNextPane"},
             {"Pop Out or Put Back the Window in This Pane", "togglePopOut"},
             {"Toggle Distraction-Free Focus Mode", "toggleFocusMode"},
             {"Toggle Privacy / Screen-Share Mode", "togglePrivacyMode"},
@@ -1524,8 +1740,17 @@ void AppWindow::TakeOutput(PaneSession* p) {
     constexpr auto kBudget = std::chrono::milliseconds(12);
     const auto start = std::chrono::steady_clock::now();
     PaneSession* active = ActivePane();
+    DetachedWindow* ownerDetached = nullptr;
+    for (auto& win : detached_) {
+        if (win->OwnsPane(p->id())) {
+            ownerDetached = win.get();
+            break;
+        }
+    }
     std::string alertLine;
-    bool isFocused = (p == active) && (GetForegroundWindow() == hwnd_);
+    const HWND fg = GetForegroundWindow();
+    bool isFocused = ownerDetached ? (p == ownerDetached->activePane() && fg == ownerDetached->hwnd())
+                                   : (p == active && fg == hwnd_);
     bool any = false;
     while (p->DrainOutput(isFocused, &alertLine, kSlice)) {
         any = true;
@@ -1536,20 +1761,25 @@ void AppWindow::TakeOutput(PaneSession* p) {
     if (p->TakeNotification(noteTitle, noteBody)) {
         // Such as an AI agent waiting for approval: told where the user is looking.
         const std::string title = noteTitle.empty() ? p->DisplayTitle() : noteTitle;
-        if (!isFocused && GetForegroundWindow() != hwnd_) {
+        if (!isFocused && fg != hwnd_ && (!ownerDetached || fg != ownerDetached->hwnd())) {
             if (settings_.notifications) ShowToastNotification(title, noteBody.empty() ? title : noteBody);
-        } else if (!isFocused) {
+        } else if (!isFocused && !ownerDetached) {
             ShowStatusBanner(title + (noteBody.empty() ? "" : ": " + noteBody), 6000);
         }
     }
-    if (p == active) p->ClearAlerts();
+    if (p == active || (ownerDetached && p == ownerDetached->activePane())) p->ClearAlerts();
     if (!alertLine.empty()) {
-        ShowStatusBanner("Trigger: " + alertLine);
+        if (!ownerDetached) ShowStatusBanner("Trigger: " + alertLine);
         if (settings_.notifications && !isFocused) {
             ShowToastNotification("Termi-nous Alert (" + p->DisplayTitle() + ")", alertLine);
         }
     }
-    InvalidateRect(hwnd_, nullptr, FALSE);
+    if (ownerDetached) {
+        ownerDetached->UpdateTitle();
+        ownerDetached->Repaint();
+    } else {
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
 }
 
 bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {
@@ -2237,6 +2467,16 @@ void AppWindow::ExportSessionText(bool allSessions, bool redact) {
 
 void AppWindow::SaveWorkspaceState() const {
     Json root = SerializeWorkspace(tabs_, activeTab_);
+    if (!detached_.empty()) {
+        Json arr = root["tabs"];
+        if (!arr.isArray()) arr = Json::MakeArray();
+        for (const auto& win : detached_) {
+            if (!win->tab()) continue;
+            Json tj = SerializeTab(*win->tab());
+            if (!tj.isNull()) arr.push(std::move(tj));
+        }
+        root.set("tabs", arr);
+    }
     MONITORINFOEXW mi{};
     mi.cbSize = sizeof(mi);
     if (barMonitor_ && GetMonitorInfoW(barMonitor_, &mi)) root.set("monitor", WideToUtf8(mi.szDevice));
