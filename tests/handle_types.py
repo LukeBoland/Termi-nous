@@ -1,12 +1,14 @@
-# A process's handles counted by object type (Event, Thread, File, ALPC Port, ...), for leak tests to say what grew:
+# A process's handles counted by object type (Event, Thread, File, ALPC Port, ...), for leak tests to say what grew,
+# and the counts they compare (Counts: GDI and USER objects, handles, windows):
 #
-#   from handle_types import handle_types
-#   before = handle_types(pid); ...; print(grown(before, handle_types(pid)))
+#   counts = Counts(pid); before = counts.take(detail=True); ...
+#   after = counts.take(detail=True); counts.explain(before, after)
 #
 #   python tests\handle_types.py <pid>
 import collections
 import ctypes
 import sys
+import time
 from ctypes import wintypes
 
 ntdll = ctypes.WinDLL('ntdll')
@@ -102,6 +104,110 @@ def handle_names(pid, kinds=('Section', 'Mutant', 'Event', 'Semaphore')):
         if process:
             kernel32.CloseHandle(process)
     return found
+
+
+# Named objects that other software in the process opens and doesn't close. NVIDIA's capture module (nvspcap64.dll,
+# for its overlay and ShadowPlay) hooks Direct3D in every process and opens this section and its mutex again for
+# each Direct3D device: one for each detached window's render target.
+FOREIGN = ['{2627E361-24E2-4F14-99ED-A20D0685D8DD}']
+
+user32 = ctypes.WinDLL('user32', use_last_error=True)
+user32.GetGuiResources.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+
+
+def wait_until(condition, seconds=8.0, step=0.1):
+    end = time.time() + seconds
+    while time.time() < end:
+        value = condition()
+        if value:
+            return value
+        time.sleep(step)
+    return condition()
+
+
+def windows_of(pid, cls=None, visible_only=False):
+    """The process's top-level windows (of a class)."""
+    found = []
+    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def each(hwnd, _):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value != pid or (visible_only and not user32.IsWindowVisible(hwnd)):
+            return True
+        if cls:
+            name = ctypes.create_unicode_buffer(128)
+            user32.GetClassNameW(hwnd, name, 128)
+            if name.value != cls:
+                return True
+        found.append(hwnd)
+        return True
+    user32.EnumWindows(proc(each), 0)
+    return found
+
+
+class ProcessEntry(ctypes.Structure):  # PROCESSENTRY32W
+    _fields_ = [('dwSize', wintypes.DWORD), ('cntUsage', wintypes.DWORD), ('th32ProcessID', wintypes.DWORD),
+                ('th32DefaultHeapID', ctypes.c_size_t), ('th32ModuleID', wintypes.DWORD),
+                ('cntThreads', wintypes.DWORD), ('th32ParentProcessID', wintypes.DWORD),
+                ('pcPriClassBase', ctypes.c_long), ('dwFlags', wintypes.DWORD), ('szExeFile', ctypes.c_wchar * 260)]
+
+
+def children(pid, exe=None):
+    """Process ids of the process's children (named exe, such as 'ssh.exe')."""
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    snap = kernel32.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+    found = []
+    entry = ProcessEntry()
+    entry.dwSize = ctypes.sizeof(entry)
+    ok = kernel32.Process32FirstW(snap, ctypes.byref(entry))
+    while ok:
+        if entry.th32ParentProcessID == pid and (exe is None or entry.szExeFile.lower() == exe.lower()):
+            found.append(entry.th32ProcessID)
+        ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
+    kernel32.CloseHandle(snap)
+    return found
+
+
+class Counts:
+    """A process's GDI objects, USER objects, kernel handles and top-level windows, for leak checks."""
+
+    def __init__(self, pid):
+        self.pid = pid
+        self.process = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+
+    def take(self, detail=False):
+        """The counts; with detail, the handles by type and by name too (for explain)."""
+        handles = wintypes.DWORD()
+        kernel32.GetProcessHandleCount(self.process, ctypes.byref(handles))
+        found = {'gdi': user32.GetGuiResources(self.process, 0), 'user': user32.GetGuiResources(self.process, 1),
+                 'handles': handles.value, 'windows': len(windows_of(self.pid))}
+        if detail:
+            found['types'], found['names'] = handle_types(self.pid), handle_names(self.pid)
+        return found
+
+    @staticmethod
+    def brief(counts):
+        return {k: v for k, v in counts.items() if k not in ('types', 'names')}
+
+    @staticmethod
+    def explain(before, after):
+        """Prints the handle types and named objects there are more of after than before, and takes the ones other
+        software in the process holds (FOREIGN) off after's handles."""
+        print('handles there are more of: %s' % grown(before['types'], after['types']), flush=True)
+        foreign = 0
+        for (kind, name), n in after['names'].items():
+            more = n - before['names'].get((kind, name), 0)
+            if more > 0:
+                print('  %s %r +%d' % (kind, name, more), flush=True)
+                if any(f in name for f in FOREIGN):
+                    foreign += more
+        if foreign:
+            print('  (%d of them opened by other software in the process, not counted)' % foreign, flush=True)
+            after['handles'] -= foreign
+
+    def close(self):
+        kernel32.CloseHandle(self.process)
 
 
 def grown(before, after):
