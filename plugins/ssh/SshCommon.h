@@ -26,9 +26,13 @@ SshLogLine ClassifySshLine(const std::string& line);
 // another program, named in SSH_ASKPASS. Termi-nous is that program when started with TERMINOUS_ASKPASS set. Until
 // SetAskPassProgram is called, nothing is set up and ssh can't ask.
 void SetAskPassProgram(const std::wstring& path);
+// What gives an askpass program a way to read a password manager's entry (TERMINOUS_ASKPASS_BROKER): the broker's
+// "<window>:<token>" for a reference, or empty. Null for none.
+void SetAskPassBroker(std::wstring (*grant)(const std::string& ref));
 // The environment for such an ssh: this process's own, plus what makes ssh ask through the askpass program, whose
 // window is titled after `purpose`. Empty to inherit the environment unchanged.
-// `savedPassword` names the host's saved password ("vault:..." or "cred:..."), offered in the box; empty for none.
+// `savedPassword` names the host's saved password ("vault:...", "cred:..." or a password manager's), offered in the
+// box; empty for none.
 std::wstring AskPassEnvironment(const std::string& purpose, const std::string& savedPassword = {});
 
 #endif  // _WIN32

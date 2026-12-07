@@ -52,6 +52,14 @@ bool IsManagerRef(const std::string& text);
 // The secret it names, read from Windows Credential Manager. False if there is none, or it is a password manager's
 // (read through the host's ReadSavedPassword instead).
 bool ReadCredentialRef(const std::string& text, std::string& secret);
+// A password manager's entry asked for by ssh's askpass program (Termi-nous run again, without plugins), from the SSH
+// plugin's broker in the Termi-nous that started ssh. TERMINOUS_ASKPASS_BROKER holds "<window>:<token>" (the window as
+// a number). The askpass box sends WM_COPYDATA to that window, with its own window as wParam: kAskPassRequest and
+// "<token>\n<reference>". The broker answers with WM_COPYDATA to that window before returning: kAskPassReply and "1"
+// followed by the password, or "0" followed by why not.
+inline constexpr unsigned long kAskPassRequest = 0x544E4151;  // "TNAQ"
+inline constexpr unsigned long kAskPassReply = 0x544E4152;    // "TNAR"
+
 // What can be named: the Secret Vault's entries ("vault:...") and generic Credential Manager entries ("cred:..."),
 // leaving out Termi-nous's own (its AI keys and VNC passwords).
 std::vector<std::string> ListCredentialRefs();

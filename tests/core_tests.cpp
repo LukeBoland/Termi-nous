@@ -3010,8 +3010,7 @@ static void TestHosts() {
     CHECK(ParseCredentialRef("vault:web_pw", cr) && cr.kind == CredentialRef::Vault && cr.name == "web_pw");
     CHECK(ParseCredentialRef("cred:MyServer", cr) && cr.kind == CredentialRef::Generic && cr.name == "MyServer");
     CHECK(!ParseCredentialRef("MyServer", cr) && ValidateCredentialRef("").empty());
-    // Password managers' entries, read by their plugin: accepted as references, not read by Credential Manager, and
-    // refused for SSH hosts (whose askpass program has no plugins).
+    // Password managers' entries, read by their plugin: accepted as references, and not read by Credential Manager.
     CHECK(ParseCredentialRef("bw:3f2a-11", cr) && cr.kind == CredentialRef::Manager && cr.manager == "bw" && cr.name == "3f2a-11");
     CHECK(ParseCredentialRef("op:abc123", cr) && cr.manager == "op" && IsManagerRef("op:abc123"));
     CHECK(ParseCredentialRef(R"(keepass:C:\db\work.kdbx|Servers/Router)", cr) && cr.manager == "keepass" &&
@@ -3023,8 +3022,8 @@ static void TestHosts() {
         std::string unread;
         CHECK(!ReadCredentialRef("bw:3f2a-11", unread) && unread.empty());
     }
-    h.passwordFrom = "bw:3f2a-11";
-    CHECK(!ValidateHost(h).empty());
+    h.passwordFrom = "bw:3f2a-11";  // read through the SSH plugin's askpass broker
+    CHECK(ValidateHost(h).empty());
     h.passwordFrom.clear();
     std::string nothing;
     CHECK(!ReadCredentialRef("cred:Termi-nous test entry that is not there 7f3a", nothing) && nothing.empty());

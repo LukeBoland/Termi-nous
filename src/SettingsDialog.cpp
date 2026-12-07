@@ -116,11 +116,58 @@ struct AskPassBox {
     enum Kind { Secret, YesNoAnswer, Confirm, Notice } kind = Secret;
     std::wstring prompt;
     std::wstring answer;
-    std::string saved;  // the saved password the host names ("vault:..." or "cred:..."), if any
+    std::string saved;   // the saved password the host names ("vault:...", "cred:..." or a password manager's), if any
+    std::wstring broker; // TERMINOUS_ASKPASS_BROKER: "<window>:<token>", for a password manager's entry
+    HWND brokerWindow = nullptr;
+    std::string brokerAnswer;  // its reply: "1" and the password, or "0" and why not
+    bool brokerAnswered = false;
+
+    // A password manager's entry, from the Termi-nous that started ssh (see kAskPassRequest).
+    bool AskBroker(HWND hwnd, const std::string& ref, std::string& secret, std::string& why) {
+        const size_t colon = broker.find(L':');
+        if (colon == std::wstring::npos) {
+            why = "The password " + ref + " is a password manager's, and the Termi-nous that started ssh can't be asked for it.";
+            return false;
+        }
+        brokerWindow = reinterpret_cast<HWND>(static_cast<uintptr_t>(_wcstoui64(broker.substr(0, colon).c_str(), nullptr, 10)));
+        DWORD pid = 0;
+        if (!IsWindow(brokerWindow) || !GetWindowThreadProcessId(brokerWindow, &pid)) {
+            why = "The Termi-nous that started ssh isn't running any more.";
+            return false;
+        }
+        AllowSetForegroundWindow(pid);  // so that a master password box there comes to the front
+        std::string request = WideToUtf8(broker.substr(colon + 1)) + "\n" + ref;
+        COPYDATASTRUCT data{kAskPassRequest, static_cast<DWORD>(request.size()), request.data()};
+        brokerAnswered = false;
+        DWORD_PTR result = 0;
+        // Long enough for a master password to be typed there; this box's own messages go on meanwhile.
+        SendMessageTimeoutW(brokerWindow, WM_COPYDATA, reinterpret_cast<WPARAM>(hwnd), reinterpret_cast<LPARAM>(&data),
+                            SMTO_NORMAL, 300000, &result);
+        SecureZeroMemory(request.data(), request.size());
+        if (!brokerAnswered || brokerAnswer.empty()) {
+            why = "The password " + ref + " couldn't be got from Termi-nous.";
+            return false;
+        }
+        const bool ok = brokerAnswer[0] == '1';
+        if (ok) secret = brokerAnswer.substr(1);
+        else why = brokerAnswer.substr(1);
+        SecureZeroMemory(brokerAnswer.data(), brokerAnswer.size());
+        brokerAnswer.clear();
+        return ok;
+    }
 
     // The password `ref` names, as the answer: true if it could be read.
     bool UseSaved(HWND hwnd, const std::string& ref) {
-        std::string secret;
+        std::string secret, why;
+        if (IsManagerRef(ref)) {
+            if (!AskBroker(hwnd, ref, secret, why)) {
+                MessageBoxW(hwnd, Utf8ToWide(why).c_str(), L"Termi-nous", MB_ICONWARNING);
+                return false;
+            }
+            answer = Utf8ToWide(secret);
+            WipeString(secret);
+            return true;
+        }
         if (!ReadCredentialRef(ref, secret)) {
             MessageBoxW(hwnd, Utf8ToWide("The saved password " + ref + " couldn't be read from Windows Credential Manager.").c_str(),
                         L"Termi-nous", MB_ICONWARNING);
@@ -160,6 +207,17 @@ struct AskPassBox {
             return FALSE;
         }
         auto* self = reinterpret_cast<AskPassBox*>(GetWindowLongPtrW(hwnd, DWLP_USER));
+        if (self && msg == WM_COPYDATA) {
+            // The broker's reply, from the window asked and no other.
+            const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+            if (!data || data->dwData != kAskPassReply || reinterpret_cast<HWND>(wParam) != self->brokerWindow ||
+                !self->brokerWindow || !data->lpData || data->cbData == 0 || data->cbData > 8192)
+                return FALSE;
+            self->brokerAnswer.assign(static_cast<const char*>(data->lpData), data->cbData);
+            self->brokerAnswered = true;
+            SetWindowLongPtrW(hwnd, DWLP_MSGRESULT, TRUE);
+            return TRUE;
+        }
         if (!self || msg != WM_COMMAND) return FALSE;
         if (LOWORD(wParam) == kIdFillSaved) {
             if (self->UseSaved(hwnd, self->saved)) EndDialog(hwnd, IDOK);
@@ -229,7 +287,11 @@ int RunAskPass(const std::wstring& prompt) {
     const std::string saved = WideToUtf8(EnvironmentValue(L"TERMINOUS_ASKPASS_CREDENTIAL"));
     std::wstring lower = box.prompt;
     std::transform(lower.begin(), lower.end(), lower.begin(), ::towlower);
-    if (ValidateCredentialRef(saved).empty() && !IsManagerRef(saved) && lower.find(L"password") != std::wstring::npos) box.saved = saved;
+    box.broker = EnvironmentValue(L"TERMINOUS_ASKPASS_BROKER");
+    // A password manager's entry only with a broker to ask.
+    if (ValidateCredentialRef(saved).empty() && (!IsManagerRef(saved) || !box.broker.empty()) &&
+        lower.find(L"password") != std::wstring::npos)
+        box.saved = saved;
     const std::wstring title = purpose.empty() ? L"Termi-nous: SSH" : L"Termi-nous: " + purpose;
 
     TemplateBuilder t(title.c_str(), WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_SETFOREGROUND, 0, 0, 280,

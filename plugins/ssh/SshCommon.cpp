@@ -78,6 +78,12 @@ std::wstring& AskPassProgram() {
 
 void SetAskPassProgram(const std::wstring& path) { AskPassProgram() = path; }
 
+namespace {
+std::wstring (*g_grant)(const std::string&) = nullptr;
+}  // namespace
+
+void SetAskPassBroker(std::wstring (*grant)(const std::string& ref)) { g_grant = grant; }
+
 std::wstring AskPassEnvironment(const std::string& purpose, const std::string& savedPassword) {
     if (AskPassProgram().empty()) return {};
     const std::wstring ours[] = {
@@ -86,10 +92,11 @@ std::wstring AskPassEnvironment(const std::string& purpose, const std::string& s
         L"TERMINOUS_ASKPASS=1",
         L"TERMINOUS_ASKPASS_TITLE=" + Utf8ToWide(purpose),
         L"TERMINOUS_ASKPASS_CREDENTIAL=" + Utf8ToWide(savedPassword),
+        L"TERMINOUS_ASKPASS_BROKER=" + (g_grant && !savedPassword.empty() ? g_grant(savedPassword) : std::wstring()),
     };
     auto replaced = [](const wchar_t* entry) {
         for (const wchar_t* name : {L"SSH_ASKPASS=", L"SSH_ASKPASS_REQUIRE=", L"TERMINOUS_ASKPASS=", L"TERMINOUS_ASKPASS_TITLE=",
-                                 L"TERMINOUS_ASKPASS_CREDENTIAL="})
+                                 L"TERMINOUS_ASKPASS_CREDENTIAL=", L"TERMINOUS_ASKPASS_BROKER="})
             if (_wcsnicmp(entry, name, wcslen(name)) == 0) return true;
         return false;
     };

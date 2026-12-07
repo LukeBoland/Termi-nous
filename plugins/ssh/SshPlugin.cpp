@@ -10,6 +10,7 @@
 #include <shlobj.h>
 
 #include "../PluginKit.h"
+#include "AskPassBroker.h"
 #include "FilesPanel.h"
 #include "SshConfig.h"
 #include "SshDialog.h"
@@ -108,6 +109,7 @@ void ToggleTunnel(size_t i) {
 int Load(const TnHostApi* host, char* error, size_t errorSize) {
     plugin::Host() = host;
     SetAskPassProgram(host->ProgramPath(host->host));
+    if (askpass::OpenBroker()) SetAskPassBroker(askpass::Grant);
     if (!g_mailbox.Open(L"TermiNousSshPlugin", [](WPARAM what, LPARAM) { what == kWakeFiles ? files::Poll() : Poll(); }) ||
         !files::Open([] { g_mailbox.Post(kWakeFiles); })) {
         files::Close();
@@ -142,6 +144,8 @@ void Unload() {
     g_configHosts.clear();
     g_states.clear();
     SetAskPassProgram(L"");
+    SetAskPassBroker(nullptr);
+    askpass::CloseBroker();
     plugin::Host() = nullptr;
 }
 

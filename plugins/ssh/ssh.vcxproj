@@ -43,6 +43,7 @@
     <ClCompile Include="Sftp.cpp" />
     <ClCompile Include="SftpDrag.cpp" />
     <ClCompile Include="SshCommon.cpp" />
+    <ClCompile Include="AskPassBroker.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
     <ClCompile Include="..\..\src\SecretVault.cpp" />
   </ItemGroup>
@@ -56,6 +57,7 @@
     <ClInclude Include="Sftp.h" />
     <ClInclude Include="SftpDrag.h" />
     <ClInclude Include="SshCommon.h" />
+    <ClInclude Include="AskPassBroker.h" />
     <ClInclude Include="..\PluginKit.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

@@ -2,6 +2,7 @@
 #include "SshDialog.h"
 
 #include "DialogKit.h"
+#include "../PluginKit.h"
 
 #include <algorithm>
 #include <commdlg.h>
@@ -18,7 +19,7 @@ namespace {
 
 enum : WORD {
     kIdName = 140, kIdHost, kIdPort, kIdUserLabel, kIdUser, kIdKeyLabel, kIdKey, kIdBrowse, kIdNote, kIdJump,
-    kIdAgent, kIdPasswordFrom,
+    kIdAgent, kIdPasswordFrom, kIdChoosePassword,
     kIdTunnelHost = 170, kIdLocal, kIdRemote, kIdDynamic, kIdListenLabel, kIdBind, kIdListenPort, kIdTargetLabel,
     kIdTarget, kIdTargetPort,
     kIdAutoStart = 190, kIdTargetPortLabel,
@@ -52,10 +53,11 @@ struct HostEditor {
         t.Add(kButton, L"&Forward my SSH agent (only to hosts you trust)", kIdAgent, WS_TABSTOP | BS_AUTOCHECKBOX,
               10, 100, 212, 11);
         t.Add(kStatic, L"Pass&word from:", kNoId, SS_LEFT, 10, 118, 52, 9);
-        t.Add(kComboBox, L"", kIdPasswordFrom, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, 62, 116, 160, 120);
+        t.Add(kComboBox, L"", kIdPasswordFrom, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, 62, 116, 140, 120);
+        t.Add(kButton, L"...", kIdChoosePassword, WS_TABSTOP | BS_PUSHBUTTON, 204, 116, 18, 13);
         t.Add(kStatic, L"All but the host are optional. Jump via: [user@]host[:port] to go through first, several "
-                       L"separated by commas. Password from: a Secret Vault (vault:) or Windows Credential Manager "
-                       L"(cred:) entry, offered in the password box of tunnels and the files sidebar. Passwords are "
+                       L"separated by commas. Password from: the Secret Vault's, Credential Manager's or a password "
+                       L"manager's entry (... chooses one), offered in the password box of tunnels and the files sidebar. Passwords are "
                        L"never stored in the settings.",
               kIdNote, SS_LEFT, 10, 136, 212, 40);
         t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 185, 54, 15);
@@ -75,6 +77,11 @@ struct HostEditor {
         if (!self || msg != WM_COMMAND) return FALSE;
         switch (LOWORD(wParam)) {
             case kIdBrowse: self->OnBrowse(); return TRUE;
+            case kIdChoosePassword: {
+                std::string ref = GetText(hwnd, kIdPasswordFrom);
+                if (plugin::ChooseSavedPassword(hwnd, ref)) SetText(hwnd, kIdPasswordFrom, ref);
+                return TRUE;
+            }
             case IDOK: self->OnOk(); return TRUE;
             case IDCANCEL: EndDialog(hwnd, IDCANCEL); return TRUE;
         }
