@@ -1,6 +1,7 @@
 #include "SerialSession.h"
 
 #include <algorithm>
+#include <chrono>
 
 #include "Utf.h"
 
@@ -49,9 +50,15 @@ bool SerialSession::Open(std::string& error) {
     to.ReadTotalTimeoutConstant = 50;
     to.WriteTotalTimeoutMultiplier = 10;
     to.WriteTotalTimeoutConstant = 50;
-    SetCommTimeouts(comm_, &to);
+    if (!SetCommTimeouts(comm_, &to)) {  // without them a read could wait for ever
+        error = "SetCommTimeouts failed on " + cfg_.port;
+        CloseHandle(comm_);
+        comm_ = INVALID_HANDLE_VALUE;
+        return false;
+    }
 
     alive_ = true;
+    reading_ = true;
     // Text is sent on its own thread, since writing can wait on flow control and the delays.
     writer_.Start(
         [this](const char* p, size_t n) {
@@ -82,12 +89,22 @@ void SerialSession::Close() {
     closing_ = true;
     alive_ = false;
     writer_.Stop([](std::thread& t) { CancelSynchronousIo(t.native_handle()); });
+    // The reader stops before the port is closed: closed first, a read it was about to start would use a handle that
+    // may already belong to something else opened meanwhile. Its read is cancelled until it has left (one cancel can
+    // come just before the read starts); the read timeouts end it within 50 ms anyway.
+    if (reader_.joinable() && reader_.get_id() == std::this_thread::get_id()) {
+        reader_.detach();  // closed from its own exit callback: it reads no more, as alive_ is false
+    } else if (reader_.joinable()) {
+        while (reading_) {
+            CancelSynchronousIo(reader_.native_handle());
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        reader_.join();
+    }
     if (comm_ != INVALID_HANDLE_VALUE) {
-        CancelIoEx(comm_, nullptr);
         CloseHandle(comm_);
         comm_ = INVALID_HANDLE_VALUE;
     }
-    if (reader_.joinable()) reader_.join();
 }
 
 void SerialSession::ReaderLoop() {
@@ -100,6 +117,7 @@ void SerialSession::ReaderLoop() {
     alive_ = false;
     // Only when it ended by itself, such as the device being unplugged.
     if (!closing_ && onExit_) onExit_(0);
+    reading_ = false;
 }
 
 }  // namespace tn

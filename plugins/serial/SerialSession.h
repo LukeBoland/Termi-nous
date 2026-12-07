@@ -37,6 +37,7 @@ private:
     std::thread reader_;
     std::atomic<bool> alive_{false};
     std::atomic<bool> closing_{false};
+    std::atomic<bool> reading_{false};  // the reader thread hasn't finished
 };
 
 }  // namespace tn
