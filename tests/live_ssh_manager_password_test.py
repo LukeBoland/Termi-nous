@@ -129,6 +129,21 @@ def text(hwnd):
     return buf.value
 
 
+def prompt_text(box):
+    """What an askpass box asks: the text of its Static controls."""
+    found = []
+    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def each(child, _):
+        cls = ctypes.create_unicode_buffer(32)
+        user32.GetClassNameW(child, cls, 32)
+        if cls.value == 'Static':
+            found.append(text(child))
+        return True
+    user32.EnumChildWindows(box, proc(each), 0)
+    return '\n'.join(f for f in found if f)
+
+
 def fill_button(box):
     button = user32.GetDlgItem(box, ID_FILL)
     return button if button and user32.IsWindowVisible(button) else None
@@ -156,15 +171,24 @@ try:
                      'targetHost': 'localhost', 'targetPort': 9, 'autoStart': True}],
     }
     with Live(tabs=[pane('Command Prompt')], start_wait=6, settings=settings) as t:
-        # The first question is about the server's new host key: yes.
-        box = wait_until(lambda: user32.FindWindowW('#32770', TITLE), 20.0)
-        if box and not fill_button(box):
-            user32.PostMessageW(user32.GetDlgItem(box, IDOK), BM_CLICK, 0, 0)
+        # Questions before the password: the server's new host key (yes), and the passphrase of any key of the
+        # user's in ~/.ssh that ssh tries first, unless the SSH agent has it (cancelled: ssh moves on to the
+        # password). The box for the password is the one offering to fill from the saved entry.
+        box, asked = None, []
+        for _ in range(6):
+            box = wait_until(lambda: user32.FindWindowW('#32770', TITLE), 20.0)
+            if not box or fill_button(box):
+                break
+            question = prompt_text(box)
+            asked.append(question.splitlines()[-1] if question else '?')
+            answer = IDOK if '(yes/no' in question else IDCANCEL
+            user32.PostMessageW(user32.GetDlgItem(box, answer), BM_CLICK, 0, 0)
             wait_until(lambda: not user32.IsWindow(box), 5.0)
-            box = wait_until(lambda: user32.FindWindowW('#32770', TITLE), 15.0)
+        if asked:
+            print('answered first: ' + ' | '.join(asked), flush=True)
         fill = fill_button(box) if box else None
         t.check(bool(fill) and ref in text(fill), 'the password box offers the KeePass entry',
-                text(fill) if fill else 'no box')
+                text(fill) if fill else ('a box without it: ' + prompt_text(box)) if box else 'no box')
         if fill:
             user32.PostMessageW(fill, BM_CLICK, 0, 0)
         t.check(wait_until(lambda: 'ok' in server.tries, 20.0) == True and 'wrong' not in server.tries,
