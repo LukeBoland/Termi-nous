@@ -4117,7 +4117,11 @@ static void TestVnc() {
         RfbServerInfo info;
         std::string error;
         bool asked = false;
-        CHECK(RfbHandshake(in, out, [&](std::string&) { return asked = true; }, info, error) == RfbHandshakeResult::Ok);
+        auto ask = [&](std::string&) {
+            asked = true;
+            return true;
+        };
+        CHECK(RfbHandshake(in, out, ask, info, error) == RfbHandshakeResult::Ok);
         CHECK(!asked && info.width == 4 && info.height == 2 && info.name == "test");
         CHECK(out.data.compare(0, 14, std::string("RFB 003.008\n") + '\x01' + '\x01') == 0);
         CHECK(out.data.size() == 14 + RfbSetPixelFormat().size() + RfbSetEncodings().size() + 10);

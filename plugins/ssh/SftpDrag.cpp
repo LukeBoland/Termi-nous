@@ -119,7 +119,12 @@ public:
         if (format->cfFormat == preferred_) {
             HGLOBAL g = GlobalAlloc(GHND, sizeof(DWORD));
             if (!g) return E_OUTOFMEMORY;
-            *static_cast<DWORD*>(GlobalLock(g)) = DROPEFFECT_COPY;
+            auto* effect = static_cast<DWORD*>(GlobalLock(g));
+            if (!effect) {
+                GlobalFree(g);
+                return E_OUTOFMEMORY;
+            }
+            *effect = DROPEFFECT_COPY;
             GlobalUnlock(g);
             medium->tymed = TYMED_HGLOBAL;
             medium->hGlobal = g;
@@ -167,6 +172,10 @@ private:
         HGLOBAL g = GlobalAlloc(GHND, bytes);
         if (!g) return E_OUTOFMEMORY;
         auto* group = static_cast<FILEGROUPDESCRIPTORW*>(GlobalLock(g));
+        if (!group) {
+            GlobalFree(g);
+            return E_OUTOFMEMORY;
+        }
         group->cItems = static_cast<UINT>(n);
         for (size_t i = 0; i < n; ++i) {
             const RemoteDragItem& item = items_[i];

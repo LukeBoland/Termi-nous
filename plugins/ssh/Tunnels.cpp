@@ -130,9 +130,18 @@ bool TunnelManager::Launch(Entry& e) {
     InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
     std::vector<unsigned char> attrBuf(attrSize);
     auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuf.data());
-    InitializeProcThreadAttributeList(attrs, 1, 0, &attrSize);
-    UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit,
-                              nul == INVALID_HANDLE_VALUE ? sizeof(HANDLE) : sizeof(inherit), nullptr, nullptr);
+    const bool listMade = !attrBuf.empty() && InitializeProcThreadAttributeList(attrs, 1, 0, &attrSize);
+    if (!listMade || !UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit,
+                                                nul == INVALID_HANDLE_VALUE ? sizeof(HANDLE) : sizeof(inherit),
+                                                nullptr, nullptr)) {
+        // Without the list, ssh would get every inheritable handle there is: not started.
+        e.message = "Couldn't start ssh: " + WideToUtf8(LastErrorMessage());
+        if (listMade) DeleteProcThreadAttributeList(attrs);
+        CloseHandle(readEnd);
+        CloseHandle(writeEnd);
+        if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+        return false;
+    }
 
     STARTUPINFOEXW si{};
     si.StartupInfo.cb = sizeof(si);

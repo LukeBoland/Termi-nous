@@ -288,7 +288,7 @@ bool IsYamlNumber(const std::string& s) {
     }
     // Leading zeros, and a dot without digits after it.
     char* end = nullptr;
-    std::strtod(t.c_str(), &end);
+    (void)std::strtod(t.c_str(), &end);
     return end && *end == '\0' && std::any_of(t.begin(), t.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)); }) &&
            t.find_first_not_of("0123456789.-eE") == npos;
 }

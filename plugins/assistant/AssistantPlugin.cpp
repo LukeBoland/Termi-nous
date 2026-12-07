@@ -369,7 +369,7 @@ void PutMarkdown(const std::string& markdown, bool buttons) {
                 Look marker = Body();
                 marker.color = g_dim;
                 const bool bullet = b.kind == MdBlock::Bullet;
-                Put(bullet ? std::wstring(b.level % 2 ? L"◦" : L"•") + L"\t" : Utf8ToWide(b.number) + L".\t", marker);
+                Put(bullet ? std::wstring((b.level % 2) ? L"◦" : L"•") + L"\t" : Utf8ToWide(b.number) + L".\t", marker);
                 PutSpans(b.spans, Body());
                 EndParagraph(start, 120 + 360 * b.level, bullet ? 240 : 340, 0, 40);
                 break;

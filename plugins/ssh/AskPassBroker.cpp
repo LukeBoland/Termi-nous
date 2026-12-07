@@ -21,9 +21,10 @@ HWND g_broker = nullptr;
 std::mutex g_lock;
 std::map<std::string, std::string> g_grants;  // reference -> its token, for as long as the plugin is loaded
 
+// A token no other program can guess, or "" if Windows couldn't make one (then nothing is granted).
 std::string NewToken() {
     unsigned char bytes[16] = {};
-    BCryptGenRandom(nullptr, bytes, sizeof(bytes), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    if (!BCRYPT_SUCCESS(BCryptGenRandom(nullptr, bytes, sizeof(bytes), BCRYPT_USE_SYSTEM_PREFERRED_RNG))) return {};
     static const char hex[] = "0123456789abcdef";
     std::string token;
     for (unsigned char b : bytes) {
@@ -116,6 +117,10 @@ std::wstring Grant(const std::string& ref) {
     std::lock_guard<std::mutex> lock(g_lock);
     std::string& token = g_grants[ref];
     if (token.empty()) token = NewToken();
+    if (token.empty()) {  // no token to give: ssh asks for the password the usual way
+        g_grants.erase(ref);
+        return {};
+    }
     return std::to_wstring(reinterpret_cast<uintptr_t>(g_broker)) + L":" + Utf8ToWide(token);
 }
 

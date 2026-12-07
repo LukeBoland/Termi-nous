@@ -846,20 +846,39 @@ struct SftpConnection::Impl {
 bool SftpConnection::Impl::Launch(std::string& error) {
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE inRead = nullptr, outWrite = nullptr, errWrite = nullptr;
+    auto closeTheirs = [&] {
+        for (HANDLE* theirs : {&inRead, &outWrite, &errWrite})
+            if (*theirs) {
+                CloseHandle(*theirs);
+                *theirs = nullptr;
+            }
+    };
     if (!CreatePipe(&inRead, &toSsh, &sa, 1 << 16) || !CreatePipe(&fromSsh, &outWrite, &sa, 1 << 16) ||
         !CreatePipe(&errors, &errWrite, &sa, 0)) {
         error = "Couldn't start ssh: " + WideToUtf8(LastErrorMessage());
+        closeTheirs();  // ours (toSsh, fromSsh, errors) are closed with the connection
         return false;
     }
     for (HANDLE ours : {toSsh, fromSsh, errors}) SetHandleInformation(ours, HANDLE_FLAG_INHERIT, 0);
 
+    // Only these three handles are passed on: without the list, ssh would get every inheritable handle there is.
     HANDLE inherit[] = {inRead, outWrite, errWrite};
     SIZE_T attrSize = 0;
     InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
     std::vector<unsigned char> attrBuf(attrSize);
     auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuf.data());
-    InitializeProcThreadAttributeList(attrs, 1, 0, &attrSize);
-    UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit, sizeof(inherit), nullptr, nullptr);
+    if (attrBuf.empty() || !InitializeProcThreadAttributeList(attrs, 1, 0, &attrSize)) {
+        error = "Couldn't start ssh: " + WideToUtf8(LastErrorMessage());
+        closeTheirs();
+        return false;
+    }
+    if (!UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit, sizeof(inherit), nullptr,
+                                   nullptr)) {
+        error = "Couldn't start ssh: " + WideToUtf8(LastErrorMessage());
+        DeleteProcThreadAttributeList(attrs);
+        closeTheirs();
+        return false;
+    }
     STARTUPINFOEXW si{};
     si.StartupInfo.cb = sizeof(si);
     si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
