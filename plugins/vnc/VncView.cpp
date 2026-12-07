@@ -176,12 +176,24 @@ bool VncView::Send(const std::string& bytes) {
     return true;
 }
 
+// On the connection's thread, or once it has ended: its reader holds the socket's value, which, closed under it, could
+// be another socket's by its next recv.
 void VncView::CloseSocket() {
     std::lock_guard<std::mutex> hold(sendLock_);
     if (socket_ != INVALID_SOCKET) {
         shutdown(socket_, SD_BOTH);
         closesocket(socket_);
         socket_ = INVALID_SOCKET;
+    }
+}
+
+// From other threads: ends the connection without closing the socket. A recv under way is cancelled and later ones
+// fail, so the connection's thread finishes and closes it.
+void VncView::Disconnect() {
+    std::lock_guard<std::mutex> hold(sendLock_);
+    if (socket_ != INVALID_SOCKET) {
+        shutdown(socket_, SD_BOTH);
+        CancelIoEx(reinterpret_cast<HANDLE>(socket_), nullptr);
     }
 }
 
@@ -664,7 +676,7 @@ LRESULT VncView::OnMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_CLOSE:
             // Popped out and closed: disconnect, as the tab closing would.
             stopping_ = true;
-            CloseSocket();
+            Disconnect();
             {
                 std::lock_guard<std::mutex> hold(lock_);
                 endCode_ = 0;
@@ -682,9 +694,16 @@ void VncView::Shutdown() {
     stopping_ = true;
     status_ = [](const std::string&) {};
     ended_ = nullptr;
-    CloseSocket();
     answered_.notify_all();
-    if (thread_.joinable()) thread_.join();
+    if (thread_.joinable()) {
+        // Again until the thread has ended: a cancel can come just before a recv starts.
+        do {
+            Disconnect();
+            answered_.notify_all();
+        } while (WaitForSingleObject(thread_.native_handle(), 20) == WAIT_TIMEOUT);
+        thread_.join();
+    }
+    CloseSocket();
     if (hwnd_) {
         if (listening_) RemoveClipboardFormatListener(hwnd_);
         SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);

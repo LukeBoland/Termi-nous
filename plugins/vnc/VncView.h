@@ -55,7 +55,8 @@ private:
     LRESULT OnMessage(UINT msg, WPARAM wParam, LPARAM lParam);
     void Run();  // the connection's thread
     bool Connect(std::string& error);
-    void CloseSocket();
+    void CloseSocket();  // on the connection's thread, or after it
+    void Disconnect();   // from other threads
     bool Send(const std::string& bytes);
     void Post(UINT msg);
     void Status(const std::string& text);
