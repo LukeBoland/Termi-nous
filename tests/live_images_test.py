@@ -78,11 +78,11 @@ files['toolong'] = sequence('toolong', open(os.path.join(OUT, 'big.bmp'), 'rb').
 with Live(tabs=[pane('Command Prompt', OUT)], start_wait=5, settings={'shellIntegration': True}) as t:
     answered = [0]
 
-    def still_answers(what, wait=1.5):
+    def still_answers(what, wait=1.5, patience=10.0):
         answered[0] += 1
         mark = os.path.join(OUT, 'alive-%d.txt' % answered[0])
         t.run('echo alive>"%s"' % mark, wait=wait)
-        for _ in range(20):
+        for _ in range(int(patience / 0.5)):
             if os.path.exists(mark):
                 break
             time.sleep(0.5)
@@ -116,7 +116,9 @@ with Live(tabs=[pane('Command Prompt', OUT)], start_wait=5, settings={'shellInte
 
     t.run('type "%s"' % files['toolong'], wait=10.0)
     t.shot('img-8-too-long')
-    still_answers('a 40 MB sequence, over the limit', wait=5.0)
+    # The pseudoconsole passes on about 1 MB a second of what `type` prints (Windows' own and the bundled one alike,
+    # measured), so 40 MB takes most of a minute: the echo waits behind it. What counts is that it comes.
+    still_answers('a 40 MB sequence, over the limit', wait=5.0, patience=90.0)
 
     t.run('cls', wait=0.8)
     t.run('type "%s" & type "%s"' % (files['png'], files['jpg']), wait=1.5)
