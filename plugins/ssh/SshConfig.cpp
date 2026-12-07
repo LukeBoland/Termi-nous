@@ -39,6 +39,11 @@ std::string ValidateHost(const Host& h) {
                                 h.jumpHost.find(",-") != std::string::npos || has(h.jumpHost, notJump)))
         return "The jump hosts must be [user@]host[:port], separated by commas, without spaces.";
     if (std::string bad = ValidateCredentialRef(h.passwordFrom); !bad.empty()) return bad;
+    // ssh asks for passwords through a program of its own (Termi-nous run again), which the password managers'
+    // plugin isn't loaded in.
+    if (IsManagerRef(h.passwordFrom))
+        return "An SSH host's saved password must be a Secret Vault (vault:) or Credential Manager (cred:) entry. A "
+               "password manager's can be typed at the prompt with Ctrl+Shift+U.";
     return {};
 }
 

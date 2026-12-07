@@ -60,6 +60,13 @@ std::string QuoteArgument(const std::string& arg);
 // The entries whose title or user name hold each word of `query`, whatever their case.
 std::vector<Entry> FilterEntries(const std::vector<Entry>& entries, const std::string& query);
 
+// An entry as a host's saved password names it ("passwordFrom"): "op:<id>", "bw:<id>", "dashlane:<id>",
+// "keeper:<uid>" or "keepass:<database>|<entry path>". Empty for one that can't be named so (Credential Manager's,
+// which are "cred:" and listed by Termi-nous itself).
+std::string SecretRef(const Entry& e);
+// Back: the entry's source, id and (for KeePass) database. False if it isn't such a reference.
+bool EntryFromRef(const std::string& ref, Entry& e);
+
 // What a tool printed, without the line ending after it.
 void TrimLineEnd(std::string& s);
 

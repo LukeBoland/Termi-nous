@@ -229,7 +229,7 @@ int RunAskPass(const std::wstring& prompt) {
     const std::string saved = WideToUtf8(EnvironmentValue(L"TERMINOUS_ASKPASS_CREDENTIAL"));
     std::wstring lower = box.prompt;
     std::transform(lower.begin(), lower.end(), lower.begin(), ::towlower);
-    if (ValidateCredentialRef(saved).empty() && lower.find(L"password") != std::wstring::npos) box.saved = saved;
+    if (ValidateCredentialRef(saved).empty() && !IsManagerRef(saved) && lower.find(L"password") != std::wstring::npos) box.saved = saved;
     const std::wstring title = purpose.empty() ? L"Termi-nous: SSH" : L"Termi-nous: " + purpose;
 
     TemplateBuilder t(title.c_str(), WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_SETFOREGROUND, 0, 0, 280,

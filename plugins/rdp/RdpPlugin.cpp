@@ -86,8 +86,10 @@ int Start(const std::string& name, const std::string& host, int port, const std:
     c.nla = nla;
     c.title = Utf8ToWide("Remote Desktop - " + name);
     std::string note;
-    if (!passwordFrom.empty() && !ReadCredentialRef(passwordFrom, c.password))
-        note = "There is no saved password " + passwordFrom + ", so it is asked for instead.\r\n";
+    std::string why;
+    if (!passwordFrom.empty() &&
+        !plugin::ReadSavedPassword(passwordFrom, "to connect to " + name, nullptr, c.password, why))
+        note = why + " So the password is asked for instead.\r\n";
     const bool saved = !c.password.empty();
     const std::string address = RdpAddress(host, port);
     r->control = std::make_unique<RdpControl>(

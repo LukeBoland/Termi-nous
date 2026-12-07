@@ -5,7 +5,9 @@
 #include <fstream>
 #include <sstream>
 
+#include "DialogKit.h"
 #include "Json.h"
+#include "SecretVault.h"
 #include "Utf.h"
 
 namespace tn {
@@ -241,6 +243,25 @@ TnHostApi PluginManager::MakeApi(PluginManager* self) {
         if (Self(h)->InvokePluginAction(Str(pluginId), Str(actionId), Str(payload), err)) return 1;
         CopyOut(err, error, errorSize);
         return 0;
+    };
+    api.ReadSavedPassword = [](void* h, const char* ref, const char* purpose, void* owner, void* context,
+                               void (*got)(void*, const char*, size_t), char* error, size_t errorSize) -> int {
+        std::string secret, why;
+        if (!got || !Self(h)->ReadSavedPassword(Str(ref), Str(purpose), static_cast<HWND>(owner), secret, why)) {
+            CopyOut(why, error, errorSize);
+            return 0;
+        }
+        got(context, secret.c_str(), secret.size());
+        WipeString(secret);
+        return 1;
+    };
+    api.ChooseSavedPassword = [](void* h, void* owner, char* ref, size_t size) -> int {
+        if (!ref || size == 0) return 0;
+        std::string chosen = ref;
+        if (!Self(h)->ChooseSavedPassword(static_cast<HWND>(owner), chosen)) return 0;
+        if (chosen.size() >= size) return 0;
+        CopyOut(chosen, ref, size);
+        return 1;
     };
     return api;
 }
@@ -545,6 +566,149 @@ void PluginManager::ShowSettings(const std::string& pluginId, HWND owner) {
 
 void PluginManager::BarMarkClicked(const std::string& pluginId, const std::string& markId) {
     if (Module* m = LoadedModule(pluginId); m && m->plugin->BarMarkClicked) m->plugin->BarMarkClicked(markId.c_str());
+}
+
+std::vector<std::pair<std::string, std::string>> PluginManager::ListSecrets() const {
+    std::vector<std::pair<std::string, std::string>> all;
+    for (const auto& [id, m] : modules_) {
+        if (!m || !m->plugin || !m->plugin->ListSecrets) continue;
+        m->plugin->ListSecrets(&all, [](void* c, const char* ref, const char* label) {
+            CredentialRef parsed;
+            // Only references a host can be given.
+            if (ref && ParseCredentialRef(ref, parsed))
+                static_cast<std::vector<std::pair<std::string, std::string>>*>(c)->push_back({ref, label && *label ? label : ref});
+        });
+    }
+    return all;
+}
+
+bool PluginManager::ReadSavedPassword(const std::string& ref, const std::string& purpose, HWND owner,
+                                      std::string& secret, std::string& why) const {
+    CredentialRef parsed;
+    if (!ParseCredentialRef(ref, parsed)) {
+        why = ValidateCredentialRef(ref.empty() ? "?" : ref);
+        return false;
+    }
+    if (parsed.kind != CredentialRef::Manager) {
+        if (ReadCredentialRef(ref, secret)) return true;
+        why = "There is no saved password " + ref + " in Windows Credential Manager.";
+        return false;
+    }
+    if (!owner) owner = host_.MainWindow();
+    for (const auto& [id, m] : modules_) {
+        if (!m || !m->plugin || !m->plugin->ReadSecret) continue;
+        char problem[512] = {};
+        const int answer = m->plugin->ReadSecret(
+            ref.c_str(), purpose.c_str(), owner, &secret,
+            [](void* c, const char* s, size_t n) {
+                if (s) static_cast<std::string*>(c)->assign(s, n);
+            },
+            problem, sizeof(problem));
+        if (answer < 0) continue;
+        if (answer > 0 && !secret.empty()) return true;
+        WipeString(secret);
+        why = problem[0] ? problem : "The password " + ref + " couldn't be read.";
+        return false;
+    }
+    why = "The password " + ref + " is a password manager's: the Password Managers plugin, which reads it, isn't loaded.";
+    return false;
+}
+
+namespace {
+
+enum : WORD { kIdPickList = 100, kIdPickManagers, kIdPickNote };
+
+// The box for choosing a saved password: references with labels, and a button that adds the password managers'.
+struct SavedPasswordBox {
+    std::vector<std::pair<std::string, std::string>> items;  // reference, label
+    std::string chosen;
+    const PluginManager* plugins = nullptr;
+    bool managers = false;  // whether a plugin can list password managers' entries
+
+    void Fill(HWND hwnd) {
+        HWND list = GetDlgItem(hwnd, kIdPickList);
+        SendMessageW(list, LB_RESETCONTENT, 0, 0);
+        int select = 0;
+        for (size_t i = 0; i < items.size(); ++i) {
+            SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(items[i].second).c_str()));
+            if (items[i].first == chosen) select = static_cast<int>(i);
+        }
+        SendMessageW(list, LB_SETCURSEL, static_cast<WPARAM>(select), 0);
+    }
+
+    static INT_PTR CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+        if (msg == WM_INITDIALOG) {
+            SetWindowLongPtrW(hwnd, DWLP_USER, lParam);
+            auto* self = reinterpret_cast<SavedPasswordBox*>(lParam);
+            self->Fill(hwnd);
+            if (!self->managers) {
+                EnableWindow(GetDlgItem(hwnd, kIdPickManagers), FALSE);
+                SetDlgItemTextW(hwnd, kIdPickNote, L"The Password Managers plugin isn't loaded.");
+            }
+            CenterOnOwner(hwnd);
+            SetFocus(GetDlgItem(hwnd, kIdPickList));
+            return FALSE;
+        }
+        auto* self = reinterpret_cast<SavedPasswordBox*>(GetWindowLongPtrW(hwnd, DWLP_USER));
+        if (!self || msg != WM_COMMAND) return FALSE;
+        const WORD id = LOWORD(wParam);
+        if (id == kIdPickManagers) {
+            SetDlgItemTextW(hwnd, kIdPickNote, L"Looking in the password managers...");
+            HCURSOR old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+            const auto found = self->plugins->ListSecrets();
+            SetCursor(old);
+            for (const auto& item : found)
+                if (std::none_of(self->items.begin(), self->items.end(), [&](const auto& i) { return i.first == item.first; }))
+                    self->items.push_back(item);
+            self->Fill(hwnd);
+            EnableWindow(GetDlgItem(hwnd, kIdPickManagers), FALSE);
+            SetDlgItemTextW(hwnd, kIdPickNote,
+                            found.empty() ? L"No password manager answered: is one unlocked (Ctrl+Shift+U)?"
+                                          : (std::to_wstring(found.size()) + L" entries from the password managers.").c_str());
+            SetFocus(GetDlgItem(hwnd, kIdPickList));
+            return TRUE;
+        }
+        if (id == IDOK || (id == kIdPickList && HIWORD(wParam) == LBN_DBLCLK)) {
+            const LRESULT at = SendDlgItemMessageW(hwnd, kIdPickList, LB_GETCURSEL, 0, 0);
+            if (at == LB_ERR || at >= static_cast<LRESULT>(self->items.size())) return TRUE;
+            self->chosen = self->items[static_cast<size_t>(at)].first;
+            EndDialog(hwnd, IDOK);
+            return TRUE;
+        }
+        if (id == IDCANCEL) {
+            EndDialog(hwnd, IDCANCEL);
+            return TRUE;
+        }
+        return FALSE;
+    }
+};
+
+}  // namespace
+
+bool PluginManager::ChooseSavedPassword(HWND owner, std::string& ref) const {
+    SavedPasswordBox box;
+    box.plugins = this;
+    box.chosen = ref;
+    for (const std::string& r : ListCredentialRefs())
+        box.items.push_back({r, r + (r.rfind("vault:", 0) == 0 ? "   (Secret Vault)" : "   (Credential Manager)")});
+    const bool managers = std::any_of(modules_.begin(), modules_.end(),
+                                      [](const auto& m) { return m.second && m.second->plugin->ListSecrets; });
+    TemplateBuilder t(L"Choose a Saved Password", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME, 0, 0, 280, 176);
+    t.Add(kStatic, L"&Saved passwords: the Secret Vault's, Credential Manager's, and the password managers' entries.",
+          kNoId, SS_LEFT, 8, 6, 264, 18);
+    t.Add(L"ListBox", L"", kIdPickList, WS_TABSTOP | WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 8, 26,
+          264, 108);
+    t.Add(kButton, L"&Look in password managers", kIdPickManagers, WS_TABSTOP | BS_PUSHBUTTON, 8, 138, 110, 14);
+    t.Add(kStatic, L"", kIdPickNote, SS_LEFT | SS_NOPREFIX, 122, 140, 150, 9);
+    t.Add(kButton, L"Use", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 160, 156, 54, 15);
+    t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 218, 156, 54, 15);
+    box.managers = managers;
+    if (!owner) owner = host_.MainWindow();
+    const INT_PTR answer = DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, SavedPasswordBox::Proc,
+                                                   reinterpret_cast<LPARAM>(&box));
+    if (answer != IDOK || box.chosen.empty()) return false;
+    ref = box.chosen;
+    return true;
 }
 
 void PluginManager::SettingsChanged() {

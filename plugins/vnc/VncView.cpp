@@ -114,7 +114,10 @@ VncView::VncView(VncConnection connection, std::function<void(const std::string&
     : connection_(std::move(connection)), status_(std::move(status)), ended_(std::move(ended)),
       askPassword_(std::move(askPassword)) {}
 
-VncView::~VncView() { Shutdown(); }
+VncView::~VncView() {
+    Shutdown();
+    SecureZeroMemory(connection_.fromSecret.data(), connection_.fromSecret.size());
+}
 
 bool VncView::Start(HWND over, std::string& error) {
     HINSTANCE module = nullptr;
@@ -259,11 +262,13 @@ void VncView::Run() {
             [&](std::string& secret) {
                 // The host's own saved password first, then one remembered here, then the box.
                 if (useFrom) {
-                    if (ReadCredentialRef(connection_.passwordFrom, secret)) {
+                    if (!connection_.fromSecret.empty()) {
+                        secret = connection_.fromSecret;
                         fromRef = true;
                         return true;
                     }
-                    Status("There is no saved password " + connection_.passwordFrom + ".");
+                    Status(connection_.fromProblem.empty() ? "There is no saved password " + connection_.passwordFrom + "."
+                                                           : connection_.fromProblem);
                     useFrom = false;
                 }
                 if (useSaved && SavedPassword(target, secret)) {

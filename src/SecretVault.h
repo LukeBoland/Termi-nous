@@ -36,16 +36,21 @@ bool SetVaultSecret(const std::string& name, const std::string& value, std::stri
 bool DeleteVaultSecret(const std::string& name, std::string* error = nullptr);
 
 // A saved password, as a host names where it comes from ("passwordFrom"): "vault:<name>" for an entry of the Secret
-// Vault, or "cred:<target>" for a generic Windows Credential Manager entry (as other programs and `cmdkey /generic`
-// save them).
+// Vault, "cred:<target>" for a generic Windows Credential Manager entry (as other programs and `cmdkey /generic`
+// save them), or a password manager's entry, which the Password Managers plugin reads: "op:<id>" (1Password),
+// "bw:<id>" (Bitwarden), "dashlane:<id>", "keeper:<uid>" or "keepass:<database>|<entry path>".
 struct CredentialRef {
-    enum Kind { Vault, Generic } kind = Vault;
-    std::string name;
+    enum Kind { Vault, Generic, Manager } kind = Vault;
+    std::string name;     // the entry's name or id
+    std::string manager;  // for Manager: "op", "bw", "dashlane", "keeper" or "keepass"
 };
 bool ParseCredentialRef(const std::string& text, CredentialRef& ref);
 // Why `text` can't name a saved password, or nothing if it can (or is empty, naming none).
 std::string ValidateCredentialRef(const std::string& text);
-// The secret it names, read from Windows Credential Manager. False if there is none.
+// Whether it names a password manager's entry, which only the Password Managers plugin can read.
+bool IsManagerRef(const std::string& text);
+// The secret it names, read from Windows Credential Manager. False if there is none, or it is a password manager's
+// (read through the host's ReadSavedPassword instead).
 bool ReadCredentialRef(const std::string& text, std::string& secret);
 // What can be named: the Secret Vault's entries ("vault:...") and generic Credential Manager entries ("cred:..."),
 // leaving out Termi-nous's own (its AI keys and VNC passwords).

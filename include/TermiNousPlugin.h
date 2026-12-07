@@ -27,7 +27,7 @@
 extern "C" {
 #endif
 
-#define TN_PLUGIN_API_VERSION 6
+#define TN_PLUGIN_API_VERSION 7
 
 #ifdef _WIN32
 #define TN_PLUGIN_EXPORT __declspec(dllexport)
@@ -201,6 +201,18 @@ typedef struct TnHostApi {
      * Returns 1 if handled, or 0 with why. */
     int (*InvokePluginAction)(void* host, const char* pluginId, const char* actionId, const char* payload,
                               char* error, size_t errorSize);
+
+    /* API 7: the password a host's saved password ("passwordFrom") names: "vault:<name>" (the Secret Vault),
+     * "cred:<target>" (Windows Credential Manager), or a password manager's entry ("op:", "bw:", "dashlane:", "keeper:",
+     * "keepass:"), read by the plugin that has it. Calls `got` with it (the buffer is wiped afterwards) and returns 1,
+     * or returns 0 with why. It may ask the user something first, such as a master password, in a box owned by `owner`
+     * (an HWND, or NULL for MainWindow); `purpose` says what the password is for ("to connect to server1"). */
+    int (*ReadSavedPassword)(void* host, const char* ref, const char* purpose, void* owner, void* context,
+                             void (*got)(void* context, const char* secret, size_t size), char* error, size_t errorSize);
+    /* Lets the user choose a saved password, in a box owned by `owner`: the Secret Vault's and Credential Manager's at
+     * once, and the password managers' entries when asked for. 1 with its reference in `ref` (which may hold the one
+     * chosen before), or 0 if cancelled. */
+    int (*ChooseSavedPassword)(void* host, void* owner, char* ref, size_t size);
 } TnHostApi;
 
 /* A plugin: what TnGetPlugin returns. It must stay valid while the DLL is loaded. */
@@ -248,6 +260,14 @@ typedef struct TnPlugin {
      * none. */
     int (*SearchFiles)(const char* query, unsigned maxResults, void* context,
                        void (*add)(void* context, const char* path, int isFolder), char* provider, size_t providerSize);
+    /* API 7: secrets the plugin can read for a host's saved password, such as a password manager's entries. ListSecrets
+     * calls `add` with each one's reference (as ReadSecret takes it, such as "bw:<id>") and a label to show; it may
+     * take some seconds. ReadSecret returns -1 if `ref` isn't one of its own, 1 having called `got` with the secret,
+     * or 0 with why; it may ask the user first, in a box owned by `owner`, for `purpose` (see ReadSavedPassword). NULL
+     * for none. */
+    void (*ListSecrets)(void* context, void (*add)(void* context, const char* ref, const char* label));
+    int (*ReadSecret)(const char* ref, const char* purpose, void* owner, void* context,
+                      void (*got)(void* context, const char* secret, size_t size), char* error, size_t errorSize);
 } TnPlugin;
 
 typedef const TnPlugin* (*TnGetPluginFunction)(void);

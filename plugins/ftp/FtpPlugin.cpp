@@ -40,7 +40,7 @@ enum : WORD {
     kIdDownload = 130, kIdUpload, kIdNewFolder, kIdRename, kIdDelete, kIdCancel,
     kIdStatus = 140,
     // The site box.
-    kIdName = 200, kIdHost, kIdPort, kIdUser, kIdSecurity, kIdFolder, kIdPasswordFrom,
+    kIdName = 200, kIdHost, kIdPort, kIdUser, kIdSecurity, kIdFolder, kIdPasswordFrom, kIdChoosePassword,
     // Asking for a password or a name.
     kIdAnswer = 300,
 };
@@ -342,8 +342,9 @@ void Connect(const std::string& passwordGiven = std::string(), bool asked = fals
     std::string password = passwordGiven;
     bool fromRef = false;
     if (!site.user.empty() && !asked && !skipSaved && !site.passwordFrom.empty()) {
-        fromRef = ReadCredentialRef(site.passwordFrom, password);
-        if (!fromRef) SetStatus("There is no saved password " + site.passwordFrom + ".");
+        std::string why;
+        fromRef = plugin::ReadSavedPassword(site.passwordFrom, "to connect to " + site.name, g_window, password, why);
+        if (!fromRef) SetStatus(why);
     }
     if (!site.user.empty() && !asked && !fromRef) {
         if (!Ask(L"Connect to " + Utf8ToWide(site.name), L"The password of " + Utf8ToWide(site.user) + L" on " +
@@ -658,6 +659,11 @@ bool EditSite(int index) {
                 EndDialog(hwnd, IDOK);
                 return TRUE;
             }
+            if (id == kIdChoosePassword) {
+                std::string ref = GetText(hwnd, kIdPasswordFrom);
+                if (plugin::ChooseSavedPassword(hwnd, ref)) SetText(hwnd, kIdPasswordFrom, ref);
+                return TRUE;
+            }
             if (id == IDCANCEL) {
                 EndDialog(hwnd, IDCANCEL);
                 return TRUE;
@@ -684,8 +690,10 @@ bool EditSite(int index) {
     t.Add(kEditBox, L"", kIdFolder, WS_TABSTOP | ES_AUTOHSCROLL, fx, 92, fw, 13, WS_EX_CLIENTEDGE);
     t.Add(kStatic, L"Empty for the login's own folder.", kNoId, SS_LEFT, fx, 107, fw, 9);
     t.Add(kStatic, L"Pass&word from:", kNoId, SS_LEFT, lx, 124, 60, 9);
-    t.Add(kComboBox, L"", kIdPasswordFrom, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, fx, 122, fw, 120);
-    t.Add(kStatic, L"A Secret Vault (vault:) or Credential Manager (cred:) entry. Empty: asked for each time.", kNoId,
+    t.Add(kComboBox, L"", kIdPasswordFrom, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, fx, 122, fw - 20, 120);
+    t.Add(kButton, L"...", kIdChoosePassword, WS_TABSTOP | BS_PUSHBUTTON, fx + fw - 18, 122, 18, 13);
+    t.Add(kStatic, L"The Secret Vault's, Credential Manager's or a password manager's (... chooses one). Empty: "
+          L"asked for each time.", kNoId,
           SS_LEFT, fx, 137, fw, 18);
     t.Add(kButton, L"Save", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 132, 160, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 190, 160, 54, 15);

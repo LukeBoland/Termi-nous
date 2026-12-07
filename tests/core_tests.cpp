@@ -3010,6 +3010,22 @@ static void TestHosts() {
     CHECK(ParseCredentialRef("vault:web_pw", cr) && cr.kind == CredentialRef::Vault && cr.name == "web_pw");
     CHECK(ParseCredentialRef("cred:MyServer", cr) && cr.kind == CredentialRef::Generic && cr.name == "MyServer");
     CHECK(!ParseCredentialRef("MyServer", cr) && ValidateCredentialRef("").empty());
+    // Password managers' entries, read by their plugin: accepted as references, not read by Credential Manager, and
+    // refused for SSH hosts (whose askpass program has no plugins).
+    CHECK(ParseCredentialRef("bw:3f2a-11", cr) && cr.kind == CredentialRef::Manager && cr.manager == "bw" && cr.name == "3f2a-11");
+    CHECK(ParseCredentialRef("op:abc123", cr) && cr.manager == "op" && IsManagerRef("op:abc123"));
+    CHECK(ParseCredentialRef(R"(keepass:C:\db\work.kdbx|Servers/Router)", cr) && cr.manager == "keepass" &&
+          cr.name == R"(C:\db\work.kdbx|Servers/Router)");
+    for (const char* badRef : {"bw:", "op:a\x01" "b", "keepass:C:\\db.kdbx", "keepass:|entry", "keepass:C:\\db.kdbx|"})
+        CHECK(!ParseCredentialRef(badRef, cr) && !ValidateCredentialRef(badRef).empty());
+    CHECK(!IsManagerRef("vault:web_pw") && !IsManagerRef("cred:x") && !IsManagerRef(""));
+    {
+        std::string unread;
+        CHECK(!ReadCredentialRef("bw:3f2a-11", unread) && unread.empty());
+    }
+    h.passwordFrom = "bw:3f2a-11";
+    CHECK(!ValidateHost(h).empty());
+    h.passwordFrom.clear();
     std::string nothing;
     CHECK(!ReadCredentialRef("cred:Termi-nous test entry that is not there 7f3a", nothing) && nothing.empty());
 
@@ -3261,6 +3277,29 @@ static void TestVaultParsing() {
           kpw == "custom-pw");
     CHECK(!ParseKeeperPassword(R"({"fields": [{"type": "login", "value": ["ops"]}]})", kpw) && kpw.empty());
     CHECK(!ParseKeeperPassword("invalid", kpw) && kpw.empty());
+    // Entries as a host's saved password names them, and back; each is a reference Termi-nous accepts.
+    {
+        const Entry entries[] = {{"1password", "abc123", "GitHub", "me"},
+                                 {"bitwarden", "3f2a-11", "Router", "admin"},
+                                 {"dashlane", "{D-1}", "NAS", ""},
+                                 {"keeper", "UID_Login1", "Prod Bastion", ""},
+                                 {"keepass", "Servers/Router", "Servers/Router", "root", R"(C:\db\work.kdbx)"}};
+        const char* refs[] = {"op:abc123", "bw:3f2a-11", "dashlane:{D-1}", "keeper:UID_Login1",
+                              R"(keepass:C:\db\work.kdbx|Servers/Router)"};
+        for (size_t i = 0; i < 5; ++i) {
+            CHECK(SecretRef(entries[i]) == refs[i]);
+            Entry back;
+            CHECK(EntryFromRef(refs[i], back) && back.source == entries[i].source && back.id == entries[i].id &&
+                  back.where == entries[i].where);
+            CredentialRef parsed;
+            CHECK(ParseCredentialRef(refs[i], parsed) && parsed.kind == CredentialRef::Manager);
+        }
+        CHECK(SecretRef(Entry{"credman", "MyServer", "MyServer", ""}).empty());
+        Entry none;
+        for (const char* bad : {"vault:x", "cred:x", "bw:", "bw:--session=x", "op:-x", "keeper:bad uid!", "keepass:db.kdbx",
+                                "keepass:db.kdbx|-x"})
+            CHECK(!EntryFromRef(bad, none));
+    }
     // Arguments as Windows programs read them back.
     CHECK(QuoteArgument("Router") == "Router" && QuoteArgument("") == "\"\"");
     CHECK(QuoteArgument("Work/Mail \"main\"") == "\"Work/Mail \\\"main\\\"\"");

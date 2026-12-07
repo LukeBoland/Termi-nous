@@ -115,6 +115,13 @@ public:
     // folder) and its name when one answered; false to use the built-in search.
     bool SearchFiles(const std::string& query, unsigned maxResults,
                      std::vector<std::pair<std::string, bool>>& matches, std::string& provider);
+    // Saved passwords (API 7). ListSecrets: what the plugins can read, as (reference, label). ReadSavedPassword: the
+    // one `ref` names, from Credential Manager (vault:, cred:) or the plugin that has it; false with why.
+    // ChooseSavedPassword: the box for choosing one; false if cancelled.
+    std::vector<std::pair<std::string, std::string>> ListSecrets() const;
+    bool ReadSavedPassword(const std::string& ref, const std::string& purpose, HWND owner, std::string& secret,
+                           std::string& why) const;
+    bool ChooseSavedPassword(HWND owner, std::string& ref) const;
     void ShowSettings(const std::string& pluginId, HWND owner);
     void BarMarkClicked(const std::string& pluginId, const std::string& markId);
     void SettingsChanged();

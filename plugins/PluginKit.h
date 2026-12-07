@@ -63,6 +63,34 @@ inline bool SaveSetting(const char* key, const Json& value, std::string* error =
     return false;
 }
 
+// The password a host's saved password (passwordFrom) names, through the host: vault:, cred:, or a password manager's
+// entry. True with it in `secret` (the caller wipes it), or false with why. Only on the window's thread.
+inline bool ReadSavedPassword(const std::string& ref, const std::string& purpose, HWND owner, std::string& secret,
+                              std::string& why) {
+    if (!Host() || !Host()->ReadSavedPassword) {
+        why = "Termi-nous can't read saved passwords here.";
+        return false;
+    }
+    char problem[512] = {};
+    secret.clear();
+    const int ok = Host()->ReadSavedPassword(
+        Host()->host, ref.c_str(), purpose.c_str(), owner, &secret,
+        [](void* c, const char* s, size_t n) { static_cast<std::string*>(c)->assign(s, n); }, problem, sizeof(problem));
+    if (ok) return true;
+    why = problem;
+    return false;
+}
+
+// The box for choosing a saved password; `ref` holds the one chosen before, and the one chosen after. False if cancelled.
+inline bool ChooseSavedPassword(HWND owner, std::string& ref) {
+    if (!Host() || !Host()->ChooseSavedPassword) return false;
+    char buffer[2048] = {};
+    for (size_t i = 0; i < ref.size() && i + 1 < sizeof(buffer); ++i) buffer[i] = ref[i];
+    if (!Host()->ChooseSavedPassword(Host()->host, owner, buffer, sizeof(buffer))) return false;
+    ref = buffer;
+    return true;
+}
+
 inline void CopyOut(const std::string& text, char* buffer, size_t size) {
     if (!buffer || size == 0) return;
     const size_t n = text.size() < size - 1 ? text.size() : size - 1;

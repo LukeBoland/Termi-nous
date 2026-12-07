@@ -2,6 +2,7 @@
 #include "VncDialog.h"
 
 #include "DialogKit.h"
+#include "../PluginKit.h"
 
 #include <cstdlib>
 
@@ -13,7 +14,7 @@ namespace tn {
 namespace {
 
 enum : WORD {
-    kIdName = 140, kIdHost, kIdPort, kIdViewOnly, kIdAddress, kIdPassword, kIdRemember, kIdPrompt, kIdPasswordFrom,
+    kIdName = 140, kIdHost, kIdPort, kIdViewOnly, kIdAddress, kIdPassword, kIdRemember, kIdPrompt, kIdPasswordFrom, kIdChoosePassword,
     kIdList = 300, kIdAdd, kIdEdit, kIdRemove,
 };
 
@@ -36,9 +37,10 @@ struct HostEditor {
         t.Add(kStatic, L"Display :1 is port 5901, :2 is 5902, and so on.", kNoId, SS_LEFT, 66, 44, 164, 9);
         t.Add(kButton, L"&View only (no keyboard or mouse)", kIdViewOnly, WS_TABSTOP | BS_AUTOCHECKBOX, 66, 60, 164, 11);
         t.Add(kStatic, L"Pass&word from:", kNoId, SS_LEFT, 10, 80, 54, 9);
-        t.Add(kComboBox, L"", kIdPasswordFrom, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, 66, 78, 164, 120);
-        t.Add(kStatic, L"A Secret Vault (vault:) or Credential Manager (cred:) entry holding the server's password. "
-                       L"Empty: asked for, and remembered if you choose.", kNoId, SS_LEFT, 66, 94, 164, 26);
+        t.Add(kComboBox, L"", kIdPasswordFrom, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, 66, 78, 144, 120);
+        t.Add(kButton, L"...", kIdChoosePassword, WS_TABSTOP | BS_PUSHBUTTON, 212, 78, 18, 13);
+        t.Add(kStatic, L"A saved password: the Secret Vault's, Credential Manager's or a password manager's (... "
+                       L"chooses one). Empty: asked for, and remembered if you choose.", kNoId, SS_LEFT, 66, 94, 164, 26);
         t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 118, 132, 54, 15);
         t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 176, 132, 54, 15);
         return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
@@ -57,6 +59,11 @@ struct HostEditor {
         switch (LOWORD(wParam)) {
             case IDOK: self->OnOk(); return TRUE;
             case IDCANCEL: EndDialog(hwnd, IDCANCEL); return TRUE;
+            case kIdChoosePassword: {
+                std::string ref = GetText(hwnd, kIdPasswordFrom);
+                if (plugin::ChooseSavedPassword(hwnd, ref)) SetText(hwnd, kIdPasswordFrom, ref);
+                return TRUE;
+            }
         }
         return FALSE;
     }

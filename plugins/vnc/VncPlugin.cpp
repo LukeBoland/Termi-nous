@@ -61,6 +61,10 @@ int Start(const std::string& name, const std::string& host, int port, bool viewO
     c.port = port;
     c.viewOnly = viewOnly;
     c.passwordFrom = passwordFrom;
+    // Read here, on the window's thread (a password manager may ask for its master password), and tried first.
+    if (!passwordFrom.empty() &&
+        !plugin::ReadSavedPassword(passwordFrom, "to connect to " + name, nullptr, c.fromSecret, c.fromProblem))
+        c.fromSecret.clear();
     c.title = Utf8ToWide("VNC - " + name);
     r->view = std::make_unique<VncView>(
         c,
@@ -72,6 +76,7 @@ int Start(const std::string& name, const std::string& host, int port, bool viewO
         [](HWND owner, const std::string& address, bool retry, std::string& password, bool& remember) {
             return AskVncPassword(owner, address, retry, password, remember);
         });
+    SecureZeroMemory(c.fromSecret.data(), c.fromSecret.size());  // the view has its own copy
     std::string problem;
     if (!r->view->Start(plugin::MainWindow(), problem)) {
         delete r;

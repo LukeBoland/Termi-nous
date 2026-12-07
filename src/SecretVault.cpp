@@ -217,6 +217,24 @@ bool ParseCredentialRef(const std::string& text, CredentialRef& ref) {
         return std::none_of(ref.name.begin(), ref.name.end(),
                             [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7F || c == '*'; });
     }
+    // A password manager's entry, read by the Password Managers plugin: op:, bw:, dashlane:, keeper: and keepass:.
+    for (const char* prefix : {"op:", "bw:", "dashlane:", "keeper:", "keepass:"}) {
+        const std::string p = prefix;
+        if (text.rfind(p, 0) != 0) continue;
+        const std::string id = text.substr(p.size());
+        if (id.empty() || id.size() > 1024 ||
+            std::any_of(id.begin(), id.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7F; }))
+            return false;
+        // KeePass: the database's path, then | and the entry's path in it.
+        if (p == "keepass:") {
+            const size_t bar = id.find('|');
+            if (bar == 0 || bar == std::string::npos || bar + 1 == id.size()) return false;
+        }
+        ref.kind = CredentialRef::Manager;
+        ref.manager = p.substr(0, p.size() - 1);
+        ref.name = id;
+        return true;
+    }
     return false;
 }
 
@@ -224,14 +242,19 @@ std::string ValidateCredentialRef(const std::string& text) {
     if (text.empty()) return {};
     CredentialRef ref;
     if (ParseCredentialRef(text, ref)) return {};
-    return "The saved password must be vault:<name> (a Secret Vault entry) or cred:<name> (a Windows Credential Manager "
-           "entry).";
+    return "The saved password must be vault:<name> (a Secret Vault entry), cred:<name> (a Windows Credential Manager "
+           "entry), or a password manager's entry as Choose... gives it (op:, bw:, dashlane:, keeper: or keepass:).";
+}
+
+bool IsManagerRef(const std::string& text) {
+    CredentialRef ref;
+    return ParseCredentialRef(text, ref) && ref.kind == CredentialRef::Manager;
 }
 
 bool ReadCredentialRef(const std::string& text, std::string& secret) {
     secret.clear();
     CredentialRef ref;
-    if (!ParseCredentialRef(text, ref)) return false;
+    if (!ParseCredentialRef(text, ref) || ref.kind == CredentialRef::Manager) return false;
     if (ref.kind == CredentialRef::Vault) return GetVaultSecret(ref.name, secret);
 #ifdef _WIN32
     PCREDENTIALW cred = nullptr;

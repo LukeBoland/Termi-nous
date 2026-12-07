@@ -2,6 +2,7 @@
 #include "RdpDialog.h"
 
 #include "DialogKit.h"
+#include "../PluginKit.h"
 
 #include <cstdlib>
 
@@ -13,7 +14,7 @@ namespace tn {
 namespace {
 
 enum : WORD {
-    kIdName = 140, kIdHost, kIdPort, kIdUser, kIdAdmin, kIdAddress, kIdNla, kIdPasswordFrom,
+    kIdName = 140, kIdHost, kIdPort, kIdUser, kIdAdmin, kIdAddress, kIdNla, kIdPasswordFrom, kIdChoosePassword,
     kIdList = 300, kIdAdd, kIdEdit, kIdRemove,
 };
 
@@ -36,9 +37,10 @@ struct HostEditor {
         t.Add(kStatic, L"&User name:", kNoId, SS_LEFT, 10, 48, 52, 9);
         t.Add(kEditBox, L"", kIdUser, WS_TABSTOP | ES_AUTOHSCROLL, 66, 46, 164, 13, WS_EX_CLIENTEDGE);
         t.Add(kStatic, L"Pass&word from:", kNoId, SS_LEFT, 10, 64, 54, 9);
-        t.Add(kComboBox, L"", kIdPasswordFrom, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, 66, 62, 164, 120);
-        t.Add(kStatic, L"A Secret Vault (vault:) or Credential Manager (cred:) entry to sign in with. Empty: Remote "
-                       L"Desktop asks for the password and can save it.", kNoId, SS_LEFT, 66, 78, 164, 26);
+        t.Add(kComboBox, L"", kIdPasswordFrom, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, 66, 62, 144, 120);
+        t.Add(kButton, L"...", kIdChoosePassword, WS_TABSTOP | BS_PUSHBUTTON, 212, 62, 18, 13);
+        t.Add(kStatic, L"A saved password to sign in with: the Secret Vault's, Credential Manager's or a password "
+                       L"manager's (... chooses one). Empty: Remote Desktop asks.", kNoId, SS_LEFT, 66, 78, 164, 26);
         t.Add(kButton, L"&Administrative session (/admin)", kIdAdmin, WS_TABSTOP | BS_AUTOCHECKBOX, 66, 106, 164, 11);
         t.Add(kButton, L"Sign in through &Windows first (NLA)", kIdNla, WS_TABSTOP | BS_AUTOCHECKBOX, 66, 120, 164, 11);
         t.Add(kStatic, L"Untick for computers that show their own sign-in screen, such as Linux with xrdp.", kNoId, SS_LEFT,
@@ -61,6 +63,11 @@ struct HostEditor {
         switch (LOWORD(wParam)) {
             case IDOK: self->OnOk(); return TRUE;
             case IDCANCEL: EndDialog(hwnd, IDCANCEL); return TRUE;
+            case kIdChoosePassword: {
+                std::string ref = GetText(hwnd, kIdPasswordFrom);
+                if (plugin::ChooseSavedPassword(hwnd, ref)) SetText(hwnd, kIdPasswordFrom, ref);
+                return TRUE;
+            }
         }
         return FALSE;
     }

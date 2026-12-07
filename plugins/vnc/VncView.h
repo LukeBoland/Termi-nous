@@ -24,7 +24,9 @@ struct VncConnection {
     int port = 5900;
     bool viewOnly = false;
     std::wstring title;  // the window's, when it is a window of its own
-    std::string passwordFrom;  // a saved password to try first ("vault:<name>" or "cred:<target>"), or none
+    std::string passwordFrom;  // a saved password to try first ("vault:<name>", "cred:<target>", "bw:<id>"...), or none
+    // What it named, read through the host on the window's thread before the view starts (wiped once used), or why not.
+    std::string fromSecret, fromProblem;
 };
 
 class VncView {

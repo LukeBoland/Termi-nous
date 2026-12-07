@@ -269,6 +269,39 @@ std::vector<Entry> FilterEntries(const std::vector<Entry>& entries, const std::s
     return out;
 }
 
+std::string SecretRef(const Entry& e) {
+    if (e.id.empty()) return {};
+    if (e.source == "1password") return "op:" + e.id;
+    if (e.source == "bitwarden") return "bw:" + e.id;
+    if (e.source == "dashlane") return "dashlane:" + e.id;
+    if (e.source == "keeper") return "keeper:" + e.id;
+    if (e.source == "keepass" && !e.where.empty() && e.where.find('|') == std::string::npos) return "keepass:" + e.where + "|" + e.id;
+    return {};
+}
+
+bool EntryFromRef(const std::string& ref, Entry& e) {
+    static const std::pair<const char*, const char*> kinds[] = {
+        {"op:", "1password"}, {"bw:", "bitwarden"}, {"dashlane:", "dashlane"}, {"keeper:", "keeper"}, {"keepass:", "keepass"}};
+    for (const auto& [prefix, source] : kinds) {
+        const std::string p = prefix;
+        if (ref.rfind(p, 0) != 0) continue;
+        std::string id = ref.substr(p.size()), where;
+        if (std::any_of(id.begin(), id.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7F; }))
+            return false;
+        if (p == "keepass:") {
+            const size_t bar = id.find('|');
+            if (bar == std::string::npos || bar == 0 || bar + 1 == id.size()) return false;
+            where = id.substr(0, bar);
+            id = id.substr(bar + 1);
+        }
+        // Never taken by a tool as an option of its own.
+        if (id.empty() || id[0] == '-' || (p == "keeper:" && !IsKeeperUid(id))) return false;
+        e = Entry{source, id, id, "", where};
+        return true;
+    }
+    return false;
+}
+
 void TrimLineEnd(std::string& s) {
     while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) {
         s.back() = '\0';

@@ -335,85 +335,152 @@ void JobDone() {
     g_busy = false;
 }
 
-void List() {
-    // Credential Manager answers at once; the tools can take a moment, or ask for a fingerprint.
-    std::vector<Entry> local = CredentialEntries();
-    // The databases with a password, copied for the worker (and wiped there).
+// The tools as they are now, copied for a worker thread (Bitwarden's session key with them, wiped after).
+struct Tools {
+    std::wstring op, bw, kp, dl, kc;
+    std::string kcConfig;
+    std::vector<std::pair<std::wstring, std::string>> bwEnv;
+};
+
+Tools CurrentTools() { return {g_op, g_bw, g_kp, g_dl, g_kc, g_kcConfig, BitwardenEnv()}; }
+
+void WipeTools(Tools& t) {
+    for (auto& [name, value] : t.bwEnv) Wipe(value);
+}
+
+// An entry's password, from its password manager's tool; `db` is its KeePass database, with the master password.
+// False, with `secret` empty, if it couldn't be got.
+bool FetchSecret(const Entry& e, const Tools& t, const KeePassDb& db, std::string& secret) {
+    bool ok = false;
+    if (e.source == "1password")
+        ok = RunTool(t.op, L"item get " + Utf8ToWide(QuoteArgument(e.id)) + L" --fields label=password --reveal", {}, secret);
+    else if (e.source == "bitwarden")
+        ok = RunTool(t.bw, L"get password " + Utf8ToWide(QuoteArgument(e.id)), t.bwEnv, secret);
+    else if (e.source == "dashlane")
+        ok = RunTool(t.dl, L"password " + Utf8ToWide(QuoteArgument("id=" + e.id)) + L" --output password", {}, secret);
+    else if (e.source == "keeper" && IsKeeperUid(e.id)) {
+        std::string out;
+        if (RunTool(t.kc, Utf8ToWide(KeeperArguments("get --format json -- " + e.id, t.kcConfig)), {}, out))
+            ok = ParseKeeperPassword(out, secret);
+        Wipe(out);
+    } else if (e.source == "keepass")
+        ok = RunTool(t.kp, KeePassArgs("show -s -a Password", db) + L" " + Utf8ToWide(QuoteArgument(e.id)), {}, secret,
+                     60000, db.options.noPassword ? nullptr : &db.password);
+    TrimLineEnd(secret);
+    if (ok && !secret.empty()) return true;
+    Wipe(secret);
+    return false;
+}
+
+// What the password managers list, besides Credential Manager.
+struct Listing {
+    std::vector<Entry> entries;
+    std::vector<std::string> problems;
+    bool bwLocked = false;
+    std::vector<std::string> kpFailed;  // databases whose password didn't open them
+};
+
+// Runs each password manager's tool for its entries: on the worker thread for the window, or on the window's thread
+// for a host's saved password. The KeePass passwords in `kpOpen` are wiped.
+Listing ListManagers(const Tools& t, std::vector<KeePassDb>& kpOpen) {
+    Listing r;
+    for (KeePassDb& db : kpOpen) {
+        std::string out;
+        // The export holds the passwords too; only the group, title and user name are read from it.
+        if (RunTool(t.kp, KeePassArgs("export -f csv", db), {}, out, 60000, db.options.noPassword ? nullptr : &db.password)) {
+            for (Entry& e : ParseKeePassCsv(out, db.path)) r.entries.push_back(e);
+        } else {
+            r.kpFailed.push_back(db.path);
+            r.problems.push_back(FileName(db.path) + (IsYubiKeySlot(db.options.yubikey)
+                                                          ? " didn't open. Is the password right, and the YubiKey in?"
+                                                          : " didn't open. Is the password right?"));
+        }
+        Wipe(out);
+        Wipe(db.password);
+    }
+    if (!t.dl.empty()) {
+        std::string out;
+        if (RunTool(t.dl, L"password --output json", {}, out)) {
+            for (Entry& e : ParseDashlaneList(out)) r.entries.push_back(e);
+        } else {
+            r.problems.push_back("Dashlane didn't answer: run dcli sync once in a terminal, so that it is logged in.");
+        }
+        Wipe(out);  // it lists the passwords too
+    }
+    if (!t.kc.empty()) {
+        std::string out;
+        if (RunTool(t.kc, Utf8ToWide(KeeperArguments("list -l --format json", t.kcConfig)), {}, out)) {
+            for (Entry& e : ParseKeeperList(out)) r.entries.push_back(e);
+        } else {
+            r.problems.push_back(
+                "Keeper didn't answer: run keeper shell and turn on persistent login (this-device persistent_login on).");
+        }
+        Wipe(out);
+    }
+    if (!t.op.empty()) {
+        std::string out;
+        if (RunTool(t.op, L"item list --categories Login --format json", {}, out)) {
+            for (Entry& e : ParseOnePasswordList(out)) r.entries.push_back(e);
+        } else {
+            r.problems.push_back("1Password didn't answer; is it unlocked, with the app's CLI integration on?");
+        }
+        Wipe(out);
+    }
+    if (!t.bw.empty()) {
+        std::string status;
+        RunTool(t.bw, L"status", t.bwEnv, status);
+        if (BitwardenStatus(status) == "unlocked") {
+            std::string out;
+            if (RunTool(t.bw, L"list items", t.bwEnv, out)) {
+                for (Entry& e : ParseBitwardenList(out)) r.entries.push_back(e);
+            } else {
+                r.problems.push_back("Bitwarden didn't answer.");
+            }
+            Wipe(out);  // it lists the passwords too
+        } else if (BitwardenStatus(status) == "unauthenticated") {
+            r.problems.push_back("Bitwarden isn't logged in: run bw login once.");
+        } else {
+            r.bwLocked = true;
+        }
+    }
+    return r;
+}
+
+// The KeePass databases with a password given (or none needed), copied; the caller wipes them.
+std::vector<KeePassDb> OpenKeePass() {
     std::vector<KeePassDb> kpOpen;
     if (!g_kp.empty())
         for (const KeePassDb& db : g_kpDbs)
             if (db.open) kpOpen.push_back(db);
+    return kpOpen;
+}
+
+// A password that didn't open its database is let go, so that it is asked for again.
+void ForgetFailed(const std::vector<std::string>& failed) {
+    for (const std::string& path : failed)
+        for (KeePassDb& db : g_kpDbs)
+            if (db.path == path) {
+                Wipe(db.password);
+                db.open = false;
+            }
+}
+
+void List() {
+    // Credential Manager answers at once; the tools can take a moment, or ask for a fingerprint.
+    std::vector<Entry> local = CredentialEntries();
+    std::vector<KeePassDb> kpOpen = OpenKeePass();
     bool touch = false;
     for (const KeePassDb& db : kpOpen) touch = touch || IsYubiKeySlot(db.options.yubikey);
     StartJob(touch ? L"Looking in your password managers... Touch your YubiKey if it flashes."
-                   : L"Looking in your password managers...", [local, op = g_op, bw = g_bw, env = BitwardenEnv(), kp = g_kp,
-                                                        kpOpen, dl = g_dl, kc = g_kc, kcConfig = g_kcConfig]() mutable {
+                   : L"Looking in your password managers...", [local, tools = CurrentTools(), kpOpen]() mutable {
+        Listing r = ListManagers(tools, kpOpen);
+        WipeTools(tools);
         std::vector<Entry> all = local;
-        std::vector<std::string> problems, kpFailed;
-        bool bwLocked = false;
-        for (KeePassDb& db : kpOpen) {
-            std::string out;
-            // The export holds the passwords too; only the group, title and user name are read from it.
-            if (RunTool(kp, KeePassArgs("export -f csv", db), {}, out, 60000, db.options.noPassword ? nullptr : &db.password)) {
-                for (Entry& e : ParseKeePassCsv(out, db.path)) all.push_back(e);
-            } else {
-                kpFailed.push_back(db.path);
-                problems.push_back(FileName(db.path) + (IsYubiKeySlot(db.options.yubikey)
-                                                            ? " didn't open. Is the password right, and the YubiKey in?"
-                                                            : " didn't open. Is the password right?"));
-            }
-            Wipe(out);
-            Wipe(db.password);
-        }
-        if (!dl.empty()) {
-            std::string out;
-            if (RunTool(dl, L"password --output json", {}, out)) {
-                for (Entry& e : ParseDashlaneList(out)) all.push_back(e);
-            } else {
-                problems.push_back("Dashlane didn't answer: run dcli sync once in a terminal, so that it is logged in.");
-            }
-            Wipe(out);  // it lists the passwords too
-        }
-        if (!kc.empty()) {
-            std::string out;
-            if (RunTool(kc, Utf8ToWide(KeeperArguments("list -l --format json", kcConfig)), {}, out)) {
-                for (Entry& e : ParseKeeperList(out)) all.push_back(e);
-            } else {
-                problems.push_back(
-                    "Keeper didn't answer: run keeper shell and turn on persistent login (this-device persistent_login on).");
-            }
-            Wipe(out);
-        }
-        if (!op.empty()) {
-            std::string out;
-            if (RunTool(op, L"item list --categories Login --format json", {}, out)) {
-                for (Entry& e : ParseOnePasswordList(out)) all.push_back(e);
-            } else {
-                problems.push_back("1Password didn't answer; is it unlocked, with the app's CLI integration on?");
-            }
-            Wipe(out);
-        }
-        if (!bw.empty()) {
-            std::string status;
-            RunTool(bw, L"status", env, status);
-            if (BitwardenStatus(status) == "unlocked") {
-                std::string out;
-                if (RunTool(bw, L"list items", env, out)) {
-                    for (Entry& e : ParseBitwardenList(out)) all.push_back(e);
-                } else {
-                    problems.push_back("Bitwarden didn't answer.");
-                }
-                Wipe(out);  // it lists the passwords too
-            } else if (BitwardenStatus(status) == "unauthenticated") {
-                problems.push_back("Bitwarden isn't logged in: run bw login once.");
-            } else {
-                bwLocked = true;
-            }
-        }
+        for (Entry& e : r.entries) all.push_back(std::move(e));
         g_listed = std::move(all);
-        g_listProblems = std::move(problems);
-        g_listBwLocked = bwLocked;
-        g_listKpFailed = std::move(kpFailed);
+        g_listProblems = std::move(r.problems);
+        g_listBwLocked = r.bwLocked;
+        g_listKpFailed = std::move(r.kpFailed);
         g_mailbox.Post(kListed);
     });
     for (KeePassDb& db : kpOpen) Wipe(db.password);
@@ -424,13 +491,7 @@ void Listed() {
     g_entries = std::move(g_listed);
     g_problems = std::move(g_listProblems);
     g_bwLocked = g_listBwLocked;
-    // A password that didn't open its database is let go, so that it is asked for again.
-    for (const std::string& path : g_listKpFailed)
-        for (KeePassDb& db : g_kpDbs)
-            if (db.path == path) {
-                Wipe(db.password);
-                db.open = false;
-            }
+    ForgetFailed(g_listKpFailed);
     g_listKpFailed.clear();
     Fill();
 }
@@ -471,35 +532,20 @@ void Use(int how) {
         }
     }
     const bool touch = e.source == "keepass" && IsYubiKeySlot(db.options.yubikey);
-    StartJob(L"Getting it from " + SourceName(e) + (touch ? L"... Touch your YubiKey if it flashes." : L"..."), [e, op = g_op, bw = g_bw, env = BitwardenEnv(), kp = g_kp,
-                                                            dl = g_dl, kc = g_kc, kcConfig = g_kcConfig, db]() mutable {
-        std::string secret;
-        bool ok = false;
-        if (e.source == "1password") ok = RunTool(op, L"item get " + Utf8ToWide(e.id) + L" --fields label=password --reveal", {}, secret);
-        else if (e.source == "bitwarden") ok = RunTool(bw, L"get password " + Utf8ToWide(e.id), env, secret);
-        else if (e.source == "dashlane")
-            ok = RunTool(dl, L"password " + Utf8ToWide(QuoteArgument("id=" + e.id)) + L" --output password", {}, secret);
-        else if (e.source == "keeper" && IsKeeperUid(e.id)) {
-            std::string out;
-            if (RunTool(kc, Utf8ToWide(KeeperArguments("get --format json -- " + e.id, kcConfig)), {}, out)) {
-                ok = ParseKeeperPassword(out, secret);
-            }
-            Wipe(out);
-        }
-        else if (e.source == "keepass")
-            ok = RunTool(kp, KeePassArgs("show -s -a Password", db) + L" " + Utf8ToWide(QuoteArgument(e.id)), {}, secret,
-                         60000, db.options.noPassword ? nullptr : &db.password);
-        Wipe(db.password);
-        TrimLineEnd(secret);
-        if (!ok || secret.empty()) {
-            Wipe(secret);
-            g_secretProblem = "It couldn't be got from " + WideToUtf8(SourceName(e)) + ".";
-        } else {
-            g_secret = std::move(secret);
-            g_secretProblem.clear();
-        }
-        g_mailbox.Post(kFetched);
-    });
+    StartJob(L"Getting it from " + SourceName(e) + (touch ? L"... Touch your YubiKey if it flashes." : L"..."),
+             [e, tools = CurrentTools(), db]() mutable {
+                 std::string secret;
+                 const bool ok = FetchSecret(e, tools, db, secret);
+                 WipeTools(tools);
+                 Wipe(db.password);
+                 if (!ok) {
+                     g_secretProblem = "It couldn't be got from " + WideToUtf8(SourceName(e)) + ".";
+                 } else {
+                     g_secret = std::move(secret);
+                     g_secretProblem.clear();
+                 }
+                 g_mailbox.Post(kFetched);
+             });
     Wipe(db.password);
 }
 
@@ -523,7 +569,7 @@ void Fetched() {
 }
 
 // Asks for a master password, in a box that shows only dots. False if cancelled.
-bool AskMasterPassword(const std::wstring& title, const std::wstring& label, std::string& password) {
+bool AskMasterPassword(const std::wstring& title, const std::wstring& label, std::string& password, HWND owner = nullptr) {
     struct Box {
         std::string value;
         static INT_PTR CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -554,7 +600,8 @@ bool AskMasterPassword(const std::wstring& title, const std::wstring& label, std
     t.Add(kEditBox, L"", kIdPassword, WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD, 10, 22, 212, 13, WS_EX_CLIENTEDGE);
     t.Add(kButton, L"Unlock", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 44, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 44, 54, 15);
-    if (DialogBoxIndirectParamW(plugin::Module(), t.get(), g_window, Box::Proc, reinterpret_cast<LPARAM>(&box)) != IDOK) {
+    if (DialogBoxIndirectParamW(plugin::Module(), t.get(), owner ? owner : g_window, Box::Proc,
+                                reinterpret_cast<LPARAM>(&box)) != IDOK) {
         Wipe(box.value);
         return false;
     }
@@ -797,6 +844,150 @@ void RunCommand(const char* id) {
     }
 }
 
+// --- A host's saved password (API 7): its entries listed, and one read, on the window's thread. A locked database or
+// Bitwarden is unlocked first, asking for its master password in a box owned by `owner`.
+
+// Shows the wait cursor while a tool runs on this thread.
+struct WaitCursor {
+    HCURSOR old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+    ~WaitCursor() { SetCursor(old); }
+};
+
+bool UnlockKeePassNow(KeePassDb& db, HWND owner, const std::string& purpose) {
+    if (db.open) return true;
+    if (!db.options.noPassword) {
+        const std::wstring name = Utf8ToWide(FileName(db.path));
+        std::string password;
+        if (!AskMasterPassword(L"Unlock " + name,
+                               L"The master password of " + name + (purpose.empty() ? L"" : L", " + Utf8ToWide(purpose)) + L":",
+                               password, owner))
+            return false;
+        db.password = std::move(password);
+    }
+    db.open = true;
+    return true;
+}
+
+// Bitwarden unlocked, asking for its master password if it is locked. False with why if it isn't.
+bool UnlockBitwardenNow(HWND owner, const std::string& purpose, std::string& why) {
+    std::string status;
+    {
+        WaitCursor wait;
+        RunTool(g_bw, L"status", BitwardenEnv(), status);
+    }
+    const std::string state = BitwardenStatus(status);
+    if (state == "unlocked") return true;
+    if (state == "unauthenticated") {
+        why = "Bitwarden isn't logged in: run bw login once.";
+        return false;
+    }
+    std::string password;
+    if (!AskMasterPassword(L"Unlock Bitwarden",
+                           L"Bitwarden's master password" + (purpose.empty() ? L"" : L", " + Utf8ToWide(purpose)) + L":",
+                           password, owner)) {
+        why = "Bitwarden is locked.";
+        return false;
+    }
+    std::vector<std::pair<std::wstring, std::string>> env = {{L"TN_BW_PASSWORD", password}};
+    Wipe(password);
+    std::string key;
+    bool ok;
+    {
+        WaitCursor wait;
+        ok = RunTool(g_bw, L"unlock --raw --passwordenv TN_BW_PASSWORD", env, key);
+    }
+    Wipe(env[0].second);
+    TrimLineEnd(key);
+    if (!ok || key.empty()) {
+        Wipe(key);
+        why = "Bitwarden didn't unlock. Is the master password right?";
+        return false;
+    }
+    Wipe(g_bwSession);
+    g_bwSession = std::move(key);
+    g_bwLocked = false;
+    return true;
+}
+
+void ListSecrets(void* context, void (*add)(void*, const char*, const char*)) {
+    if (g_busy) return;  // the window's worker is using the tools
+    FindTools();
+    HWND owner = GetActiveWindow();
+    if (!owner) owner = plugin::MainWindow();
+    // Locked ones are offered for unlocking first; cancelling leaves them out.
+    if (!g_kp.empty())
+        for (KeePassDb& db : g_kpDbs) UnlockKeePassNow(db, owner, "to list its entries");
+    std::string why;
+    if (!g_bw.empty()) UnlockBitwardenNow(owner, "to list its entries", why);
+    Tools tools = CurrentTools();
+    std::vector<KeePassDb> kpOpen = OpenKeePass();
+    Listing r;
+    {
+        WaitCursor wait;
+        r = ListManagers(tools, kpOpen);
+    }
+    WipeTools(tools);
+    for (KeePassDb& db : kpOpen) Wipe(db.password);
+    ForgetFailed(r.kpFailed);
+    g_bwLocked = r.bwLocked;
+    for (const Entry& e : r.entries) {
+        const std::string ref = SecretRef(e);
+        if (ref.empty()) continue;
+        const std::string label = e.title + (e.user.empty() ? "" : " (" + e.user + ")") + "   - " + WideToUtf8(SourceName(e));
+        add(context, ref.c_str(), label.c_str());
+    }
+    for (const std::string& p : r.problems) plugin::Banner(p, 6000);
+}
+
+int ReadSecret(const char* refText, const char* purposeText, void* ownerWindow, void* context,
+               void (*got)(void*, const char*, size_t), char* error, size_t errorSize) {
+    Entry e;
+    if (!refText || !EntryFromRef(refText, e)) return -1;
+    const std::string purpose = purposeText ? purposeText : "";
+    HWND owner = static_cast<HWND>(ownerWindow);
+    auto fail = [&](const std::string& why) {
+        plugin::CopyOut(why, error, errorSize);
+        return 0;
+    };
+    if (g_busy) return fail("The Password Managers window is busy; try again in a moment.");
+    FindTools();
+    const std::wstring& tool = e.source == "1password" ? g_op : e.source == "bitwarden" ? g_bw : e.source == "dashlane" ? g_dl
+                             : e.source == "keeper"    ? g_kc : g_kp;
+    if (tool.empty()) return fail(WideToUtf8(SourceName(e)) + "'s command-line tool isn't installed, so " + refText +
+                                  " can't be read.");
+    KeePassDb db;
+    KeePassDb* kept = nullptr;
+    if (e.source == "keepass") {
+        for (KeePassDb& d : g_kpDbs)
+            if (_stricmp(d.path.c_str(), e.where.c_str()) == 0) kept = &d;
+        if (!kept) return fail(FileName(e.where) + " isn't among the Password Managers' KeePass databases (add it with "
+                                                   "Add a KeePass Database).");
+        if (!UnlockKeePassNow(*kept, owner, purpose)) return fail(FileName(e.where) + " is locked.");
+        db = *kept;
+    }
+    std::string why;
+    if (e.source == "bitwarden" && !UnlockBitwardenNow(owner, purpose, why)) return fail(why);
+    Tools tools = CurrentTools();
+    std::string secret;
+    bool ok;
+    {
+        WaitCursor wait;
+        ok = FetchSecret(e, tools, db, secret);
+    }
+    WipeTools(tools);
+    Wipe(db.password);
+    if (!ok) {
+        if (kept) {
+            ForgetFailed({kept->path});
+            return fail(FileName(e.where) + " didn't give " + e.id + ". Is the master password right, and the entry there?");
+        }
+        return fail(WideToUtf8(SourceName(e)) + " didn't give the password of " + refText + ". Is it unlocked, and the entry there?");
+    }
+    got(context, secret.c_str(), secret.size());
+    Wipe(secret);
+    return 1;
+}
+
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "vault",
@@ -820,6 +1011,10 @@ const TnPlugin kPlugin = {
     nullptr,
     nullptr,
     nullptr,
+    nullptr,  // HandleAction
+    nullptr,  // SearchFiles
+    ListSecrets,
+    ReadSecret,
 };
 
 }  // namespace
