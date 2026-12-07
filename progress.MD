@@ -49,6 +49,8 @@ How to use and build Termi-nous is in [readme.MD](readme.MD). The full specifica
   - [plugin contract tests](tests/plugin_contract_tests.cpp) for every plugin and the host, including telnet and VNC sessions closed under load (local servers flooding text and screen updates);
   - libFuzzer on every target ([tests/run_fuzz.py](tests/run_fuzz.py), coverage in every library): about 4.2 million inputs in a first three-minute run of the first 23, nothing found;
   - live tests on the AddressSanitizer build (`TN_LIVE_EXE`): eleven of them, with no ASan reports;
+  - a live leak check of the program's own windows ([tests/live_window_leaks_test.py](tests/live_window_leaks_test.py)): 15 rounds of tabs, splits, the settings dialog, overlays and detached panes and tabs, with no growth in GDI or USER objects, windows or handles. The one growth found, a section and a mutex per detached window, comes from NVIDIA's capture module (`nvspcap64.dll`) hooking Direct3D, not from Termi-nous;
+  - 20-minute libFuzzer runs of `settings-more` (about 660,000 inputs) and `ssh-config` (about 1 million), nothing found;
   - a self-test showing that each check catches a deliberate fault;
   - an AddressSanitizer preset (`windows-x64-asan`), and a libFuzzer build (`TERMINOUS_FUZZ`).
 

@@ -112,6 +112,8 @@ ctest --test-dir out/build/windows-x64-asan --output-on-failure
 
 To fuzz with libFuzzer, configure with `-DTERMINOUS_FUZZ=ON` and build `fuzz_targets`. Choose a target with `TN_FUZZ_TARGET`, for example `set TN_FUZZ_TARGET=terminal` and then `fuzz_targets corpus\terminal -max_total_time=600`.
 
+The program's own windows are checked live by `python tests\live_window_leaks_test.py [rounds] [parts]`. It opens and closes tabs, split panes, the settings dialog, the palette and find overlay, and detached panes and tabs, 15 rounds by default. The program's GDI objects, USER objects, kernel handles and top-level windows must not grow. When handles grow, it names the types and named objects there are more of ([tests/handle_types.py](tests/handle_types.py)). Handles that NVIDIA's capture module (`nvspcap64.dll`) opens for each Direct3D device and never closes aren't counted.
+
 There is no installer. `Termi-nous.exe` runs from wherever you put it, with its `plugins` folder beside it.
 
 ## Using Termi-nous
