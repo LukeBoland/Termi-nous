@@ -10,7 +10,7 @@
 #   - an askpass run with the broker's window but a made-up token gets nothing: it says so, and the server sees no
 #     other sign-in.
 #
-# Only messages are posted to the boxes (BM_CLICK); nothing is typed. ~/.ssh/known_hosts gets the test server's key
+# Only messages are posted to the boxes (a button's WM_COMMAND, once the box is shown); nothing is typed. ~/.ssh/known_hosts gets the test server's key
 # when its question is answered, and is put back afterwards. The database, its key file and the server go too;
 # settings.json and workspace.json are put back by the harness.
 #
@@ -32,9 +32,9 @@ sys.path.insert(0, os.path.join(HERE, '..', 'out', 'pydeps'))
 
 import paramiko  # noqa: E402
 
-from live_harness import Live, pane, user32  # noqa: E402
+from live_harness import Live, pane, press_button, user32  # noqa: E402
 
-BM_CLICK, IDOK, IDCANCEL, ID_FILL = 0x00F5, 1, 2, 142
+IDOK, IDCANCEL, ID_FILL = 1, 2, 142
 WM_GETTEXT = 0x000D
 user32.GetDlgItem.restype = wintypes.HWND
 user32.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
@@ -182,7 +182,7 @@ try:
             question = prompt_text(box)
             asked.append(question.splitlines()[-1] if question else '?')
             answer = IDOK if '(yes/no' in question else IDCANCEL
-            user32.PostMessageW(user32.GetDlgItem(box, answer), BM_CLICK, 0, 0)
+            press_button(box, answer)
             wait_until(lambda: not user32.IsWindow(box), 5.0)
         if asked:
             print('answered first: ' + ' | '.join(asked), flush=True)
@@ -190,7 +190,7 @@ try:
         t.check(bool(fill) and ref in text(fill), 'the password box offers the KeePass entry',
                 text(fill) if fill else ('a box without it: ' + prompt_text(box)) if box else 'no box')
         if fill:
-            user32.PostMessageW(fill, BM_CLICK, 0, 0)
+            press_button(box, ID_FILL)
         t.check(wait_until(lambda: 'ok' in server.tries, 20.0) == True and 'wrong' not in server.tries,
                 'filling from it signs in with the entry\'s password, through the running Termi-nous', str(server.tries))
         t.check(not user32.FindWindowW('#32770', TITLE), 'and the box is gone')
@@ -205,14 +205,14 @@ try:
                              stderr=subprocess.DEVNULL)
         forged = wait_until(lambda: user32.FindWindowW('#32770', 'Termi-nous: Forged token'), 10.0)
         if forged and fill_button(forged):
-            user32.PostMessageW(fill_button(forged), BM_CLICK, 0, 0)
+            press_button(forged, ID_FILL)
         warning = wait_until(lambda: user32.FindWindowW('#32770', 'Termi-nous'), 10.0)
         t.check(bool(warning), 'a made-up token: the box says the password couldn\'t be got')
         if warning:
-            user32.PostMessageW(user32.GetDlgItem(warning, 2) or user32.GetDlgItem(warning, IDOK), BM_CLICK, 0, 0)
+            press_button(warning, IDCANCEL if user32.GetDlgItem(warning, IDCANCEL) else IDOK)
         if forged:
             wait_until(lambda: not user32.FindWindowW('#32770', 'Termi-nous'), 4.0)
-            user32.PostMessageW(user32.GetDlgItem(forged, IDCANCEL), BM_CLICK, 0, 0)
+            press_button(forged, IDCANCEL)
         try:
             out, _ = p.communicate(timeout=10)
         except subprocess.TimeoutExpired:

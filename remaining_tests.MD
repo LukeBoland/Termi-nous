@@ -33,7 +33,6 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 
 ## Can be done here
 
-- [ ] **The host key question asked twice** for a tunnel's new server (seen 2026-12-07, with Termi-nous started from Git Bash, so Git's ssh 10.6 on the PATH before Windows' OpenSSH): answered yes both times, it then went on. Check with Windows' own ssh whether it asks once, and if not, why the first answer isn't kept.
 - [ ] **Memory-safety tests, the rest:**
   - Longer libFuzzer runs, hours per target (`python tests/run_fuzz.py --seconds 3600`). Three minutes per target found nothing.
   - The rest of the live tests on the AddressSanitizer build (`TN_LIVE_EXE`). Run so far, with no ASan reports: shell, blocks, folding, images, compare, find all, selections, workspaces, bar scroll, detach and themes. Copying the last command's output and the redact test pass on the release build. The images test's "still answers after a 40 MB sequence" missed on the release build too, but only for time: the pseudoconsole passes on about 1 MB/s of what `type` prints (both Windows' own and the bundled one, measured), and the test gave it 25 s. It now waits up to 90 s; rerun it.

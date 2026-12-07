@@ -133,6 +133,17 @@ def termi_nous_running():
     return 'Termi-nous.exe' in out
 
 
+def press_button(box, button_id):
+    """Presses a dialog's button by posting its WM_COMMAND, once the dialog is shown. A dialog can be found (by
+    FindWindow) as soon as it is made, before it is shown, and a click posted then is lost."""
+    for _ in range(50):
+        if user32.IsWindowVisible(box):
+            break
+        time.sleep(0.1)
+    time.sleep(0.2)
+    user32.PostMessageW(box, 0x0111, button_id, user32.GetDlgItem(box, button_id))  # WM_COMMAND
+
+
 def pane(profile, cwd=HERE):
     """A tab with one pane of a profile, for Live(tabs=...)."""
     return {'title': '', 'category': 'local', 'broadcast': False, 'tree': {'type': 'pane', 'profile': profile, 'cwd': cwd}}
