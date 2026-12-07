@@ -69,6 +69,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <shlobj.h>
+#include <tlhelp32.h>
 #pragma comment(lib, "ws2_32.lib")
 #endif
 
@@ -6003,6 +6004,89 @@ static void TestBarScroll() {
     CHECK(BarScrollShowing(3, 12, 11) == 0);
 }
 
+#ifdef _WIN32
+static DWORD ThreadsOfThisProcess() {
+    DWORD n = 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    THREADENTRY32 te{sizeof(te)};
+    for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te))
+        if (te.th32OwnerProcessID == GetCurrentProcessId()) ++n;
+    CloseHandle(snap);
+    return n;
+}
+
+static DWORD HandlesOfThisProcess() {
+    DWORD n = 0;
+    GetProcessHandleCount(GetCurrentProcess(), &n);
+    return n;
+}
+#endif
+
+// Real shells in pseudoconsoles, flooding output, ended every way a pane can end while output is still arriving: the
+// pane terminated with output queued, destroyed without being terminated, terminated at once after starting, and the
+// shell exiting by itself. Afterwards, the handles and threads must be back where they were (a pipe, process or reader
+// thread kept would show), and, built with AddressSanitizer, a reader thread touching a pane already freed would stop
+// the program.
+static void TestSessionLifetimes() {
+#ifdef _WIN32
+    Profile p;
+    p.name = "Flood";
+    p.kind = "local";
+    p.commandLine = "cmd.exe /d /c \"for /L %i in (1,1,200000) do @echo line %i of the flood\"";
+    p.shellIntegration = false;
+    Profile shortFlood = p;
+    shortFlood.commandLine = "cmd.exe /d /c \"for /L %i in (1,1,3000) do @echo line %i of a short flood\"";
+    auto round = [&](int i) {
+        auto pane = std::make_unique<PaneSession>(500 + i, i % 4 == 3 ? shortFlood : p, 80, 24, 200,
+                                                  std::vector<Trigger>{}, "");
+        std::string error;
+        CHECK(pane->Start(nullptr, &error));
+        switch (i % 4) {
+            case 0:  // terminated while output is still queued
+                for (int k = 0; k < i % 7; ++k) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    pane->DrainOutput(true, nullptr, 64 * 1024);
+                }
+                pane->Terminate();
+                break;
+            case 1:  // destroyed without being terminated: the destructor must end it
+                std::this_thread::sleep_for(std::chrono::milliseconds(i % 5 * 5));
+                break;
+            case 2:  // terminated at once
+                pane->Terminate();
+                break;
+            default: {  // a short flood that ends by itself, drained to the end
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                while (!pane->hasExited() && std::chrono::steady_clock::now() < deadline) {
+                    pane->DrainOutput(true);
+                    pane->Resize(40 + i % 50, 10 + i % 20);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                pane->DrainOutput(true);
+                pane->Terminate();
+                break;
+            }
+        }
+        pane.reset();
+    };
+    round(3);  // the pseudoconsole's DLL and its threads, set up once for good
+    round(2);
+    const DWORD handlesBefore = HandlesOfThisProcess(), threadsBefore = ThreadsOfThisProcess();
+    for (int i = 0; i < 30; ++i) round(i);
+    DWORD handles = HandlesOfThisProcess(), threads = ThreadsOfThisProcess();
+    for (int k = 0; k < 150 && (threads > threadsBefore || handles > handlesBefore + 8); ++k) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        handles = HandlesOfThisProcess();
+        threads = ThreadsOfThisProcess();
+    }
+    if (handles > handlesBefore + 8 || threads > threadsBefore)
+        std::printf("  sessions: handles %lu -> %lu, threads %lu -> %lu after 30 opened and closed\n", handlesBefore,
+                    handles, threadsBefore, threads);
+    CHECK(handles <= handlesBefore + 8);  // slack for what Windows opens on its own time
+    CHECK(threads <= threadsBefore);
+#endif
+}
+
 int main() {
     TestBarScroll();
     TestBasicPrint();
@@ -6046,6 +6130,7 @@ int main() {
     TestSshKeys();
     TestAuditLog();
     TestSecretVault();
+    TestSessionLifetimes();
     TestConnectionBook();
     TestIconPacks();
     TestAccessibility();
