@@ -16,6 +16,7 @@
 //
 //   robustness_tests [target...]                 all, or only those named
 //   robustness_tests --input <target> <file>     one input, such as a robustness-failure.bin a failure left
+//   robustness_tests --write-seeds <folder>      each target's samples in <folder>/<target>, to start libFuzzer from
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -221,6 +222,17 @@ int main(int argc, char** argv) {
 #elif defined(_DEBUG)
     std::printf("Debug heap: overruns and leaks are checked after each target.\n");
 #endif
+    if (argc == 3 && std::strcmp(argv[1], "--write-seeds") == 0) {  // --write-seeds <folder>: corpora for libFuzzer
+        for (const Target& t : tn::fuzz::Targets()) {
+            const std::filesystem::path folder = std::filesystem::path(argv[2]) / t.name;
+            std::filesystem::create_directories(folder);
+            for (size_t i = 0; i < t.seeds.size(); ++i) {
+                std::ofstream out(folder / ("seed" + std::to_string(i)), std::ios::binary);
+                out.write(t.seeds[i].data(), static_cast<std::streamsize>(t.seeds[i].size()));
+            }
+        }
+        return 0;
+    }
     if (argc == 4 && std::strcmp(argv[1], "--input") == 0) {  // --input <target> <file>: run one saved input
         std::ifstream in(argv[3], std::ios::binary);
         const std::string input((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());

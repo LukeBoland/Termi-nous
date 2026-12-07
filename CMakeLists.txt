@@ -21,6 +21,11 @@ if(TERMINOUS_SANITIZE AND MSVC)
     file(GLOB TERMINOUS_ASAN_DLLS "${TERMINOUS_MSVC_BIN}/clang_rt.asan_*dynamic-x86_64.dll")
     file(COPY ${TERMINOUS_ASAN_DLLS} DESTINATION ${CMAKE_BINARY_DIR})
 endif()
+if(TERMINOUS_FUZZ AND MSVC)
+    # Coverage for libFuzzer to steer by, in every library it calls into, not only the file with its entry point.
+    add_compile_options(/fsanitize-coverage=inline-8bit-counters /fsanitize-coverage=edge
+                        /fsanitize-coverage=trace-cmp /fsanitize-coverage=trace-div)
+endif()
 
 function(terminous_warnings target)
     if(MSVC)

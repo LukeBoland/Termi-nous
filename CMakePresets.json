@@ -30,6 +30,14 @@
         "CMAKE_BUILD_TYPE": "Debug",
         "TERMINOUS_SANITIZE": "ON"
       }
+    },
+    {
+      "name": "windows-x64-fuzz",
+      "displayName": "Windows x64 libFuzzer targets, with AddressSanitizer (MSVC)",
+      "inherits": "windows-x64-asan",
+      "cacheVariables": {
+        "TERMINOUS_FUZZ": "ON"
+      }
     }
   ]
 }

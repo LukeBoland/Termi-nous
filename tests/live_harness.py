@@ -29,7 +29,12 @@ kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
 user32.SetProcessDPIAware()  # screen coordinates in real pixels
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_EXE = os.path.join(HERE, '..', 'out', 'build', 'windows-x64-release', 'Termi-nous.exe')
+# TN_LIVE_EXE runs the tests on another build, such as the AddressSanitizer one
+# (out\build\windows-x64-asan\Termi-nous.exe), with ASAN_OPTIONS=log_path='C:/some/folder/asan' to keep its
+# reports, as the program has no console. The quotes matter: ASAN_OPTIONS separates options with colons. From Git
+# Bash, also set MSYS2_ENV_CONV_EXCL=ASAN_OPTIONS, or the path is rewritten.
+DEFAULT_EXE = os.environ.get('TN_LIVE_EXE') or os.path.join(HERE, '..', 'out', 'build', 'windows-x64-release',
+                                                            'Termi-nous.exe')
 
 user32.FindWindowW.restype = wintypes.HWND
 user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
