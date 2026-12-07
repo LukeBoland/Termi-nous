@@ -6091,6 +6091,54 @@ static void TestSessionLifetimes() {
 #endif
 }
 
+// A tunnel really started: ssh must run (with only its own handles passed on) and report what went wrong itself,
+// here a refused connection to a port nothing listens on, rather than Termi-nous failing to start it.
+static void TestTunnelLaunch() {
+#ifdef _WIN32
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return;
+    auto freePort = [] {
+        SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a));
+        int len = sizeof(a);
+        getsockname(s, reinterpret_cast<sockaddr*>(&a), &len);
+        closesocket(s);
+        return static_cast<int>(ntohs(a.sin_port));
+    };
+    Host host;
+    host.name = "Closed port";
+    host.host = "127.0.0.1";
+    host.port = freePort();
+    Tunnel tunnel;
+    tunnel.name = "Launch test";
+    tunnel.host = host.name;
+    tunnel.listenPort = freePort();
+    tunnel.targetPort = 80;
+    {
+        TunnelManager manager([] {});
+        manager.Configure({tunnel}, {host});
+        CHECK(manager.size() == 1);
+        manager.Start(0);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (manager.state(0) == TunnelState::Connecting && std::chrono::steady_clock::now() < deadline) {
+            (void)manager.Poll();
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        const std::string message = manager.message(0);
+        if (message.find("Couldn't start ssh") != std::string::npos || message.empty())
+            std::printf("  tunnel: %s, \"%s\"\n", TunnelStateName(manager.state(0)), message.c_str());
+        CHECK(message.find("Couldn't start ssh") == std::string::npos);
+        CHECK(manager.state(0) == TunnelState::Retrying || manager.state(0) == TunnelState::Failed);
+        CHECK(!message.empty());  // what ssh said: the connection was refused
+        manager.StopAll();
+    }
+    WSACleanup();
+#endif
+}
+
 int main() {
     TestBarScroll();
     TestBasicPrint();
@@ -6135,6 +6183,7 @@ int main() {
     TestAuditLog();
     TestSecretVault();
     TestSessionLifetimes();
+    TestTunnelLaunch();
     TestConnectionBook();
     TestIconPacks();
     TestAccessibility();

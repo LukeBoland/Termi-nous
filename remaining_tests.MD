@@ -33,9 +33,10 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 
 ## Can be done here
 
+- [ ] **SSH manager password, again** (`tests/live_ssh_manager_password_test.py`): on 2026-12-07, after the tunnel launch began refusing to start ssh without its handle list, it failed 4 of 6: no password box came up for the tunnel. It had passed 6 of 6 earlier that day. A core test (`TestTunnelLaunch`) shows the tunnel still starts ssh, and the SFTP password test passed in the same run. Rerun it when the PC is idle (it was in use).
 - [ ] **Memory-safety tests, the rest:**
   - Longer libFuzzer runs, hours per target (`python tests/run_fuzz.py --seconds 3600`). Three minutes per target found nothing.
-  - The rest of the live tests on the AddressSanitizer build (`TN_LIVE_EXE`). Run so far, with no ASan reports: shell, blocks, folding, images, compare, find all, selections, workspaces, bar scroll, detach and themes. Still to confirm on the release build: two checks that missed only under ASan's slowness (the images test's 40 MB sequence within 5 s, and copying the last command's output). The redact test stopped because another window came to the front.
+  - The rest of the live tests on the AddressSanitizer build (`TN_LIVE_EXE`). Run so far, with no ASan reports: shell, blocks, folding, images, compare, find all, selections, workspaces, bar scroll, detach and themes. Copying the last command's output and the redact test pass on the release build. The images test's "still answers after a 40 MB sequence" fails on the release build too: to be looked into.
   - Sessions closed under load for SSH and serial (they need ssh or a port), and RDP (it needs a server). Telnet and VNC are covered.
   - A leak check of the app's own windows: tabs, panes, dialogs and detached windows opened and closed many times. Its local sessions are checked (core_tests, `TestSessionLifetimes`).
 
