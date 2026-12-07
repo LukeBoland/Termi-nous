@@ -52,6 +52,7 @@ How to use and build Termi-nous is in [readme.MD](readme.MD). The full specifica
   - a live leak check of the program's own windows ([tests/live_window_leaks_test.py](tests/live_window_leaks_test.py)): 15 rounds of tabs, splits, the settings dialog, overlays and detached panes and tabs, with no growth in GDI or USER objects, windows or handles. The one growth found, a section and a mutex per detached window, comes from NVIDIA's capture module (`nvspcap64.dll`) hooking Direct3D, not from Termi-nous;
   - SSH sessions closed under load ([tests/live_ssh_flood_test.py](tests/live_ssh_flood_test.py)): 12 rounds of an SSH pane duplicated and closed while connecting, as a flood of output begins and after seconds of it. Each ssh.exe ended, the server saw each connection go, the first session flooded on, and nothing grew;
   - 20-minute libFuzzer runs of `settings-more` (about 660,000 inputs) and `ssh-config` (about 1 million), nothing found;
+  - a 10-minute libFuzzer run of each of the 26 targets (about 9.2 million inputs in all, 525,000 of them Everything's replies), nothing found;
   - a self-test showing that each check catches a deliberate fault;
   - an AddressSanitizer preset (`windows-x64-asan`), and a libFuzzer build (`TERMINOUS_FUZZ`).
 
