@@ -829,6 +829,7 @@ void Commands(void* context, void (*add)(void*, const TnCommand*)) {
 }
 
 void RunCommand(const char* id) {
+    if (!id) return;  // null: nothing to do
     const std::string command = id;
     if (command == "type") {
         Show();
@@ -941,6 +942,8 @@ void ListSecrets(void* context, void (*add)(void*, const char*, const char*)) {
 
 int ReadSecret(const char* refText, const char* purposeText, void* ownerWindow, void* context,
                void (*got)(void*, const char*, size_t), char* error, size_t errorSize) {
+    if (!refText || !got) return -1;  // null: nothing to do
+    if (!purposeText) purposeText = "";
     Entry e;
     if (!refText || !EntryFromRef(refText, e)) return -1;
     const std::string purpose = purposeText ? purposeText : "";

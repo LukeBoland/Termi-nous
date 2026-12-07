@@ -16,6 +16,9 @@
  *   - Unload must leave nothing of the plugin running: no threads, windows, timers or callbacks. After it returns, the
  *     DLL is unloaded.
  *   - Everything optional may be NULL.
+ *   - A function given a NULL string or callback it needs does nothing (and returns 0, or -1 from ReadSecret), and
+ *     one given a buffer writes no more than its size, ending what it writes with a NUL; tests/plugin_contract_tests
+ *     checks every plugin for both.
  */
 #ifndef TERMINOUS_PLUGIN_H
 #define TERMINOUS_PLUGIN_H

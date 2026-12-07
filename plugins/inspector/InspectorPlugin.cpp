@@ -672,6 +672,7 @@ void Commands(void* context, void (*add)(void*, const TnCommand*)) {
 }
 
 void RunCommand(const char* id) {
+    if (!id) return;  // null: nothing to do
     const std::string c = id;
     if (c == "inspect") Inspect();
     else if (c == "close") Close();

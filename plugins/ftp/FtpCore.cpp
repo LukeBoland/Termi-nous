@@ -295,7 +295,7 @@ bool ParseListLine(const std::string& line, int64_t now, Entry& out) {
         out.hasSize = kind == '-';
     }
     const int mo = MonthOf(w[monthAt]);
-    const int d = AllDigits(w[monthAt + 1]) ? std::stoi(w[monthAt + 1]) : 0;
+    const int d = AllDigits(w[monthAt + 1]) && w[monthAt + 1].size() <= 2 ? std::stoi(w[monthAt + 1]) : 0;
     const std::string& when = w[monthAt + 2];
     int y = 0, h = 0, mi = 0;
     if (when.find(':') != std::string::npos) {
@@ -309,7 +309,7 @@ bool ParseListLine(const std::string& line, int64_t now, Entry& out) {
         while (Seconds(y + 1, 1, 1, 0, 0, 0) <= now) ++y;
         while (y > 1970 && Seconds(y, 1, 1, 0, 0, 0) > now) --y;
         if (Seconds(y, mo, d, h, mi, 0) > now + 86400) --y;
-    } else if (AllDigits(when)) {
+    } else if (AllDigits(when) && when.size() <= 4) {
         y = std::stoi(when);
     }
     out.modified = Seconds(y, mo, d, h, mi, 0);

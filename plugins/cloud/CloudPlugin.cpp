@@ -292,6 +292,7 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
 }
 
 void SectionMenu(const char* section, void* context, void (*add)(void*, const TnMenuItem*)) {
+    if (!section || !add) return;  // null: nothing to do
     if (std::string(section) != kSection) return;
     if (g_tools.AnyEnabled(g_settings)) {
         if (!g_busy && GetTickCount64() - g_lastLook > kRefreshAfterMs) Look();
@@ -321,6 +322,7 @@ void SectionMenu(const char* section, void* context, void (*add)(void*, const Tn
 }
 
 void MenuItemChosen(const char* id) {
+    if (!id) return;  // null: nothing to do
     const std::string s(id);
     if (s == "refresh") {
         FindTools();
@@ -336,6 +338,7 @@ void Commands(void* context, void (*add)(void*, const TnCommand*)) {
 }
 
 void RunCommand(const char* id) {
+    if (!id) return;  // null: nothing to do
     if (std::string(id) == "refresh") {
         FindTools();
         Look();

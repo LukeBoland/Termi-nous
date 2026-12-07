@@ -6,6 +6,21 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(TERMINOUS_TESTS_ONLY "Build only portable core unit tests" OFF)
+option(TERMINOUS_SANITIZE "Build everything with AddressSanitizer (out-of-bounds access, use after free)" OFF)
+option(TERMINOUS_FUZZ "Build the libFuzzer target (tests/fuzz_main.cpp); needs TERMINOUS_SANITIZE" OFF)
+
+if(TERMINOUS_SANITIZE AND MSVC)
+    # Every target, plugins too, so that memory passed between them is checked on both sides. Edit and Continue and
+    # the run-time checks don't go with it.
+    add_compile_options(/fsanitize=address /Zi)
+    add_link_options(/INCREMENTAL:NO /DEBUG)
+    string(REGEX REPLACE "/RTC[1csu]+" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+    string(REPLACE "/ZI" "/Zi" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+    # Its run-time library, next to the programs.
+    get_filename_component(TERMINOUS_MSVC_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    file(GLOB TERMINOUS_ASAN_DLLS "${TERMINOUS_MSVC_BIN}/clang_rt.asan_*dynamic-x86_64.dll")
+    file(COPY ${TERMINOUS_ASAN_DLLS} DESTINATION ${CMAKE_BINARY_DIR})
+endif()
 
 function(terminous_warnings target)
     if(MSVC)
@@ -260,6 +275,34 @@ if(WIN32)
 endif()
 terminous_warnings(core_tests)
 add_test(NAME core_tests COMMAND core_tests)
+
+# Robustness: every parser of outside input given edge cases and seeded mutations (tests/fuzz_targets.h), checked by
+# the debug heap for overruns and leaks, or by AddressSanitizer.
+add_executable(robustness_tests tests/robustness_tests.cpp)
+target_link_libraries(robustness_tests PRIVATE terminous_core tn_tftp tn_telnet tn_ssh tn_agents tn_containers tn_cloud
+                      tn_vault tn_ftp tn_inspector tn_transfer tn_rdp tn_vnc tn_ai)
+terminous_warnings(robustness_tests)
+add_test(NAME robustness_tests COMMAND robustness_tests)
+
+if(TERMINOUS_FUZZ AND MSVC)
+    add_executable(fuzz_targets tests/fuzz_main.cpp)
+    target_link_libraries(fuzz_targets PRIVATE terminous_core tn_tftp tn_telnet tn_ssh tn_agents tn_containers tn_cloud
+                          tn_vault tn_ftp tn_inspector tn_transfer tn_rdp tn_vnc tn_ai)
+    target_compile_options(fuzz_targets PRIVATE /fsanitize=fuzzer)
+    target_link_options(fuzz_targets PRIVATE /fsanitize=fuzzer)
+endif()
+
+# The plugin API's contract, both sides: each plugin DLL against a stand-in host, and PluginManager through a probe
+# plugin, with null pointers, guarded buffers, and loading and unloading over and over.
+if(TARGET Termi-nous)
+    add_library(probe_plugin SHARED tests/probe_plugin.cpp)
+    set_target_properties(probe_plugin PROPERTIES OUTPUT_NAME probe RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test_plugins)
+    add_executable(plugin_contract_tests tests/plugin_contract_tests.cpp src/Plugins.cpp)
+    target_link_libraries(plugin_contract_tests PRIVATE terminous_core comctl32 user32 advapi32 ole32 shell32)
+    terminous_warnings(plugin_contract_tests)
+    add_dependencies(plugin_contract_tests Termi-nous probe_plugin)
+    add_test(NAME plugin_contract_tests COMMAND plugin_contract_tests)
+endif()
 
 # Visual tests: that what a pane shows keeps the prompt and an AI agent's input box in view, through text sizes,
 # scrolling and splits, checked without drawing.

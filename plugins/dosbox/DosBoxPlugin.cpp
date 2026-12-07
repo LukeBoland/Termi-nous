@@ -564,17 +564,20 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
 }
 
 void SectionMenu(const char* section, void* context, void (*add)(void*, const TnMenuItem*)) {
+    if (!section || !add) return;  // null: nothing to do
     if (std::string(section) != kSection) return;
     const TnMenuItem item{"addGame", "Add a game...", nullptr};
     add(context, &item);
 }
 
 void MenuItemChosen(const char* id) {
+    if (!id) return;  // null: nothing to do
     if (std::string(id) == "addGame") AddGame();
 }
 
 // Which folder becomes C:.
 void Variants(const char*, void* context, void (*add)(void*, const TnMenuItem*)) {
+    if (!add) return;  // null: nothing to do
     std::string here;
     plugin::Host()->GetActiveSession(plugin::Host()->host, &here, [](void* c, const TnActiveSession* s) {
         const std::string kind = s->kind ? s->kind : "", cmd = s->commandLine ? s->commandLine : "";
@@ -596,6 +599,7 @@ void Variants(const char*, void* context, void (*add)(void*, const TnMenuItem*))
 }
 
 int VariantChosen(const char*, char* variant, size_t size) {
+    if (!variant) return 0;  // null: nothing to do
     std::string folder = variant;
     if (folder == kChoose) {
         std::wstring picked;
@@ -610,6 +614,7 @@ int VariantChosen(const char*, char* variant, size_t size) {
 
 int OpenSession(const char* profileId, const char* variant, int, int, const TnSessionIo* io, TnSession* out,
                 char* error, size_t errorSize) {
+    if (!profileId || !io || !out) return 0;  // null: nothing to do
     const std::string id = profileId;
     if (id.rfind("run:", 0) == 0) {
         const Emulator* e = EmulatorFor(id.substr(4));
@@ -639,6 +644,7 @@ void Commands(void* context, void (*add)(void*, const TnCommand*)) {
 }
 
 void RunCommand(const char* id) {
+    if (!id) return;  // null: nothing to do
     if (std::string(id) == "addGame") AddGame();
 }
 

@@ -312,6 +312,7 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
 }
 
 void SectionMenu(const char* section, void* context, void (*add)(void*, const TnMenuItem*)) {
+    if (!section || !add) return;  // null: nothing to do
     if (std::string(section) != kSection) return;
     // Looked for again each time the menu opens, so that an agent installed while Termi-nous runs shows up. A change
     // is reported a moment later, not from inside the host's building of this menu.
@@ -326,11 +327,13 @@ void SectionMenu(const char* section, void* context, void (*add)(void*, const Tn
 }
 
 void MenuItemChosen(const char* id) {
+    if (!id) return;  // null: nothing to do
     if (std::string(id) == "scanWsl") ScanWsl();
 }
 
 // Where to start: the folder of the session in use, recent ones, or another.
 void Variants(const char*, void* context, void (*add)(void*, const TnMenuItem*)) {
+    if (!add) return;  // null: nothing to do
     const std::string here = ActiveFolder();
     std::vector<std::string> shown;
     auto offer = [&](const std::string& folder, const char* badge) {
@@ -348,6 +351,7 @@ void Variants(const char*, void* context, void (*add)(void*, const TnMenuItem*))
 }
 
 int VariantChosen(const char*, char* variant, size_t size) {
+    if (!variant) return 0;  // null: nothing to do
     std::string folder = variant;
     if (folder == kChoose && !PickFolder(folder)) return 0;
     g_recent = Remember(g_recent, folder);
@@ -362,6 +366,7 @@ void Commands(void* context, void (*add)(void*, const TnCommand*)) {
 }
 
 void RunCommand(const char* id) {
+    if (!id) return;  // null: nothing to do
     if (std::string(id) == "scanWsl") ScanWsl();
 }
 

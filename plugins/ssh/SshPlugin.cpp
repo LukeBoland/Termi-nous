@@ -179,6 +179,7 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
 }
 
 void SectionMenu(const char* section, void* context, void (*add)(void*, const TnMenuItem*)) {
+    if (!section || !add) return;  // null: nothing to do
     if (std::string(section) != "SSH") return;
     // Each tunnel, with how it is doing. Choosing one starts or stops it.
     for (size_t i = 0; g_tunnels && i < g_tunnels->size(); ++i) {
@@ -199,6 +200,7 @@ void SectionMenu(const char* section, void* context, void (*add)(void*, const Tn
 }
 
 void MenuItemChosen(const char* id) {
+    if (!id) return;  // null: nothing to do
     const std::string item = id;
     if (item == "addHost") EditSettings(plugin::MainWindow(), SshDialogStart::AddHost);
     else if (item == "addTunnel") EditSettings(plugin::MainWindow(), SshDialogStart::AddTunnel);
@@ -219,6 +221,7 @@ void Commands(void* context, void (*add)(void*, const TnCommand*)) {
 }
 
 void RunCommand(const char* id) {
+    if (!id) return;  // null: nothing to do
     const std::string command = id;
     if (command == "toggleFileSidebar") {
         files::Toggle();
@@ -236,6 +239,8 @@ void RunCommand(const char* id) {
 // Actions other plugins ask for. "upload": the payload is local paths, one a line, uploaded to the remote files
 // sidebar's folder for the active SSH session (as Everything Search sends them).
 int HandleAction(const char* actionId, const char* payload, char* error, size_t errorSize) {
+    if (!actionId) return 0;  // null: nothing to do
+    if (!payload) payload = "";
     if (std::string(actionId) != "upload") {
         plugin::CopyOut(std::string("The SSH plugin has no action called \"") + actionId + "\".", error, errorSize);
         return 0;

@@ -135,6 +135,7 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
 }
 
 void SectionMenu(const char* section, void* context, void (*add)(void*, const TnMenuItem*)) {
+    if (!section || !add) return;  // null: nothing to do
     if (std::string(section) != "Serial") return;
     const TnMenuItem item{"add", "Add a serial port...", nullptr};
     add(context, &item);
@@ -144,12 +145,14 @@ void SectionMenu(const char* section, void* context, void (*add)(void*, const Tn
 }
 
 void MenuItemChosen(const char* id) {
+    if (!id) return;  // null: nothing to do
     if (std::string(id) == "add") EditPresets(plugin::MainWindow(), true);
     else if (std::string(id) == "windowsSettings") plugin::OpenWindowsSettings(L"devmgmt.msc", "Device Manager");
 }
 
 // The computer's ports, for a configuration that asks which.
 void Variants(const char*, void* context, void (*add)(void*, const TnMenuItem*)) {
+    if (!add) return;  // null: nothing to do
     for (const SerialPortInfo& port : EnumerateSerialPorts()) {
         const std::string label = "Open " + port.name + (port.description.empty() ? "" : " - " + port.description);
         const TnMenuItem item{port.name.c_str(), label.c_str(), nullptr};
@@ -159,6 +162,7 @@ void Variants(const char*, void* context, void (*add)(void*, const TnMenuItem*))
 
 int OpenSession(const char* profileId, const char* variant, int, int, const TnSessionIo* io, TnSession* out,
                 char* error, size_t errorSize) {
+    if (!profileId || !io || !out) return 0;  // null: nothing to do
     const SerialPreset* preset = FindPreset(profileId);
     if (!preset) {
         plugin::CopyOut("That serial configuration is no longer saved.", error, errorSize);
@@ -218,6 +222,7 @@ void Commands(void* context, void (*add)(void*, const TnCommand*)) {
 }
 
 void RunCommand(const char* id) {
+    if (!id) return;  // null: nothing to do
     if (std::string(id) == "ports") return EditPresets(plugin::MainWindow(), false);
     Running* r = Active();
     if (!r) return plugin::Banner("Switch to a serial session first.", 4000);

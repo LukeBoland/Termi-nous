@@ -576,12 +576,14 @@ void StreamReader::Event(const SseParser::Event& e, std::string* delta) {
         return;
     }
     if (provider_ == Provider::Anthropic) {
+        constexpr size_t kMaxBlocks = 1024;
         const std::string type = d["type"].asString();
         if (type == "message_start") {
             answer_.model = d["message"]["model"].asString();
             answer_.inputTokens = d["message"]["usage"]["input_tokens"].asInt();
         } else if (type == "content_block_start") {
             const size_t index = static_cast<size_t>(d["index"].asInt());
+            if (index > kMaxBlocks) return;  // a negative or huge index from the server isn't a block
             if (index >= blocks_.size()) blocks_.resize(index + 1);
             blocks_[index].start = d["content_block"];
             if (d["content_block"]["type"].asString() == "fallback") {
@@ -591,6 +593,7 @@ void StreamReader::Event(const SseParser::Event& e, std::string* delta) {
             }
         } else if (type == "content_block_delta") {
             const size_t index = static_cast<size_t>(d["index"].asInt());
+            if (index > kMaxBlocks) return;  // a negative or huge index from the server isn't a block
             if (index >= blocks_.size()) blocks_.resize(index + 1);
             Block& b = blocks_[index];
             const Json& x = d["delta"];

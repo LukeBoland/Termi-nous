@@ -159,21 +159,25 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
 }
 
 void SectionMenu(const char* section, void* context, void (*add)(void*, const TnMenuItem*)) {
+    if (!section || !add) return;  // null: nothing to do
     if (std::string(section) != kSection) return;
     const TnMenuItem item{"add", "Add a host...", nullptr};
     add(context, &item);
 }
 
 void MenuItemChosen(const char* id) {
+    if (!id) return;  // null: nothing to do
     if (std::string(id) == "add") EditHosts(true);
 }
 
 void Variants(const char*, void* context, void (*add)(void*, const TnMenuItem*)) {
+    if (!add) return;  // null: nothing to do
     const TnMenuItem ask{kAsk, "Another computer...", nullptr};
     add(context, &ask);
 }
 
 int VariantChosen(const char*, char* variant, size_t size) {
+    if (!variant) return 0;  // null: nothing to do
     if (std::string(variant) != kAsk) return 1;
     std::string address;
     if (!AskVncAddress(plugin::MainWindow(), address)) return 0;
@@ -183,6 +187,7 @@ int VariantChosen(const char*, char* variant, size_t size) {
 
 int OpenSession(const char* profileId, const char* variant, int, int, const TnSessionIo* io, TnSession* out, char* error,
                 size_t errorSize) {
+    if (!profileId || !io || !out) return 0;  // null: nothing to do
     const std::string id = profileId;
     if (id == "connect") {
         std::string host;
@@ -208,6 +213,7 @@ void Commands(void* context, void (*add)(void*, const TnCommand*)) {
 }
 
 void RunCommand(const char* id) {
+    if (!id) return;  // null: nothing to do
     const std::string which = id;
     if (which == "hosts") {
         EditHosts(false);

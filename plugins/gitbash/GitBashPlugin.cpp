@@ -72,6 +72,7 @@ void Commands(void* context, void (*add)(void*, const TnCommand*)) {
 }
 
 void RunCommand(const char* id) {
+    if (!id) return;  // null: nothing to do
     if (std::string(id) != "admin" || !plugin::Host()) return;
     for (const Install& i : g_installs) {
         if (!i.elevatable) continue;

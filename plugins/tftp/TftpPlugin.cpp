@@ -121,6 +121,7 @@ void Commands(void* context, void (*add)(void*, const TnCommand*)) {
 }
 
 void RunCommand(const char* id) {
+    if (!id) return;  // null: nothing to do
     if (!g) return;
     if (std::string(id) == "open") {
         OpenWindow();

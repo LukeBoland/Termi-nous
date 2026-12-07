@@ -192,7 +192,13 @@ bool ResolvePath(const std::filesystem::path& root, const std::string& requested
             why = "\"" + part + "\" isn't a name Windows can use.";
             return false;
         }
-        path /= std::filesystem::path(std::u8string(part.begin(), part.end()));
+        // A name that isn't UTF-8 can't be turned into one, and is refused rather than let throw.
+        try {
+            path /= std::filesystem::path(std::u8string(part.begin(), part.end()));
+        } catch (const std::exception&) {
+            why = "The file name isn't text Windows can use (it must be UTF-8).";
+            return false;
+        }
     }
     // Links inside the folder mustn't lead out of it.
     std::error_code ec;

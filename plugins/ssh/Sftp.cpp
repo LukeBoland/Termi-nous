@@ -532,7 +532,17 @@ bool SftpClient::Upload(const std::filesystem::path& local, const std::string& r
 
 namespace {
 
-std::filesystem::path PathFromUtf8(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
+// A server's file name that isn't valid UTF-8 would make the conversion throw: its non-ASCII bytes become _.
+std::filesystem::path PathFromUtf8(const std::string& s) {
+    try {
+        return std::filesystem::path(std::u8string(s.begin(), s.end()));
+    } catch (const std::exception&) {
+        std::string ascii = s;
+        for (char& c : ascii)
+            if (static_cast<unsigned char>(c) >= 0x80) c = '_';
+        return std::filesystem::path(ascii);
+    }
+}
 
 std::string Utf8FromPath(const std::filesystem::path& p) {
     const auto s = p.u8string();

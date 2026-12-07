@@ -961,12 +961,14 @@ void Unload() {
 }
 
 void SectionMenu(const char* section, void* context, void (*add)(void*, const TnMenuItem*)) {
+    if (!section || !add) return;  // null: nothing to do
     if (std::string(section) != "SSH") return;
     const TnMenuItem item{"open", "FTP sites...", nullptr};
     add(context, &item);
 }
 
 void MenuItemChosen(const char* id) {
+    if (!id) return;  // null: nothing to do
     if (std::string(id) == "open") Show();
 }
 
@@ -976,6 +978,7 @@ void Commands(void* context, void (*add)(void*, const TnCommand*)) {
 }
 
 void RunCommand(const char* id) {
+    if (!id) return;  // null: nothing to do
     if (std::string(id) == "open") Show();
 }
 

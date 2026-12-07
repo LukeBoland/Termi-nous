@@ -484,6 +484,7 @@ void Terminal::Print(char32_t c) {
     if (decGraphics_) c = DecGraphic(c);
     int w = CharWidth(c);
     if (w == 0) return;  // combining characters are dropped in this simple model
+    if (w == 2 && cols_ < 2) w = 1;  // a one-column terminal has no room for both halves: show the first, cut off
 
     if (pendingWrap_ && autoWrap_) {
         screen_[static_cast<size_t>(cy_)].wrapped = true;

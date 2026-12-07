@@ -300,6 +300,7 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
 }
 
 void SectionMenu(const char* section, void* context, void (*add)(void*, const TnMenuItem*)) {
+    if (!section || !add) return;  // null: nothing to do
     if (std::string(section) != kSection || g_engines.empty()) return;
     // Opening the menu is when what is running matters, so look again unless that was just done.
     if (!g_busy && !g_acting && GetTickCount64() - g_lastLook > kRefreshAfterMs) Look();
@@ -328,6 +329,7 @@ void SectionMenu(const char* section, void* context, void (*add)(void*, const Tn
 }
 
 void MenuItemChosen(const char* chosen) {
+    if (!chosen) return;  // null: nothing to do
     const std::string id = chosen;
     if (id == "refresh") {
         Look();
@@ -383,6 +385,7 @@ void Commands(void* context, void (*add)(void*, const TnCommand*)) {
 }
 
 void RunCommand(const char* id) {
+    if (!id) return;  // null: nothing to do
     if (std::string(id) == "refresh") Look();
 }
 

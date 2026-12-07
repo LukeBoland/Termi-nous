@@ -1,0 +1,525 @@
+// Every parser of input from outside Termi-nous, as a fuzz target: a function taking any bytes, and examples of
+// what it is meant to read (seeds) for mutations to start from. Used by robustness_tests.cpp (edge cases and seeded
+// mutations, under the debug heap's leak and overrun checks, or AddressSanitizer) and fuzz_main.cpp (libFuzzer).
+//
+// Outside input means: what a program in a session prints (the terminal), what servers send (telnet, FTP, SFTP,
+// VNC, TFTP, the AI providers), what other programs print that a plugin reads (docker, az, aws, gcloud, the password
+// managers' CLIs, wsl), files a user may have edited or been given (settings, colour schemes, known_hosts, keys),
+// and what other processes hand Termi-nous (its command line, a second copy's launch request).
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "../plugins/agents/Agents.h"
+#include "../plugins/assistant/AiCore.h"
+#include "../plugins/assistant/Markdown.h"
+#include "../plugins/cloud/CloudDiscovery.h"
+#include "../plugins/containers/Containers.h"
+#include "../plugins/ftp/FtpCore.h"
+#include "../plugins/inspector/Structured.h"
+#include "../plugins/rdp/RdpHosts.h"
+#include "../plugins/ssh/SshConfig.h"
+#include "../plugins/ssh/SshKeys.h"
+#include "../plugins/ssh/Sftp.h"
+#include "../plugins/telnet/Telnet.h"
+#include "../plugins/tftp/Tftp.h"
+#include "../plugins/transfer/FileTransfer.h"
+#include "../plugins/vault/VaultParse.h"
+#include "../plugins/vnc/Inflate.h"
+#include "../plugins/vnc/Rfb.h"
+#include "../plugins/vnc/VncHosts.h"
+#include "Config.h"
+#include "FileSearch.h"
+#include "Images.h"
+#include "Json.h"
+#include "SecretVault.h"
+#include "ShellIntegration.h"
+#include "Terminal.h"
+#include "Theme.h"
+
+namespace tn::fuzz {
+
+inline std::string Str(const uint8_t* data, size_t size) {
+    return data && size ? std::string(reinterpret_cast<const char*>(data), size) : std::string();
+}
+
+// Splits the input at a point it chooses itself (its first byte), so that state kept between calls is exercised.
+inline size_t SplitPoint(const uint8_t* data, size_t size) { return size ? data[0] % (size + 1) : 0; }
+
+// --- The terminal: what programs print, in any pieces ---
+inline void Terminal(const uint8_t* data, size_t size) {
+    tn::Terminal t(40, 12, 200);
+    size_t at = 0, step = 1;
+    while (at < size) {
+        const size_t n = std::min(step, size - at);
+        t.Feed(reinterpret_cast<const char*>(data) + at, n);
+        at += n;
+        step = step * 3 % 97 + 1;  // pieces of many sizes, splitting sequences anywhere
+        if (at % 7 == 3) t.Resize(10 + static_cast<int>(at % 70), 3 + static_cast<int>(at % 30));
+    }
+    t.Feed(nullptr, 0);
+    t.Resize(1, 1);
+    t.Feed(reinterpret_cast<const char*>(data), size);
+}
+
+inline void Json(const uint8_t* data, size_t size) {
+    tn::Json out;
+    std::string error;
+    if (tn::Json::Parse(Str(data, size), out, &error)) {
+        (void)out.Dump(2);
+        (void)tn::ParseSettings(out);  // settings.json that parses, whatever it holds
+        std::vector<std::string> warnings;
+        (void)tn::LoadSshSettings(out["hosts"], out["tunnels"], &warnings);
+        (void)tn::LoadRdpHosts(out["rdpHosts"], &warnings);
+        (void)tn::LoadVncHosts(out["vncHosts"], &warnings);
+    }
+}
+
+inline void Sixel(const uint8_t* data, size_t size) {
+    std::vector<uint32_t> pixels;
+    int w = 0, h = 0;
+    (void)tn::DecodeSixel(Str(data, size), size % 2 == 1, 0xFF000000u, pixels, w, h);
+}
+
+inline void ITermFile(const uint8_t* data, size_t size) {
+    tn::ITermFile f;
+    if (tn::ParseITermFile(Str(data, size), f)) {
+        int w = 0, h = 0;
+        (void)tn::ImageFileSize(f.data, w, h);
+    }
+    int w = 0, h = 0;
+    (void)tn::ImageFileSize(Str(data, size), w, h);  // PNG, JPEG, GIF headers
+}
+
+inline void Telnet(const uint8_t* data, size_t size) {
+    tn::TelnetCodec codec(80, 24);
+    std::string reply;
+    const size_t split = SplitPoint(data, size);
+    (void)codec.Receive(reinterpret_cast<const char*>(data), split, reply);
+    (void)codec.Receive(reinterpret_cast<const char*>(data) + split, size - split, reply);
+    (void)codec.Receive(nullptr, 0, reply);
+    (void)codec.Resize(132, 50);
+}
+
+inline void FtpReplies(const uint8_t* data, size_t size) {
+    const std::string text = Str(data, size);
+    tn::ftp::ReplyReader reader;
+    tn::ftp::Reply reply;
+    size_t start = 0;
+    while (start <= text.size()) {
+        size_t end = text.find('\n', start);
+        if (end == std::string::npos) end = text.size();
+        (void)reader.Feed(text.substr(start, end - start), reply);
+        start = end + 1;
+    }
+    std::string host;
+    int port = 0;
+    (void)tn::ftp::ParsePasv(text, host, port);
+    (void)tn::ftp::ParseEpsv(text, port);
+    (void)tn::ftp::ParsePwd(text);
+    (void)tn::ftp::ParseFeatures(text);
+    (void)tn::ftp::ParseMlsdTime(text);
+}
+
+inline void FtpListing(const uint8_t* data, size_t size) {
+    const std::string text = Str(data, size);
+    (void)tn::ftp::ParseListing(text, false, 1700000000);
+    (void)tn::ftp::ParseListing(text, true, 1700000000);
+}
+
+// SFTP: the client against a server that answers with these bytes.
+class BytesTransport : public tn::SftpTransport {
+public:
+    BytesTransport(const uint8_t* data, size_t size) : data_(data), size_(size) {}
+    bool Write(const std::string&) override { return true; }
+    bool Read(char* out, size_t n) override {
+        if (n > size_ - at_) return false;
+        if (n) std::memcpy(out, data_ + at_, n);
+        at_ += n;
+        return true;
+    }
+
+private:
+    const uint8_t* data_;
+    size_t size_, at_ = 0;
+};
+
+inline void Sftp(const uint8_t* data, size_t size) {
+    BytesTransport transport(data, size);
+    tn::SftpClient client(transport);
+    std::string error, path;
+    if (!client.Init(error)) return;
+    (void)client.RealPath(".", path, error);
+    tn::SftpAttrs attrs;
+    (void)client.Stat("/x", attrs, error);
+    std::vector<tn::SftpEntry> entries;
+    (void)client.List("/", entries, error);
+    tn::sftp::Reader r(reinterpret_cast<const char*>(data), size);
+    while (r.ok() && r.left()) {
+        (void)r.Str();
+        (void)r.Attrs();
+    }
+}
+
+// VNC: the handshake and then the server's messages, from these bytes.
+class BytesReader : public tn::RfbReader {
+public:
+    BytesReader(const uint8_t* data, size_t size) : data_(data), size_(size) {}
+    bool Read(void* out, size_t n) override {
+        if (n > size_ - at_) return false;
+        if (n) std::memcpy(out, data_ + at_, n);
+        at_ += n;
+        return true;
+    }
+
+private:
+    const uint8_t* data_;
+    size_t size_, at_ = 0;
+};
+
+class NullWriter : public tn::RfbWriter {
+public:
+    bool Write(const void*, size_t) override { return true; }
+};
+
+inline void Rfb(const uint8_t* data, size_t size) {
+    BytesReader in(data, size);
+    NullWriter out;
+    tn::RfbServerInfo info;
+    std::string error;
+    const auto result = tn::RfbHandshake(in, out, [](std::string& p) { p = "secret"; return true; }, info, error);
+    if (result != tn::RfbHandshakeResult::Ok) return;
+    tn::RfbScreen screen;
+    screen.Resize(info.width, info.height);
+    tn::Inflater zlib;
+    tn::RfbServerEvent event;
+    for (int i = 0; i < 64 && tn::RfbReadServerMessage(in, screen, event, error, &zlib); ++i) {
+    }
+}
+
+// The server's messages alone, on a screen of a size the input chooses.
+inline void RfbMessages(const uint8_t* data, size_t size) {
+    if (size < 2) return;
+    BytesReader in(data + 2, size - 2);
+    tn::RfbScreen screen;
+    screen.Resize(1 + data[0] % 200, 1 + data[1] % 200);
+    tn::Inflater zlib;
+    tn::RfbServerEvent event;
+    std::string error;
+    for (int i = 0; i < 64 && tn::RfbReadServerMessage(in, screen, event, error, &zlib); ++i) {
+    }
+}
+
+inline void Inflate(const uint8_t* data, size_t size) {
+    tn::Inflater inflater;
+    std::vector<uint8_t> out;
+    std::string error;
+    const size_t split = SplitPoint(data, size);
+    if (inflater.Feed(data, split, out, error)) (void)inflater.Feed(data + split, size - split, out, error);
+    inflater.Reset();
+    (void)inflater.Feed(nullptr, 0, out, error);
+}
+
+inline void Tftp(const uint8_t* data, size_t size) {
+    const char* p = reinterpret_cast<const char*>(data);
+    tn::tftp::Request r;
+    if (tn::tftp::ParseRequest(p, size, r)) (void)tn::tftp::Negotiate(r, 123456);
+    (void)tn::tftp::OpcodeOf(p, size);
+    (void)tn::tftp::Block(p, size);
+    (void)tn::tftp::ErrorMessage(p, size);
+    (void)tn::tftp::FromNetascii(Str(data, size));
+    std::filesystem::path out;
+    std::string why;
+    (void)tn::tftp::ResolvePath(std::filesystem::temp_directory_path() / "tn-fuzz-tftp-root", Str(data, size), out, why);
+}
+
+// File transfers: a receiver of each protocol given these bytes as what the other end sent, into a scratch folder.
+inline std::filesystem::path& ScratchFolder() {
+    static std::filesystem::path folder = std::filesystem::temp_directory_path() / "tn-fuzz-xfer";
+    return folder;
+}
+
+inline void Transfers(const uint8_t* data, size_t size) {
+    std::error_code ec;
+    std::filesystem::create_directories(ScratchFolder(), ec);
+    const tn::xfer::Protocol which[] = {tn::xfer::Protocol::XModem, tn::xfer::Protocol::XModem1K,
+                                        tn::xfer::Protocol::YModem, tn::xfer::Protocol::ZModem};
+    tn::xfer::ReceiveOptions options;
+    options.folder = ScratchFolder();
+    const auto p = which[size ? data[0] % 4 : 0];
+    auto receiver = tn::xfer::MakeReceiver(p, options);
+    uint64_t now = 0;
+    receiver->Start(now);
+    size_t at = 0, step = 1;
+    while (at < size && !receiver->status().finished) {
+        const size_t n = std::min(step, size - at);
+        receiver->Received(reinterpret_cast<const char*>(data) + at, n, now += 10);
+        (void)receiver->TakeOutgoing();
+        at += n;
+        step = step * 5 % 1031 + 1;
+    }
+    receiver->Tick(now + 600000);
+    receiver->Cancel("done");
+    (void)tn::xfer::LooksLikeZmodemSend(std::string_view(reinterpret_cast<const char*>(data), size));
+    (void)tn::xfer::LooksLikeZmodemReceive(std::string_view(reinterpret_cast<const char*>(data), size));
+    (void)tn::xfer::SafeFileName(Str(data, size));
+    (void)tn::xfer::HexLines(reinterpret_cast<const char*>(data), size);
+    for (const auto& f : receiver->written()) std::filesystem::remove(f, ec);
+}
+
+// A sender of each protocol, its replies from these bytes.
+inline void TransferSender(const uint8_t* data, size_t size) {
+    std::error_code ec;
+    std::filesystem::create_directories(ScratchFolder(), ec);
+    const auto file = ScratchFolder() / "send.bin";
+    if (!std::filesystem::exists(file)) {
+        std::string body(3000, 'x');
+        FILE* f = nullptr;
+        if (_wfopen_s(&f, file.c_str(), L"wb") == 0 && f) {
+            fwrite(body.data(), 1, body.size(), f);
+            fclose(f);
+        }
+    }
+    const tn::xfer::Protocol which[] = {tn::xfer::Protocol::XModem, tn::xfer::Protocol::XModem1K,
+                                        tn::xfer::Protocol::YModem, tn::xfer::Protocol::ZModem};
+    auto sender = tn::xfer::MakeSender(which[size ? data[0] % 4 : 0], {file});
+    uint64_t now = 0;
+    sender->Start(now);
+    for (size_t at = 1; at < size && !sender->status().finished; ++at) {
+        sender->Received(reinterpret_cast<const char*>(data) + at, 1, now += 10);
+        (void)sender->TakeOutgoing();
+    }
+    sender->Tick(now + 600000);
+}
+
+inline void Ai(const uint8_t* data, size_t size) {
+    for (auto provider : {tn::ai::Provider::Anthropic, tn::ai::Provider::Gemini, tn::ai::Provider::Local}) {
+        tn::ai::SseParser sse;
+        tn::ai::StreamReader reader(provider);
+        std::vector<tn::ai::SseParser::Event> events;
+        const size_t split = SplitPoint(data, size);
+        sse.Feed(reinterpret_cast<const char*>(data), split, events);
+        sse.Feed(reinterpret_cast<const char*>(data) + split, size - split, events);
+        std::string delta;
+        for (const auto& e : events) reader.Event(e, &delta);
+        reader.Finish(&delta);
+        (void)tn::ai::ParseModels(provider, Str(data, size));
+    }
+    tn::ai::Server server;
+    (void)tn::ai::ParseServer(Str(data, size), server);
+}
+
+inline void Markdown(const uint8_t* data, size_t size) {
+    for (const auto& block : tn::ai::ParseMarkdown(Str(data, size))) (void)tn::ai::CommandInBlock(block);
+    (void)tn::ai::ParseInline(Str(data, size));
+    tn::inspect::Node node;
+    (void)tn::inspect::ParseMarkdown(Str(data, size), node);
+}
+
+inline void Structured(const uint8_t* data, size_t size) {
+    const std::string text = Str(data, size);
+    tn::inspect::Node node;
+    (void)tn::inspect::ParseJson(text, node);
+    (void)tn::inspect::ParseYaml(text, node);
+    tn::inspect::Table table;
+    (void)tn::inspect::ParseDelimited(text, ',', table);
+    (void)tn::inspect::ParseDelimited(text, '\t', table);
+    (void)tn::inspect::ParseColumns(text, table);
+    (void)tn::inspect::Detect(text);
+}
+
+inline void PasswordManagers(const uint8_t* data, size_t size) {
+    const std::string text = Str(data, size);
+    (void)tn::vault::ParseOnePasswordList(text);
+    (void)tn::vault::ParseBitwardenList(text);
+    (void)tn::vault::BitwardenStatus(text);
+    (void)tn::vault::ParseKeePassCsv(text, "C:\\db.kdbx");
+    (void)tn::vault::ParseDashlaneList(text);
+    (void)tn::vault::ParseKeeperList(text);
+    std::string password;
+    (void)tn::vault::ParseKeeperPassword(text, password);
+    tn::vault::Entry e;
+    if (tn::vault::EntryFromRef(text, e)) (void)tn::vault::SecretRef(e);
+    tn::CredentialRef ref;
+    (void)tn::ParseCredentialRef(text, ref);
+    (void)tn::ValidateCredentialRef(text);
+    std::string name;
+    (void)tn::ParseVaultRef(text, name);
+}
+
+inline void CloudAndContainers(const uint8_t* data, size_t size) {
+    const std::string text = Str(data, size);
+    (void)tn::cloud::ParseHyperVVms(text, true);
+    (void)tn::cloud::ParseAwsSsmInstances(text, true);
+    (void)tn::cloud::ParseAzureBastions(text);
+    (void)tn::cloud::ParseAzureVms(text, true);
+    (void)tn::cloud::ParseGcpInstances(text, true);
+    (void)tn::containers::ParsePs(text);
+    (void)tn::agents::ParseProbe(text);
+}
+
+inline void SshFiles(const uint8_t* data, size_t size) {
+    const std::string text = Str(data, size);
+    for (const auto& entry : tn::ParseKnownHosts(text)) (void)entry;
+    tn::PublicKeyParsed key;
+    (void)tn::ParsePublicKeyLine(text, key);
+    std::vector<uint8_t> blob;
+    if (tn::DecodeBase64(text, blob)) (void)tn::Sha256Fingerprint(blob);
+    (void)tn::LooksLikePrivateKey(text);
+    (void)tn::IsEncryptedPrivateKey(text);
+    (void)tn::RemoveKnownHostLine(text, size % 5);
+}
+
+inline void Addresses(const uint8_t* data, size_t size) {
+    const std::string text = Str(data, size);
+    std::string host;
+    int port = 0;
+    (void)tn::ParseRdpAddress(text, host, port);
+    (void)tn::ParseVncAddress(text, host, port);
+    tn::KeyChord chord;
+    (void)tn::ParseKeyChord(text, chord);
+    std::string where, name;
+    (void)tn::ParseElevatedTarget(text, where, name);
+}
+
+inline void LaunchRequests(const uint8_t* data, size_t size) {
+    const std::string text = Str(data, size);
+    (void)tn::DecodeLaunchRequest(text);
+    std::vector<std::string> args;
+    size_t start = 0;
+    for (size_t i = 0; i <= text.size(); ++i)
+        if (i == text.size() || text[i] == '\0' || text[i] == ' ') {
+            args.push_back(text.substr(start, i - start));
+            start = i + 1;
+        }
+    (void)tn::ParseLaunchArgs(args);
+    std::wstring wide(text.begin(), text.end());
+    const auto q = tn::filesearch::ParseQuery(wide);
+    (void)tn::filesearch::BuildWindowsSearchSql(q, 50);
+    (void)tn::filesearch::WildcardMatch(wide, wide);
+    (void)tn::filesearch::LocalFolderFromCwd(text);
+}
+
+inline void Schemes(const uint8_t* data, size_t size) {
+    std::string error;
+    (void)tn::ParseSchemeFile(Str(data, size), "Fuzzed", &error);
+}
+
+struct Target {
+    const char* name;
+    void (*run)(const uint8_t*, size_t);
+    std::vector<std::string> seeds;
+};
+
+inline const std::vector<Target>& Targets() {
+    static const std::vector<Target> targets = {
+        {"terminal", Terminal,
+         {"hello\r\n\x1b[31mred\x1b[0m \x1b[2J\x1b[H\x1b[10;5H\x1b[?1049h\x1b[?25l",
+          "\x1b]0;title\x07\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\\x1b]7;file://host/c/x\x07",
+          "\x1b]133;A\x07$ \x1b]133;B\x07ls\x1b]133;C\x07out\r\n\x1b]133;D;0\x07",
+          "\x1bP0;1;0q\"1;1;4;4#0;2;100;0;0#0~~@@-\x1b\\",
+          "\x1b_Gf=24,s=2,v=2,a=T;AAAAAAAAAAAAAAAA\x1b\\\x1b_Ga=d\x1b\\",
+          "\x1b]1337;File=inline=1;size=4:AAAAAA==\x07",
+          "\x1b[38;2;1;2;3m\x1b[48;5;200m\xe2\x9c\x93\xf0\x9f\x98\x80 wide \xe4\xb8\xad\x1b[1;3;4;7m\x1b[r\x1b[5;10r",
+          "\x1b[?2026h\x1b[?2004h\x1b[>1u\x1b[=5;1u\x1b[<u\x1b[6n\x1b[c\x1b[>c\x1b[?1000h\x1b[?1006h",
+          "\x1b(0lqk\x1b(B\x1b#8\x1b" "D\x1bM\x1b" "E\x1b" "7\x1b" "8\x1b[4h\x1b[@\x1b[P\x1b[L\x1b[M\x1b[X\x1b[b\x1b[3g\x1bH",
+          "\x1b]52;c;aGVsbG8=\x07\x1b]4;1;rgb:ff/00/00\x07\x1b]10;?\x07\x1b]11;#123456\x07"}},
+        {"json", Json,
+         {R"({"profiles": [{"name": "x", "commandline": "cmd"}], "hosts": [{"name": "h", "host": "a", "port": 22,
+             "passwordFrom": "vault:x"}], "tunnels": [{"name": "t", "host": "h", "listenPort": 1}],
+             "rdpHosts": [{"name": "r", "host": "b"}], "vncHosts": [{"name": "v", "host": "c"}],
+             "keybindings": [{"keys": "ctrl+shift+t", "command": "newTab"}]} // comment
+            )",
+          "[1, 2.5e300, -0, \"\\u0041\\ud83d\\ude00\", true, false, null, {\"a\": [[[]]]}]"}},
+        {"sixel", Sixel, {"\"1;1;8;8#0;2;0;0;0#1;2;100;100;0#1~~~~~~~~$#0!8@-#1??~~??~~", "!999999~#300;2;1;1;1~"}},
+        {"iterm-file", ITermFile,
+         {"File=name=dGVzdA==;size=8;inline=1:iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAA=",
+          std::string("\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x10", 24), "GIF89a\x10\0\x10\0"}},
+        {"telnet", Telnet,
+         {std::string("\xff\xfd\x18\xff\xfd\x1f\xff\xfb\x01\xff\xfb\x03login: \xff\xfa\x18\x01\xff\xf0", 26),
+          std::string("text\r\0more\r\n\xff\xff\xff\xfa\x1f\0\x50\0\x18\xff\xf0", 22)}},
+        {"ftp-replies", FtpReplies,
+         {"220 Hello\n211-Features:\n MLSD\n UTF8\n211 End\n227 Entering Passive Mode (127,0,0,1,195,80)\n"
+          "229 Entering Extended Passive Mode (|||50000|)\n257 \"/home/\"\"quoted\" is current\n"}},
+        {"ftp-listing", FtpListing,
+         {"drwxr-xr-x   2 user group     4096 Jan  1 12:00 folder\n-rw-r--r--   1 user group   123456 Mar 10  2020 a.txt\n"
+          "lrwxrwxrwx 1 u g 4 Feb 29 10:00 link -> target\n01-02-24  10:00AM       <DIR>          Dir\n",
+          "type=dir;modify=20240101120000;perm=el; folder\ntype=file;size=42;modify=20240101120000.123; a b.txt\n"}},
+        {"sftp", Sftp,
+         {std::string("\0\0\0\x05\x02\0\0\0\x03", 9) +
+              std::string("\0\0\0\x1b\x68\0\0\0\x01\0\0\0\x01\0\0\0\x05/home\0\0\0\x05/home\0\0\0\0", 31)}},
+        {"rfb", Rfb,
+         {std::string("RFB 003.008\n\x01\x01\0\0\0\0\0\x10\0\x08", 22) +
+              std::string("\x20\x18\0\x01\0\xff\0\xff\0\xff\x10\x08\0\0\0\0\0\0\0\x04test", 24) +
+              std::string("\0\0\0\x01\0\0\0\0\0\x02\0\x02\0\0\0\0", 16) + std::string(16, '\x11'),
+          std::string("RFB 003.003\n\0\0\0\x02", 16) + std::string(16, '\x22') + std::string("\0\0\0\0\0\x08\0\x08", 8) +
+              std::string("\x20\x18\0\x01\0\xff\0\xff\0\xff\x10\x08\0\0\0\0\0\0\0\0", 20)}},
+        {"rfb-messages", RfbMessages,
+         {std::string("\x10\x10\0\0\0\x03\0\0\0\0\0\x04\0\x04\0\0\0\0", 18) + std::string(64, '\x7f') +
+              std::string("\0\x01\0\x01\0\x02\0\x02\0\0\0\x05", 12) + std::string("\x01\x02\x03\x04\0\x01\0\x01\0\x01\0\x01", 12),
+          std::string("\x10\x10\0\0\0\x01\0\0\0\0\0\x10\0\x10\0\0\0\x10\0\0\0\x05", 22) + std::string("\x78\x9c\x63\0\0\0\x01\0\x01", 9),
+          std::string("\x08\x08\x02\x03\0\0\0\x05hello", 11) + std::string("\x01\0\0\0\x02\0\0\0\0\0\0\xff\xff", 13)}},
+        {"inflate", Inflate,
+         {std::string("\x78\x9c\xcb\x48\xcd\xc9\xc9\x07\0\x06\x2c\x02\x15", 13),
+          std::string("\x78\x01\x01\x05\0\xfa\xffhello", 12)}},
+        {"tftp", Tftp,
+         {std::string("\0\x01file.bin\0octet\0blksize\0" "1428\0tsize\0" "0\0windowsize\0" "4\0timeout\0" "5\0", 56),
+          std::string("\0\x05\0\x01not found\0", 14), std::string("\0\x03\0\x07" "data", 8), "../../etc/passwd"}},
+        {"transfers", Transfers,
+         {std::string("\x01\x01\xfe", 3) + std::string(128, 'a') + std::string("\0\x10\x04", 3),
+          std::string("\x03\x02\xfdhello.txt\0" "5 0 0\0", 21) + std::string(110, '\0') + std::string("\x12\x34\x04", 3),
+          "**\x18" "B0100000023be50\r\n\x8a\x11**\x18" "B0800000000022d\r\n",
+          "rz\r**\x18" "B00000000000000\r\n\x8a\x11"}},
+        {"transfer-sender", TransferSender, {std::string("\x00" "C\x06\x06\x06\x06\x15\x06", 8), "\x01rz\r**\x18" "B0100000063f694\r\n"}},
+        {"ai", Ai,
+         {"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"m\"}}\n\n"
+          "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":"
+          "\"text_delta\",\"text\":\"hi\"}}\n\ndata: [DONE]\n\n",
+          "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"x\"},{\"functionCall\":{\"name\":\"f\",\"args\":{}}}]},"
+          "\"finishReason\":\"STOP\"}]}\r\n\r\n",
+          "data: {\"choices\":[{\"delta\":{\"content\":\"<think>a</think>b\",\"tool_calls\":[{\"index\":0,\"id\":\"c\","
+          "\"function\":{\"name\":\"run\",\"arguments\":\"{\\\"x\\\"\"}}]}}]}\n\n",
+          "{\"data\":[{\"id\":\"m1\"}],\"models\":[{\"name\":\"models/g\",\"displayName\":\"G\"}]}"}},
+        {"markdown", Markdown,
+         {"# Title\n\n- a\n  - b\n1. one\n\n```bash\n$ ls -la\nout\n```\n| a | b |\n|---|---|\n| 1 | 2 |\n> quote\n"
+          "**bold** *it* `code` [link](http://x) ~~s~~\n---\n"}},
+        {"structured", Structured,
+         {"{\"a\": [1, 2, {\"b\": null}], \"c\": \"\\u00e9\"}", "a: 1\nb:\n  - x\n  - y: [1, 2]\nc: |\n  text\n",
+          "name,size\n\"a, b\",1\nc,\"2\"\"\"\n", "NAME   STATUS   AGE\nweb    Running  5d\n"}},
+        {"password-managers", PasswordManagers,
+         {"[{\"id\":\"abc\",\"title\":\"GitHub\",\"additional_information\":\"me\",\"urls\":[{\"href\":\"x\"}]}]",
+          "[{\"id\":\"1\",\"type\":1,\"name\":\"n\",\"login\":{\"username\":\"u\",\"password\":\"p\"}}]",
+          "\"Group\",\"Title\",\"Username\",\"Password\"\n\"Root/Lab\",\"VNC\",\"admin\",\"pw\"\n",
+          "{\"password\": \"v2\", \"fields\": [{\"type\": \"password\", \"value\": [\"v3\"]}]}",
+          "keepass:C:\\db.kdbx|Lab/VNC", "bw:3f2a-11", "vault:name", "cred:target"}},
+        {"cloud-and-containers", CloudAndContainers,
+         {"[{\"Name\":\"vm\",\"State\":2,\"Id\":\"x\"}]",
+          "{\"InstanceInformationList\":[{\"InstanceId\":\"i-1\",\"PingStatus\":\"Online\",\"ComputerName\":\"c\"}]}",
+          "[{\"name\":\"b\",\"resourceGroup\":\"g\",\"id\":\"/s/1\"}]", "[{\"name\":\"i\",\"zone\":\"z/us\",\"status\":\"RUNNING\"}]",
+          "abc123\tweb\tnginx\tUp 5 minutes\tdocker\n", "claude /usr/bin/claude\ncodex\n"}},
+        {"ssh-files", SshFiles,
+         {"github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n"
+          "|1|abc=|def= ssh-rsa AAAAB3NzaC1yc2E=\n@cert-authority *.x ecdsa-sha2-nistp256 AAAA\n# comment\n",
+          "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHI=\n-----END OPENSSH PRIVATE KEY-----\n"}},
+        {"addresses", Addresses,
+         {"[::1]:3390", "host:5901", "server", "ctrl+alt+shift+F12", "alt+`", "system32\\cmd.exe", ":1", "[fe80::1%eth0]"}},
+        {"launch-requests", LaunchRequests,
+         {"--profile\nPowerShell\n--dir\nC:\\src\n--workspace\nw\n", "-p x -d \"C:\\a b\" --new-tab",
+          "*.txt size:>1MB ext:cpp folder:C:\\x \"exact phrase\" -excluded"}},
+        {"schemes", Schemes,
+         {"{\"name\":\"S\",\"background\":\"#000000\",\"foreground\":\"#ffffff\",\"black\":\"#000\"}",
+          "[Scheme]\nColor0=0,0,0\n", "<?xml version=\"1.0\"?><plist><dict><key>Ansi 0 Color</key><dict>"
+                                     "<key>Red Component</key><real>0.5</real></dict></dict></plist>"}},
+    };
+    return targets;
+}
+
+}  // namespace tn::fuzz

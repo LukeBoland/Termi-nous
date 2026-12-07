@@ -174,6 +174,7 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
 }
 
 void SectionMenu(const char* section, void* context, void (*add)(void*, const TnMenuItem*)) {
+    if (!section || !add) return;  // null: nothing to do
     if (std::string(section) != kSection) return;
     const TnMenuItem item{"add", "Add a host...", nullptr};
     add(context, &item);
@@ -183,6 +184,7 @@ void SectionMenu(const char* section, void* context, void (*add)(void*, const Tn
 }
 
 void MenuItemChosen(const char* id) {
+    if (!id) return;  // null: nothing to do
     if (std::string(id) == "add") EditHosts(true);
     else if (std::string(id) == "windowsSettings")
         plugin::OpenWindowsSettings(L"ms-settings:remotedesktop", "Remote Desktop settings");
@@ -190,6 +192,7 @@ void MenuItemChosen(const char* id) {
 
 // Which computer, for Remote Desktop Connection: those it connected to lately, or another.
 void Variants(const char*, void* context, void (*add)(void*, const TnMenuItem*)) {
+    if (!add) return;  // null: nothing to do
     for (const std::string& address : RecentComputers()) {
         const std::string label = "Connect to " + address;
         const TnMenuItem item{address.c_str(), label.c_str(), "recent"};
@@ -200,6 +203,7 @@ void Variants(const char*, void* context, void (*add)(void*, const TnMenuItem*))
 }
 
 int VariantChosen(const char*, char* variant, size_t size) {
+    if (!variant) return 0;  // null: nothing to do
     if (std::string(variant) != kAsk) return 1;
     std::string address;
     if (!AskRdpAddress(plugin::MainWindow(), address)) return 0;
@@ -209,6 +213,7 @@ int VariantChosen(const char*, char* variant, size_t size) {
 
 int OpenSession(const char* profileId, const char* variant, int, int, const TnSessionIo* io, TnSession* out, char* error,
                 size_t errorSize) {
+    if (!profileId || !io || !out) return 0;  // null: nothing to do
     const std::string id = profileId;
     if (id == "connect") {
         std::string host;
@@ -232,6 +237,7 @@ void Commands(void* context, void (*add)(void*, const TnCommand*)) {
 }
 
 void RunCommand(const char* id) {
+    if (!id) return;  // null: nothing to do
     if (std::string(id) == "hosts") EditHosts(false);
 }
 

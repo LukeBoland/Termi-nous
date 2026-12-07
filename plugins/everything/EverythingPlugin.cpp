@@ -35,6 +35,7 @@ std::wstring EverythingProgram() {
 
 int SearchFiles(const char* query, unsigned maxResults, void* context, void (*add)(void*, const char*, int), char* provider,
                 size_t providerSize) {
+    if (!query || !add) return 0;  // null: nothing to do
     if (!query || !*query || !UseEverythingSetting() || !EverythingRunning()) return 0;
     std::vector<Hit> hits;
     std::wstring error;
@@ -57,6 +58,7 @@ void Commands(void* context, void (*add)(void*, const TnCommand*)) {
 }
 
 void RunCommand(const char* id) {
+    if (!id) return;  // null: nothing to do
     if (std::string(id) != "start") return;
     if (EverythingRunning()) {
         plugin::Banner("Everything is running already: Find Files (Ctrl+Shift+J) searches with it.", 4000);

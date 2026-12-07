@@ -126,17 +126,20 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
 }
 
 void SectionMenu(const char* section, void* context, void (*add)(void*, const TnMenuItem*)) {
+    if (!section || !add) return;  // null: nothing to do
     if (std::string(section) != "Telnet") return;
     const TnMenuItem item{"add", "Add a host...", nullptr};
     add(context, &item);
 }
 
 void MenuItemChosen(const char* id) {
+    if (!id) return;  // null: nothing to do
     if (std::string(id) == "add") EditHosts(plugin::MainWindow(), true);
 }
 
 int OpenSession(const char* profileId, const char*, int cols, int rows, const TnSessionIo* io, TnSession* out,
                 char* error, size_t errorSize) {
+    if (!profileId || !io || !out) return 0;  // null: nothing to do
     const TelnetHost* host = FindHost(profileId);
     if (!host) {
         plugin::CopyOut("That telnet host is no longer saved.", error, errorSize);
@@ -192,6 +195,7 @@ void Commands(void* context, void (*add)(void*, const TnCommand*)) {
 }
 
 void RunCommand(const char* id) {
+    if (!id) return;  // null: nothing to do
     if (std::string(id) == "hosts") return EditHosts(plugin::MainWindow(), false);
     Running* r = Active();
     if (!r) return plugin::Banner("Switch to a telnet session first.", 4000);

@@ -32,8 +32,16 @@ std::string NameOf(const std::filesystem::path& p) {
     return std::string(u.begin(), u.end());
 }
 
+// A name that isn't valid UTF-8 (a peer's to choose) would make the conversion throw: its non-ASCII bytes become _.
 std::filesystem::path PathOf(const std::string& utf8) {
-    return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
+    try {
+        return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
+    } catch (const std::exception&) {
+        std::string ascii = utf8;
+        for (char& c : ascii)
+            if (static_cast<unsigned char>(c) >= 0x80) c = '_';
+        return std::filesystem::path(ascii);
+    }
 }
 
 uint64_t FileSize(const std::filesystem::path& p) {
