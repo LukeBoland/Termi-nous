@@ -178,6 +178,22 @@ inline HANDLE MakeKillJob() {
     return job;
 }
 
+// Stops a thread that runs programs in a kill job (MakeKillJob), as a plugin unloads: the job's programs are ended
+// until the thread has finished (a program it starts meanwhile goes into the job, and is ended too), then the thread
+// is joined, and only then is the job closed. Closing the job first would end its programs as well, but the thread
+// could still give a program it starts to the closed handle, which by then may be another object's.
+inline void EndJobAndJoin(HANDLE& job, std::thread& worker) {
+    if (worker.joinable()) {
+        for (;;) {
+            if (job) TerminateJobObject(job, 1);
+            if (WaitForSingleObject(worker.native_handle(), 20) != WAIT_TIMEOUT) break;
+        }
+        worker.join();
+    }
+    if (job) CloseHandle(job);
+    job = nullptr;
+}
+
 // A message-only window of the plugin's own, so that its threads can hand work to the window thread. `handler` runs
 // on the window thread for each Post.
 class Mailbox {

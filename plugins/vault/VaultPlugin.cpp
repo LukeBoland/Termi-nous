@@ -766,9 +766,7 @@ int Load(const TnHostApi* host, char* error, size_t errorSize) {
 
 void Unload() {
     CloseWindow();
-    if (g_job) CloseHandle(g_job);  // ends a tool that is still running
-    g_job = nullptr;
-    if (g_worker.joinable()) g_worker.join();
+    plugin::EndJobAndJoin(g_job, g_worker);  // ends a tool that is still running
     g_busy = false;
     g_mailbox.Close();
     Wipe(g_secret);

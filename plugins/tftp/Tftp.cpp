@@ -393,9 +393,9 @@ void TftpServer::Stop() {
     Impl& m = *impl_;
     if (!m.running) return;
     m.stopping = true;
-    closesocket(m.listener);  // ends the wait for requests
+    if (m.listenThread.joinable()) m.listenThread.join();  // it sees `stopping` within a fifth of a second
+    closesocket(m.listener);
     m.listener = INVALID_SOCKET;
-    if (m.listenThread.joinable()) m.listenThread.join();
     for (auto& w : m.workers)
         if (w.thread.joinable()) w.thread.join();  // each checks `stopping` several times a second
     m.workers.clear();
@@ -414,6 +414,16 @@ void TftpServer::Stop() {
 void TftpServer::Impl::Listen() {
     std::vector<char> buf(4096);
     for (;;) {
+        // Waits a fifth of a second at a time, so that Stop can join this thread before closing the socket: closed
+        // under it, the socket's value could be another's by the time a reply is sent on it.
+        fd_set ready;
+        FD_ZERO(&ready);
+        FD_SET(listener, &ready);
+        timeval wait{0, 200000};
+        const int waited = select(0, &ready, nullptr, nullptr, &wait);
+        if (stopping) return;
+        if (waited == 0) continue;
+        if (waited == SOCKET_ERROR) return;
         sockaddr_in peer{};
         int peerLen = sizeof(peer);
         const int n = recvfrom(listener, buf.data(), static_cast<int>(buf.size()), 0, reinterpret_cast<sockaddr*>(&peer),

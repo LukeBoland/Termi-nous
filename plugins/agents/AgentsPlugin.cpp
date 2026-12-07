@@ -281,9 +281,7 @@ int CanUnload(char* why, size_t size) {
 
 void Unload() {
     g_stopScan = true;
-    if (g_scanJob) CloseHandle(g_scanJob);  // ends wsl.exe, so the scan finishes at once
-    g_scanJob = nullptr;
-    if (g_scanner.joinable()) g_scanner.join();
+    plugin::EndJobAndJoin(g_scanJob, g_scanner);  // ends wsl.exe, so the scan finishes at once
     g_scanning = false;
     g_mailbox.Close();
     g_installs.clear();

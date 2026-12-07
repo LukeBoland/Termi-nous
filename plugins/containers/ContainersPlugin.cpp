@@ -260,13 +260,9 @@ int Load(const TnHostApi* host, char* error, size_t errorSize) {
 }
 
 void Unload() {
-    if (g_job) CloseHandle(g_job);  // ends a slow engine, so the thread finishes at once
-    g_job = nullptr;
-    if (g_worker.joinable()) g_worker.join();
-    if (g_actJob) CloseHandle(g_actJob);
-    g_actJob = nullptr;
+    plugin::EndJobAndJoin(g_job, g_worker);  // ends a slow engine, so the thread finishes at once
     g_quitting = true;
-    if (g_actor.joinable()) g_actor.join();
+    plugin::EndJobAndJoin(g_actJob, g_actor);
     g_quitting = false;
     g_acting = false;
     if (g_mailbox.hwnd()) KillTimer(g_mailbox.hwnd(), kWaitTimer);

@@ -257,9 +257,7 @@ int Load(const TnHostApi* host, char* error, size_t errorSize) {
 
 void Unload() {
     g_cancel = true;
-    if (g_job) CloseHandle(g_job);  // terminates any running CLI probe immediately
-    g_job = nullptr;
-    if (g_worker.joinable()) g_worker.join();
+    plugin::EndJobAndJoin(g_job, g_worker);  // ends any running CLI probe at once
     g_busy = false;
     g_mailbox.Close();
     g_found = DiscoveryResult{};
