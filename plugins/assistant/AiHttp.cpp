@@ -103,6 +103,9 @@ bool HttpCall::Run(const std::string& host, int port, bool secure, const std::st
     status = static_cast<int>(code);
     char buffer[16384];
     for (;;) {
+        // Stop closes the request to end a read under way. A stop that came while the last piece was being handled
+        // has closed it already, so it mustn't be read from again.
+        if (stopped_) return done(false);
         DWORD got = 0;
         if (!WinHttpReadData(request.h, buffer, sizeof(buffer), &got)) {
             failed(GetLastError());

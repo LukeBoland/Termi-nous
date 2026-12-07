@@ -903,16 +903,23 @@ bool SftpConnection::Impl::Launch(std::string& error) {
                     : "Couldn't start ssh: " + WideToUtf8(LastErrorMessage(err));
         return false;
     }
-    job = CreateJobObjectW(nullptr, nullptr);
-    if (job) {
+    HANDLE newJob = CreateJobObjectW(nullptr, nullptr);
+    if (newJob) {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
-        AssignProcessToJobObject(job, pi.hProcess);
+        SetInformationJobObject(newJob, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+        AssignProcessToJobObject(newJob, pi.hProcess);
+    }
+    {
+        // The connection may be closing already: then its destructor, which ends ssh, may have looked before ssh was
+        // there, and ssh ends here instead (or it would keep the worker, and the destructor's join, waiting on it).
+        std::lock_guard<std::mutex> lock(mutex);
+        job = newJob;
+        process = pi.hProcess;
+        if (stopping) TerminateProcess(pi.hProcess, 1);
     }
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
-    process = pi.hProcess;
 
     // ssh's messages, such as a refused login, say why the connection failed.
     errorReader = std::thread([this] {
@@ -1002,13 +1009,14 @@ SftpConnection::SftpConnection(std::string commandLine, std::function<void()> wa
 SftpConnection::~SftpConnection() {
     Impl& m = *impl_;
     {
+        // Under the lock that Launch publishes ssh with: either ssh is seen here, or Launch sees `stopping`.
         std::lock_guard<std::mutex> lock(m.mutex);
         m.stopping = true;
+        // Ending ssh ends any read or write the worker is waiting in.
+        if (m.job) TerminateJobObject(m.job, 1);
+        if (m.process) TerminateProcess(m.process, 1);
     }
     cancel_ = true;
-    // Ending ssh ends any read or write the worker is waiting in.
-    if (m.job) TerminateJobObject(m.job, 1);
-    if (m.process) TerminateProcess(m.process, 1);
     m.ready.notify_all();
     if (m.worker.joinable()) m.worker.join();
     if (m.errorReader.joinable()) m.errorReader.join();
