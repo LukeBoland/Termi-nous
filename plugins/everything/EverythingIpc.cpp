@@ -54,24 +54,8 @@ LRESULT CALLBACK ReplyProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (msg == WM_COPYDATA) {
         auto* waiting = reinterpret_cast<Waiting*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         const auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
-        if (!waiting || !cds || cds->dwData != kReplyId || cds->cbData < sizeof(ListW) - sizeof(ItemW)) return FALSE;
-        const auto* base = static_cast<const unsigned char*>(cds->lpData);
-        const auto* list = reinterpret_cast<const ListW*>(base);
-        const size_t size = cds->cbData;
-        // Every offset is checked against the size of what came, so a bad reply can't make it read elsewhere.
-        auto text = [&](DWORD offset) -> std::wstring {
-            if (offset >= size) return {};
-            const auto* s = reinterpret_cast<const wchar_t*>(base + offset);
-            const size_t room = (size - offset) / sizeof(wchar_t);
-            size_t n = 0;
-            while (n < room && s[n]) ++n;
-            return std::wstring(s, n);
-        };
-        const size_t header = offsetof(ListW, items);
-        for (DWORD i = 0; i < list->numItems && header + (i + 1) * sizeof(ItemW) <= size; ++i) {
-            const ItemW& item = list->items[i];
-            waiting->out->push_back({text(item.filenameOffset), text(item.pathOffset), (item.flags & kItemFolder) != 0});
-        }
+        if (!waiting || !cds || cds->dwData != kReplyId || !cds->lpData) return FALSE;
+        if (!ParseEverythingReply(cds->lpData, cds->cbData, *waiting->out)) return FALSE;
         waiting->answered = true;
         return TRUE;
     }
@@ -86,6 +70,34 @@ HINSTANCE ThisModule() {
 }
 
 }  // namespace
+
+bool ParseEverythingReply(const void* data, size_t size, std::vector<Hit>& out) {
+    const size_t header = offsetof(ListW, items);
+    if (!data || size < header) return false;
+    const auto* base = static_cast<const unsigned char*>(data);
+    DWORD numItems = 0;
+    std::memcpy(&numItems, base + offsetof(ListW, numItems), sizeof(numItems));
+    // Every offset is checked against the size of what came, so a bad reply can't make it read elsewhere. Copied
+    // out rather than read in place: offsets needn't be aligned.
+    auto text = [&](DWORD offset) -> std::wstring {
+        if (offset >= size) return {};
+        const size_t room = (size - offset) / sizeof(wchar_t);
+        std::wstring s;
+        for (size_t n = 0; n < room; ++n) {
+            wchar_t c = 0;
+            std::memcpy(&c, base + offset + n * sizeof(wchar_t), sizeof(c));
+            if (!c) break;
+            s.push_back(c);
+        }
+        return s;
+    };
+    for (size_t i = 0; i < numItems && header + (i + 1) * sizeof(ItemW) <= size; ++i) {
+        ItemW item{};
+        std::memcpy(&item, base + header + i * sizeof(ItemW), sizeof(item));
+        out.push_back({text(item.filenameOffset), text(item.pathOffset), (item.flags & kItemFolder) != 0});
+    }
+    return true;
+}
 
 bool EverythingRunning() { return FindWindowW(kEverythingClass, nullptr) != nullptr; }
 

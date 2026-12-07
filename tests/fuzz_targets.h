@@ -24,6 +24,7 @@
 #include "../plugins/cloud/CloudDiscovery.h"
 #include "../plugins/containers/Containers.h"
 #include "../plugins/dosbox/DosBox.h"
+#include "../plugins/everything/EverythingIpc.h"
 #include "../plugins/ftp/FtpCore.h"
 #include "../plugins/inspector/Structured.h"
 #include "../plugins/rdp/RdpHosts.h"
@@ -453,6 +454,37 @@ inline void SettingsMore(const uint8_t* data, size_t size) {
 
 inline void SshConfigFile(const uint8_t* data, size_t size) { (void)tn::SshConfigHosts(Str(data, size)); }
 
+// A reply from Everything (or from any program posing as it): a list header, items, and their names.
+inline void EverythingReply(const uint8_t* data, size_t size) {
+    std::vector<tn::filesearch::Hit> hits;
+    (void)tn::everything::ParseEverythingReply(data, size, hits);
+}
+
+// A well-formed reply of two items, a file and a folder, as Everything sends it.
+inline std::string EverythingSeed() {
+    auto dword = [](std::string& s, uint32_t v) { s.append(reinterpret_cast<const char*>(&v), sizeof(v)); };
+    auto wide = [](std::string& s, const std::wstring& w) {
+        s.append(reinterpret_cast<const char*>(w.c_str()), (w.size() + 1) * sizeof(wchar_t));
+    };
+    const uint32_t header = 7 * 4, items = 2 * 12;
+    const std::wstring names[] = {L"notes.txt", L"C:\\Users\\me", L"Projects", L"C:\\Users\\me"};
+    std::string s;
+    for (uint32_t v : {1u, 1u, 2u, 1u, 1u, 2u, 0u}) dword(s, v);  // totals, this reply's counts, offset
+    uint32_t at = header + items;
+    std::vector<uint32_t> offsets;
+    for (const auto& n : names) {
+        offsets.push_back(at);
+        at += static_cast<uint32_t>((n.size() + 1) * sizeof(wchar_t));
+    }
+    for (int i = 0; i < 2; ++i) {
+        dword(s, i == 1 ? 1u : 0u);  // the second is a folder
+        dword(s, offsets[2 * i]);
+        dword(s, offsets[2 * i + 1]);
+    }
+    for (const auto& n : names) wide(s, n);
+    return s;
+}
+
 struct Target {
     const char* name;
     void (*run)(const uint8_t*, size_t);
@@ -572,6 +604,7 @@ inline const std::vector<Target>& Targets() {
         {"ssh-config", SshConfigFile,
          {"Host web *.example !bad\n  HostName web.example\n  User me\n  Port 2222\n\nHost=db\n\tProxyJump web\n"
           "Match host x exec \"true\"\nInclude ~/.ssh/config.d/*\nHost \"quoted name\" other\n"}},
+        {"everything-replies", EverythingReply, {EverythingSeed()}},
     };
     return targets;
 }

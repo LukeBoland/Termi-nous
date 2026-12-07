@@ -45,7 +45,7 @@ How to use and build Termi-nous is in [readme.MD](readme.MD). The full specifica
 - [x] Each plugin is its own project in the solution and target in CMake, built into `plugins` next to the program; its workings are also a static library for the tests.
 - [x] [Unit tests](tests/core_tests.cpp), including real ConPTY and telnet sessions.
 - [x] **Memory-safety tests** (see the readme's *Memory-safety tests*):
-  - [robustness tests](tests/robustness_tests.cpp) for all 25 groups of input parsers (two added since: connection books, icon packs, Windows Terminal import and the plugins' own settings keys, and `~/.ssh/config`);
+  - [robustness tests](tests/robustness_tests.cpp) for all 26 groups of input parsers (three added since: connection books, icon packs, Windows Terminal import and the plugins' own settings keys; `~/.ssh/config`; and Everything's replies, which any program can send, its parser moved out of the window procedure for it);
   - [plugin contract tests](tests/plugin_contract_tests.cpp) for every plugin and the host, including telnet and VNC sessions closed under load (local servers flooding text and screen updates);
   - libFuzzer on every target ([tests/run_fuzz.py](tests/run_fuzz.py), coverage in every library): about 4.2 million inputs in a first three-minute run of the first 23, nothing found;
   - live tests on the AddressSanitizer build (`TN_LIVE_EXE`): sixteen of them, with no ASan reports (since the first eleven: window leaks, SSH password, SSH manager password, SSH keys and SSH flood). On that build, with sessions flooding, posted keys' modifiers have to be held longer (`TN_LIVE_MOD_HOLD=1.0`): released after the default 0.15 s, Ctrl+Shift+P reached the slower program as a plain `p`;

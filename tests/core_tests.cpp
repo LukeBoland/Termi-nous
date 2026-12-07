@@ -2096,6 +2096,53 @@ struct TftpTestClient {
     }
 };
 
+// Everything's reply to a query, read by ParseEverythingReply: names and folders as sent, and replies that lie about
+// their counts or offsets read only what came.
+static void TestEverythingReply() {
+    using tn::everything::ParseEverythingReply;
+    auto dword = [](std::string& s, uint32_t v) { s.append(reinterpret_cast<const char*>(&v), sizeof(v)); };
+    auto wide = [](std::string& s, const std::wstring& w) {
+        s.append(reinterpret_cast<const char*>(w.c_str()), (w.size() + 1) * sizeof(wchar_t));
+    };
+    // Header (7 DWORDs), two items (flags, name offset, path offset), then the names. A stray byte after the first
+    // name puts the second item's names at odd offsets: nothing says they must be aligned.
+    std::string reply;
+    for (uint32_t v : {1u, 1u, 2u, 1u, 1u, 2u, 0u}) dword(reply, v);
+    const uint32_t a = 28 + 24, b = a + 20 + 1, c = b + 8, d = c + 18;
+    dword(reply, 0), dword(reply, a), dword(reply, b);
+    dword(reply, 1), dword(reply, c), dword(reply, d);
+    wide(reply, L"notes.txt");  // 20 bytes, at a
+    reply.push_back('\x7f');    // the stray byte
+    wide(reply, L"C:\\");       // 8 bytes, at b
+    wide(reply, L"Projects");   // 18 bytes, at c
+    wide(reply, L"D:\\x");      // 10 bytes, at d
+    std::vector<tn::filesearch::Hit> hits;
+    CHECK(ParseEverythingReply(reply.data(), reply.size(), hits) && hits.size() == 2);
+    if (hits.size() == 2) {
+        CHECK(hits[0].name == L"notes.txt" && hits[0].folder == L"C:\\" && !hits[0].isFolder);
+        CHECK(hits[1].name == L"Projects" && hits[1].folder == L"D:\\x" && hits[1].isFolder);
+    }
+
+    // Shorter than a header: not a reply.
+    hits.clear();
+    CHECK(!ParseEverythingReply(reply.data(), 27, hits) && hits.empty());
+    // A count of 4 billion items, with room for one: one read.
+    std::string lying = reply.substr(0, 28 + 12);
+    const uint32_t huge = 0xFFFFFFFFu;
+    std::memcpy(&lying[20], &huge, 4);
+    hits.clear();
+    CHECK(ParseEverythingReply(lying.data(), lying.size(), hits) && hits.size() == 1);
+    // Offsets past the end, and a name with no NUL before the end: empty, and cut at the end.
+    std::string past = reply;
+    const uint32_t beyond = 0x7FFFFFF0u, last = static_cast<uint32_t>(past.size() - 2);
+    std::memcpy(&past[28 + 4], &beyond, 4);
+    std::memcpy(&past[28 + 8], &last, 4);
+    past.back() = 'Z', past[past.size() - 2] = 'Y';  // the last wchar_t isn't NUL any more
+    hits.clear();
+    CHECK(ParseEverythingReply(past.data(), past.size(), hits) && hits.size() == 2 && hits[0].name.empty() &&
+          hits[0].folder.size() == 1);
+}
+
 static void TestTftpServer() {
     const std::filesystem::path root = std::filesystem::temp_directory_path() / "tn_tftp_server";
     std::filesystem::remove_all(root);
@@ -6227,6 +6274,7 @@ int main() {
     TestConPtyInteractiveExit();
     TestSecretInput();
     TestConPtyTerminate();
+    TestEverythingReply();
     TestTftpServer();
     TestSftpLive();
 #endif

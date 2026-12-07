@@ -284,14 +284,14 @@ add_test(NAME core_tests COMMAND core_tests)
 # Robustness: every parser of outside input given edge cases and seeded mutations (tests/fuzz_targets.h), checked by
 # the debug heap for overruns and leaks, or by AddressSanitizer.
 add_executable(robustness_tests tests/robustness_tests.cpp)
-target_link_libraries(robustness_tests PRIVATE terminous_core tn_tftp tn_telnet tn_serial tn_dosbox tn_ssh tn_agents tn_containers tn_cloud
+target_link_libraries(robustness_tests PRIVATE terminous_core tn_tftp tn_telnet tn_serial tn_dosbox tn_everything tn_ssh tn_agents tn_containers tn_cloud
                       tn_vault tn_ftp tn_inspector tn_transfer tn_rdp tn_vnc tn_ai)
 terminous_warnings(robustness_tests)
 add_test(NAME robustness_tests COMMAND robustness_tests)
 
 if(TERMINOUS_FUZZ AND MSVC)
     add_executable(fuzz_targets tests/fuzz_main.cpp)
-    target_link_libraries(fuzz_targets PRIVATE terminous_core tn_tftp tn_telnet tn_serial tn_dosbox tn_ssh tn_agents tn_containers tn_cloud
+    target_link_libraries(fuzz_targets PRIVATE terminous_core tn_tftp tn_telnet tn_serial tn_dosbox tn_everything tn_ssh tn_agents tn_containers tn_cloud
                           tn_vault tn_ftp tn_inspector tn_transfer tn_rdp tn_vnc tn_ai)
     target_compile_options(fuzz_targets PRIVATE /fsanitize=fuzzer)
     target_link_options(fuzz_targets PRIVATE /fsanitize=fuzzer)
