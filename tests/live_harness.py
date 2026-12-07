@@ -35,6 +35,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # Bash, also set MSYS2_ENV_CONV_EXCL=ASAN_OPTIONS, or the path is rewritten.
 DEFAULT_EXE = os.environ.get('TN_LIVE_EXE') or os.path.join(HERE, '..', 'out', 'build', 'windows-x64-release',
                                                             'Termi-nous.exe')
+# How long posted keys' modifiers stay down (seconds): Termi-nous reads them with GetKeyState as it takes the key from
+# its queue, so a build that is slow to get there (AddressSanitizer, with sessions flooding) needs them held longer.
+MOD_HOLD = float(os.environ.get('TN_LIVE_MOD_HOLD') or 0.15)
 
 user32.FindWindowW.restype = wintypes.HWND
 user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
@@ -353,7 +356,7 @@ class Live:
                 for _ in range(times):
                     user32.PostMessageW(to or self.hwnd, WM_KEYDOWN, vk, _key_lparam(vk, False))
                     user32.PostMessageW(to or self.hwnd, WM_KEYUP, vk, _key_lparam(vk, True))
-                time.sleep(0.15)  # read while the modifiers are still down
+                time.sleep(MOD_HOLD)  # read while the modifiers are still down
             finally:
                 self._set_mods(mods, False)
         time.sleep(wait)
