@@ -23,13 +23,16 @@
 #include "../plugins/assistant/Markdown.h"
 #include "../plugins/cloud/CloudDiscovery.h"
 #include "../plugins/containers/Containers.h"
+#include "../plugins/dosbox/DosBox.h"
 #include "../plugins/ftp/FtpCore.h"
 #include "../plugins/inspector/Structured.h"
 #include "../plugins/rdp/RdpHosts.h"
+#include "../plugins/serial/SerialConfig.h"
 #include "../plugins/ssh/SshConfig.h"
 #include "../plugins/ssh/SshKeys.h"
 #include "../plugins/ssh/Sftp.h"
 #include "../plugins/telnet/Telnet.h"
+#include "../plugins/telnet/TelnetHosts.h"
 #include "../plugins/tftp/Tftp.h"
 #include "../plugins/transfer/FileTransfer.h"
 #include "../plugins/vault/VaultParse.h"
@@ -37,13 +40,16 @@
 #include "../plugins/vnc/Rfb.h"
 #include "../plugins/vnc/VncHosts.h"
 #include "Config.h"
+#include "ConnectionBook.h"
 #include "FileSearch.h"
+#include "IconPack.h"
 #include "Images.h"
 #include "Json.h"
 #include "SecretVault.h"
 #include "ShellIntegration.h"
 #include "Terminal.h"
 #include "Theme.h"
+#include "WtImport.h"
 
 namespace tn::fuzz {
 
@@ -419,6 +425,34 @@ inline void Schemes(const uint8_t* data, size_t size) {
     (void)tn::ParseSchemeFile(Str(data, size), "Fuzzed", &error);
 }
 
+// JSON that other files and keys hold: connection books (shared with others), icon packs, Windows Terminal's
+// settings, and the plugins' own keys of settings.json.
+inline void SettingsMore(const uint8_t* data, size_t size) {
+    tn::Json j;
+    if (!tn::Json::Parse(Str(data, size), j, nullptr)) return;
+    std::string error;
+    (void)tn::ParseConnectionBookRefs(j["connectionBooks"]);
+    if (tn::ValidateConnectionBook(j, error)) {
+        tn::ConnectionBookSummary summary;
+        (void)tn::MergeConnectionBook(j, j, size % 2 == 0, summary);
+        (void)tn::MergeConnectionBook(tn::Json::MakeObject(), j, true, summary);
+    }
+    (void)tn::BuildConnectionBook(j, "fuzzed");
+    tn::IconPack pack;
+    (void)tn::ParseIconPackJson(j, pack, &error);
+    (void)tn::ParseIconPacksJson(j, &error);
+    (void)tn::ImportWindowsTerminal(j, tn::ParseSettings(j).profiles, {});
+    (void)tn::cloud::ParseCloudSettings(j["cloud"]);
+    std::vector<std::string> warnings;
+    bool legacy = false;
+    (void)tn::LoadTelnetHosts(j["telnetHosts"], j["hosts"], &warnings, &legacy);
+    (void)tn::LoadSerialPresets(j, &warnings);
+    (void)tn::dosbox::ParseEmulators(j["dosbox"]["emulators"], &warnings);
+    (void)tn::dosbox::ParseGames(j["dosbox"]["games"], &warnings);
+}
+
+inline void SshConfigFile(const uint8_t* data, size_t size) { (void)tn::SshConfigHosts(Str(data, size)); }
+
 struct Target {
     const char* name;
     void (*run)(const uint8_t*, size_t);
@@ -524,6 +558,20 @@ inline const std::vector<Target>& Targets() {
          {"{\"name\":\"S\",\"background\":\"#000000\",\"foreground\":\"#ffffff\",\"black\":\"#000\"}",
           "[Scheme]\nColor0=0,0,0\n", "<?xml version=\"1.0\"?><plist><dict><key>Ansi 0 Color</key><dict>"
                                      "<key>Red Component</key><real>0.5</real></dict></dict></plist>"}},
+        {"settings-more", SettingsMore,
+         {R"({"version": 1, "name": "Team", "hosts": [{"name": "a", "host": "a.example", "port": 22}],
+             "telnetHosts": [{"name": "t", "host": "t.example", "port": 23}], "rdpHosts": [{"name": "r", "host": "r"}],
+             "connectionBooks": ["%USERPROFILE%\\book.jsonc", {"path": "x.jsonc", "overwrite": true}]})",
+          R"({"name": "Pack", "icons": {"powershell": "P", "ssh": "\ud83d\udd12"}, "packs": [{"name": "p2", "icons": {}}]})",
+          R"({"profiles": {"defaults": {}, "list": [{"name": "WT", "commandline": "cmd.exe", "startingDirectory": "%USERPROFILE%",
+             "colorScheme": "Campbell", "hidden": false}]}, "schemes": [{"name": "Campbell", "background": "#0C0C0C"}]})",
+          R"({"cloud": {"hyperV": true, "aws": {"profiles": ["default"], "regions": ["eu-west-1"]}, "refreshSeconds": 30},
+             "serialPorts": [{"name": "s", "port": "COM3", "baud": 115200, "dataBits": 8, "parity": "none"}],
+             "dosbox": {"emulators": [{"id": "e", "name": "E", "path": "C:\\e.exe"}],
+                        "games": [{"name": "g", "folder": "C:\\g", "commands": ["run"], "drives": [{"letter": "D", "path": "C:\\d"}]}]}})"}},
+        {"ssh-config", SshConfigFile,
+         {"Host web *.example !bad\n  HostName web.example\n  User me\n  Port 2222\n\nHost=db\n\tProxyJump web\n"
+          "Match host x exec \"true\"\nInclude ~/.ssh/config.d/*\nHost \"quoted name\" other\n"}},
     };
     return targets;
 }

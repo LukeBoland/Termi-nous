@@ -45,9 +45,9 @@ How to use and build Termi-nous is in [readme.MD](readme.MD). The full specifica
 - [x] Each plugin is its own project in the solution and target in CMake, built into `plugins` next to the program; its workings are also a static library for the tests.
 - [x] [Unit tests](tests/core_tests.cpp), including real ConPTY and telnet sessions.
 - [x] **Memory-safety tests** (see the readme's *Memory-safety tests*):
-  - [robustness tests](tests/robustness_tests.cpp) for all 23 input parsers;
+  - [robustness tests](tests/robustness_tests.cpp) for all 25 groups of input parsers (two added since: connection books, icon packs, Windows Terminal import and the plugins' own settings keys, and `~/.ssh/config`);
   - [plugin contract tests](tests/plugin_contract_tests.cpp) for every plugin and the host, including telnet and VNC sessions closed under load (local servers flooding text and screen updates);
-  - libFuzzer on all 23 parsers ([tests/run_fuzz.py](tests/run_fuzz.py), coverage in every library): about 4.2 million inputs in a first three-minute run each, nothing found;
+  - libFuzzer on every target ([tests/run_fuzz.py](tests/run_fuzz.py), coverage in every library): about 4.2 million inputs in a first three-minute run of the first 23, nothing found;
   - live tests on the AddressSanitizer build (`TN_LIVE_EXE`): eleven of them, with no ASan reports;
   - a self-test showing that each check catches a deliberate fault;
   - an AddressSanitizer preset (`windows-x64-asan`), and a libFuzzer build (`TERMINOUS_FUZZ`).
