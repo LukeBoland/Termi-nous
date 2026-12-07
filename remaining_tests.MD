@@ -34,9 +34,9 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 ## Can be done here
 
 - [ ] **Memory-safety tests, the rest:**
-  - libFuzzer runs of the `fuzz_targets` build (`TERMINOUS_FUZZ`), for hours per target. It is configured but hasn't been built or run yet.
-  - Termi-nous itself built with AddressSanitizer and taken through the live tests.
-  - Sessions closed under load for the plugins other than telnet: SSH and serial need ssh or a port, and FTP, VNC and RDP need a server.
+  - Longer libFuzzer runs, hours per target (`python tests/run_fuzz.py --seconds 3600`). Three minutes per target found nothing.
+  - The rest of the live tests on the AddressSanitizer build (`TN_LIVE_EXE`). Run so far, with no ASan reports: shell, blocks, folding, images, compare, find all, selections, workspaces, bar scroll, detach and themes. Still to confirm on the release build: two checks that missed only under ASan's slowness (the images test's 40 MB sequence within 5 s, and copying the last command's output). The redact test stopped because another window came to the front.
+  - Sessions closed under load for SSH and serial (they need ssh or a port), and RDP (it needs a server). Telnet and VNC are covered.
   - A leak check of the app's own windows and sessions (only the plugins' load and unload, and telnet sessions, are checked).
 
 - [ ] **Containers, the rest:** choosing *Stop* and *Start* on a container (the rows were seen, but the test only chooses them when the throwaway container is Docker's only one, and the user has four others); *Stop Docker* with running containers (the question); Podman's machine; Docker Desktop without `docker desktop` (opened instead).

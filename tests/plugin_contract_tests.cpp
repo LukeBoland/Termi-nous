@@ -536,11 +536,14 @@ void TestHostSide(const std::filesystem::path& probeFolder) {
     manager.UnloadAll();
 }
 
-// A listener on 127.0.0.1 that sends each connection telnet negotiation and text as fast as it will take them, so that
-// sessions are closed and unloaded while their threads are busy delivering output.
+// A listener on 127.0.0.1 that serves each connection with `serve` (a protocol's opening, then as much as the other
+// end will take), so that sessions are closed and unloaded while their threads are busy with what arrives.
 class Flood {
 public:
-    Flood() {
+    // Serves one connection until `stop` or the other end goes; `sent` counts what it sent after its opening.
+    using Serve = std::function<void(SOCKET s, const std::atomic<bool>& stop, std::atomic<size_t>& sent)>;
+
+    explicit Flood(Serve serve) : serve_(std::move(serve)) {
         WSADATA wsa;
         WSAStartup(MAKEWORD(2, 2), &wsa);
         listener_ = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -562,34 +565,99 @@ public:
         WSACleanup();
     }
     int Port() const { return port_; }
+    size_t Sent() const { return sent_; }
 
 private:
     void Accept() {
         for (;;) {
             SOCKET s = accept(listener_, nullptr, nullptr);
             if (s == INVALID_SOCKET) return;
-            senders_.emplace_back([this, s] { Send(s); });
+            senders_.emplace_back([this, s] {
+                serve_(s, stop_, sent_);
+                closesocket(s);
+            });
         }
     }
-    void Send(SOCKET s) {
-        // DO ECHO, WILL SGA, a window size request, then lines of text with colour, until the other end goes.
-        const std::string start = "\xff\xfd\x01\xff\xfb\x03\xff\xfd\x1f";
-        send(s, start.data(), static_cast<int>(start.size()), 0);
-        std::string text;
-        for (int i = 0; i < 200; ++i) text += "\x1b[3" + std::to_string(i % 8) + "mline " + std::to_string(i) + "\r\n";
-        while (!stop_ && send(s, text.data(), static_cast<int>(text.size()), 0) > 0) {
-            char ignore[512];
-            u_long pending = 0;
-            if (ioctlsocket(s, FIONREAD, &pending) == 0 && pending) recv(s, ignore, sizeof(ignore), 0);
-        }
-        closesocket(s);
-    }
+    Serve serve_;
     SOCKET listener_ = INVALID_SOCKET;
     int port_ = 0;
     std::atomic<bool> stop_{false};
+    std::atomic<size_t> sent_{0};
     std::thread accepter_;
     std::vector<std::thread> senders_;
 };
+
+// Reads what has arrived without waiting, so that a server that only sends doesn't fill the other end's buffers.
+void Drain(SOCKET s) {
+    char ignore[4096];
+    u_long pending = 0;
+    while (ioctlsocket(s, FIONREAD, &pending) == 0 && pending) {
+        if (recv(s, ignore, sizeof(ignore), 0) <= 0) return;
+    }
+}
+
+// Waits for exactly `size` bytes (a client's part of a handshake), or false if the connection ends or stops.
+bool ReadExactly(SOCKET s, size_t size, const std::atomic<bool>& stop) {
+    char buffer[64];
+    while (size && !stop) {
+        const int got = recv(s, buffer, static_cast<int>(std::min(size, sizeof(buffer))), 0);
+        if (got <= 0) return false;
+        size -= static_cast<size_t>(got);
+    }
+    return size == 0;
+}
+
+bool SendAll(SOCKET s, const std::string& data) {
+    size_t at = 0;
+    while (at < data.size()) {
+        const int n = send(s, data.data() + at, static_cast<int>(data.size() - at), 0);
+        if (n <= 0) return false;
+        at += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+// Telnet: DO ECHO, WILL SGA, a window size request, then lines of text with colour.
+void ServeTelnet(SOCKET s, const std::atomic<bool>& stop, std::atomic<size_t>& sent) {
+    if (!SendAll(s, "\xff\xfd\x01\xff\xfb\x03\xff\xfd\x1f")) return;
+    std::string text;
+    for (int i = 0; i < 200; ++i) text += "\x1b[3" + std::to_string(i % 8) + "mline " + std::to_string(i) + "\r\n";
+    while (!stop && SendAll(s, text)) {
+        sent += text.size();
+        Drain(s);
+    }
+}
+
+// VNC (RFB 3.8, no password): the handshake, then whole-screen raw updates, each in other colours, without waiting to
+// be asked, in the 32-bit format the client always sets.
+void ServeVnc(SOCKET s, const std::atomic<bool>& stop, std::atomic<size_t>& sent) {
+    constexpr int kW = 64, kH = 48;
+    auto u16 = [](std::string& o, int v) {
+        o += static_cast<char>((v >> 8) & 0xFF);
+        o += static_cast<char>(v & 0xFF);
+    };
+    if (!SendAll(s, "RFB 003.008\n") || !ReadExactly(s, 12, stop)) return;
+    if (!SendAll(s, std::string("\x01\x01", 2)) || !ReadExactly(s, 1, stop)) return;  // one type: None
+    if (!SendAll(s, std::string(4, '\0')) || !ReadExactly(s, 1, stop)) return;        // signed in; ClientInit
+    std::string init;
+    u16(init, kW);
+    u16(init, kH);
+    init += std::string("\x20\x18\x00\x01\x00\xff\x00\xff\x00\xff\x10\x08\x00\x00\x00\x00", 16);
+    init += std::string("\x00\x00\x00\x04", 4) + "test";
+    if (!SendAll(s, init)) return;
+    for (uint8_t shade = 0; !stop; ++shade) {
+        std::string update("\x00\x00\x00\x01", 4);  // FramebufferUpdate, one rectangle
+        u16(update, 0);
+        u16(update, 0);
+        u16(update, kW);
+        u16(update, kH);
+        update += std::string(4, '\0');  // raw
+        update.append(static_cast<size_t>(kW) * kH * 4, static_cast<char>(shade));
+        if (!SendAll(s, update)) return;
+        sent += update.size();
+        Drain(s);
+    }
+}
 
 // What the stand-in host knows of one session: a call after Close (or after Unload) would be to something the real
 // host has freed.
@@ -608,25 +676,39 @@ void Pump(int ms) {
     } while (GetTickCount64() < end);
 }
 
-// Sessions of the telnet plugin opened against the flood and closed at once, while connecting, and while output is
-// pouring in; then some left open for Unload to close. Under AddressSanitizer a use after free in any of it stops the
-// program; here, no output or exit may reach the host once a session is closed, and threads must not be left.
-void TestSessions(const std::filesystem::path& folder) {
-    const std::filesystem::path dll = folder / "telnet.dll";
+// What a session test needs: the plugin, the profile (and variant) to open, settings naming the port, and the server.
+struct SessionCase {
+    const char* plugin;         // DLL name without .dll
+    const char* profile;
+    std::string (*variant)(int port);  // or nullptr
+    std::string (*settings)(int port, std::string& key);  // a top-level setting holding the host, or nullptr
+    Flood::Serve serve;
+};
+
+// Sessions of a plugin opened against its flood and closed at once, while connecting, and while what arrives is still
+// being taken in; then some left open for Unload to close. Under AddressSanitizer a use after free in any of it stops
+// the program; here, nothing may reach the host once a session is closed, and threads must not be left.
+void TestSessions(const std::filesystem::path& folder, const SessionCase& c) {
+    const std::filesystem::path dll = folder / (std::string(c.plugin) + ".dll");
     if (!std::filesystem::exists(dll)) return;
-    g_where = "telnet sessions";
+    const std::string label = std::string(c.plugin) + " sessions";
+    g_where = label;
     const DWORD threadsBefore = ThreadCount();
     std::deque<SessionSide> sides;  // kept to the end, so that a late call is counted rather than itself a crash
-    size_t opened = 0, bytes = 0;
+    size_t opened = 0, bytes = 0, served = 0;
     {
-        Flood flood;
-        g_settings["telnetHosts"] =
-            "[{\"name\": \"flood\", \"host\": \"127.0.0.1\", \"port\": " + std::to_string(flood.Port()) + "}]";
+        Flood flood(c.serve);
+        std::string key;
+        if (c.settings) {
+            const std::string value = c.settings(flood.Port(), key);
+            g_settings[key] = value;
+        }
+        const std::string variant = c.variant ? c.variant(flood.Port()) : std::string();
         TnHostApi host = FakeHost();
         HMODULE module = LoadLibraryW(dll.c_str());
         auto get = module ? reinterpret_cast<TnGetPluginFunction>(GetProcAddress(module, "TnGetPlugin")) : nullptr;
         const TnPlugin* p = get ? get() : nullptr;
-        Check(p && p->Load && p->OpenSession && p->Load(&host, nullptr, 0), "telnet sessions: the plugin didn't load");
+        Check(p && p->Load && p->OpenSession && p->Load(&host, nullptr, 0), label + ": the plugin didn't load");
         if (p && p->OpenSession) {
             auto open = [&](TnSession& session) -> SessionSide* {
                 SessionSide& side = sides.emplace_back();
@@ -641,7 +723,8 @@ void TestSessions(const std::filesystem::path& folder) {
                                    if (s->closed) ++s->late;
                                }};
                 g_step = "OpenSession";
-                if (!p->OpenSession("host:flood", nullptr, 80, 24, &io, &session, nullptr, 0)) return nullptr;
+                if (!p->OpenSession(c.profile, c.variant ? variant.c_str() : nullptr, 80, 24, &io, &session, nullptr, 0))
+                    return nullptr;
                 ++opened;
                 return &side;
             };
@@ -671,21 +754,33 @@ void TestSessions(const std::filesystem::path& folder) {
         if (module) FreeLibrary(module);
         Pump(200);  // time for anything late to arrive
         g_settings.clear();
+        served = flood.Sent();
     }
     int late = 0;
     for (const SessionSide& s : sides) {
         late += s.late;
         bytes += s.bytes;
     }
-    Check(opened >= 40, "telnet sessions: only " + std::to_string(opened) + " of 43 opened");
-    Check(bytes > 0, "telnet sessions: no output arrived from the flood, so closing under load wasn't tested");
-    Check(late == 0, "telnet sessions: " + std::to_string(late) + " calls to the host after a session was closed");
+    Check(opened >= 40, label + ": only " + std::to_string(opened) + " of 43 opened");
+    Check(served > 0, label + ": nothing was sent past the opening, so closing under load wasn't tested");
+    Check(late == 0, label + ": " + std::to_string(late) + " calls to the host after a session was closed");
     DWORD threads = ThreadCount();
     for (int i = 0; i < 100 && threads > threadsBefore; ++i, threads = ThreadCount()) Sleep(20);
-    Check(threads <= threadsBefore, "telnet sessions: left threads running (" + std::to_string(threadsBefore) + " -> " +
+    Check(threads <= threadsBefore, label + ": left threads running (" + std::to_string(threadsBefore) + " -> " +
                                         std::to_string(threads) + ")");
-    std::printf("ok     telnet sessions: %zu opened and closed under load, %zu bytes, none heard from once closed\n",
-                opened, bytes);
+    std::printf("ok     %s: %zu opened and closed under load, %zu bytes served, %zu shown, none heard from once closed\n",
+                label.c_str(), opened, served, bytes);
+}
+
+void TestSessions(const std::filesystem::path& folder) {
+    TestSessions(folder, {"telnet", "host:flood", nullptr,
+                          [](int port, std::string& key) {
+                              key = "telnetHosts";
+                              return "[{\"name\": \"flood\", \"host\": \"127.0.0.1\", \"port\": " + std::to_string(port) + "}]";
+                          },
+                          ServeTelnet});
+    TestSessions(folder, {"vnc", "connect", [](int port) { return "127.0.0.1::" + std::to_string(port); }, nullptr,
+                          ServeVnc});
 }
 
 // Runs this program on the probe plugin alone with TN_PROBE_FAULT set: its exit code, and what it printed.
