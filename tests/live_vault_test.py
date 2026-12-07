@@ -104,13 +104,15 @@ try:
         t.check(use(ID_ENTER), 'Password and Enter: the window closes')
         time.sleep(0.8)
         t.run('>"%s" echo %%X%%' % os.path.join(OUT, 'pw.txt'), wait=1.2)
-        t.check(read('pw.txt') == SECRET, 'and the prompt got the password, whole')
+        t.check(wait_until(lambda: read('pw.txt'), 8.0) == SECRET, 'and the prompt got the password, whole')
 
         # Type user name.
         t.send_text('>"%s" echo ' % os.path.join(OUT, 'user.txt'))
         t.check(use(ID_USER), 'Type user name: the window closes')
         t.press(VK_RETURN, wait=1.2)
-        t.check(read('user.txt') == USER, 'and the user name was typed', read('user.txt') or 'nothing written')
+        t.check(wait_until(lambda: read('user.txt'), 8.0) == USER, 'and the user name was typed',
+                read('user.txt') or 'nothing written')
+        t.shot('vault-user-name')
 
         # Broadcast: refused.
         t.press(VK_B, [VK_CONTROL, VK_SHIFT], 0.6)
