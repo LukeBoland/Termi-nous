@@ -298,10 +298,11 @@ if(TARGET Termi-nous)
     add_library(probe_plugin SHARED tests/probe_plugin.cpp)
     set_target_properties(probe_plugin PROPERTIES OUTPUT_NAME probe RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test_plugins)
     add_executable(plugin_contract_tests tests/plugin_contract_tests.cpp src/Plugins.cpp)
-    target_link_libraries(plugin_contract_tests PRIVATE terminous_core comctl32 user32 advapi32 ole32 shell32)
+    target_link_libraries(plugin_contract_tests PRIVATE terminous_core comctl32 user32 advapi32 ole32 shell32 ws2_32)
     terminous_warnings(plugin_contract_tests)
     add_dependencies(plugin_contract_tests Termi-nous probe_plugin)
     add_test(NAME plugin_contract_tests COMMAND plugin_contract_tests)
+    add_test(NAME plugin_contract_self_test COMMAND plugin_contract_tests --self-test)
 endif()
 
 # Visual tests: that what a pane shows keeps the prompt and an AI agent's input box in view, through text sizes,

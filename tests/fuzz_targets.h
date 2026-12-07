@@ -47,6 +47,12 @@
 
 namespace tn::fuzz {
 
+// A string of a literal's bytes, NULs and all, without the NUL the compiler adds at the end.
+template <size_t N>
+std::string Bytes(const char (&literal)[N]) {
+    return std::string(literal, N - 1);
+}
+
 inline std::string Str(const uint8_t* data, size_t size) {
     return data && size ? std::string(reinterpret_cast<const char*>(data), size) : std::string();
 }
@@ -442,10 +448,10 @@ inline const std::vector<Target>& Targets() {
         {"sixel", Sixel, {"\"1;1;8;8#0;2;0;0;0#1;2;100;100;0#1~~~~~~~~$#0!8@-#1??~~??~~", "!999999~#300;2;1;1;1~"}},
         {"iterm-file", ITermFile,
          {"File=name=dGVzdA==;size=8;inline=1:iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAA=",
-          std::string("\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x10", 24), "GIF89a\x10\0\x10\0"}},
+          Bytes("\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x10"), "GIF89a\x10\0\x10\0"}},
         {"telnet", Telnet,
-         {std::string("\xff\xfd\x18\xff\xfd\x1f\xff\xfb\x01\xff\xfb\x03login: \xff\xfa\x18\x01\xff\xf0", 26),
-          std::string("text\r\0more\r\n\xff\xff\xff\xfa\x1f\0\x50\0\x18\xff\xf0", 22)}},
+         {Bytes("\xff\xfd\x18\xff\xfd\x1f\xff\xfb\x01\xff\xfb\x03login: \xff\xfa\x18\x01\xff\xf0"),
+          Bytes("text\r\0more\r\n\xff\xff\xff\xfa\x1f\0\x50\0\x18\xff\xf0")}},
         {"ftp-replies", FtpReplies,
          {"220 Hello\n211-Features:\n MLSD\n UTF8\n211 End\n227 Entering Passive Mode (127,0,0,1,195,80)\n"
           "229 Entering Extended Passive Mode (|||50000|)\n257 \"/home/\"\"quoted\" is current\n"}},
@@ -454,31 +460,31 @@ inline const std::vector<Target>& Targets() {
           "lrwxrwxrwx 1 u g 4 Feb 29 10:00 link -> target\n01-02-24  10:00AM       <DIR>          Dir\n",
           "type=dir;modify=20240101120000;perm=el; folder\ntype=file;size=42;modify=20240101120000.123; a b.txt\n"}},
         {"sftp", Sftp,
-         {std::string("\0\0\0\x05\x02\0\0\0\x03", 9) +
-              std::string("\0\0\0\x1b\x68\0\0\0\x01\0\0\0\x01\0\0\0\x05/home\0\0\0\x05/home\0\0\0\0", 31)}},
+         {Bytes("\0\0\0\x05\x02\0\0\0\x03") +
+              Bytes("\0\0\0\x1b\x68\0\0\0\x01\0\0\0\x01\0\0\0\x05/home\0\0\0\x05/home\0\0\0\0")}},
         {"rfb", Rfb,
-         {std::string("RFB 003.008\n\x01\x01\0\0\0\0\0\x10\0\x08", 22) +
-              std::string("\x20\x18\0\x01\0\xff\0\xff\0\xff\x10\x08\0\0\0\0\0\0\0\x04test", 24) +
-              std::string("\0\0\0\x01\0\0\0\0\0\x02\0\x02\0\0\0\0", 16) + std::string(16, '\x11'),
-          std::string("RFB 003.003\n\0\0\0\x02", 16) + std::string(16, '\x22') + std::string("\0\0\0\0\0\x08\0\x08", 8) +
-              std::string("\x20\x18\0\x01\0\xff\0\xff\0\xff\x10\x08\0\0\0\0\0\0\0\0", 20)}},
+         {Bytes("RFB 003.008\n\x01\x01\0\0\0\0\0\x10\0\x08") +
+              Bytes("\x20\x18\0\x01\0\xff\0\xff\0\xff\x10\x08\0\0\0\0\0\0\0\x04test") +
+              Bytes("\0\0\0\x01\0\0\0\0\0\x02\0\x02\0\0\0\0") + std::string(16, '\x11'),
+          Bytes("RFB 003.003\n\0\0\0\x02") + std::string(16, '\x22') + Bytes("\0\0\0\0\0\x08\0\x08") +
+              Bytes("\x20\x18\0\x01\0\xff\0\xff\0\xff\x10\x08\0\0\0\0\0\0\0\0")}},
         {"rfb-messages", RfbMessages,
-         {std::string("\x10\x10\0\0\0\x03\0\0\0\0\0\x04\0\x04\0\0\0\0", 18) + std::string(64, '\x7f') +
-              std::string("\0\x01\0\x01\0\x02\0\x02\0\0\0\x05", 12) + std::string("\x01\x02\x03\x04\0\x01\0\x01\0\x01\0\x01", 12),
-          std::string("\x10\x10\0\0\0\x01\0\0\0\0\0\x10\0\x10\0\0\0\x10\0\0\0\x05", 22) + std::string("\x78\x9c\x63\0\0\0\x01\0\x01", 9),
-          std::string("\x08\x08\x02\x03\0\0\0\x05hello", 11) + std::string("\x01\0\0\0\x02\0\0\0\0\0\0\xff\xff", 13)}},
+         {Bytes("\x10\x10\0\0\0\x03\0\0\0\0\0\x04\0\x04\0\0\0\0") + std::string(64, '\x7f') +
+              Bytes("\0\x01\0\x01\0\x02\0\x02\0\0\0\x05") + Bytes("\x01\x02\x03\x04\0\x01\0\x01\0\x01\0\x01"),
+          Bytes("\x10\x10\0\0\0\x01\0\0\0\0\0\x10\0\x10\0\0\0\x10\0\0\0\x05") + Bytes("\x78\x9c\x63\0\0\0\x01\0\x01"),
+          Bytes("\x08\x08\x02\x03\0\0\0\x05hello") + Bytes("\x01\0\0\0\x02\0\0\0\0\0\0\xff\xff")}},
         {"inflate", Inflate,
-         {std::string("\x78\x9c\xcb\x48\xcd\xc9\xc9\x07\0\x06\x2c\x02\x15", 13),
-          std::string("\x78\x01\x01\x05\0\xfa\xffhello", 12)}},
+         {Bytes("\x78\x9c\xcb\x48\xcd\xc9\xc9\x07\0\x06\x2c\x02\x15"),
+          Bytes("\x78\x01\x01\x05\0\xfa\xffhello")}},
         {"tftp", Tftp,
-         {std::string("\0\x01file.bin\0octet\0blksize\0" "1428\0tsize\0" "0\0windowsize\0" "4\0timeout\0" "5\0", 56),
-          std::string("\0\x05\0\x01not found\0", 14), std::string("\0\x03\0\x07" "data", 8), "../../etc/passwd"}},
+         {Bytes("\0\x01file.bin\0octet\0blksize\0" "1428\0tsize\0" "0\0windowsize\0" "4\0timeout\0" "5\0"),
+          Bytes("\0\x05\0\x01not found\0"), Bytes("\0\x03\0\x07" "data"), "../../etc/passwd"}},
         {"transfers", Transfers,
-         {std::string("\x01\x01\xfe", 3) + std::string(128, 'a') + std::string("\0\x10\x04", 3),
-          std::string("\x03\x02\xfdhello.txt\0" "5 0 0\0", 21) + std::string(110, '\0') + std::string("\x12\x34\x04", 3),
+         {Bytes("\x01\x01\xfe") + std::string(128, 'a') + Bytes("\0\x10\x04"),
+          Bytes("\x03\x02\xfdhello.txt\0" "5 0 0\0") + std::string(110, '\0') + Bytes("\x12\x34\x04"),
           "**\x18" "B0100000023be50\r\n\x8a\x11**\x18" "B0800000000022d\r\n",
           "rz\r**\x18" "B00000000000000\r\n\x8a\x11"}},
-        {"transfer-sender", TransferSender, {std::string("\x00" "C\x06\x06\x06\x06\x15\x06", 8), "\x01rz\r**\x18" "B0100000063f694\r\n"}},
+        {"transfer-sender", TransferSender, {Bytes("\x00" "C\x06\x06\x06\x06\x15\x06"), "\x01rz\r**\x18" "B0100000063f694\r\n"}},
         {"ai", Ai,
          {"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"m\"}}\n\n"
           "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":"

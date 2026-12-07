@@ -33,6 +33,12 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 
 ## Can be done here
 
+- [ ] **Memory-safety tests, the rest:**
+  - libFuzzer runs of the `fuzz_targets` build (`TERMINOUS_FUZZ`), for hours per target. It is configured but hasn't been built or run yet.
+  - Termi-nous itself built with AddressSanitizer and taken through the live tests.
+  - Sessions closed under load for the plugins other than telnet: SSH and serial need ssh or a port, and FTP, VNC and RDP need a server.
+  - A leak check of the app's own windows and sessions (only the plugins' load and unload, and telnet sessions, are checked).
+
 - [ ] **Containers, the rest:** choosing *Stop* and *Start* on a container (the rows were seen, but the test only chooses them when the throwaway container is Docker's only one, and the user has four others); *Stop Docker* with running containers (the question); Podman's machine; Docker Desktop without `docker desktop` (opened instead).
 - [ ] **The AI Assistant's Markdown and *Send to terminal* in the running program:** a real answer from Claude, Gemini and a local model shown as Markdown while it streams; *Send to terminal* under a command typing it at the prompt of PowerShell, Command Prompt and WSL bash without running it; a risky one and one of several lines asking first; a link opening the browser; the theme switched and the text size changed with a chat shown; *New chat*; a panel on a monitor at 150%. Tried only in a stand-in host with a stand-in local server (dark and light themes, streaming, following the end and staying when scrolled up, the button typing `ls -la`, a click beside it doing nothing, a server that doesn't answer).
 

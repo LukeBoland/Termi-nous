@@ -83,6 +83,35 @@ ctest --test-dir out/build/windows-x64-release --output-on-failure
 
 Use `windows-x64-debug` for a debug build. The plugins are written to `plugins` in the build folder.
 
+#### Memory-safety tests
+
+Three test programs look for buffer overruns, leaks, use after free and null pointers. All of them run with `ctest`:
+
+- `robustness_tests` covers every parser of outside input. That's 23 targets: the terminal, settings, Sixel, telnet, FTP, SFTP, VNC, TFTP, file transfers, AI streams, Markdown, password-manager output and more ([tests/fuzz_targets.h](tests/fuzz_targets.h)). Each target gets:
+  - no input;
+  - every single byte;
+  - every prefix of its sample inputs, and each byte set to 0x00 and 0xFF;
+  - megabyte inputs;
+  - 2000 mutations (set `TN_FUZZ_ITERATIONS` for more).
+
+  In a Debug build the CRT heap is checked after each target for overruns and leaks. A failed assertion prints the input and saves it to `robustness-failure.bin`. Rerun it with `robustness_tests --input <target> <file>`.
+- `plugin_contract_tests` loads and unloads every plugin six times against a stand-in host. It calls every function with:
+  - null, empty, unknown, invalid UTF-8 and 70,000-character strings;
+  - error buffers of 0 to 7 bytes, with guard bytes after them.
+
+  It checks for crashes, writes past the buffer, a missing NUL, heap leaks, and windows whose procedure is in the unloaded DLL. It also checks for threads left running, and for growth in handles, GDI objects and USER objects. Telnet sessions are opened against a local server that floods them with output. They are closed while connecting and while output is arriving, and some are left open for Unload to close. No callback may arrive after a session is closed. Termi-nous's own side of the API is called the same way, through a probe plugin.
+- `plugin_contract_tests --self-test` shows that each check works. It runs the probe plugin with seven deliberate faults (`TN_PROBE_FAULT`) and expects each one to be reported.
+
+Build with AddressSanitizer to catch any out-of-bounds read or write, on the heap or the stack, and any use after free:
+
+```bat
+cmake --preset windows-x64-asan
+cmake --build out/build/windows-x64-asan --target robustness_tests plugin_contract_tests core_tests
+ctest --test-dir out/build/windows-x64-asan --output-on-failure
+```
+
+To fuzz with libFuzzer, configure with `-DTERMINOUS_FUZZ=ON` and build `fuzz_targets`. Choose a target with `TN_FUZZ_TARGET`, for example `set TN_FUZZ_TARGET=terminal` and then `fuzz_targets corpus\terminal -max_total_time=600`.
+
 There is no installer. `Termi-nous.exe` runs from wherever you put it, with its `plugins` folder beside it.
 
 ## Using Termi-nous
@@ -653,6 +682,8 @@ Before relying on this, know that:
 | `plugins/transfer` | XMODEM, YMODEM and ZMODEM, running a transfer over a line, and the commands the Serial and Telnet plugins share |
 | `tools/powertoys-run` | The PowerToys Run plugin (C#, .NET 10): reading `launchers.json`, searching it, and starting Termi-nous with `--profile` or `--workspace`; `install.py` builds and installs it |
 | `tests/core_tests.cpp` | Unit tests |
+| `tests/robustness_tests.cpp`, `tests/fuzz_targets.h` | Every input parser given edge cases and seeded mutations, with heap checks (and libFuzzer's entry, `tests/fuzz_main.cpp`) |
+| `tests/plugin_contract_tests.cpp`, `tests/probe_plugin.cpp` | The plugin API on both sides: null pointers, guarded buffers, leaks, sessions closed under load, and a self-test with deliberate faults |
 
 Setting `TN_DEBUG_LOG` to a file name makes Termi-nous write to it what it does with windows shown in panes.
 

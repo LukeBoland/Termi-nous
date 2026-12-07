@@ -44,6 +44,20 @@ How to use and build Termi-nous is in [readme.MD](readme.MD). The full specifica
 - [x] Visual Studio solution and CMake build, without warnings at `/W4`.
 - [x] Each plugin is its own project in the solution and target in CMake, built into `plugins` next to the program; its workings are also a static library for the tests.
 - [x] [Unit tests](tests/core_tests.cpp), including real ConPTY and telnet sessions.
+- [x] **Memory-safety tests** (see the readme's *Memory-safety tests*):
+  - [robustness tests](tests/robustness_tests.cpp) for all 23 input parsers;
+  - [plugin contract tests](tests/plugin_contract_tests.cpp) for every plugin and the host, including sessions closed under load;
+  - a self-test showing that each check catches a deliberate fault;
+  - an AddressSanitizer preset (`windows-x64-asan`), and a libFuzzer build (`TERMINOUS_FUZZ`).
+
+  On 2026-12-07 they found and led to fixes for:
+  - a wide character in a one-column terminal writing one cell past its row;
+  - an AI stream's block index taken from the server unchecked (gigabytes allocated, or an out-of-range index);
+  - an exception escaping the FTP listing parser on a long day or year;
+  - exceptions escaping TFTP, SFTP and file transfers on a file name that isn't valid UTF-8;
+  - crashes in plugin entry points given a null string.
+
+  Every plugin function now does nothing when given a null string or callback, as the plugin header now says. All of it passes in Debug and under AddressSanitizer.
 - [x] [Visual tests](tests/visual_tests.cpp): the prompt and an AI agent's input box kept in view, checked without drawing (see the testing table). A [live version](tests/live_visual_test.py) checks screenshots of the running program.
 
 ## Testing

@@ -15,17 +15,25 @@
 // freed, stops the program with a report.
 //
 //   plugin_contract_tests [plugins folder]
+//   plugin_contract_tests --self-test       shows that each check catches what it is there for: runs itself on the probe
+//                                           plugin made to break a rule (TN_PROBE_FAULT, see probe_plugin.cpp), and
+//                                           expects each run to fail, saying why
+#include <winsock2.h>
 #include <windows.h>
 
 #include <psapi.h>
 #include <tlhelp32.h>
 
 #include <algorithm>
+#include <atomic>
+#include <deque>
+#include <map>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifdef _DEBUG
@@ -166,16 +174,26 @@ Holdings Now() {
 HWND g_main = nullptr;  // the stand-in terminal window, hidden
 
 // --- A stand-in host: no settings, no sessions; every call answered safely ---
+// Top-level settings the stand-in host has (none, but for the session tests), as JSON text.
+std::map<std::string, std::string> g_settings;
+int g_hostTag = 0;  // what plugins pass back as `host`: never read
+
 TnHostApi FakeHost() {
     TnHostApi api{};
     api.apiVersion = TN_PLUGIN_API_VERSION;
-    api.host = &api;
+    api.host = &g_hostTag;
     api.MainWindow = [](void*) -> void* { return g_main; };
     api.ActiveMonitor = [](void*) -> void* { return MonitorFromWindow(g_main, MONITOR_DEFAULTTOPRIMARY); };
     api.Theme = [](void*) -> const char* { return "dark"; };
     api.ProgramPath = [](void*) -> const wchar_t* { return L"C:\\nowhere\\Termi-nous.exe"; };
     api.ShowBanner = [](void*, const char*, int) {};
-    api.GetSetting = [](void*, const char*, char*, size_t) -> size_t { return 0; };
+    api.GetSetting = [](void*, const char* key, char* buffer, size_t size) -> size_t {
+        const auto it = key ? g_settings.find(key) : g_settings.end();
+        if (it == g_settings.end()) return 0;
+        const size_t need = it->second.size() + 1;
+        if (buffer && size >= need) std::memcpy(buffer, it->second.c_str(), need);
+        return need;
+    };
     api.SetSetting = [](void*, const char*, const char*, char* error, size_t size) -> int {
         if (error && size) error[0] = '\0';
         return 0;
@@ -232,7 +250,7 @@ LONG WINAPI ReportCrash(EXCEPTION_POINTERS* e) {
                 e && e->ExceptionRecord ? e->ExceptionRecord->ExceptionCode : 0ul,
                 e && e->ExceptionRecord ? e->ExceptionRecord->ExceptionAddress : nullptr);
     std::fflush(stdout);
-    return EXCEPTION_CONTINUE_SEARCH;
+    return EXCEPTION_EXECUTE_HANDLER;  // ends the process, with the exception code
 }
 
 struct Lists {
@@ -410,9 +428,10 @@ void TestPlugin(const std::filesystem::path& dll) {
     Check(after.threads <= before.threads, name + ": left threads running (" + std::to_string(before.threads) + " -> " +
                                                std::to_string(after.threads) + ")");
     // Handles and GDI and USER objects may be kept by Windows once a DLL has used something (Winsock, a font, a theme,
-    // a COM class): what counts is growth over the rounds after the first two, which would be a leak in each.
+    // a COM class): what counts is growth over the rounds after the first two (two handles of slack for what Windows
+    // opens on its own time; one leaked in each round is four).
     constexpr DWORD kRounds = kCycles - 2;
-    Check(after.handles <= settled.handles + kRounds, name + ": handles grew " + std::to_string(settled.handles) + " -> " +
+    Check(after.handles <= settled.handles + 2, name + ": handles grew " + std::to_string(settled.handles) + " -> " +
                                                           std::to_string(after.handles) + " over " + std::to_string(kRounds) + " rounds");
     Check(after.gdi <= settled.gdi, name + ": GDI objects grew " + std::to_string(settled.gdi) + " -> " +
                                         std::to_string(after.gdi) + " over " + std::to_string(kRounds) + " rounds");
@@ -517,6 +536,222 @@ void TestHostSide(const std::filesystem::path& probeFolder) {
     manager.UnloadAll();
 }
 
+// A listener on 127.0.0.1 that sends each connection telnet negotiation and text as fast as it will take them, so that
+// sessions are closed and unloaded while their threads are busy delivering output.
+class Flood {
+public:
+    Flood() {
+        WSADATA wsa;
+        WSAStartup(MAKEWORD(2, 2), &wsa);
+        listener_ = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        bind(listener_, reinterpret_cast<sockaddr*>(&a), sizeof(a));
+        int len = sizeof(a);
+        getsockname(listener_, reinterpret_cast<sockaddr*>(&a), &len);
+        port_ = ntohs(a.sin_port);
+        listen(listener_, 64);
+        accepter_ = std::thread([this] { Accept(); });
+    }
+    ~Flood() {
+        stop_ = true;
+        closesocket(listener_);
+        accepter_.join();
+        for (std::thread& t : senders_) t.join();
+        WSACleanup();
+    }
+    int Port() const { return port_; }
+
+private:
+    void Accept() {
+        for (;;) {
+            SOCKET s = accept(listener_, nullptr, nullptr);
+            if (s == INVALID_SOCKET) return;
+            senders_.emplace_back([this, s] { Send(s); });
+        }
+    }
+    void Send(SOCKET s) {
+        // DO ECHO, WILL SGA, a window size request, then lines of text with colour, until the other end goes.
+        const std::string start = "\xff\xfd\x01\xff\xfb\x03\xff\xfd\x1f";
+        send(s, start.data(), static_cast<int>(start.size()), 0);
+        std::string text;
+        for (int i = 0; i < 200; ++i) text += "\x1b[3" + std::to_string(i % 8) + "mline " + std::to_string(i) + "\r\n";
+        while (!stop_ && send(s, text.data(), static_cast<int>(text.size()), 0) > 0) {
+            char ignore[512];
+            u_long pending = 0;
+            if (ioctlsocket(s, FIONREAD, &pending) == 0 && pending) recv(s, ignore, sizeof(ignore), 0);
+        }
+        closesocket(s);
+    }
+    SOCKET listener_ = INVALID_SOCKET;
+    int port_ = 0;
+    std::atomic<bool> stop_{false};
+    std::thread accepter_;
+    std::vector<std::thread> senders_;
+};
+
+// What the stand-in host knows of one session: a call after Close (or after Unload) would be to something the real
+// host has freed.
+struct SessionSide {
+    std::atomic<bool> closed{false};
+    std::atomic<size_t> bytes{0};
+    std::atomic<int> late{0};
+};
+
+void Pump(int ms) {
+    const ULONGLONG end = GetTickCount64() + static_cast<ULONGLONG>(ms);
+    do {
+        MSG m;
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+        Sleep(1);
+    } while (GetTickCount64() < end);
+}
+
+// Sessions of the telnet plugin opened against the flood and closed at once, while connecting, and while output is
+// pouring in; then some left open for Unload to close. Under AddressSanitizer a use after free in any of it stops the
+// program; here, no output or exit may reach the host once a session is closed, and threads must not be left.
+void TestSessions(const std::filesystem::path& folder) {
+    const std::filesystem::path dll = folder / "telnet.dll";
+    if (!std::filesystem::exists(dll)) return;
+    g_where = "telnet sessions";
+    const DWORD threadsBefore = ThreadCount();
+    std::deque<SessionSide> sides;  // kept to the end, so that a late call is counted rather than itself a crash
+    size_t opened = 0, bytes = 0;
+    {
+        Flood flood;
+        g_settings["telnetHosts"] =
+            "[{\"name\": \"flood\", \"host\": \"127.0.0.1\", \"port\": " + std::to_string(flood.Port()) + "}]";
+        TnHostApi host = FakeHost();
+        HMODULE module = LoadLibraryW(dll.c_str());
+        auto get = module ? reinterpret_cast<TnGetPluginFunction>(GetProcAddress(module, "TnGetPlugin")) : nullptr;
+        const TnPlugin* p = get ? get() : nullptr;
+        Check(p && p->Load && p->OpenSession && p->Load(&host, nullptr, 0), "telnet sessions: the plugin didn't load");
+        if (p && p->OpenSession) {
+            auto open = [&](TnSession& session) -> SessionSide* {
+                SessionSide& side = sides.emplace_back();
+                TnSessionIo io{&side,
+                               [](void* c, const char*, size_t n) {
+                                   auto* s = static_cast<SessionSide*>(c);
+                                   if (s->closed) ++s->late;
+                                   s->bytes += n;
+                               },
+                               [](void* c, int) {
+                                   auto* s = static_cast<SessionSide*>(c);
+                                   if (s->closed) ++s->late;
+                               }};
+                g_step = "OpenSession";
+                if (!p->OpenSession("host:flood", nullptr, 80, 24, &io, &session, nullptr, 0)) return nullptr;
+                ++opened;
+                return &side;
+            };
+            for (int i = 0; i < 40; ++i) {
+                TnSession session{};
+                SessionSide* side = open(session);
+                if (!side) continue;
+                Pump(i % 5 * 4);  // 0: closed while still connecting
+                g_step = "Write and Resize";
+                if (i % 3 == 0 && session.Write) session.Write(session.self, "ls\r", 3);
+                if (i % 4 == 0 && session.Resize) session.Resize(session.self, 20 + i, 5 + i % 20);
+                g_step = "Close";
+                session.Close(session.self);
+                side->closed = true;
+            }
+            // Left open, for Unload to close.
+            std::vector<SessionSide*> open3;
+            for (int i = 0; i < 3; ++i) {
+                TnSession session{};
+                if (SessionSide* side = open(session)) open3.push_back(side);
+            }
+            Pump(30);
+            g_step = "Unload with sessions open";
+            p->Unload();
+            for (SessionSide* side : open3) side->closed = true;
+        }
+        if (module) FreeLibrary(module);
+        Pump(200);  // time for anything late to arrive
+        g_settings.clear();
+    }
+    int late = 0;
+    for (const SessionSide& s : sides) {
+        late += s.late;
+        bytes += s.bytes;
+    }
+    Check(opened >= 40, "telnet sessions: only " + std::to_string(opened) + " of 43 opened");
+    Check(bytes > 0, "telnet sessions: no output arrived from the flood, so closing under load wasn't tested");
+    Check(late == 0, "telnet sessions: " + std::to_string(late) + " calls to the host after a session was closed");
+    DWORD threads = ThreadCount();
+    for (int i = 0; i < 100 && threads > threadsBefore; ++i, threads = ThreadCount()) Sleep(20);
+    Check(threads <= threadsBefore, "telnet sessions: left threads running (" + std::to_string(threadsBefore) + " -> " +
+                                        std::to_string(threads) + ")");
+    std::printf("ok     telnet sessions: %zu opened and closed under load, %zu bytes, none heard from once closed\n",
+                opened, bytes);
+}
+
+// Runs this program on the probe plugin alone with TN_PROBE_FAULT set: its exit code, and what it printed.
+int RunFaulty(const std::filesystem::path& self, const std::filesystem::path& folder, const char* fault, std::string& out) {
+    SetEnvironmentVariableA("TN_PROBE_FAULT", fault);
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    HANDLE read = nullptr, write = nullptr;
+    CreatePipe(&read, &write, &sa, 0);
+    SetHandleInformation(read, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW si{sizeof(si)};
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = si.hStdError = write;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    std::wstring cmd = L"\"" + self.wstring() + L"\" \"" + folder.wstring() + L"\"";
+    PROCESS_INFORMATION pi{};
+    const BOOL started = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr,
+                                        &si, &pi);
+    SetEnvironmentVariableA("TN_PROBE_FAULT", nullptr);
+    CloseHandle(write);
+    if (!started) {
+        CloseHandle(read);
+        return -1;
+    }
+    char buffer[4096];
+    DWORD got = 0;
+    while (ReadFile(read, buffer, sizeof(buffer), &got, nullptr) && got) out.append(buffer, got);
+    CloseHandle(read);
+    WaitForSingleObject(pi.hProcess, 120000);
+    DWORD code = 0;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return static_cast<int>(code);
+}
+
+int SelfTest(const std::filesystem::path& self, const std::filesystem::path& here) {
+    struct Case {
+        const char* fault;
+        const char* expected;
+    };
+    std::vector<Case> cases = {{"overrun", "wrote past"},
+                               {"no-nul", "left no NUL"},
+                               {"handle", "handles grew"},
+                               {"window", "left its windows behind"},
+                               {"thread", "left threads running"},
+#if defined(__SANITIZE_ADDRESS__)
+                               {"null", "AddressSanitizer: access-violation"}};  // its report comes first
+#else
+                               {"null", "crashed in RunCommand"}};
+#endif
+#if defined(_DEBUG) && !defined(__SANITIZE_ADDRESS__)
+    cases.push_back({"leak", "left allocated"});
+#endif
+    for (const Case& c : cases) {
+        std::string out;
+        const int code = RunFaulty(self, here / "test_plugins", c.fault, out);
+        Check(code != 0, std::string("self-test: a probe plugin with the fault '") + c.fault + "' passed");
+        Check(out.find(c.expected) != std::string::npos,
+              std::string("self-test: the fault '") + c.fault + "' wasn't reported as \"" + c.expected + "\":\n" + out);
+        if (code != 0 && out.find(c.expected) != std::string::npos)
+            std::printf("ok     caught: %-8s (%s)\n", c.fault, c.expected);
+    }
+    std::printf("%d checks, %d failed\n", g_checks, g_failures);
+    return g_failures ? 1 : 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -527,12 +762,13 @@ int main(int argc, char** argv) {
     _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
 #endif
     // No error boxes from Windows for a DLL that can't be loaded: the test says so instead.
-    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX | SEM_NOGPFAULTERRORBOX);
     SetUnhandledExceptionFilter(ReportCrash);
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     const std::filesystem::path here = std::filesystem::path(self).parent_path();
+    if (argc > 1 && std::strcmp(argv[1], "--self-test") == 0) return SelfTest(self, here);
     const std::filesystem::path folder = argc > 1 ? std::filesystem::path(argv[1]) : here / "plugins";
     WNDCLASSW wc{};
     wc.lpfnWndProc = DefWindowProcW;
@@ -552,6 +788,7 @@ int main(int argc, char** argv) {
         std::fflush(stdout);
     }
     Check(plugins > 0, "no plugins found in " + folder.string());
+    TestSessions(folder);
     TestHostSide(here / "test_plugins");
     std::printf("ok     host side (PluginManager, through the probe plugin)\n");
     DestroyWindow(g_main);
