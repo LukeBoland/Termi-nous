@@ -62,6 +62,8 @@ How to use and build Termi-nous is in [readme.MD](readme.MD). The full specifica
   - exceptions escaping TFTP, SFTP and file transfers on a file name that isn't valid UTF-8;
   - crashes in plugin entry points given a null string.
 
+  A review of every session's and plugin's shutdown after the leak tests found handles closed while another thread could still use them (a closed handle's value can be given to the next thing opened), now fixed: the serial reader (the port closed before its thread stopped), the kill jobs of Agents, Cloud, Containers and Password Managers on unloading (`plugin::EndJobAndJoin`), the TFTP server's listening socket, and VNC's socket closed from the window thread. Telnet, SSH tunnels and local sessions already stop their threads first.
+
   Every plugin function now does nothing when given a null string or callback, as the plugin header now says. All of it passes in Debug and under AddressSanitizer.
 - [x] [Visual tests](tests/visual_tests.cpp): the prompt and an AI agent's input box kept in view, checked without drawing (see the testing table). A [live version](tests/live_visual_test.py) checks screenshots of the running program.
 
