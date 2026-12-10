@@ -26,9 +26,12 @@
 #include "../plugins/dosbox/DosBox.h"
 #include "../plugins/everything/EverythingIpc.h"
 #include "../plugins/ftp/FtpCore.h"
+#include "../plugins/homeassistant/HaCore.h"
 #include "../plugins/inspector/Structured.h"
+#include "../plugins/rcon/RconCore.h"
 #include "../plugins/rdp/RdpHosts.h"
 #include "../plugins/serial/SerialConfig.h"
+#include "../plugins/ssh/PrSync.h"
 #include "../plugins/ssh/SshConfig.h"
 #include "../plugins/ssh/SshKeys.h"
 #include "../plugins/ssh/Sftp.h"
@@ -48,6 +51,7 @@
 #include "Json.h"
 #include "SecretVault.h"
 #include "ShellIntegration.h"
+#include "Timezone.h"
 #include "Terminal.h"
 #include "Theme.h"
 #include "WtImport.h"
@@ -375,6 +379,7 @@ inline void CloudAndContainers(const uint8_t* data, size_t size) {
     (void)tn::cloud::ParseAzureBastions(text);
     (void)tn::cloud::ParseAzureVms(text, true);
     (void)tn::cloud::ParseGcpInstances(text, true);
+    (void)tn::TimezoneForCloudRegion(text);
     (void)tn::containers::ParsePs(text);
     (void)tn::agents::ParseProbe(text);
 }
@@ -443,7 +448,11 @@ inline void SettingsMore(const uint8_t* data, size_t size) {
     (void)tn::ParseIconPackJson(j, pack, &error);
     (void)tn::ParseIconPacksJson(j, &error);
     (void)tn::ImportWindowsTerminal(j, tn::ParseSettings(j).profiles, {});
-    (void)tn::cloud::ParseCloudSettings(j["cloud"]);
+    const auto cs = tn::cloud::ParseCloudSettings(j["cloud"]);
+    (void)tn::cloud::CloudSettingsToJson(cs);
+    (void)tn::ValidateTimezone(j["remoteTimezone"].asString());
+    (void)tn::PosixTzValue(j["remoteTimezone"].asString());
+    (void)tn::FormatTimezoneClockBadge(1704153600, j["remoteTimezone"].asString());
     std::vector<std::string> warnings;
     bool legacy = false;
     (void)tn::LoadTelnetHosts(j["telnetHosts"], j["hosts"], &warnings, &legacy);
@@ -490,6 +499,43 @@ struct Target {
     void (*run)(const uint8_t*, size_t);
     std::vector<std::string> seeds;
 };
+
+inline void Rcon(const uint8_t* data, size_t size) {
+    tn::rcon::PacketDecoder dec;
+    std::vector<tn::rcon::Packet> out;
+    const size_t split = SplitPoint(data, size);
+    dec.Feed(reinterpret_cast<const char*>(data), split, out);
+    dec.Feed(reinterpret_cast<const char*>(data) + split, size - split, out);
+    const std::string text = Str(data, size);
+    (void)tn::rcon::TranslateGameColors(text);
+    tn::Json root;
+    if (tn::Json::Parse(text, root)) {
+        std::vector<std::string> w;
+        (void)tn::rcon::LoadRconServers(root, &w);
+    }
+}
+
+inline void HomeAssistant(const uint8_t* data, size_t size) {
+    const std::string text = Str(data, size);
+    tn::ha::HaUrlParts parts;
+    (void)tn::ha::ParseUrlComponents(text, parts);
+    std::string err;
+    (void)tn::ha::ParseHaStates(text, &err);
+    tn::Json root;
+    if (tn::Json::Parse(text, root)) {
+        std::vector<std::string> w;
+        (void)tn::ha::LoadHaDashboards(root, &w);
+    }
+}
+
+inline void PrSync(const uint8_t* data, size_t size) {
+    const std::string text = Str(data, size);
+    std::string err;
+    (void)tn::prsync::ParsePrFileList(text, &err);
+    (void)tn::prsync::ParseSha256SumOutput(text, "/var/www");
+    (void)tn::prsync::NormalizeRelativePath(text);
+    (void)tn::prsync::ValidatePrSource(text);
+}
 
 inline const std::vector<Target>& Targets() {
     static const std::vector<Target> targets = {
@@ -605,6 +651,18 @@ inline const std::vector<Target>& Targets() {
          {"Host web *.example !bad\n  HostName web.example\n  User me\n  Port 2222\n\nHost=db\n\tProxyJump web\n"
           "Match host x exec \"true\"\nInclude ~/.ssh/config.d/*\nHost \"quoted name\" other\n"}},
         {"everything-replies", EverythingReply, {EverythingSeed()}},
+        {"rcon", Rcon,
+         {tn::rcon::EncodePacket(1, tn::rcon::kAuthResponse, "") +
+              tn::rcon::EncodePacket(2, tn::rcon::kResponseValue, "\xC2\xA7" "aPlayers: \xC2\xA7l3\xC2\xA7r"),
+          R"([{"name":"SMP","host":"mc.example.com","port":25575,"production":true,"timezone":"UTC"}])"}},
+        {"homeassistant", HomeAssistant,
+         {"https://ha.example.com:8123/lovelace/0",
+          R"([{"entity_id":"light.desk","state":"on","attributes":{"friendly_name":"Desk"}}])",
+          R"([{"name":"Home","url":"http://homeassistant.local:8123","dashboardPath":"/lovelace/0","kioskMode":true}])"}},
+        {"pr-sync", PrSync,
+         {R"({"files":[{"path":"src/main.cpp","status":"modified"},{"path":"../bad","status":"added"}]})",
+          "M\tsrc/a.cpp\nR100\told.cpp\tsrc/new.cpp\nD\tdel.txt\n",
+          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  /var/www/src/a.cpp\n"}},
     };
     return targets;
 }

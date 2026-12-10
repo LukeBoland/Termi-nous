@@ -14,10 +14,12 @@ struct VncHost {
     int port = 5900;
     bool viewOnly = false; // shows the screen without sending the keyboard and mouse
     std::string passwordFrom;  // the server's password, saved elsewhere ("vault:<name>" or "cred:<target>"), or none
+    bool production = false;
+    std::string timezone;
 
     bool operator==(const VncHost& o) const {
         return name == o.name && host == o.host && port == o.port && viewOnly == o.viewOnly &&
-               passwordFrom == o.passwordFrom;
+               passwordFrom == o.passwordFrom && production == o.production && timezone == o.timezone;
     }
 };
 

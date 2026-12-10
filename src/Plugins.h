@@ -32,6 +32,8 @@ public:
         std::string pluginId, profileId, profileName, kind, commandLine, workingDirectory, title;
         void* sessionContext = nullptr;
         uint64_t sessionId = 0;
+        bool production = false;
+        std::string timezone;
     };
     virtual bool ActiveSessionForPlugins(ActiveSession& out) = 0;
     // Any open session, by its id (API 4): its state, typing into it alone, and its text. False if it has closed.

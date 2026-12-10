@@ -23,11 +23,13 @@ struct Host {
     // "vault:<name>" (the Secret Vault) or "cred:<target>" (Windows Credential Manager). The password itself is never
     // in settings.json.
     std::string passwordFrom;
+    bool production = false;
+    std::string timezone;
 
     bool operator==(const Host& o) const {
         return name == o.name && host == o.host && port == o.port && user == o.user &&
                identityFile == o.identityFile && jumpHost == o.jumpHost && forwardAgent == o.forwardAgent &&
-               passwordFrom == o.passwordFrom;
+               passwordFrom == o.passwordFrom && production == o.production && timezone == o.timezone;
     }
 };
 

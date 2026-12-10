@@ -115,6 +115,7 @@
     <ClCompile Include="src\PaneGrid.cpp" />
     <ClCompile Include="src\FileSearch.cpp" />
     <ClCompile Include="src\ShellPaths.cpp" />
+    <ClCompile Include="src\Timezone.cpp" />
     <ClCompile Include="src\FindFiles.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -157,6 +158,7 @@
     <ClInclude Include="src\PaneGrid.h" />
     <ClInclude Include="src\FileSearch.h" />
     <ClInclude Include="src\ShellPaths.h" />
+    <ClInclude Include="src\Timezone.h" />
     <ClInclude Include="src\FindFiles.h" />
   </ItemGroup>
   <!-- Microsoft's pseudoconsole next to the program (see third_party\conpty\README.md). -->

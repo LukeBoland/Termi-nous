@@ -12,6 +12,8 @@
 #include "../PluginKit.h"
 #include "AskPassBroker.h"
 #include "FilesPanel.h"
+#include "PrSyncDialog.h"
+#include "Sftp.h"
 #include "SshConfig.h"
 #include "SshDialog.h"
 #include "SshKeys.h"
@@ -90,6 +92,27 @@ void EditSettings(HWND owner, SshDialogStart start) {
     plugin::Host()->ContributionsChanged(plugin::Host()->host, "ssh");
 }
 
+void OpenPrSync() {
+    prsync::PrSyncInitial init;
+    plugin::Host()->GetActiveSession(plugin::Host()->host, &init, [](void* ctx, const TnActiveSession* s) {
+        if (!s || !s->kind) return;
+        auto* out = static_cast<prsync::PrSyncInitial*>(ctx);
+        if (std::string(s->kind) == "ssh") {
+            const std::string pid = s->profileId ? s->profileId : "";
+            if (pid.rfind("host:", 0) == 0) out->activeHostName = pid.substr(5);
+            else if (pid.rfind("config:", 0) == 0) out->activeHostName = pid.substr(7);
+            else if (s->profileName) out->activeHostName = s->profileName;
+            const std::string osc7 = s->workingDirectory ? s->workingDirectory : "";
+            const std::string title = s->title ? s->title : "";
+            const std::string remote = RemoteFolderFromTerminal(osc7, title, "~");
+            if (!remote.empty()) out->activeRemoteDir = remote;
+        } else if (s->workingDirectory && s->workingDirectory[0]) {
+            out->activeLocalDir = s->workingDirectory;
+        }
+    });
+    prsync::ShowPrSyncDialog(plugin::MainWindow(), g_settings.hosts, g_configHosts, init);
+}
+
 void ToggleTunnel(size_t i) {
     if (!g_tunnels || i >= g_tunnels->size()) return;
     const std::string name = g_tunnels->tunnel(i).name;
@@ -156,7 +179,7 @@ void Sections(void* context, void (*add)(void*, const TnSection*)) {
 
 void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
     auto offer = [&](const std::string& id, const std::string& name, const std::string& commandLine,
-                     const char* icon) {
+                     const char* icon, bool production, const std::string& timezone) {
         const std::string full = "SSH: " + name;
         TnProfile p{};
         p.id = id.c_str();
@@ -167,14 +190,17 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
         p.color = kColor;
         p.commandLine = commandLine.c_str();
         p.sessionName = name.c_str();
+        p.flags = production ? TN_PROFILE_PRODUCTION : 0;
+        p.timezone = timezone.empty() ? nullptr : timezone.c_str();
         add(context, &p);
     };
-    for (const Host& h : g_settings.hosts) offer("host:" + h.name, h.name, HostCommandLine(h), nullptr);
+    for (const Host& h : g_settings.hosts)
+        offer("host:" + h.name, h.name, HostCommandLine(h), nullptr, h.production, h.timezone);
     for (const std::string& alias : g_configHosts) {
         // A saved host of the same name is the one to use.
         if (std::any_of(g_settings.hosts.begin(), g_settings.hosts.end(), [&](const Host& h) { return h.name == alias; }))
             continue;
-        offer("config:" + alias, alias, "ssh.exe " + alias, "\xF0\x9F\x94\x90");
+        offer("config:" + alias, alias, "ssh.exe " + alias, "\xF0\x9F\x94\x90", false, {});
     }
 }
 
@@ -194,6 +220,8 @@ void SectionMenu(const char* section, void* context, void (*add)(void*, const Tn
     add(context, &tunnel);
     const TnMenuItem keys{"keys", "SSH Keys & Known Hosts...", nullptr};
     add(context, &keys);
+    const TnMenuItem prSync{"prSync", "Diff PR & Upload Changed Files...", nullptr};
+    add(context, &prSync);
     // ssh.exe is Windows' OpenSSH client, added or removed among its optional features.
     const TnMenuItem windows{"windowsSettings", "OpenSSH Client in Optional Features...", "Windows"};
     add(context, &windows);
@@ -205,6 +233,7 @@ void MenuItemChosen(const char* id) {
     if (item == "addHost") EditSettings(plugin::MainWindow(), SshDialogStart::AddHost);
     else if (item == "addTunnel") EditSettings(plugin::MainWindow(), SshDialogStart::AddTunnel);
     else if (item == "keys") ShowSshKeysDialog(plugin::MainWindow(), ConfiguredSshDirectory());
+    else if (item == "prSync") OpenPrSync();
     else if (item.rfind("tunnel:", 0) == 0) ToggleTunnel(std::strtoul(item.c_str() + 7, nullptr, 10));
     else if (item == "windowsSettings") plugin::OpenWindowsSettings(L"ms-settings:optionalfeatures", "Optional Features");
 }
@@ -218,6 +247,8 @@ void Commands(void* context, void (*add)(void*, const TnCommand*)) {
     add(context, &stop);
     const TnCommand files{"toggleFileSidebar", "Toggle Remote Files Sidebar (SFTP)", "ctrl+shift+l"};
     add(context, &files);
+    const TnCommand prSync{"prSync", "SSH: Diff PR with Host & Upload Changed Files...", nullptr};
+    add(context, &prSync);
 }
 
 void RunCommand(const char* id) {
@@ -229,6 +260,8 @@ void RunCommand(const char* id) {
         EditSettings(plugin::MainWindow(), SshDialogStart::List);
     } else if (command == "keys") {
         ShowSshKeysDialog(plugin::MainWindow(), ConfiguredSshDirectory());
+    } else if (command == "prSync") {
+        OpenPrSync();
     } else if (command == "stopTunnels" && g_tunnels) {
         g_tunnels->StopAll();
         plugin::Banner("Stopped all tunnels", 4000);

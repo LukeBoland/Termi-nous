@@ -30,7 +30,7 @@
 extern "C" {
 #endif
 
-#define TN_PLUGIN_API_VERSION 7
+#define TN_PLUGIN_API_VERSION 8
 
 #ifdef _WIN32
 #define TN_PLUGIN_EXPORT __declspec(dllexport)
@@ -49,6 +49,7 @@ typedef struct TnSection {
 #define TN_PROFILE_PLUGIN_SESSION 0x1  /* the plugin runs the session (OpenSession), rather than a command line */
 #define TN_PROFILE_CHOOSE_VARIANT 0x2  /* starting one first offers the plugin's Variants, such as serial ports */
 #define TN_PROFILE_VARIANT_IS_FOLDER 0x4  /* the variant chosen is the folder to start in */
+#define TN_PROFILE_PRODUCTION 0x8  /* production system: show a constantly visible warning on the session */
 
 /* Shells Termi-nous itself can run as administrator, for TnProfile.elevated. */
 #define TN_ELEVATED_NONE 0
@@ -67,6 +68,7 @@ typedef struct TnProfile {
     uint32_t flags;
     int elevated;             /* TN_ELEVATED_*: also offered as administrator */
     const char* startingDirectory;  /* the folder it starts in, or NULL for the usual one */
+    const char* timezone;     /* API 8: IANA/UTC timezone override for this session, or NULL for default */
 } TnProfile;
 
 /* A row in a section's menu, or a variant to choose. */
@@ -109,6 +111,8 @@ typedef struct TnActiveSession {
     const char* title;             /* as the shell last set it */
     void* sessionContext;          /* for the plugin's own sessions: the TnSessionIo context it was opened with */
     uint64_t sessionId;            /* the session's own number, kept while it is open (API 4) */
+    int production;                /* 1 if the session is marked as a production system (API 8) */
+    const char* timezone;          /* effective timezone for the session, or "" (API 8) */
 } TnActiveSession;
 
 /* A session's state, for GetSessionState (API 4). */

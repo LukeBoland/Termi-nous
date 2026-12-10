@@ -10,6 +10,7 @@
 
 #include "DialogKit.h"
 #include "SecretVault.h"
+#include "Timezone.h"
 #include "Utf.h"
 
 // Themed controls.
@@ -25,6 +26,7 @@ namespace {
 enum : WORD {
     kIdTabs = 90,
     kIdList = 100, kIdUp, kIdDown, kIdAutoHide, kIdFocused, kIdPointer, kIdTerminal, kIdStartAtLogin, kIdExplorerMenu,
+    kIdRemoteTimezone,
     kIdShortcuts = 200, kIdCapture, kIdClear, kIdDefault, kIdResetAll,
     kIdPlugins = 210, kIdPluginSettings, kIdPluginFolder, kIdPluginAbout,
     kIdName = 140, kIdNote,  // in the small boxes that ask for text
@@ -349,10 +351,10 @@ void SettingsDialog::Show(HMONITOR monitor, Page page, const DialogSettings& ini
         INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES | ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES};
         InitCommonControlsEx(&icc);
 
-        TemplateBuilder t(L"Termi-nous Settings", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME, 0, 0, 290, 250);
-        t.Add(WC_TABCONTROLW, L"", kIdTabs, WS_TABSTOP | WS_CLIPSIBLINGS, 7, 7, 276, 214);
-        t.Add(kButton, L"Save", IDOK, WS_TABSTOP | WS_GROUP | BS_DEFPUSHBUTTON, 171, 228, 54, 15);
-        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 229, 228, 54, 15);
+        TemplateBuilder t(L"Termi-nous Settings", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME, 0, 0, 290, 274);
+        t.Add(WC_TABCONTROLW, L"", kIdTabs, WS_TABSTOP | WS_CLIPSIBLINGS, 7, 7, 276, 238);
+        t.Add(kButton, L"Save", IDOK, WS_TABSTOP | WS_GROUP | BS_DEFPUSHBUTTON, 171, 252, 54, 15);
+        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 229, 252, 54, 15);
         CreateDialogIndirectParamW(GetModuleHandleW(nullptr), t.get(), nullptr, DialogProc,
                                    reinterpret_cast<LPARAM>(this));
         if (!hwnd_) return;
@@ -443,7 +445,7 @@ void SettingsDialog::OnInit() {
     }
 
     const DWORD pageStyle = WS_CHILD | DS_CONTROL;
-    TemplateBuilder general(L"", pageStyle, 10, 24, 270, 194, WS_EX_CONTROLPARENT);
+    TemplateBuilder general(L"", pageStyle, 10, 24, 270, 218, WS_EX_CONTROLPARENT);
     general.Add(kStatic, L"Ta&bs to show, in order:", kNoId, SS_LEFT, 8, 6, 180, 9);
     general.Add(WC_LISTVIEWW, L"", kIdList,
                 WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER, 8, 17, 190, 70);
@@ -460,8 +462,11 @@ void SettingsDialog::OnInit() {
                 WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON, 16, 146, 230, 11);
     general.Add(kButton, L"The monitor with the mouse &pointer", kIdPointer, BS_AUTORADIOBUTTON, 16, 159, 230, 11);
     general.Add(kButton, L"&The monitor Termi-nous is on now", kIdTerminal, BS_AUTORADIOBUTTON, 16, 172, 230, 11);
+    general.Add(kStatic, L"Remote time&zone:", kNoId, SS_LEFT, 8, 197, 64, 9);
+    general.Add(kComboBox, L"", kIdRemoteTimezone, WS_TABSTOP | WS_GROUP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL,
+                74, 195, 188, 120);
 
-    TemplateBuilder plugins(L"", pageStyle, 10, 24, 270, 194, WS_EX_CONTROLPARENT);
+    TemplateBuilder plugins(L"", pageStyle, 10, 24, 270, 218, WS_EX_CONTROLPARENT);
     plugins.Add(kStatic, L"P&lugins (ticked ones are loaded; a change takes effect at once):", kNoId, SS_LEFT, 8, 6, 254, 9);
     plugins.Add(WC_LISTVIEWW, L"", kIdPlugins,
                 WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 17, 190, 118);
@@ -469,7 +474,7 @@ void SettingsDialog::OnInit() {
     plugins.Add(kButton, L"Open &folder", kIdPluginFolder, WS_TABSTOP | BS_PUSHBUTTON, 206, 36, 56, 15);
     plugins.Add(kStatic, L"", kIdPluginAbout, SS_LEFT | SS_NOPREFIX, 8, 141, 254, 48);
 
-    TemplateBuilder keys(L"", pageStyle, 10, 24, 270, 194, WS_EX_CONTROLPARENT);
+    TemplateBuilder keys(L"", pageStyle, 10, 24, 270, 218, WS_EX_CONTROLPARENT);
     keys.Add(kStatic, L"&Shortcuts:", kNoId, SS_LEFT, 8, 6, 180, 9);
     keys.Add(WC_LISTVIEWW, L"", kIdShortcuts,
              WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 17, 254, 126);
@@ -493,6 +498,10 @@ void SettingsDialog::OnInit() {
                  : values_.monitor == BarMonitor::Terminal ? kIdTerminal
                                                            : kIdFocused;
     CheckRadioButton(pages_[kGeneral], kIdFocused, kIdTerminal, radio);
+    for (const std::string& tz : CommonTimezones())
+        SendDlgItemMessageW(pages_[kGeneral], kIdRemoteTimezone, CB_ADDSTRING, 0,
+                            reinterpret_cast<LPARAM>(Utf8ToWide(tz).c_str()));
+    SetText(pages_[kGeneral], kIdRemoteTimezone, values_.remoteTimezone);
     SetColumns(Item(kIdList), {{L"", 100}});
     SendMessageW(Item(kIdList), LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_CHECKBOXES, LVS_EX_CHECKBOXES);
     FillOrder(0);
@@ -551,6 +560,14 @@ void SettingsDialog::OnCommand(WORD id, WORD code) {
             values_.monitor = IsDlgButtonChecked(pages_[kGeneral], kIdPointer)    ? BarMonitor::Pointer
                               : IsDlgButtonChecked(pages_[kGeneral], kIdTerminal) ? BarMonitor::Terminal
                                                                                   : BarMonitor::Focused;
+            values_.remoteTimezone = GetText(pages_[kGeneral], kIdRemoteTimezone);
+            if (!ValidateTimezone(values_.remoteTimezone)) {
+                MessageBoxW(hwnd_,
+                            L"Enter an IANA timezone (such as America/New_York or UTC), a UTC offset (such as UTC+09:30), "
+                            L"or leave empty for local system time.",
+                            L"Termi-nous", MB_ICONWARNING);
+                break;
+            }
             if (!onSave_ || onSave_(hwnd_, values_)) Close();
             break;
         case IDCANCEL: Close(); break;

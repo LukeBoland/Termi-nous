@@ -1,4 +1,5 @@
 #include "Config.h"
+#include "Timezone.h"
 
 #include <algorithm>
 #include <cctype>
@@ -124,6 +125,8 @@ Profile ProfileFromJson(const Json& j) {
     p.commandHistory = j["commandHistory"].asBool(false);
     p.logging = j["logging"].asBool(false);
     p.auditLogging = j["auditLogging"].asBool(false);
+    p.production = j["production"].asBool(false);
+    if (const std::string tz = j["timezone"].asString(); !tz.empty() && ValidateTimezone(tz)) p.timezone = tz;
     p.hidden = j["hidden"].asBool(false);
     return p;
 }
@@ -544,6 +547,10 @@ Settings ParseSettings(const Json& root) {
         s.warnings.push_back("Invalid settingsHotkey: " + hk);
     s.editorCommand = root["editorCommand"].asString(s.editorCommand);
     s.logDirectory = root["logDirectory"].asString();
+    if (const std::string rtz = root["remoteTimezone"].asString(); !rtz.empty()) {
+        if (ValidateTimezone(rtz)) s.remoteTimezone = rtz;
+        else s.warnings.push_back("Invalid remoteTimezone: " + rtz);
+    }
     s.auditLogging = root["auditLogging"].asBool(false);
     s.connectionBooks = ParseConnectionBookRefs(root["connectionBooks"]);
 

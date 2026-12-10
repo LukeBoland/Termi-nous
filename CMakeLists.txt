@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(Termi-nous VERSION 0.1.0 LANGUAGES CXX)
+project(Termi-nous VERSION 0.1.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -64,6 +64,7 @@ add_library(terminous_core STATIC
     src/PaneGrid.cpp
     src/FileSearch.cpp
     src/ShellPaths.cpp
+    src/Timezone.cpp
 )
 target_include_directories(terminous_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 terminous_warnings(terminous_core)
@@ -81,7 +82,7 @@ target_link_libraries(tn_serial PUBLIC terminous_core)
 terminous_warnings(tn_serial)
 
 add_library(tn_ssh STATIC plugins/ssh/SshConfig.cpp plugins/ssh/Tunnels.cpp plugins/ssh/SshCommon.cpp
-    plugins/ssh/Sftp.cpp plugins/ssh/SftpDrag.cpp plugins/ssh/SshKeys.cpp)
+    plugins/ssh/Sftp.cpp plugins/ssh/SftpDrag.cpp plugins/ssh/SshKeys.cpp plugins/ssh/PrSync.cpp)
 target_include_directories(tn_ssh PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/ssh)
 target_link_libraries(tn_ssh PUBLIC terminous_core)
 if(WIN32)
@@ -164,6 +165,16 @@ target_include_directories(tn_tftp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/tf
 target_link_libraries(tn_tftp PUBLIC terminous_core)
 terminous_warnings(tn_tftp)
 
+add_library(tn_rcon STATIC plugins/rcon/RconCore.cpp)
+target_include_directories(tn_rcon PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/rcon)
+target_link_libraries(tn_rcon PUBLIC terminous_core)
+terminous_warnings(tn_rcon)
+
+add_library(tn_homeassistant STATIC plugins/homeassistant/HaCore.cpp)
+target_include_directories(tn_homeassistant PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/homeassistant)
+target_link_libraries(tn_homeassistant PUBLIC terminous_core)
+terminous_warnings(tn_homeassistant)
+
 # Native Win32 + Direct2D/DirectWrite GUI executable (Windows only).
 if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     add_executable(Termi-nous WIN32
@@ -218,13 +229,13 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     target_link_libraries(plugin_serial PRIVATE tn_serial tn_transfer setupapi)
     terminous_plugin(plugin_telnet telnet plugins/telnet/TelnetPlugin.cpp plugins/telnet/TelnetDialog.cpp)
     target_link_libraries(plugin_telnet PRIVATE tn_telnet tn_transfer)
-    terminous_plugin(plugin_ssh ssh plugins/ssh/SshPlugin.cpp plugins/ssh/AskPassBroker.cpp plugins/ssh/SshDialog.cpp plugins/ssh/SshKeysDialog.cpp plugins/ssh/FilesPanel.cpp)
+    terminous_plugin(plugin_ssh ssh plugins/ssh/SshPlugin.cpp plugins/ssh/AskPassBroker.cpp plugins/ssh/SshDialog.cpp plugins/ssh/SshKeysDialog.cpp plugins/ssh/FilesPanel.cpp plugins/ssh/PrSyncDialog.cpp)
     target_link_libraries(plugin_ssh PRIVATE tn_ssh d2d1 dwrite comctl32 advapi32)
     terminous_plugin(plugin_agents agents plugins/agents/AgentsPlugin.cpp)
     target_link_libraries(plugin_agents PRIVATE tn_agents)
     terminous_plugin(plugin_containers containers plugins/containers/ContainersPlugin.cpp)
     target_link_libraries(plugin_containers PRIVATE tn_containers)
-    terminous_plugin(plugin_cloud cloud plugins/cloud/CloudPlugin.cpp)
+    terminous_plugin(plugin_cloud cloud plugins/cloud/CloudPlugin.cpp plugins/cloud/CloudDialog.cpp)
     target_link_libraries(plugin_cloud PRIVATE tn_cloud)
     terminous_plugin(plugin_inspector inspector plugins/inspector/InspectorPlugin.cpp)
     target_link_libraries(plugin_inspector PRIVATE tn_inspector comctl32 uxtheme)
@@ -255,6 +266,10 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     target_link_libraries(plugin_assistant PRIVATE tn_ai winhttp advapi32 comctl32 uxtheme)
     terminous_plugin(plugin_dosbox dosbox plugins/dosbox/DosBoxPlugin.cpp)
     target_link_libraries(plugin_dosbox PRIVATE tn_dosbox advapi32)
+    terminous_plugin(plugin_rcon rcon plugins/rcon/RconPlugin.cpp plugins/rcon/RconClient.cpp plugins/rcon/RconDialog.cpp)
+    target_link_libraries(plugin_rcon PRIVATE tn_rcon ws2_32 advapi32)
+    terminous_plugin(plugin_homeassistant homeassistant plugins/homeassistant/HaPlugin.cpp plugins/homeassistant/HaView.cpp plugins/homeassistant/HaDialog.cpp)
+    target_link_libraries(plugin_homeassistant PRIVATE tn_homeassistant winhttp advapi32)
 endif()
 
 # Microsoft's pseudoconsole next to the programs, used for local sessions instead of Windows' older one when it is
@@ -273,7 +288,7 @@ endif()
 # Unit test suite.
 enable_testing()
 add_executable(core_tests tests/core_tests.cpp)
-target_link_libraries(core_tests PRIVATE terminous_core tn_tftp tn_serial tn_telnet tn_ssh tn_agents tn_containers tn_cloud tn_everything tn_vault tn_ftp tn_dosbox tn_inspector tn_transfer tn_rdp tn_vnc tn_ai)
+target_link_libraries(core_tests PRIVATE terminous_core tn_tftp tn_serial tn_telnet tn_ssh tn_agents tn_containers tn_cloud tn_everything tn_vault tn_ftp tn_dosbox tn_inspector tn_transfer tn_rdp tn_vnc tn_ai tn_rcon tn_homeassistant)
 if(WIN32)
     # The assistant's HTTP, against a stand-in for a local model's server on loopback.
     target_sources(core_tests PRIVATE plugins/assistant/AiHttp.cpp)
@@ -286,14 +301,14 @@ add_test(NAME core_tests COMMAND core_tests)
 # the debug heap for overruns and leaks, or by AddressSanitizer.
 add_executable(robustness_tests tests/robustness_tests.cpp)
 target_link_libraries(robustness_tests PRIVATE terminous_core tn_tftp tn_telnet tn_serial tn_dosbox tn_everything tn_ssh tn_agents tn_containers tn_cloud
-                      tn_vault tn_ftp tn_inspector tn_transfer tn_rdp tn_vnc tn_ai)
+                      tn_vault tn_ftp tn_inspector tn_transfer tn_rdp tn_vnc tn_ai tn_rcon tn_homeassistant)
 terminous_warnings(robustness_tests)
 add_test(NAME robustness_tests COMMAND robustness_tests)
 
 if(TERMINOUS_FUZZ AND MSVC)
     add_executable(fuzz_targets tests/fuzz_main.cpp)
     target_link_libraries(fuzz_targets PRIVATE terminous_core tn_tftp tn_telnet tn_serial tn_dosbox tn_everything tn_ssh tn_agents tn_containers tn_cloud
-                          tn_vault tn_ftp tn_inspector tn_transfer tn_rdp tn_vnc tn_ai)
+                          tn_vault tn_ftp tn_inspector tn_transfer tn_rdp tn_vnc tn_ai tn_rcon tn_homeassistant)
     target_compile_options(fuzz_targets PRIVATE /fsanitize=fuzzer)
     target_link_options(fuzz_targets PRIVATE /fsanitize=fuzzer)
 endif()

@@ -120,7 +120,8 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
         p.kind = "telnet";
         p.color = kColor;
         p.sessionName = h.name.c_str();
-        p.flags = TN_PROFILE_PLUGIN_SESSION;
+        p.flags = TN_PROFILE_PLUGIN_SESSION | (h.production ? TN_PROFILE_PRODUCTION : 0);
+        p.timezone = h.timezone.empty() ? nullptr : h.timezone.c_str();
         add(context, &p);
     }
 }

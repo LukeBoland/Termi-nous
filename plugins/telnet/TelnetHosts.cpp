@@ -1,5 +1,7 @@
 #include "TelnetHosts.h"
 
+#include "Timezone.h"
+
 #include <algorithm>
 #include <cctype>
 
@@ -14,6 +16,8 @@ TelnetHost FromJson(const Json& j) {
     h.host = j["host"].asString();
     h.name = j["name"].asString(h.host);
     h.port = j["port"].asInt(23);
+    h.production = j["production"].asBool(false);
+    h.timezone = j["timezone"].asString();
     return h;
 }
 
@@ -31,6 +35,7 @@ std::string ValidateTelnetHost(const TelnetHost& h) {
     if (h.host.size() > 255 || h.host[0] == '-' || has(h.host, notHost))
         return "The host must be a host name or IP address, without spaces or other punctuation.";
     if (h.port < 1 || h.port > 65535) return "The port must be between 1 and 65535.";
+    if (!ValidateTimezone(h.timezone)) return "The timezone must be an IANA name (such as America/New_York or UTC) or a UTC offset.";
     return {};
 }
 
@@ -39,6 +44,8 @@ Json TelnetHostToJson(const TelnetHost& h) {
     j.set("name", h.name);
     j.set("host", h.host);
     j.set("port", h.port);
+    if (h.production) j.set("production", true);
+    if (!h.timezone.empty()) j.set("timezone", h.timezone);
     return j;
 }
 

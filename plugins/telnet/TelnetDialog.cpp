@@ -5,6 +5,7 @@
 
 #include <cstdlib>
 
+#include "Timezone.h"
 #include "Utf.h"
 
 namespace tn {
@@ -12,7 +13,7 @@ namespace tn {
 namespace {
 
 enum : WORD {
-    kIdName = 140, kIdHost, kIdPort,
+    kIdName = 140, kIdHost, kIdPort, kIdProduction, kIdTimezone,
     kIdList = 300, kIdAdd, kIdEdit, kIdRemove,
 };
 
@@ -25,18 +26,22 @@ struct HostEditor {
 
     bool Run(HWND owner) {
         TemplateBuilder t(index < 0 ? L"Add Telnet Host" : L"Edit Telnet Host",
-                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 232, 106);
+                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 232, 142);
         t.Add(kStatic, L"&Name:", kNoId, SS_LEFT, 10, 12, 48, 9);
         t.Add(kEditBox, L"", kIdName, WS_TABSTOP | ES_AUTOHSCROLL, 62, 10, 160, 13, WS_EX_CLIENTEDGE);
         t.Add(kStatic, L"&Host:", kNoId, SS_LEFT, 10, 30, 48, 9);
         t.Add(kEditBox, L"", kIdHost, WS_TABSTOP | ES_AUTOHSCROLL, 62, 28, 100, 13, WS_EX_CLIENTEDGE);
         t.Add(kStatic, L"&Port:", kNoId, SS_LEFT, 170, 30, 20, 9);
         t.Add(kEditBox, L"", kIdPort, WS_TABSTOP | ES_NUMBER, 192, 28, 30, 13, WS_EX_CLIENTEDGE);
+        t.Add(kStatic, L"Time&zone:", kNoId, SS_LEFT, 10, 48, 48, 9);
+        t.Add(kComboBox, L"", kIdTimezone, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, 62, 46, 160, 120);
+        t.Add(kButton, L"P&roduction system (show warning banner)", kIdProduction, WS_TABSTOP | BS_AUTOCHECKBOX,
+              10, 66, 212, 11);
         t.Add(kStatic,
               L"Telnet is not encrypted: anyone on the network path can read what you send, including passwords.",
-              kNoId, SS_LEFT, 10, 50, 212, 26);
-        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 84, 54, 15);
-        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 84, 54, 15);
+              kNoId, SS_LEFT, 10, 84, 212, 26);
+        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 120, 54, 15);
+        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 120, 54, 15);
         return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
@@ -63,6 +68,10 @@ struct HostEditor {
         SetText(hwnd, kIdName, host.name);
         SetText(hwnd, kIdHost, host.host);
         SetText(hwnd, kIdPort, std::to_string(host.port));
+        CheckDlgButton(hwnd, kIdProduction, host.production ? BST_CHECKED : BST_UNCHECKED);
+        for (const std::string& tz : CommonTimezones())
+            SendDlgItemMessageW(hwnd, kIdTimezone, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(tz).c_str()));
+        SetText(hwnd, kIdTimezone, host.timezone);
     }
 
     void OnOk() {
@@ -70,6 +79,8 @@ struct HostEditor {
         h.name = GetText(hwnd, kIdName);
         h.host = GetText(hwnd, kIdHost);
         h.port = std::atoi(GetText(hwnd, kIdPort).c_str());
+        h.production = IsDlgButtonChecked(hwnd, kIdProduction) == BST_CHECKED;
+        h.timezone = GetText(hwnd, kIdTimezone);
         if (h.name.empty()) h.name = h.host;
         std::string error = ValidateTelnetHost(h);
         for (size_t i = 0; error.empty() && i < all->size(); ++i) {

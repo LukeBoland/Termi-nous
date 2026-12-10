@@ -83,6 +83,8 @@ struct Site {
     std::string folder;        // where to start, if not the login's own folder
     std::string certificate;   // the SHA-256 fingerprint of a certificate the user chose to trust for this site
     std::string passwordFrom;  // "vault:<name>" or "cred:<target>", or empty to ask
+    bool production = false;
+    std::string timezone;      // IANA/UTC timezone override for timestamps & display, or empty for default
     bool operator==(const Site&) const = default;
 };
 

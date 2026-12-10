@@ -43,6 +43,8 @@ constexpr float kHeader = 30.0f, kPath = 22.0f, kFooter = 28.0f, kIconButton = 2
 struct RemoteBrowser {
     std::string host;         // as shown
     std::string commandLine;  // the ssh command that runs SFTP
+    bool production = false;
+    std::string timezone;
     std::unique_ptr<SftpConnection> connection;
     std::string folder;       // shown; empty until the first listing
     std::vector<SftpEntry> entries;
@@ -80,6 +82,7 @@ struct View {
     std::vector<Row> rows;  // the first is ".." unless the folder is "/"
     int selected = -1, firstRow = 0;
     bool error = false;
+    bool production = false;
     float progress = -1.0f;  // 0 to 1 while a transfer runs
     std::string theme;
     bool operator==(const View&) const = default;
@@ -97,6 +100,8 @@ struct Hit {
 struct Active {
     bool any = false;
     std::string kind, commandLine, name, workingDirectory, title;
+    bool production = false;
+    std::string timezone;
 };
 
 std::function<void()> g_wake;
@@ -137,6 +142,8 @@ Active GetActive() {
         if (out.name.rfind("SSH: ", 0) == 0) out.name = out.name.substr(5);
         out.workingDirectory = str(s->workingDirectory);
         out.title = str(s->title);
+        out.production = s->production != 0;
+        out.timezone = str(s->timezone);
     });
     return a;
 }
@@ -274,11 +281,17 @@ RemoteBrowser* ActiveBrowser(const Active& a, bool create) {
     const std::string command = SftpCommandLine(a.commandLine);
     if (command.empty()) return nullptr;
     auto it = g_browsers.find(command);
-    if (it != g_browsers.end()) return it->second.get();
+    if (it != g_browsers.end()) {
+        it->second->production = a.production;
+        it->second->timezone = a.timezone;
+        return it->second.get();
+    }
     if (!create) return nullptr;
     auto b = std::make_unique<RemoteBrowser>();
     b->commandLine = command;
     b->host = a.name;
+    b->production = a.production;
+    b->timezone = a.timezone;
     b->connection = Connect(*b);
     b->message = "Connecting to " + b->host + "...";
     RemoteBrowser* raw = b.get();
@@ -796,15 +809,20 @@ void Draw() {
     fill(0.0f, 0.0f, 1.0f, height, line);
 
     // The host, and the buttons: up a folder, refresh, upload, close.
+    if (v.production) {
+        fill(1.0f, 0.0f, width, kHeader, 0x991B1B);
+        fill(1.0f, kHeader - 1.0f, width, kHeader, 0xEF4444);
+    }
+    const uint32_t headerText = v.production ? 0xFFFFFF : text;
     const struct { const char* action; const wchar_t* glyph; } buttons[] = {
         {"close", L"\xE711"}, {"upload", L"\xE898"}, {"refresh", L"\xE72C"}, {"up", L"\xE74A"}};
     float x = width - 4.0f;
     for (const auto& b : buttons) {
-        write(b.glyph, g_iconFormat.Get(), x - kIconButton, 2.0f, x, kHeader - 2.0f, text);
+        write(b.glyph, g_iconFormat.Get(), x - kIconButton, 2.0f, x, kHeader - 2.0f, headerText);
         g_hits.push_back({b.action, -1, x - kIconButton, 2.0f, x, kHeader - 2.0f});
         x -= kIconButton;
     }
-    write(v.title, g_textFormat.Get(), 10.0f, 0.0f, x - 4.0f, kHeader, text);
+    write(v.title, g_textFormat.Get(), 10.0f, 0.0f, x - 4.0f, kHeader, headerText);
     write(v.folder, g_textFormat.Get(), 10.0f, kHeader, width - 8.0f, kHeader + kPath, dim);
     fill(1.0f, kHeader + kPath, width, kHeader + kPath + 1.0f, line);
 
@@ -862,7 +880,8 @@ void Paint() {
 // Prepares what is drawn from the browser, and asks for drawing if that has changed.
 void Present(RemoteBrowser& b) {
     View v;
-    v.title = Utf8ToWide(b.host);
+    v.production = b.production;
+    v.title = Utf8ToWide((b.production ? "\xE2\x9A\xA0 PROD: " : "") + b.host);
     v.folder = Utf8ToWide(b.folder);
     v.theme = plugin::Host() ? plugin::Host()->Theme(plugin::Host()->host) : "dark";
     if (b.RowOffset()) v.rows.push_back({L"..", L"", true});

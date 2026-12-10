@@ -9,6 +9,7 @@
 #include <cstdlib>
 
 #include "SecretVault.h"
+#include "Timezone.h"
 #include "Utf.h"
 
 #pragma comment(lib, "comdlg32.lib")
@@ -19,7 +20,7 @@ namespace {
 
 enum : WORD {
     kIdName = 140, kIdHost, kIdPort, kIdUserLabel, kIdUser, kIdKeyLabel, kIdKey, kIdBrowse, kIdNote, kIdJump,
-    kIdAgent, kIdPasswordFrom, kIdChoosePassword,
+    kIdAgent, kIdPasswordFrom, kIdChoosePassword, kIdProduction, kIdTimezone,
     kIdTunnelHost = 170, kIdLocal, kIdRemote, kIdDynamic, kIdListenLabel, kIdBind, kIdListenPort, kIdTargetLabel,
     kIdTarget, kIdTargetPort,
     kIdAutoStart = 190, kIdTargetPortLabel,
@@ -36,7 +37,7 @@ struct HostEditor {
 
     bool Run(HWND owner) {
         TemplateBuilder t(index < 0 ? L"Add Host" : L"Edit Host",
-                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 232, 208);
+                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 232, 244);
         t.Add(kStatic, L"&Name:", kNoId, SS_LEFT, 10, 12, 48, 9);
         t.Add(kEditBox, L"", kIdName, WS_TABSTOP | ES_AUTOHSCROLL, 62, 10, 160, 13, WS_EX_CLIENTEDGE);
         t.Add(kStatic, L"&Host:", kNoId, SS_LEFT, 10, 30, 48, 9);
@@ -55,13 +56,17 @@ struct HostEditor {
         t.Add(kStatic, L"Pass&word from:", kNoId, SS_LEFT, 10, 118, 52, 9);
         t.Add(kComboBox, L"", kIdPasswordFrom, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, 62, 116, 140, 120);
         t.Add(kButton, L"...", kIdChoosePassword, WS_TABSTOP | BS_PUSHBUTTON, 204, 116, 18, 13);
+        t.Add(kStatic, L"Time&zone:", kNoId, SS_LEFT, 10, 136, 52, 9);
+        t.Add(kComboBox, L"", kIdTimezone, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, 62, 134, 160, 120);
+        t.Add(kButton, L"P&roduction system (show warning banner)", kIdProduction, WS_TABSTOP | BS_AUTOCHECKBOX,
+              10, 154, 212, 11);
         t.Add(kStatic, L"All but the host are optional. Jump via: [user@]host[:port] to go through first, several "
                        L"separated by commas. Password from: the Secret Vault's, Credential Manager's or a password "
                        L"manager's entry (... chooses one), offered in the password box of tunnels and the files sidebar. Passwords are "
                        L"never stored in the settings.",
-              kIdNote, SS_LEFT, 10, 136, 212, 40);
-        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 185, 54, 15);
-        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 185, 54, 15);
+              kIdNote, SS_LEFT, 10, 170, 212, 42);
+        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 221, 54, 15);
+        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 221, 54, 15);
         return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
@@ -102,6 +107,10 @@ struct HostEditor {
         for (const std::string& ref : ListCredentialRefs())
             SendDlgItemMessageW(hwnd, kIdPasswordFrom, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(ref).c_str()));
         SetText(hwnd, kIdPasswordFrom, host.passwordFrom);
+        CheckDlgButton(hwnd, kIdProduction, host.production ? BST_CHECKED : BST_UNCHECKED);
+        for (const std::string& tz : CommonTimezones())
+            SendDlgItemMessageW(hwnd, kIdTimezone, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(tz).c_str()));
+        SetText(hwnd, kIdTimezone, host.timezone);
     }
 
     void OnBrowse() {
@@ -127,6 +136,8 @@ struct HostEditor {
         h.jumpHost = GetText(hwnd, kIdJump);
         h.forwardAgent = IsDlgButtonChecked(hwnd, kIdAgent) == BST_CHECKED;
         h.passwordFrom = GetText(hwnd, kIdPasswordFrom);
+        h.production = IsDlgButtonChecked(hwnd, kIdProduction) == BST_CHECKED;
+        h.timezone = GetText(hwnd, kIdTimezone);
         if (h.name.empty()) h.name = h.host;
         std::string error = h.host.empty() ? "Enter the host's name or IP address." : ValidateHost(h);
         for (size_t i = 0; error.empty() && i < all->size(); ++i) {

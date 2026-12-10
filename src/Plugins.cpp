@@ -171,7 +171,7 @@ TnHostApi PluginManager::MakeApi(PluginManager* self) {
         if (!got || !Self(h)->host_.ActiveSessionForPlugins(s)) return 0;
         TnActiveSession out{s.pluginId.c_str(),    s.profileId.c_str(),        s.profileName.c_str(), s.kind.c_str(),
                             s.commandLine.c_str(), s.workingDirectory.c_str(), s.title.c_str(),       s.sessionContext,
-                            s.sessionId};
+                            s.sessionId,           s.production ? 1 : 0,       s.timezone.c_str()};
         got(context, &out);
         return 1;
     };
@@ -448,7 +448,9 @@ std::vector<Profile> PluginManager::Profiles() const {
             p.sessionName = Str(t->sessionName);
             p.chooseVariant = (t->flags & TN_PROFILE_CHOOSE_VARIANT) != 0;
             p.variantIsFolder = (t->flags & TN_PROFILE_VARIANT_IS_FOLDER) != 0;
+            p.production = (t->flags & TN_PROFILE_PRODUCTION) != 0;
             p.startingDirectory = Str(t->startingDirectory);
+            p.timezone = Str(t->timezone);
             if (t->flags & TN_PROFILE_PLUGIN_SESSION) p.type = ProfileType::Plugin;
             p.elevatable = static_cast<ElevatedShell>(t->elevated);
             p.dynamic = true;

@@ -74,7 +74,13 @@ bool DetachedWindow::Create(HINSTANCE hInstance, const DetachedHost& host, std::
         classRegistered = true;
     }
 
-    const std::wstring title = Utf8ToWide(tabs_[0]->EffectiveTitle() + " - Termi-nous");
+    bool hasProd = false;
+    {
+        std::vector<PaneSession*> panes;
+        CollectPanes(tabs_[0]->root.get(), panes);
+        for (PaneSession* p : panes) hasProd = hasProd || p->profile().production;
+    }
+    const std::wstring title = Utf8ToWide((hasProd ? "[PRODUCTION] " : "") + tabs_[0]->EffectiveTitle() + " - Termi-nous");
     lastTitle_ = title;
     HWND hwnd = CreateWindowExW(WS_EX_ACCEPTFILES, kDetachedClass, title.c_str(),
                                 WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, width, height,
@@ -158,7 +164,11 @@ void DetachedWindow::Repaint() {
 
 void DetachedWindow::UpdateTitle() {
     if (!hwnd_ || !tab()) return;
-    const std::wstring next = Utf8ToWide(tab()->EffectiveTitle() + " - Termi-nous");
+    bool hasProd = false;
+    std::vector<PaneSession*> panes;
+    CollectPanes(tab()->root.get(), panes);
+    for (PaneSession* p : panes) hasProd = hasProd || p->profile().production;
+    const std::wstring next = Utf8ToWide((hasProd ? "[PRODUCTION] " : "") + tab()->EffectiveTitle() + " - Termi-nous");
     if (next != lastTitle_) {
         lastTitle_ = next;
         SetWindowTextW(hwnd_, next.c_str());

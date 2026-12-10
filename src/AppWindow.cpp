@@ -22,6 +22,7 @@
 #include "PaneGrid.h"
 #include "Autostart.h"
 #include "ShellIntegration.h"
+#include "Timezone.h"
 #include "WtImport.h"
 #include "PaneDiff.h"
 #include "Theme.h"
@@ -561,6 +562,14 @@ std::shared_ptr<PaneSession> AppWindow::CreatePaneSession(const Profile& profile
     Profile effective = profile;
     if (!overrideCwd.empty()) effective.startingDirectory = overrideCwd;
     effective.shellIntegration = settings_.shellIntegration;
+    if (IsRemoteKind(effective.kind)) {
+        const std::string tz = EffectiveTimezone(effective.timezone, settings_.remoteTimezone);
+        if (const std::string posixTz = PosixTzValue(tz); !posixTz.empty()) {
+            const bool hasTz = std::any_of(effective.environment.begin(), effective.environment.end(),
+                                           [](const auto& kv) { return _stricmp(kv.first.c_str(), "TZ") == 0; });
+            if (!hasTz) effective.environment.push_back({"TZ", posixTz});
+        }
+    }
     auto pane = std::make_shared<PaneSession>(nextPaneId_++, effective, 80, 24, settings_.scrollback,
                                               settings_.triggers, settings_.logDirectory, settings_.auditLogging);
     std::string err;
@@ -1388,6 +1397,9 @@ void AppWindow::RebuildOverlayItems() {
             item.badge = t.section;
             item.actionId = "switchTab";
             item.indexPayload = static_cast<int>(ti);
+            std::vector<PaneSession*> panes;
+            CollectPanes(t.root.get(), panes);
+            for (PaneSession* p : panes) item.production = item.production || p->profile().production;
             renderState_.overlayItems.push_back(std::move(item));
         }
         // 2. Available profiles to create a new session.
@@ -1400,6 +1412,7 @@ void AppWindow::RebuildOverlayItems() {
             OverlayItem item;
             item.label = label;
             item.badge = p.kind;
+            item.production = p.production;
             item.actionId = "newProfileTab";
             item.indexPayload = static_cast<int>(pi);
             renderState_.overlayItems.push_back(std::move(item));
@@ -1434,7 +1447,10 @@ void AppWindow::RebuildOverlayItems() {
             item.label = t.EffectiveTitle();
             std::vector<PaneSession*> panes;
             CollectPanes(t.root.get(), panes);
-            for (PaneSession* p : panes) item.elevated = item.elevated || p->isElevated();
+            for (PaneSession* p : panes) {
+                item.elevated = item.elevated || p->isElevated();
+                item.production = item.production || p->profile().production;
+            }
             if (ti == activeTab_) item.badge = "Current";
             else if (t.activePane && t.activePane->hasExited()) item.badge = "Exited";
             else if (t.HasBell()) item.badge = "Bell";
@@ -1447,6 +1463,7 @@ void AppWindow::RebuildOverlayItems() {
             OverlayItem item;
             item.label = "+ New " + settings_.profiles[pi].name +
                          (settings_.profiles[pi].chooseVariant ? "..." : "");
+            item.production = settings_.profiles[pi].production;
             item.actionId = "newProfileTab";
             item.indexPayload = static_cast<int>(pi);
             renderState_.overlayItems.push_back(std::move(item));

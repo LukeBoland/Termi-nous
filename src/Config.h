@@ -49,6 +49,8 @@ struct Profile {
     bool commandHistory = false;       // in-app history for shells without native history
     bool logging = false;              // record session output (asciicast v2)
     bool auditLogging = false;         // record session lifecycle & redacted commands to audit.jsonl
+    bool production = false;           // production system: show a constantly visible warning on the session
+    std::string timezone;              // IANA/UTC timezone override for this session (empty = global remoteTimezone)
     // Run as administrator instead of commandLine; only ever set by the user's command, never by settings.
     ElevatedShell elevated = ElevatedShell::None;
     // Which PowerShell, for ElevatedShell::PwshOther (see ParseElevatedTarget), in `elevated` or `elevatable`.
@@ -155,6 +157,7 @@ struct Settings {
 
     std::string editorCommand = "code -g \"{path}:{line}\"";
     std::string logDirectory;          // empty = %USERPROFILE%\Documents\Termi-nous Logs
+    std::string remoteTimezone;        // default local timezone for remote sessions (empty = system local)
     bool auditLogging = false;         // record all sessions' lifecycle & redacted commands to audit.jsonl
     std::vector<ConnectionBookRef> connectionBooks;  // shared JSONC connection books synced into settings.json
 

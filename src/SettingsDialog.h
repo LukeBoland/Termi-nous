@@ -23,6 +23,7 @@ struct DialogSettings {
     KeyChord globalHotkey, settingsHotkey;
     bool tabKeys = true;  // F1 to F12 with tabMods open the sections
     uint8_t tabMods = 0;
+    std::string remoteTimezone;  // default local timezone for remote sessions (empty = system local)
 
     // The plugins, and what to do with them; they act at once rather than on Save.
     struct PluginRow {

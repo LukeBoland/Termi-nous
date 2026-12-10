@@ -145,6 +145,7 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
     g_names.push_back("VNC Connection");
     for (size_t i = 0; i < g_ids.size(); ++i) {
         const bool connect = g_ids[i] == "connect";
+        const VncHost* host = !connect && i < g_hosts.size() ? &g_hosts[i] : nullptr;
         TnProfile p{};
         p.id = g_ids[i].c_str();
         p.name = g_names[i].c_str();
@@ -153,7 +154,9 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
         p.icon = "\xF0\x9F\x93\xBA";
         p.color = kColor;
         p.sessionName = connect ? "VNC" : g_names[i].c_str();
-        p.flags = TN_PROFILE_PLUGIN_SESSION | (connect ? TN_PROFILE_CHOOSE_VARIANT : 0);
+        p.flags = TN_PROFILE_PLUGIN_SESSION | (connect ? TN_PROFILE_CHOOSE_VARIANT : 0) |
+                  (host && host->production ? TN_PROFILE_PRODUCTION : 0);
+        p.timezone = host && !host->timezone.empty() ? host->timezone.c_str() : nullptr;
         add(context, &p);
     }
 }

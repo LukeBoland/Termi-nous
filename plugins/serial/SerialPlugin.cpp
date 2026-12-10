@@ -129,7 +129,9 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
         p.icon = "\xE2\x8C\x81";
         p.color = 0x8E44AD;
         p.sessionName = preset.name.c_str();
-        p.flags = TN_PROFILE_PLUGIN_SESSION | (preset.serial.port.empty() ? TN_PROFILE_CHOOSE_VARIANT : 0);
+        p.flags = TN_PROFILE_PLUGIN_SESSION | (preset.serial.port.empty() ? TN_PROFILE_CHOOSE_VARIANT : 0) |
+                  (preset.production ? TN_PROFILE_PRODUCTION : 0);
+        p.timezone = preset.timezone.empty() ? nullptr : preset.timezone.c_str();
         add(context, &p);
     }
 }

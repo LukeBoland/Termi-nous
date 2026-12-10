@@ -1,6 +1,7 @@
 #include "VncHosts.h"
 
 #include "SecretVault.h"
+#include "Timezone.h"
 
 #include <algorithm>
 #include <cctype>
@@ -38,6 +39,7 @@ std::string ValidateVncHost(const VncHost& h) {
     if (!ValidHostName(h.host)) return "The computer must be a host name or IP address (IPv6 in brackets), without spaces.";
     if (h.port < 1 || h.port > 65535) return "The port must be between 1 and 65535.";
     if (std::string bad = ValidateCredentialRef(h.passwordFrom); !bad.empty()) return bad;
+    if (!ValidateTimezone(h.timezone)) return "The timezone must be an IANA name (such as America/New_York or UTC) or a UTC offset.";
     return {};
 }
 
@@ -48,6 +50,8 @@ Json VncHostToJson(const VncHost& h) {
     if (h.port != 5900) j.set("port", h.port);
     if (h.viewOnly) j.set("viewOnly", true);
     if (!h.passwordFrom.empty()) j.set("passwordFrom", h.passwordFrom);
+    if (h.production) j.set("production", true);
+    if (!h.timezone.empty()) j.set("timezone", h.timezone);
     return j;
 }
 
@@ -61,6 +65,8 @@ std::vector<VncHost> LoadVncHosts(const Json& list, std::vector<std::string>* wa
         h.port = j["port"].asInt(5900);
         h.viewOnly = j["viewOnly"].asBool(false);
         h.passwordFrom = j["passwordFrom"].asString();
+        h.production = j["production"].asBool(false);
+        h.timezone = j["timezone"].asString();
         std::string error = ValidateVncHost(h);
         if (error.empty() && std::any_of(out.begin(), out.end(), [&](const VncHost& o) { return o.name == h.name; }))
             error = "The name is used more than once.";

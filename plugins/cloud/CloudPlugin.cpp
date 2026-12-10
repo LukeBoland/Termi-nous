@@ -1,12 +1,16 @@
 // The Cloud & VMs plugin: a tab of running Hyper-V virtual machines and cloud CLI targets (AWS SSM, Azure Bastion /
-// Azure CLI, GCP IAP), discovered asynchronously in the background.
+// Azure CLI, GCP IAP), discovered asynchronously in the background across configured profiles and regions, plus
+// saved/marked hosts with Production warnings and timezone settings.
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <map>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "../PluginKit.h"
+#include "CloudDialog.h"
 #include "CloudDiscovery.h"
 #include "Utf.h"
 
@@ -18,6 +22,11 @@ using namespace tn::cloud;
 constexpr char kSection[] = "Cloud & VMs";
 constexpr ULONGLONG kRefreshAfterMs = 15000;  // opening the menu refreshes at most this often
 constexpr unsigned long kProbeTimeoutMs = 15000;
+
+std::string LowerAscii(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
 
 struct ToolPaths {
     std::wstring powershell;
@@ -114,17 +123,46 @@ void FindTools() {
                                   L"%ProgramFiles%\\Google\\Cloud SDK\\google-cloud-sdk\\bin\\gcloud.cmd"});
 }
 
+std::vector<CloudScope> ScopesFor(const CloudSettings& s, Provider p) {
+    std::vector<CloudScope> out;
+    for (const CloudScope& sc : s.scopes) {
+        if (sc.provider == p) out.push_back(sc);
+    }
+    return out;
+}
+
 void RebuildShown() {
     g_shown.clear();
-    auto append = [](const ProviderResult& r) {
-        for (const CloudTarget& t : r.targets) {
-            if (!t.commandLine.empty()) g_shown.push_back(t);
+    const std::string psExe = WideToUtf8(g_tools.powershell);
+    const std::string vmcExe = WideToUtf8(g_tools.vmconnect);
+    const std::string awsExe = WideToUtf8(g_tools.aws);
+    const std::string azExe = WideToUtf8(g_tools.az);
+    const std::string gcloudExe = WideToUtf8(g_tools.gcloud);
+
+    auto appendDiscovered = [&](const ProviderResult& r) {
+        for (CloudTarget t : r.targets) {
+            if (t.commandLine.empty()) continue;
+            ApplyCloudMarkings(t, g_settings, nullptr);
+            g_shown.push_back(std::move(t));
         }
     };
-    append(g_found.hyperv);
-    append(g_found.aws);
-    append(g_found.azure);
-    append(g_found.gcp);
+    appendDiscovered(g_found.hyperv);
+    appendDiscovered(g_found.aws);
+    appendDiscovered(g_found.azure);
+    appendDiscovered(g_found.gcp);
+
+    // Append saved Cloud/VM hosts that are not already represented in the discovered targets.
+    for (const CloudHost& h : g_settings.hosts) {
+        const bool alreadyDiscovered = std::any_of(g_shown.begin(), g_shown.end(), [&](const CloudTarget& t) {
+            if (t.provider != h.provider || LowerAscii(t.targetId) != LowerAscii(h.target)) return false;
+            if (!h.profile.empty() && !t.profile.empty() && LowerAscii(h.profile) != LowerAscii(t.profile)) return false;
+            if (!h.region.empty() && !t.region.empty() && LowerAscii(h.region) != LowerAscii(t.region)) return false;
+            return true;
+        });
+        if (alreadyDiscovered) continue;
+        CloudTarget saved = MakeSavedCloudTarget(psExe, vmcExe, awsExe, azExe, gcloudExe, h, g_settings);
+        if (!saved.commandLine.empty()) g_shown.push_back(std::move(saved));
+    }
 }
 
 void Look() {
@@ -158,62 +196,125 @@ void Look() {
             if (plugin::RunAndRead(cmd, kProbeTimeoutMs, output, job, &code) && code == 0) {
                 res.hyperv.answered = true;
                 for (const HyperVVm& vm : ParseHyperVVms(output)) {
-                    res.hyperv.targets.push_back(MakeHyperVTarget(psExe, vmcExe, vm, settings));
+                    CloudTarget t = MakeHyperVTarget(psExe, vmcExe, vm, settings);
+                    ApplyCloudMarkings(t, settings, nullptr);
+                    res.hyperv.targets.push_back(std::move(t));
                 }
             }
         }
 
-        // 2. AWS SSM
+        // 2. AWS SSM (across configured scopes, or legacy single profile/region)
         if (!g_cancel && settings.awsSsm && !tools.aws.empty()) {
             res.aws.probed = true;
-            std::string output;
-            unsigned long code = 1;
             const std::string awsExe = WideToUtf8(tools.aws);
-            const std::wstring cmd = Utf8ToWide(AwsSsmListCommand(awsExe, settings));
-            if (plugin::RunAndRead(cmd, kProbeTimeoutMs, output, job, &code) && code == 0) {
-                res.aws.answered = true;
-                for (const AwsSsmInstance& inst : ParseAwsSsmInstances(output)) {
-                    res.aws.targets.push_back(MakeAwsSsmTarget(awsExe, inst, settings));
-                }
-            }
-        }
-
-        // 3. Azure Bastion / Azure CLI
-        if (!g_cancel && settings.azure && !tools.az.empty()) {
-            res.azure.probed = true;
-            std::string vmOutput;
-            unsigned long code = 1;
-            const std::string azExe = WideToUtf8(tools.az);
-            const std::wstring vmCmd = Utf8ToWide(AzureVmListCommand(azExe));
-            if (plugin::RunAndRead(vmCmd, kProbeTimeoutMs, vmOutput, job, &code) && code == 0) {
-                res.azure.answered = true;
-                const std::vector<AzureVm> vms = ParseAzureVms(vmOutput);
-                std::vector<AzureBastionHost> bastions;
-                if (!vms.empty() && settings.azureBastion.empty() && !g_cancel) {
-                    std::string bOutput;
-                    unsigned long bCode = 1;
-                    const std::wstring bCmd = Utf8ToWide(AzureBastionListCommand(azExe));
-                    if (plugin::RunAndRead(bCmd, kProbeTimeoutMs, bOutput, job, &bCode) && bCode == 0) {
-                        bastions = ParseAzureBastions(bOutput);
+            const std::vector<CloudScope> scopes = ScopesFor(settings, Provider::AwsSsm);
+            if (scopes.empty()) {
+                std::string output;
+                unsigned long code = 1;
+                const std::wstring cmd = Utf8ToWide(AwsSsmListCommand(awsExe, settings));
+                if (plugin::RunAndRead(cmd, kProbeTimeoutMs, output, job, &code) && code == 0) {
+                    res.aws.answered = true;
+                    for (const AwsSsmInstance& inst : ParseAwsSsmInstances(output)) {
+                        CloudTarget t = MakeAwsSsmTarget(awsExe, inst, settings, false);
+                        ApplyCloudMarkings(t, settings, nullptr);
+                        res.aws.targets.push_back(std::move(t));
                     }
                 }
-                for (const AzureVm& vm : vms) {
-                    res.azure.targets.push_back(MakeAzureTarget(azExe, vm, bastions, settings));
+            } else {
+                for (const CloudScope& sc : scopes) {
+                    if (g_cancel) break;
+                    const CloudSettings eff = ScopedSettings(settings, sc);
+                    std::string output;
+                    unsigned long code = 1;
+                    const std::wstring cmd = Utf8ToWide(AwsSsmListCommand(awsExe, eff));
+                    if (plugin::RunAndRead(cmd, kProbeTimeoutMs, output, job, &code) && code == 0) {
+                        res.aws.answered = true;
+                        for (const AwsSsmInstance& inst : ParseAwsSsmInstances(output)) {
+                            CloudTarget t = MakeAwsSsmTarget(awsExe, inst, eff, true);
+                            ApplyCloudMarkings(t, settings, &sc);
+                            res.aws.targets.push_back(std::move(t));
+                        }
+                    }
                 }
             }
         }
 
-        // 4. GCP IAP
+        // 3. Azure Bastion / Azure CLI (across configured scopes, or active default subscription)
+        if (!g_cancel && settings.azure && !tools.az.empty()) {
+            res.azure.probed = true;
+            const std::string azExe = WideToUtf8(tools.az);
+            const std::vector<CloudScope> scopes = ScopesFor(settings, Provider::Azure);
+            auto probeAzure = [&](const CloudScope* sc, bool tagScope) {
+                const std::string sub = sc ? sc->profile : std::string();
+                const std::string locFilter = sc ? LowerAscii(sc->region) : std::string();
+                std::string vmOutput;
+                unsigned long code = 1;
+                const std::wstring vmCmd = Utf8ToWide(AzureVmListCommand(azExe, sub));
+                if (plugin::RunAndRead(vmCmd, kProbeTimeoutMs, vmOutput, job, &code) && code == 0) {
+                    res.azure.answered = true;
+                    const std::vector<AzureVm> vms = ParseAzureVms(vmOutput);
+                    std::vector<AzureBastionHost> bastions;
+                    if (!vms.empty() && settings.azureBastion.empty() && !g_cancel) {
+                        std::string bOutput;
+                        unsigned long bCode = 1;
+                        const std::wstring bCmd = Utf8ToWide(AzureBastionListCommand(azExe, sub));
+                        if (plugin::RunAndRead(bCmd, kProbeTimeoutMs, bOutput, job, &bCode) && bCode == 0) {
+                            bastions = ParseAzureBastions(bOutput);
+                        }
+                    }
+                    for (const AzureVm& vm : vms) {
+                        if (!locFilter.empty() && LowerAscii(vm.location) != locFilter) continue;
+                        CloudTarget t = MakeAzureTarget(azExe, vm, bastions, settings, sub, tagScope);
+                        ApplyCloudMarkings(t, settings, sc);
+                        res.azure.targets.push_back(std::move(t));
+                    }
+                }
+            };
+            if (scopes.empty()) {
+                probeAzure(nullptr, false);
+            } else {
+                for (const CloudScope& sc : scopes) {
+                    if (g_cancel) break;
+                    probeAzure(&sc, true);
+                }
+            }
+        }
+
+        // 4. GCP IAP (across configured project/zone scopes, or legacy single project)
         if (!g_cancel && settings.gcp && !tools.gcloud.empty()) {
             res.gcp.probed = true;
-            std::string output;
-            unsigned long code = 1;
             const std::string gcloudExe = WideToUtf8(tools.gcloud);
-            const std::wstring cmd = Utf8ToWide(GcpInstancesListCommand(gcloudExe, settings));
-            if (plugin::RunAndRead(cmd, kProbeTimeoutMs, output, job, &code) && code == 0) {
-                res.gcp.answered = true;
-                for (const GcpInstance& inst : ParseGcpInstances(output)) {
-                    res.gcp.targets.push_back(MakeGcpIapTarget(gcloudExe, inst, settings));
+            const std::vector<CloudScope> scopes = ScopesFor(settings, Provider::GcpIap);
+            if (scopes.empty()) {
+                std::string output;
+                unsigned long code = 1;
+                const std::wstring cmd = Utf8ToWide(GcpInstancesListCommand(gcloudExe, settings));
+                if (plugin::RunAndRead(cmd, kProbeTimeoutMs, output, job, &code) && code == 0) {
+                    res.gcp.answered = true;
+                    for (const GcpInstance& inst : ParseGcpInstances(output)) {
+                        CloudTarget t = MakeGcpIapTarget(gcloudExe, inst, settings, false);
+                        ApplyCloudMarkings(t, settings, nullptr);
+                        res.gcp.targets.push_back(std::move(t));
+                    }
+                }
+            } else {
+                for (const CloudScope& sc : scopes) {
+                    if (g_cancel) break;
+                    const CloudSettings eff = ScopedSettings(settings, sc);
+                    const std::string regFilter = LowerAscii(sc.region);
+                    std::string output;
+                    unsigned long code = 1;
+                    const std::wstring cmd = Utf8ToWide(GcpInstancesListCommand(gcloudExe, eff));
+                    if (plugin::RunAndRead(cmd, kProbeTimeoutMs, output, job, &code) && code == 0) {
+                        res.gcp.answered = true;
+                        for (const GcpInstance& inst : ParseGcpInstances(output)) {
+                            const std::string z = LowerAscii(inst.zone);
+                            if (!regFilter.empty() && z != regFilter && z.rfind(regFilter + "-", 0) != 0) continue;
+                            CloudTarget t = MakeGcpIapTarget(gcloudExe, inst, eff, true);
+                            ApplyCloudMarkings(t, settings, &sc);
+                            res.gcp.targets.push_back(std::move(t));
+                        }
+                    }
                 }
             }
         }
@@ -242,6 +343,21 @@ void Looked() {
     if (plugin::Host()) plugin::Host()->ContributionsChanged(plugin::Host()->host, "cloud");
 }
 
+void ShowSettings(void* owner) {
+    CloudSettings edited = g_settings;
+    HWND hwndOwner = static_cast<HWND>(owner ? owner : plugin::MainWindow());
+    if (!ShowCloudSettingsDialog(hwndOwner, edited, g_shown)) return;
+    std::string err;
+    if (!plugin::SaveSetting("cloud", CloudSettingsToJson(edited), &err)) {
+        plugin::Banner("Couldn't save Cloud & VMs settings: " + err, 5000);
+        return;
+    }
+    g_settings = std::move(edited);
+    RebuildShown();
+    if (plugin::Host()) plugin::Host()->ContributionsChanged(plugin::Host()->host, "cloud");
+    Look();
+}
+
 int Load(const TnHostApi* host, char* error, size_t errorSize) {
     plugin::Host() = host;
     if (!g_mailbox.Open(L"TermiNousCloudPlugin", [](WPARAM, LPARAM) { Looked(); })) {
@@ -251,6 +367,7 @@ int Load(const TnHostApi* host, char* error, size_t errorSize) {
     }
     g_settings = ParseCloudSettings(plugin::Setting("cloud"));
     FindTools();
+    RebuildShown();
     Look();
     return 1;
 }
@@ -267,6 +384,7 @@ void Unload() {
 }
 
 void Sections(void* context, void (*add)(void*, const TnSection*)) {
+    if (!add) return;
     const char* emptyText = g_tools.AnyEnabled(g_settings)
                                 ? "No running VMs or cloud instances found"
                                 : "No Hyper-V or cloud CLIs (aws, az, gcloud) found";
@@ -275,6 +393,7 @@ void Sections(void* context, void (*add)(void*, const TnSection*)) {
 }
 
 void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
+    if (!add) return;
     for (const CloudTarget& t : g_shown) {
         TnProfile p{};
         p.id = t.profileId.c_str();
@@ -285,6 +404,8 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
         p.color = t.color;
         p.commandLine = t.commandLine.c_str();
         p.sessionName = t.sessionName.c_str();
+        p.flags = t.production ? TN_PROFILE_PRODUCTION : 0;
+        p.timezone = t.timezone.empty() ? nullptr : t.timezone.c_str();
         add(context, &p);
     }
 }
@@ -313,6 +434,8 @@ void SectionMenu(const char* section, void* context, void (*add)(void*, const Tn
         const TnMenuItem refresh{"refresh", g_busy ? "Looking for VMs and cloud targets..." : "Look again", nullptr};
         add(context, &refresh);
     }
+    const TnMenuItem manage{"settings", "Cloud Hosts, Profiles & Regions...", nullptr};
+    add(context, &manage);
     if (!g_tools.virtmgmt.empty()) {
         const TnMenuItem hv{"hyperv-mgr", "Hyper-V Manager...", "Windows"};
         add(context, &hv);
@@ -325,27 +448,37 @@ void MenuItemChosen(const char* id) {
     if (s == "refresh") {
         FindTools();
         Look();
+    } else if (s == "settings") {
+        ShowSettings(plugin::MainWindow());
     } else if (s == "hyperv-mgr" && !g_tools.virtmgmt.empty()) {
         plugin::OpenWindowsSettings(g_tools.virtmgmt.c_str(), "Hyper-V Manager");
     }
 }
 
 void Commands(void* context, void (*add)(void*, const TnCommand*)) {
+    if (!add) return;
     const TnCommand refresh{"refresh", "Look for Hyper-V VMs and Cloud Targets", nullptr};
     add(context, &refresh);
+    const TnCommand cfg{"settings", "Cloud Hosts, Profiles & Regions...", nullptr};
+    add(context, &cfg);
 }
 
 void RunCommand(const char* id) {
     if (!id) return;  // null: nothing to do
-    if (std::string(id) == "refresh") {
+    const std::string s(id);
+    if (s == "refresh") {
         FindTools();
         Look();
+    } else if (s == "settings") {
+        ShowSettings(plugin::MainWindow());
     }
 }
 
 void SettingsChanged() {
     g_settings = ParseCloudSettings(plugin::Setting("cloud"));
     FindTools();
+    RebuildShown();
+    if (plugin::Host()) plugin::Host()->ContributionsChanged(plugin::Host()->host, "cloud");
     Look();
 }
 
@@ -353,8 +486,8 @@ const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "cloud",
     "Cloud & VMs",
-    "Hyper-V virtual machines and cloud CLI targets (AWS SSM, Azure Bastion, GCP IAP), discovered in the background.",
-    "1.0",
+    "Hyper-V virtual machines and cloud CLI targets (AWS SSM, Azure Bastion, GCP IAP), with profile/region scopes and production warnings.",
+    "1.1",
     Load,
     nullptr,
     Unload,
@@ -366,7 +499,7 @@ const TnPlugin kPlugin = {
     nullptr,
     Commands,
     RunCommand,
-    nullptr,
+    ShowSettings,
     nullptr,
     SettingsChanged,
     nullptr,

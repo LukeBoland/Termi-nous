@@ -16,10 +16,12 @@ struct RdpHost {
     bool admin = false; // the administrative session (/admin)
     bool nla = true;    // Windows' sign-in before connecting (Network Level Authentication); off for xrdp and the like
     std::string passwordFrom;  // a saved password to sign in with ("vault:<name>" or "cred:<target>"), or none
+    bool production = false;
+    std::string timezone;
 
     bool operator==(const RdpHost& o) const {
         return name == o.name && host == o.host && port == o.port && user == o.user && admin == o.admin && nla == o.nla &&
-               passwordFrom == o.passwordFrom;
+               passwordFrom == o.passwordFrom && production == o.production && timezone == o.timezone;
     }
 };
 

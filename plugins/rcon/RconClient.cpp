@@ -1,0 +1,280 @@
+#include "RconClient.h"
+
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
+#include <algorithm>
+#include <cstdio>
+
+#pragma comment(lib, "ws2_32.lib")
+
+namespace tn::rcon {
+
+namespace {
+
+std::string NormalizeCrlf(const std::string& in) {
+    std::string out;
+    out.reserve(in.size() + 16);
+    for (size_t i = 0; i < in.size(); ++i) {
+        if (in[i] == '\n' && (i == 0 || in[i - 1] != '\r')) out.push_back('\r');
+        out.push_back(in[i]);
+    }
+    return out;
+}
+
+std::string StripBrackets(const std::string& h) {
+    if (h.size() >= 2 && h.front() == '[' && h.back() == ']') return h.substr(1, h.size() - 2);
+    return h;
+}
+
+}  // namespace
+
+RconClient::RconClient(RconServer server, std::string password, OnOutput onOutput, OnExit onExit)
+    : server_(std::move(server)),
+      password_(std::move(password)),
+      onOutput_(std::move(onOutput)),
+      onExit_(std::move(onExit)) {}
+
+RconClient::~RconClient() { Close(); }
+
+void RconClient::Start() {
+    thread_ = std::thread([this] { Run(); });
+}
+
+void RconClient::CloseSocket() {
+    std::lock_guard<std::mutex> lock(sendLock_);
+    if (sock_ != static_cast<uintptr_t>(INVALID_SOCKET)) {
+        SOCKET s = static_cast<SOCKET>(sock_);
+        sock_ = static_cast<uintptr_t>(INVALID_SOCKET);
+        shutdown(s, SD_BOTH);
+        closesocket(s);
+    }
+}
+
+void RconClient::Close() {
+    stopping_ = true;
+    CloseSocket();
+    if (thread_.joinable()) thread_.join();
+    if (!password_.empty()) {
+        SecureZeroMemory(password_.data(), password_.size());
+        password_.clear();
+    }
+}
+
+void RconClient::Emit(const std::string& text) {
+    if (!stopping_ && onOutput_ && !text.empty()) onOutput_(text.data(), text.size());
+}
+
+void RconClient::EmitPrompt() {
+    Emit("\x1b[1;32mrcon(" + server_.name + ")>\x1b[0m ");
+}
+
+bool RconClient::SendRaw(const std::string& bytes) {
+    std::lock_guard<std::mutex> lock(sendLock_);
+    if (sock_ == static_cast<uintptr_t>(INVALID_SOCKET)) return false;
+    SOCKET s = static_cast<SOCKET>(sock_);
+    size_t sent = 0;
+    while (sent < bytes.size()) {
+        const int n = send(s, bytes.data() + sent, static_cast<int>(bytes.size() - sent), 0);
+        if (n <= 0) return false;
+        sent += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+void RconClient::SendCommand(const std::string& cmd) {
+    if (!authed_) return;
+    if (cmd == "exit" || cmd == "quit") {
+        Emit("Closing RCON session.\r\n");
+        CloseSocket();
+        return;
+    }
+    const int32_t id = nextId_.fetch_add(1);
+    const std::string pkt = EncodePacket(id, kExecCommand, cmd);
+    if (!SendRaw(pkt)) {
+        Emit("\x1b[91mFailed to send command (connection closed).\x1b[0m\r\n");
+    }
+}
+
+void RconClient::Write(const char* data, size_t size) {
+    if (!data || size == 0 || stopping_ || !authed_) return;
+    std::lock_guard<std::mutex> lock(lineLock_);
+    for (size_t i = 0; i < size; ++i) {
+        const char ch = data[i];
+        // Handle arrow-key escape sequences for command history (Up: ESC [ A, Down: ESC [ B).
+        if (!escBuf_.empty()) {
+            escBuf_.push_back(ch);
+            if (escBuf_.size() == 2 && ch != '[') {
+                escBuf_.clear();
+                continue;
+            }
+            if (escBuf_.size() >= 3) {
+                const char dir = escBuf_[2];
+                escBuf_.clear();
+                if ((dir == 'A' || dir == 'B') && !history_.empty()) {
+                    const int n = static_cast<int>(history_.size());
+                    if (dir == 'A') historyPos_ = (historyPos_ < 0) ? n - 1 : std::max(0, historyPos_ - 1);
+                    else historyPos_ = (historyPos_ < 0 || historyPos_ + 1 >= n) ? -1 : historyPos_ + 1;
+                    // Erase current line on screen and replace with history item.
+                    std::string clearSeq = "\r\x1b[2K";
+                    Emit(clearSeq);
+                    EmitPrompt();
+                    line_ = historyPos_ >= 0 ? history_[static_cast<size_t>(historyPos_)] : std::string();
+                    Emit(line_);
+                }
+            }
+            continue;
+        }
+        if (ch == '\x1b') {
+            escBuf_ = "\x1b";
+            continue;
+        }
+        if (ch == '\r' || ch == '\n') {
+            Emit("\r\n");
+            const std::string cmd = line_;
+            line_.clear();
+            historyPos_ = -1;
+            if (!cmd.empty()) {
+                if (history_.empty() || history_.back() != cmd) history_.push_back(cmd);
+                if (history_.size() > 200) history_.erase(history_.begin());
+                SendCommand(cmd);
+            } else {
+                EmitPrompt();
+            }
+            // Swallow LF immediately following CR.
+            if (ch == '\r' && i + 1 < size && data[i + 1] == '\n') ++i;
+            continue;
+        }
+        if (ch == '\x03') {  // Ctrl+C: clear current line
+            line_.clear();
+            historyPos_ = -1;
+            Emit("^C\r\n");
+            EmitPrompt();
+            continue;
+        }
+        if (ch == '\x04') {  // Ctrl+D: disconnect
+            Emit("\r\nClosing RCON session.\r\n");
+            CloseSocket();
+            return;
+        }
+        if (ch == '\x7f' || ch == '\b') {  // Backspace
+            if (!line_.empty()) {
+                line_.pop_back();
+                Emit("\b \b");
+            }
+            continue;
+        }
+        if (static_cast<unsigned char>(ch) >= 0x20) {
+            line_.push_back(ch);
+            Emit(std::string(1, ch));
+        }
+    }
+}
+
+void RconClient::Run() {
+    WSADATA wsa{};
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        Emit("\x1b[91mWinsock initialization failed.\x1b[0m\r\n");
+        if (!stopping_ && onExit_) onExit_(1);
+        return;
+    }
+
+    Emit("Connecting to RCON " + server_.host + ":" + std::to_string(server_.port) + "...\r\n");
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_protocol = IPPROTO_TCP;
+    addrinfo* list = nullptr;
+    const std::string host = StripBrackets(server_.host);
+    const std::string portStr = std::to_string(server_.port);
+    const int rc = getaddrinfo(host.c_str(), portStr.c_str(), &hints, &list);
+    if (rc != 0 || !list) {
+        Emit("\x1b[91mCould not resolve host \"" + server_.host + "\".\x1b[0m\r\n");
+        WSACleanup();
+        if (!stopping_ && onExit_) onExit_(1);
+        return;
+    }
+
+    SOCKET s = INVALID_SOCKET;
+    for (addrinfo* a = list; a && !stopping_; a = a->ai_next) {
+        s = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+        if (s == INVALID_SOCKET) continue;
+        if (connect(s, a->ai_addr, static_cast<int>(a->ai_addrlen)) == 0) break;
+        closesocket(s);
+        s = INVALID_SOCKET;
+    }
+    freeaddrinfo(list);
+
+    if (s == INVALID_SOCKET || stopping_) {
+        if (s != INVALID_SOCKET) closesocket(s);
+        if (!stopping_) Emit("\x1b[91mCould not connect to " + server_.host + ":" + portStr + ".\x1b[0m\r\n");
+        WSACleanup();
+        if (!stopping_ && onExit_) onExit_(1);
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(sendLock_);
+        sock_ = static_cast<uintptr_t>(s);
+    }
+
+    // Authenticate (id = 1, type = SERVERDATA_AUTH).
+    const std::string authPkt = EncodePacket(1, kAuth, password_);
+    if (!password_.empty()) {
+        SecureZeroMemory(password_.data(), password_.size());
+        password_.clear();
+    }
+    if (!SendRaw(authPkt)) {
+        Emit("\x1b[91mFailed to send RCON authentication.\x1b[0m\r\n");
+        CloseSocket();
+        WSACleanup();
+        if (!stopping_ && onExit_) onExit_(1);
+        return;
+    }
+
+    PacketDecoder decoder;
+    char buf[4096];
+    int exitCode = 0;
+    while (!stopping_) {
+        const int n = recv(s, buf, sizeof(buf), 0);
+        if (n <= 0) break;
+        std::vector<Packet> packets;
+        if (!decoder.Feed(buf, static_cast<size_t>(n), packets)) {
+            Emit("\x1b[91m" + decoder.error() + "\x1b[0m\r\n");
+            exitCode = 1;
+            break;
+        }
+        for (const Packet& p : packets) {
+            if (!authed_) {
+                // Some servers send an empty RESPONSE_VALUE (0) before AUTH_RESPONSE (2).
+                if (p.type == kResponseValue && p.id != -1) continue;
+                if (p.id == -1) {
+                    Emit("\x1b[91mRCON authentication failed (wrong password).\x1b[0m\r\n");
+                    exitCode = 1;
+                    CloseSocket();
+                    break;
+                }
+                authed_ = true;
+                Emit("\x1b[92mAuthenticated to " + server_.name + ".\x1b[0m Type commands or 'quit' to close.\r\n");
+                EmitPrompt();
+            } else {
+                if (!p.body.empty()) {
+                    const std::string rendered = server_.colorCodes ? TranslateGameColors(p.body) : p.body;
+                    std::string out = NormalizeCrlf(rendered);
+                    if (!out.empty() && out.back() != '\n') out += "\r\n";
+                    Emit(out);
+                }
+                EmitPrompt();
+            }
+        }
+    }
+
+    CloseSocket();
+    WSACleanup();
+    if (!stopping_) {
+        Emit("\r\nDisconnected.\r\n");
+        if (onExit_) onExit_(exitCode);
+    }
+}
+
+}  // namespace tn::rcon

@@ -1,6 +1,7 @@
 #include "Session.h"
 #include "AuditLog.h"
 #include "SecretVault.h"
+#include "Timezone.h"
 
 #include <algorithm>
 #include <chrono>
@@ -133,6 +134,9 @@ public:
         // The environment: Termi-nous's own, with what every session gets from its terminal (that it has true colour,
         // and which terminal it is, as programs such as Gemini CLI look for) and then what the profile sets.
         std::vector<std::pair<std::string, std::string>> vars = {{"COLORTERM", "truecolor"}, {"TERM_PROGRAM", "Termi-nous"}};
+        if (const std::string posixTz = PosixTzValue(profile_.timezone); !posixTz.empty()) {
+            vars.push_back({"TZ", posixTz});
+        }
         {
             // Into WSL too: WSLENV lists the variables that cross over.
             wchar_t wslenv[2048];

@@ -7,6 +7,7 @@
 #include <cstdlib>
 
 #include "SecretVault.h"
+#include "Timezone.h"
 #include "Utf.h"
 
 namespace tn {
@@ -15,6 +16,7 @@ namespace {
 
 enum : WORD {
     kIdName = 140, kIdHost, kIdPort, kIdUser, kIdAdmin, kIdAddress, kIdNla, kIdPasswordFrom, kIdChoosePassword,
+    kIdProduction, kIdTimezone,
     kIdList = 300, kIdAdd, kIdEdit, kIdRemove,
 };
 
@@ -27,7 +29,7 @@ struct HostEditor {
 
     bool Run(HWND owner) {
         TemplateBuilder t(index < 0 ? L"Add Remote Desktop Host" : L"Edit Remote Desktop Host",
-                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 240, 182);
+                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 240, 218);
         t.Add(kStatic, L"&Name:", kNoId, SS_LEFT, 10, 12, 52, 9);
         t.Add(kEditBox, L"", kIdName, WS_TABSTOP | ES_AUTOHSCROLL, 66, 10, 164, 13, WS_EX_CLIENTEDGE);
         t.Add(kStatic, L"&Computer:", kNoId, SS_LEFT, 10, 30, 52, 9);
@@ -45,8 +47,12 @@ struct HostEditor {
         t.Add(kButton, L"Sign in through &Windows first (NLA)", kIdNla, WS_TABSTOP | BS_AUTOCHECKBOX, 66, 120, 164, 11);
         t.Add(kStatic, L"Untick for computers that show their own sign-in screen, such as Linux with xrdp.", kNoId, SS_LEFT,
               78, 132, 152, 18);
-        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 118, 160, 54, 15);
-        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 176, 160, 54, 15);
+        t.Add(kStatic, L"Time&zone:", kNoId, SS_LEFT, 10, 156, 52, 9);
+        t.Add(kComboBox, L"", kIdTimezone, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, 66, 154, 164, 120);
+        t.Add(kButton, L"P&roduction system (show warning banner)", kIdProduction, WS_TABSTOP | BS_AUTOCHECKBOX,
+              66, 174, 164, 11);
+        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 118, 195, 54, 15);
+        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 176, 195, 54, 15);
         return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
@@ -84,6 +90,10 @@ struct HostEditor {
         for (const std::string& ref : ListCredentialRefs())
             SendDlgItemMessageW(hwnd, kIdPasswordFrom, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(ref).c_str()));
         SetText(hwnd, kIdPasswordFrom, host.passwordFrom);
+        CheckDlgButton(hwnd, kIdProduction, host.production ? BST_CHECKED : BST_UNCHECKED);
+        for (const std::string& tz : CommonTimezones())
+            SendDlgItemMessageW(hwnd, kIdTimezone, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(tz).c_str()));
+        SetText(hwnd, kIdTimezone, host.timezone);
     }
 
     void OnOk() {
@@ -95,6 +105,8 @@ struct HostEditor {
         h.admin = IsDlgButtonChecked(hwnd, kIdAdmin) == BST_CHECKED;
         h.nla = IsDlgButtonChecked(hwnd, kIdNla) == BST_CHECKED;
         h.passwordFrom = GetText(hwnd, kIdPasswordFrom);
+        h.production = IsDlgButtonChecked(hwnd, kIdProduction) == BST_CHECKED;
+        h.timezone = GetText(hwnd, kIdTimezone);
         if (h.name.empty()) h.name = h.host;
         std::string error = ValidateRdpHost(h);
         for (size_t i = 0; error.empty() && i < all->size(); ++i) {

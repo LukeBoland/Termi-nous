@@ -10,6 +10,7 @@
 #include "Folds.h"
 #include "PaneGrid.h"
 #include "Theme.h"
+#include "Timezone.h"
 #include "Utf.h"
 
 namespace tn {
@@ -29,7 +30,12 @@ uint32_t Xterm256ToRgb(int idx, const ColorScheme& scheme) {
     return (gray << 16) | (gray << 8) | gray;
 }
 
-constexpr uint32_t kElevatedColor = 0xC2410C;  // sessions running as administrator
+constexpr uint32_t kElevatedColor = 0xC2410C;    // sessions running as administrator
+constexpr uint32_t kProductionBgActive = 0x991B1B;
+constexpr uint32_t kProductionBgInactive = 0x6B1414;
+constexpr uint32_t kProductionBadge = 0xDC2626;
+constexpr uint32_t kProductionAccent = 0xFACC15;  // high-contrast amber warning outline
+constexpr uint32_t kProductionBorder = 0xEF4444;
 
 uint32_t KindBadgeColor(const std::string& kind) {
     if (kind == "wsl") return 0xE95420;
@@ -37,6 +43,8 @@ uint32_t KindBadgeColor(const std::string& kind) {
     if (kind == "telnet") return 0x0E7490;
     if (kind == "serial") return 0x8E44AD;
     if (kind == "remote") return 0x16A085;
+    if (kind == "rcon") return 0x10B981;
+    if (kind == "homeassistant") return 0x18BCF2;
     return 0x2D7DD2;
 }
 
@@ -834,6 +842,18 @@ void Renderer::DrawSectionMenu(const RenderState& state) {
                           D2D1::RectF(labelLeft + 5.0f, r.top + 5.0f, labelLeft + tagW, r.bottom), brush_.Get());
             labelLeft += tagW + 6.0f;
         }
+        if (item.production) {
+            const std::wstring tag = L"PROD";
+            const float tagW = MeasureText(tag, uiSmallFormat_.Get()) + 10.0f;
+            brush_->SetColor(RgbToD2D(kProductionBadge));
+            rt_->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(labelLeft, r.top + 4.0f, labelLeft + tagW, r.bottom - 4.0f), 3.0f, 3.0f),
+                brush_.Get());
+            brush_->SetColor(RgbToD2D(0xFFFFFF));
+            rt_->DrawText(tag.c_str(), static_cast<UINT32>(tag.size()), uiSmallFormat_.Get(),
+                          D2D1::RectF(labelLeft + 5.0f, r.top + 5.0f, labelLeft + tagW, r.bottom), brush_.Get());
+            labelLeft += tagW + 6.0f;
+        }
         std::wstring label = Utf8ToWide(item.label);
         brush_->SetColor(RgbToD2D(hint ? ui.menuMutedText : (selected ? ui.menuSelectedText : ui.menuText)));
         rt_->DrawText(label.c_str(), static_cast<UINT32>(label.size()), uiFormat_.Get(),
@@ -876,13 +896,19 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
         }
     }
 
-    // Header strip showing session type badge (LOCAL / WSL / SSH / SERIAL), title, CWD, and status.
+    // Header strip showing session type badge (LOCAL / WSL / SSH / SERIAL), production warning, title, CWD, and clock.
     const UiPalette ui = UiPaletteFor(cfg.theme);
-    uint32_t headerBg = isActive ? ui.paneHeaderActiveBg : ui.paneHeaderInactiveBg;
+    const bool production = prof.production;
+    uint32_t headerBg = production ? (isActive ? kProductionBgActive : kProductionBgInactive)
+                                   : (isActive ? ui.paneHeaderActiveBg : ui.paneHeaderInactiveBg);
     brush_->SetColor(RgbToD2D(headerBg));
     rt_->FillRectangle(D2D1::RectF(bounds.left, bounds.top, bounds.right, bounds.top + kPaneHeaderHeight),
                        brush_.Get());
-    if (ui.paneHeaderDivider != 0) {
+    if (production) {
+        brush_->SetColor(RgbToD2D(kProductionBorder));
+        rt_->DrawLine(D2D1::Point2F(bounds.left, bounds.top + kPaneHeaderHeight - 1.0f),
+                      D2D1::Point2F(bounds.right, bounds.top + kPaneHeaderHeight - 1.0f), brush_.Get(), 1.5f);
+    } else if (ui.paneHeaderDivider != 0) {
         brush_->SetColor(RgbToD2D(ui.paneHeaderDivider));
         rt_->DrawLine(D2D1::Point2F(bounds.left, bounds.top + kPaneHeaderHeight - 0.5f),
                       D2D1::Point2F(bounds.right, bounds.top + kPaneHeaderHeight - 0.5f), brush_.Get(), 1.0f);
@@ -909,6 +935,51 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
                                   bounds.top + kPaneHeaderHeight),
                       brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
 
+        float textLeft = bounds.left + 64.0f;
+        if (production) {
+            const std::wstring prodTag = L"\x26A0 PRODUCTION";
+            const float prodW = MeasureText(prodTag, uiSmallFormat_.Get()) + 12.0f;
+            const D2D1_ROUNDED_RECT prodPill = D2D1::RoundedRect(
+                D2D1::RectF(textLeft, bounds.top + 3.0f, textLeft + prodW, bounds.top + kPaneHeaderHeight - 3.0f),
+                3.0f, 3.0f);
+            brush_->SetColor(RgbToD2D(kProductionBadge));
+            rt_->FillRoundedRectangle(prodPill, brush_.Get());
+            brush_->SetColor(RgbToD2D(kProductionAccent));
+            rt_->DrawRoundedRectangle(prodPill, brush_.Get(), 1.0f);
+            brush_->SetColor(RgbToD2D(0xFFFFFF));
+            rt_->DrawText(prodTag.c_str(), static_cast<UINT32>(prodTag.size()), uiSmallFormat_.Get(),
+                          D2D1::RectF(textLeft + 6.0f, bounds.top + 4.0f, textLeft + prodW,
+                                      bounds.top + kPaneHeaderHeight),
+                          brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            textLeft += prodW + 8.0f;
+        }
+
+        float textRight = bounds.right - 8.0f;
+        const std::string effTz =
+            EffectiveTimezone(prof.timezone, IsRemoteKind(prof.kind) ? cfg.remoteTimezone : std::string());
+        if (!effTz.empty()) {
+            const std::string clockStr = FormatCurrentTimezoneBadge(effTz);
+            if (!clockStr.empty()) {
+                const std::wstring wclock = Utf8ToWide(clockStr);
+                const float clockW = MeasureText(wclock, uiSmallFormat_.Get()) + 10.0f;
+                if (textRight - clockW > textLeft + 40.0f) {
+                    const float clockLeft = textRight - clockW;
+                    brush_->SetColor(RgbToD2D(production ? 0x7F1D1D : ui.paneHeaderInactiveBg, 0.75f));
+                    rt_->FillRoundedRectangle(
+                        D2D1::RoundedRect(D2D1::RectF(clockLeft, bounds.top + 4.0f, textRight,
+                                                      bounds.top + kPaneHeaderHeight - 4.0f),
+                                          3.0f, 3.0f),
+                        brush_.Get());
+                    brush_->SetColor(RgbToD2D(production ? 0xFFFFFF : (isActive ? ui.paneHeaderActiveText : ui.paneHeaderInactiveText)));
+                    rt_->DrawText(wclock.c_str(), static_cast<UINT32>(wclock.size()), uiSmallFormat_.Get(),
+                                  D2D1::RectF(clockLeft + 5.0f, bounds.top + 4.0f, textRight,
+                                              bounds.top + kPaneHeaderHeight),
+                                  brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                    textRight = clockLeft - 8.0f;
+                }
+            }
+        }
+
         const std::string pIcon = ProfileIcon(cfg.ActiveIcons(), prof.name, prof.section, prof.kind, prof.icon);
         std::string info = (pIcon.empty() ? std::string() : pIcon + " ") + pane->DisplayTitle();
         if (!pane->terminal().workingDirectory().empty()) info += "  \xE2\x80\x94  " + pane->terminal().workingDirectory();
@@ -924,10 +995,9 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
             break;
         }
         std::wstring winfo = Utf8ToWide(info);
-        brush_->SetColor(RgbToD2D(isActive ? ui.paneHeaderActiveText : ui.paneHeaderInactiveText));
+        brush_->SetColor(RgbToD2D(production ? 0xFFFFFF : (isActive ? ui.paneHeaderActiveText : ui.paneHeaderInactiveText)));
         rt_->DrawText(winfo.c_str(), static_cast<UINT32>(winfo.size()), uiSmallFormat_.Get(),
-                      D2D1::RectF(bounds.left + 64.0f, bounds.top + 4.0f, bounds.right - 8.0f,
-                                  bounds.top + kPaneHeaderHeight),
+                      D2D1::RectF(textLeft, bounds.top + 4.0f, textRight, bounds.top + kPaneHeaderHeight),
                       brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
     }
 
@@ -1112,12 +1182,20 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
             brush_.Get());
     }
 
-    // Active pane border highlight.
-    const uint32_t activeBorder = ui.paneActiveBorderOverride ? ui.paneActiveBorderOverride : kindCol;
-    brush_->SetColor(RgbToD2D(isActive ? activeBorder : ui.paneInactiveBorder,
-                              isActive || ui.isHighContrast ? 1.0f : 0.7f));
-    rt_->DrawRectangle(D2D1::RectF(bounds.left + 0.5f, bounds.top + 0.5f, bounds.right - 0.5f, bounds.bottom - 0.5f),
-                       brush_.Get(), isActive ? ui.paneActiveBorderWidth : ui.paneInactiveBorderWidth);
+    // Active pane border highlight (always high-contrast red for production sessions).
+    if (production) {
+        brush_->SetColor(RgbToD2D(isActive ? kProductionBorder : kProductionBgActive, isActive ? 1.0f : 0.9f));
+        const float bw = isActive ? 2.0f : 1.5f;
+        const float half = bw * 0.5f;
+        rt_->DrawRectangle(D2D1::RectF(bounds.left + half, bounds.top + half, bounds.right - half, bounds.bottom - half),
+                           brush_.Get(), bw);
+    } else {
+        const uint32_t activeBorder = ui.paneActiveBorderOverride ? ui.paneActiveBorderOverride : kindCol;
+        brush_->SetColor(RgbToD2D(isActive ? activeBorder : ui.paneInactiveBorder,
+                                  isActive || ui.isHighContrast ? 1.0f : 0.7f));
+        rt_->DrawRectangle(D2D1::RectF(bounds.left + 0.5f, bounds.top + 0.5f, bounds.right - 0.5f, bounds.bottom - 0.5f),
+                           brush_.Get(), isActive ? ui.paneActiveBorderWidth : ui.paneInactiveBorderWidth);
+    }
 }
 
 void Renderer::DrawOverlay(const RenderState& state, float width, float height) {

@@ -5,6 +5,7 @@
 #include <cstdlib>
 
 #include "SecretVault.h"
+#include "Timezone.h"
 
 namespace tn {
 
@@ -41,6 +42,7 @@ std::string ValidateRdpHost(const RdpHost& h) {
     if (h.port < 1 || h.port > 65535) return "The port must be between 1 and 65535.";
     if (!ValidUser(h.user)) return "The user name has characters that can't be used.";
     if (std::string bad = ValidateCredentialRef(h.passwordFrom); !bad.empty()) return bad;
+    if (!ValidateTimezone(h.timezone)) return "The timezone must be an IANA name (such as America/New_York or UTC) or a UTC offset.";
     return {};
 }
 
@@ -53,6 +55,8 @@ Json RdpHostToJson(const RdpHost& h) {
     if (h.admin) j.set("admin", true);
     if (!h.nla) j.set("nla", false);
     if (!h.passwordFrom.empty()) j.set("passwordFrom", h.passwordFrom);
+    if (h.production) j.set("production", true);
+    if (!h.timezone.empty()) j.set("timezone", h.timezone);
     return j;
 }
 
@@ -68,6 +72,8 @@ std::vector<RdpHost> LoadRdpHosts(const Json& list, std::vector<std::string>* wa
         h.admin = j["admin"].asBool(false);
         h.nla = j["nla"].asBool(true);
         h.passwordFrom = j["passwordFrom"].asString();
+        h.production = j["production"].asBool(false);
+        h.timezone = j["timezone"].asString();
         std::string error = ValidateRdpHost(h);
         if (error.empty() && std::any_of(out.begin(), out.end(), [&](const RdpHost& o) { return o.name == h.name; }))
             error = "The name is used more than once.";

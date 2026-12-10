@@ -6,6 +6,7 @@
 
 #include "AppWindow.h"
 #include "FindFiles.h"
+#include "Timezone.h"
 #include "Utf.h"
 
 namespace tn {
@@ -206,6 +207,14 @@ void AppWindow::TogglePopOut() {
     if (!e.poppedOut) {
         Release(window, e);
         e.poppedOut = true;
+        if (pane->profile().production) {
+            wchar_t cur[512] = {};
+            GetWindowTextW(window, cur, 512);
+            std::wstring title(cur);
+            if (title.rfind(L"[PRODUCTION]", 0) != 0) {
+                SetWindowTextW(window, (L"[PRODUCTION] " + (title.empty() ? Utf8ToWide(pane->DisplayTitle()) : title)).c_str());
+            }
+        }
         // It comes out where the pane was: kept on top too while Termi-nous is, or it would be hidden behind it.
         if (GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) & WS_EX_TOPMOST)
             SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
@@ -365,6 +374,8 @@ bool AppWindow::ActiveSessionForPlugins(ActiveSession& out) {
     out.title = pane->terminal().title();
     out.sessionContext = pane->pluginContext();
     out.sessionId = pane->id();
+    out.production = p.production;
+    out.timezone = EffectiveTimezone(p.timezone, IsRemoteKind(p.kind) ? settings_.remoteTimezone : std::string());
     return true;
 }
 

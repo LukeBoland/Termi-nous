@@ -17,6 +17,7 @@
 #include "FtpClient.h"
 #include "FtpCore.h"
 #include "SecretVault.h"
+#include "Timezone.h"
 #include "Utf.h"
 
 #include <commctrl.h>
@@ -38,9 +39,10 @@ enum : WORD {
     kIdPath = 110, kIdGo, kIdUp, kIdRefresh,
     kIdList = 120,
     kIdDownload = 130, kIdUpload, kIdNewFolder, kIdRename, kIdDelete, kIdCancel,
-    kIdStatus = 140,
+    kIdStatus = 140, kIdProdBanner = 145,
     // The site box.
     kIdName = 200, kIdHost, kIdPort, kIdUser, kIdSecurity, kIdFolder, kIdPasswordFrom, kIdChoosePassword,
+    kIdProduction, kIdTimezone,
     // Asking for a password or a name.
     kIdAnswer = 300,
 };
@@ -54,6 +56,8 @@ bool g_connected = false;
 std::string g_folder;         // the folder shown
 std::vector<Entry> g_entries;
 std::wstring g_downloadFolder;
+HBRUSH g_prodBrush = nullptr;
+bool g_prodBannerShown = false;
 
 // The worker: one job at a time on the connection, the results handed back to the window's thread.
 std::unique_ptr<Client> g_client;
@@ -90,7 +94,46 @@ void Hand(std::function<void()> done) {
 }
 
 void UpdateButtons();
+void Layout();
 void SetStatus(const std::string& text);
+
+const Site* ActiveSite() {
+    if (g_connected && g_site >= 0 && g_site < static_cast<int>(g_sites.size()))
+        return &g_sites[static_cast<size_t>(g_site)];
+    if (!g_window) return nullptr;
+    const int sel = static_cast<int>(SendMessageW(GetDlgItem(g_window, kIdSite), CB_GETCURSEL, 0, 0));
+    return sel >= 0 && sel < static_cast<int>(g_sites.size()) ? &g_sites[static_cast<size_t>(sel)] : nullptr;
+}
+
+std::string ActiveEffectiveTimezone() {
+    const Site* s = ActiveSite();
+    const std::string globalTz = plugin::Setting("remoteTimezone").asString();
+    return EffectiveTimezone(s ? s->timezone : std::string(), globalTz);
+}
+
+void UpdateProductionBanner() {
+    if (!g_window) return;
+    const Site* s = ActiveSite();
+    const bool prod = s && s->production;
+    const std::string effTz = ActiveEffectiveTimezone();
+    const std::string clock = effTz.empty() ? std::string() : FormatCurrentTimezoneBadge(effTz);
+    HWND banner = GetDlgItem(g_window, kIdProdBanner);
+    if (banner) {
+        if (prod) {
+            std::string msg = "  \xE2\x9A\xA0 PRODUCTION SYSTEM \xE2\x80\x94 " + s->name + " (" + s->host + ")";
+            if (!clock.empty()) msg += "   [" + clock + "]";
+            SetWindowTextW(banner, Utf8ToWide(msg).c_str());
+        }
+        ShowWindow(banner, prod ? SW_SHOW : SW_HIDE);
+    }
+    std::string title = prod ? "[PRODUCTION] FTP" : "FTP";
+    if (!clock.empty()) title += "  (" + clock + ")";
+    SetWindowTextW(g_window, Utf8ToWide(title).c_str());
+    if (prod != g_prodBannerShown) {
+        g_prodBannerShown = prod;
+        Layout();
+    }
+}
 
 // Runs `job` on the worker; what it hands back runs on the window's thread, and the job counts as done after it.
 void Run(std::function<void()> job) {
@@ -168,6 +211,13 @@ std::string FormatSize(uint64_t bytes) {
 
 std::wstring FormatTime(const Entry& e) {
     if (e.modified < 0) return {};
+    if (e.modifiedUtc) {
+        const std::string effTz = ActiveEffectiveTimezone();
+        if (!effTz.empty()) {
+            std::string formatted;
+            if (FormatUnixTimeInTimezone(e.modified, effTz, formatted, true)) return Utf8ToWide(formatted);
+        }
+    }
     // Seconds since 1970 as a FILETIME (100 ns since 1601).
     ULARGE_INTEGER u;
     u.QuadPart = (static_cast<uint64_t>(e.modified) + 11644473600ull) * 10000000ull;
@@ -205,6 +255,7 @@ void UpdateButtons() {
     for (int id : {kIdDownload, kIdDelete}) EnableWindow(Item(id), idle && g_connected && any);
     EnableWindow(Item(kIdRename), idle && g_connected && SelectedRows().size() == 1);
     ShowWindow(Item(kIdCancel), idle ? SW_HIDE : SW_SHOW);
+    UpdateProductionBanner();
 }
 
 void FillSites() {
@@ -213,7 +264,8 @@ void FillSites() {
     const int keep = static_cast<int>(SendMessageW(combo, CB_GETCURSEL, 0, 0));
     SendMessageW(combo, CB_RESETCONTENT, 0, 0);
     for (const Site& s : g_sites) {
-        const std::string label = s.name + "  (" + (s.user.empty() ? "" : s.user + "@") + s.host +
+        const std::string label = (s.production ? "[PROD] " : "") + s.name + "  (" +
+                                  (s.user.empty() ? "" : s.user + "@") + s.host +
                                   (s.security == Security::kNone ? ", plain FTP)" : ")");
         SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(label).c_str()));
     }
@@ -615,6 +667,11 @@ bool EditSite(int index) {
                                              L"Plain FTP: password and files unprotected"})
                     SendMessageW(sec, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
                 SendMessageW(sec, CB_SETCURSEL, static_cast<WPARAM>(s.security), 0);
+                CheckDlgButton(hwnd, kIdProduction, s.production ? BST_CHECKED : BST_UNCHECKED);
+                for (const std::string& tz : CommonTimezones())
+                    SendDlgItemMessageW(hwnd, kIdTimezone, CB_ADDSTRING, 0,
+                                        reinterpret_cast<LPARAM>(Utf8ToWide(tz).c_str()));
+                SetText(hwnd, kIdTimezone, s.timezone);
                 CenterOnOwner(hwnd);
                 SetFocus(GetDlgItem(hwnd, s.host.empty() ? kIdHost : kIdName));
                 return FALSE;
@@ -636,6 +693,8 @@ bool EditSite(int index) {
                 s.user = GetText(hwnd, kIdUser);
                 s.folder = GetText(hwnd, kIdFolder);
                 s.passwordFrom = GetText(hwnd, kIdPasswordFrom);
+                s.production = IsDlgButtonChecked(hwnd, kIdProduction) == BST_CHECKED;
+                s.timezone = GetText(hwnd, kIdTimezone);
                 const int sel = static_cast<int>(SendDlgItemMessageW(hwnd, kIdSecurity, CB_GETCURSEL, 0, 0));
                 s.security = sel == 1 ? Security::kImplicitTls : sel == 2 ? Security::kNone : Security::kExplicitTls;
                 const std::string port = GetText(hwnd, kIdPort);
@@ -651,6 +710,13 @@ bool EditSite(int index) {
                 }
                 if (const std::string bad = ValidateCredentialRef(s.passwordFrom); !bad.empty()) {
                     MessageBoxW(hwnd, Utf8ToWide(bad).c_str(), L"FTP Site", MB_OK | MB_ICONINFORMATION);
+                    return TRUE;
+                }
+                if (!ValidateTimezone(s.timezone)) {
+                    MessageBoxW(hwnd,
+                                L"Enter an IANA timezone (such as America/New_York or UTC), a UTC offset (such as UTC+09:30), "
+                                L"or leave empty for default.",
+                                L"FTP Site", MB_OK | MB_ICONINFORMATION);
                     return TRUE;
                 }
                 if (s.name.empty()) s.name = s.host;
@@ -673,7 +739,7 @@ bool EditSite(int index) {
     } box;
     if (index >= 0) box.site = g_sites[static_cast<size_t>(index)];
     TemplateBuilder t(index >= 0 ? L"Edit FTP Site" : L"New FTP Site", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME,
-                      0, 0, 252, 182);
+                      0, 0, 252, 218);
     const short lx = 8, fx = 72, fw = 172;
     t.Add(kStatic, L"&Name:", kNoId, SS_LEFT, lx, 10, 60, 9);
     t.Add(kEditBox, L"", kIdName, WS_TABSTOP | ES_AUTOHSCROLL, fx, 8, fw, 13, WS_EX_CLIENTEDGE);
@@ -695,8 +761,12 @@ bool EditSite(int index) {
     t.Add(kStatic, L"The Secret Vault's, Credential Manager's or a password manager's (... chooses one). Empty: "
           L"asked for each time.", kNoId,
           SS_LEFT, fx, 137, fw, 18);
-    t.Add(kButton, L"Save", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 132, 160, 54, 15);
-    t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 190, 160, 54, 15);
+    t.Add(kStatic, L"Time&zone:", kNoId, SS_LEFT, lx, 160, 60, 9);
+    t.Add(kComboBox, L"", kIdTimezone, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, fx, 158, fw, 120);
+    t.Add(kButton, L"P&roduction system (show warning banner)", kIdProduction, WS_TABSTOP | BS_AUTOCHECKBOX,
+          fx, 178, fw, 11);
+    t.Add(kButton, L"Save", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 132, 196, 54, 15);
+    t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 190, 196, 54, 15);
     if (DialogBoxIndirectParamW(plugin::Module(), t.get(), g_window, Box::Proc, reinterpret_cast<LPARAM>(&box)) != IDOK)
         return false;
     if (index >= 0) g_sites[static_cast<size_t>(index)] = box.site;
@@ -731,6 +801,10 @@ void Layout() {
     const int w = c.right - 2 * pad;
     auto put = [](HWND h, int x, int y, int width, int height) { SetWindowPos(h, nullptr, x, y, width, height, SWP_NOZORDER); };
     int y = pad;
+    if (g_prodBannerShown) {
+        put(Item(kIdProdBanner), pad, y, w, row);
+        y += row + cw;
+    }
     // The site's row.
     put(Item(kIdSite), pad, y, w - 5 * (button + cw), row * 8);
     int x = pad + w - 5 * (button + cw) + cw;
@@ -772,11 +846,25 @@ void CloseWindow() {
     if (plugin::Host()) plugin::Host()->RemoveDialog(plugin::Host()->host, g_window);
     DestroyWindow(g_window);
     g_window = nullptr;
+    g_prodBannerShown = false;
+    if (g_prodBrush) {
+        DeleteObject(g_prodBrush);
+        g_prodBrush = nullptr;
+    }
 }
 
 INT_PTR CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_INITDIALOG: return TRUE;
+        case WM_CTLCOLORSTATIC:
+            if (reinterpret_cast<HWND>(lParam) == Item(kIdProdBanner)) {
+                HDC hdc = reinterpret_cast<HDC>(wParam);
+                SetTextColor(hdc, RGB(255, 255, 255));
+                SetBkColor(hdc, RGB(185, 28, 28));
+                if (!g_prodBrush) g_prodBrush = CreateSolidBrush(RGB(185, 28, 28));
+                return reinterpret_cast<INT_PTR>(g_prodBrush);
+            }
+            return FALSE;
         case WM_SIZE:
             if (g_window) Layout();
             return TRUE;
@@ -895,6 +983,7 @@ void Show() {
     InitCommonControlsEx(&icc);
     TemplateBuilder t(L"FTP", WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX, 0, 0,
                       420, 270, WS_EX_ACCEPTFILES | WS_EX_APPWINDOW);
+    t.Add(kStatic, L"", kIdProdBanner, SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX, 0, 0, 10, 10);
     t.Add(kComboBox, L"", kIdSite, WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, 0, 0, 10, 80);
     t.Add(kButton, L"&Connect", kIdConnect, WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 10, 10);
     t.Add(kButton, L"&Disconnect", kIdDisconnect, WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 10, 10);

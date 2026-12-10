@@ -5,6 +5,7 @@
 #include <sstream>
 
 #include "SecretVault.h"
+#include "Timezone.h"
 
 namespace tn::ftp {
 
@@ -381,6 +382,8 @@ Json SiteToJson(const Site& s) {
     if (!s.folder.empty()) j.set("folder", s.folder);
     if (!s.certificate.empty()) j.set("certificate", s.certificate);
     if (!s.passwordFrom.empty()) j.set("passwordFrom", s.passwordFrom);
+    if (s.production) j.set("production", true);
+    if (!s.timezone.empty()) j.set("timezone", s.timezone);
     return j;
 }
 
@@ -400,6 +403,9 @@ bool SiteFromJson(const Json& j, Site& out) {
     s.certificate = j["certificate"].asString();
     s.passwordFrom = j["passwordFrom"].asString();
     if (!ValidateCredentialRef(s.passwordFrom).empty()) s.passwordFrom.clear();
+    s.production = j["production"].asBool(false);
+    s.timezone = j["timezone"].asString();
+    if (!ValidateTimezone(s.timezone)) s.timezone.clear();
     out = s;
     return true;
 }

@@ -1,0 +1,552 @@
+#include "Timezone.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <ctime>
+
+#include "Utf.h"
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace tn {
+
+namespace {
+
+std::string Trim(const std::string& s) {
+    size_t a = 0;
+    while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+    size_t b = s.size();
+    while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+    return s.substr(a, b - a);
+}
+
+std::string Lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+struct IanaEntry {
+    const char* iana;
+    const char* windowsName;
+    int stdOffsetMinutes;  // fallback base offset on non-Windows builds
+};
+
+// Major IANA timezones mapped to Windows registry time zone keys for exact DST rules via Win32.
+constexpr IanaEntry kIanaTable[] = {
+    {"UTC", "UTC", 0},
+    {"Etc/UTC", "UTC", 0},
+    {"Etc/GMT", "UTC", 0},
+    {"America/New_York", "Eastern Standard Time", -300},
+    {"America/Toronto", "Eastern Standard Time", -300},
+    {"America/Detroit", "Eastern Standard Time", -300},
+    {"America/Chicago", "Central Standard Time", -360},
+    {"America/Mexico_City", "Central Standard Time (Mexico)", -360},
+    {"America/Denver", "Mountain Standard Time", -420},
+    {"America/Phoenix", "US Mountain Standard Time", -420},
+    {"America/Los_Angeles", "Pacific Standard Time", -480},
+    {"America/Vancouver", "Pacific Standard Time", -480},
+    {"America/Anchorage", "Alaskan Standard Time", -540},
+    {"Pacific/Honolulu", "Hawaiian Standard Time", -600},
+    {"America/Sao_Paulo", "E. South America Standard Time", -180},
+    {"America/Buenos_Aires", "Argentina Standard Time", -180},
+    {"America/Santiago", "Pacific SA Standard Time", -240},
+    {"America/Bogota", "SA Pacific Standard Time", -300},
+    {"Europe/London", "GMT Standard Time", 0},
+    {"Europe/Dublin", "GMT Standard Time", 0},
+    {"Europe/Lisbon", "GMT Standard Time", 0},
+    {"Europe/Paris", "Romance Standard Time", 60},
+    {"Europe/Brussels", "Romance Standard Time", 60},
+    {"Europe/Madrid", "Romance Standard Time", 60},
+    {"Europe/Berlin", "W. Europe Standard Time", 60},
+    {"Europe/Frankfurt", "W. Europe Standard Time", 60},
+    {"Europe/Amsterdam", "W. Europe Standard Time", 60},
+    {"Europe/Rome", "W. Europe Standard Time", 60},
+    {"Europe/Stockholm", "W. Europe Standard Time", 60},
+    {"Europe/Zurich", "W. Europe Standard Time", 60},
+    {"Europe/Vienna", "W. Europe Standard Time", 60},
+    {"Europe/Warsaw", "Central European Standard Time", 60},
+    {"Europe/Prague", "Central Europe Standard Time", 60},
+    {"Europe/Helsinki", "FLE Standard Time", 120},
+    {"Europe/Athens", "GTB Standard Time", 120},
+    {"Europe/Istanbul", "Turkey Standard Time", 180},
+    {"Europe/Moscow", "Russian Standard Time", 180},
+    {"Africa/Johannesburg", "South Africa Standard Time", 120},
+    {"Africa/Cairo", "Egypt Standard Time", 120},
+    {"Asia/Jerusalem", "Israel Standard Time", 120},
+    {"Asia/Riyadh", "Arab Standard Time", 180},
+    {"Asia/Dubai", "Arabian Standard Time", 240},
+    {"Asia/Karachi", "Pakistan Standard Time", 300},
+    {"Asia/Kolkata", "India Standard Time", 330},
+    {"Asia/Mumbai", "India Standard Time", 330},
+    {"Asia/Dhaka", "Bangladesh Standard Time", 360},
+    {"Asia/Bangkok", "SE Asia Standard Time", 420},
+    {"Asia/Jakarta", "SE Asia Standard Time", 420},
+    {"Asia/Singapore", "Singapore Standard Time", 480},
+    {"Asia/Kuala_Lumpur", "Singapore Standard Time", 480},
+    {"Asia/Shanghai", "China Standard Time", 480},
+    {"Asia/Hong_Kong", "China Standard Time", 480},
+    {"Asia/Taipei", "Taipei Standard Time", 480},
+    {"Asia/Manila", "Singapore Standard Time", 480},
+    {"Asia/Tokyo", "Tokyo Standard Time", 540},
+    {"Asia/Seoul", "Korea Standard Time", 540},
+    {"Australia/Perth", "W. Australia Standard Time", 480},
+    {"Australia/Darwin", "AUS Central Standard Time", 570},
+    {"Australia/Adelaide", "Cen. Australia Standard Time", 570},
+    {"Australia/Brisbane", "E. Australia Standard Time", 600},
+    {"Australia/Sydney", "AUS Eastern Standard Time", 600},
+    {"Australia/Melbourne", "AUS Eastern Standard Time", 600},
+    {"Australia/Hobart", "Tasmania Standard Time", 600},
+    {"Pacific/Auckland", "New Zealand Standard Time", 720},
+};
+
+const IanaEntry* FindIana(const std::string& tz) {
+    const std::string l = Lower(tz);
+    for (const IanaEntry& e : kIanaTable) {
+        if (Lower(e.iana) == l) return &e;
+    }
+    return nullptr;
+}
+
+bool FormatCalendarParts(int year, int month, int day, int hour, int minute, bool includeDate, std::string& out) {
+    char buf[32];
+    if (includeDate) {
+        snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d", year, month, day, hour, minute);
+    } else {
+        snprintf(buf, sizeof(buf), "%02d:%02d", hour, minute);
+    }
+    out = buf;
+    return true;
+}
+
+bool FormatOffsetTime(int64_t unixSeconds, int offsetMinutes, bool includeDate, std::string& out) {
+    const int64_t shifted = unixSeconds + static_cast<int64_t>(offsetMinutes) * 60;
+    const std::time_t tt = static_cast<std::time_t>(shifted);
+    std::tm tmVal{};
+#ifdef _WIN32
+    if (gmtime_s(&tmVal, &tt) != 0) return false;
+#else
+    if (!gmtime_r(&tt, &tmVal)) return false;
+#endif
+    return FormatCalendarParts(tmVal.tm_year + 1900, tmVal.tm_mon + 1, tmVal.tm_mday, tmVal.tm_hour, tmVal.tm_min,
+                               includeDate, out);
+}
+
+#ifdef _WIN32
+struct RegTziFormat {
+    LONG bias;
+    LONG standardBias;
+    LONG daylightBias;
+    SYSTEMTIME standardDate;
+    SYSTEMTIME daylightDate;
+};
+
+bool LoadWindowsDynamicTz(const std::string& winTzName, DYNAMIC_TIME_ZONE_INFORMATION& out) {
+    if (winTzName.empty() || winTzName.size() > 128) return false;
+    std::wstring keyPath = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Time Zones\\" + Utf8ToWide(winTzName);
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, keyPath.c_str(), 0, KEY_READ, &hKey) != ERROR_SUCCESS) return false;
+    RegTziFormat tzi{};
+    DWORD sz = sizeof(tzi);
+    DWORD type = 0;
+    const LONG rc = RegQueryValueExW(hKey, L"TZI", nullptr, &type, reinterpret_cast<BYTE*>(&tzi), &sz);
+    RegCloseKey(hKey);
+    if (rc != ERROR_SUCCESS || sz != sizeof(tzi)) return false;
+
+    ZeroMemory(&out, sizeof(out));
+    out.Bias = tzi.bias;
+    out.StandardBias = tzi.standardBias;
+    out.DaylightBias = tzi.daylightBias;
+    out.StandardDate = tzi.standardDate;
+    out.DaylightDate = tzi.daylightDate;
+    const std::wstring wname = Utf8ToWide(winTzName);
+    wcsncpy_s(out.TimeZoneKeyName, wname.c_str(), _TRUNCATE);
+    out.DynamicDaylightTimeDisabled = FALSE;
+    return true;
+}
+
+bool UnixToUtcSystemTime(int64_t unixSeconds, SYSTEMTIME& st) {
+    if (unixSeconds < -11644473600LL) return false;
+    ULARGE_INTEGER u{};
+    u.QuadPart = (static_cast<uint64_t>(unixSeconds) + 11644473600ULL) * 10000000ULL;
+    FILETIME ft{u.LowPart, u.HighPart};
+    return FileTimeToSystemTime(&ft, &st) != FALSE;
+}
+#endif
+
+bool IsPlausibleIanaName(const std::string& s) {
+    const size_t slash = s.find('/');
+    if (slash == std::string::npos || slash == 0 || slash + 1 >= s.size()) return false;
+    if (s.find("..") != std::string::npos || s.find("//") != std::string::npos) return false;
+    if (s.back() == '/') return false;
+    for (unsigned char c : s) {
+        if (!std::isalnum(c) && c != '/' && c != '_' && c != '-' && c != '+') return false;
+    }
+    return std::isalpha(static_cast<unsigned char>(s[0])) != 0;
+}
+
+}  // namespace
+
+bool IsRemoteKind(const std::string& kind) {
+    const std::string k = Lower(Trim(kind));
+    return k == "ssh" || k == "rdp" || k == "vnc" || k == "telnet" || k == "serial" || k == "ftp" || k == "cloud" ||
+           k == "vm" || k == "remote" || k == "rcon" || k == "homeassistant";
+}
+
+bool ParseFixedOffsetMinutes(const std::string& tz, int& offsetMinutesOut) {
+    std::string s = Trim(tz);
+    if (s.empty()) return false;
+    std::string up = s;
+    for (char& c : up) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    if (up == "UTC" || up == "GMT" || up == "Z") {
+        offsetMinutesOut = 0;
+        return true;
+    }
+    if (up.rfind("UTC", 0) == 0 || up.rfind("GMT", 0) == 0) {
+        up = up.substr(3);
+    }
+    if (up.empty() || (up[0] != '+' && up[0] != '-')) return false;
+    const int sign = up[0] == '-' ? -1 : 1;
+    const std::string rest = up.substr(1);
+    if (rest.empty()) return false;
+
+    int hours = 0, mins = 0;
+    const size_t colon = rest.find(':');
+    if (colon == std::string::npos) {
+        if (rest.size() == 1 || rest.size() == 2) {
+            for (unsigned char c : rest)
+                if (!std::isdigit(c)) return false;
+            hours = std::stoi(rest);
+        } else if (rest.size() == 4) {
+            for (unsigned char c : rest)
+                if (!std::isdigit(c)) return false;
+            hours = std::stoi(rest.substr(0, 2));
+            mins = std::stoi(rest.substr(2, 2));
+        } else {
+            return false;
+        }
+    } else {
+        const std::string hPart = rest.substr(0, colon);
+        const std::string mPart = rest.substr(colon + 1);
+        if (hPart.empty() || hPart.size() > 2 || mPart.size() != 2) return false;
+        for (unsigned char c : hPart)
+            if (!std::isdigit(c)) return false;
+        for (unsigned char c : mPart)
+            if (!std::isdigit(c)) return false;
+        hours = std::stoi(hPart);
+        mins = std::stoi(mPart);
+    }
+    if (hours > 14 || mins >= 60) return false;
+    const int total = sign * (hours * 60 + mins);
+    if (total < -720 || total > 840) return false;
+    offsetMinutesOut = total;
+    return true;
+}
+
+bool ValidateTimezone(const std::string& tz) {
+    const std::string s = Trim(tz);
+    if (s.empty()) return true;
+    if (s.size() > 64) return false;
+    for (unsigned char c : s) {
+        if (c < 0x20 || c == 0x7F) return false;
+        switch (c) {
+            case '"':
+            case '\'':
+            case '`':
+            case ';':
+            case '&':
+            case '|':
+            case '$':
+            case '<':
+            case '>':
+            case '\\':
+                return false;
+            default:
+                break;
+        }
+    }
+    const std::string l = Lower(s);
+    if (l == "local" || l == "system") return true;
+    int off = 0;
+    if (ParseFixedOffsetMinutes(s, off)) return true;
+    if (FindIana(s) != nullptr) return true;
+    if (IsPlausibleIanaName(s)) return true;
+#ifdef _WIN32
+    DYNAMIC_TIME_ZONE_INFORMATION dtzi{};
+    if (LoadWindowsDynamicTz(s, dtzi)) return true;
+#endif
+    return false;
+}
+
+std::string EffectiveTimezone(const std::string& hostTz, const std::string& defaultRemoteTz) {
+    const std::string h = Trim(hostTz);
+    if (!h.empty()) {
+        const std::string hl = Lower(h);
+        if (hl == "local" || hl == "system") return "local";
+        return ValidateTimezone(h) ? h : std::string();
+    }
+    const std::string d = Trim(defaultRemoteTz);
+    if (!d.empty()) {
+        const std::string dl = Lower(d);
+        if (dl == "local" || dl == "system") return "local";
+        return ValidateTimezone(d) ? d : std::string();
+    }
+    return {};
+}
+
+bool FormatUnixTimeInTimezone(int64_t unixSeconds, const std::string& tz, std::string& out, bool includeDate) {
+    const std::string s = Trim(tz);
+    const std::string l = Lower(s);
+
+    int fixedMinutes = 0;
+    if (!s.empty() && ParseFixedOffsetMinutes(s, fixedMinutes)) {
+        return FormatOffsetTime(unixSeconds, fixedMinutes, includeDate, out);
+    }
+
+#ifdef _WIN32
+    SYSTEMTIME utcSt{};
+    if (!UnixToUtcSystemTime(unixSeconds, utcSt)) return false;
+
+    if (s.empty() || l == "local" || l == "system") {
+        SYSTEMTIME localSt{};
+        if (!SystemTimeToTzSpecificLocalTime(nullptr, &utcSt, &localSt)) return false;
+        return FormatCalendarParts(localSt.wYear, localSt.wMonth, localSt.wDay, localSt.wHour, localSt.wMinute,
+                                   includeDate, out);
+    }
+
+    DYNAMIC_TIME_ZONE_INFORMATION dtzi{};
+    if (const IanaEntry* e = FindIana(s)) {
+        if (LoadWindowsDynamicTz(e->windowsName, dtzi)) {
+            SYSTEMTIME localSt{};
+            if (SystemTimeToTzSpecificLocalTimeEx(&dtzi, &utcSt, &localSt)) {
+                return FormatCalendarParts(localSt.wYear, localSt.wMonth, localSt.wDay, localSt.wHour, localSt.wMinute,
+                                           includeDate, out);
+            }
+        }
+        return FormatOffsetTime(unixSeconds, e->stdOffsetMinutes, includeDate, out);
+    }
+
+    if (LoadWindowsDynamicTz(s, dtzi)) {
+        SYSTEMTIME localSt{};
+        if (SystemTimeToTzSpecificLocalTimeEx(&dtzi, &utcSt, &localSt)) {
+            return FormatCalendarParts(localSt.wYear, localSt.wMonth, localSt.wDay, localSt.wHour, localSt.wMinute,
+                                       includeDate, out);
+        }
+    }
+    return false;
+#else
+    if (s.empty() || l == "local" || l == "system") {
+        const std::time_t tt = static_cast<std::time_t>(unixSeconds);
+        std::tm localTm{};
+        if (!localtime_r(&tt, &localTm)) return false;
+        return FormatCalendarParts(localTm.tm_year + 1900, localTm.tm_mon + 1, localTm.tm_mday, localTm.tm_hour,
+                                   localTm.tm_min, includeDate, out);
+    }
+    if (const IanaEntry* e = FindIana(s)) {
+        return FormatOffsetTime(unixSeconds, e->stdOffsetMinutes, includeDate, out);
+    }
+    return false;
+#endif
+}
+
+std::string FormatTimezoneClockBadge(int64_t nowUnixSeconds, const std::string& tz) {
+    const std::string s = Trim(tz);
+    if (s.empty()) return {};
+    const std::string l = Lower(s);
+    std::string hhmm;
+    if (!FormatUnixTimeInTimezone(nowUnixSeconds, s, hhmm, false)) {
+        // Still display the configured timezone label even if the OS has no offset mapping for a rare IANA name.
+        return ValidateTimezone(s) ? s : std::string();
+    }
+    if (l == "local" || l == "system") return hhmm + " Local";
+    int fixedMinutes = 0;
+    if (ParseFixedOffsetMinutes(s, fixedMinutes)) {
+        if (fixedMinutes == 0) return hhmm + " UTC";
+        const int absM = fixedMinutes < 0 ? -fixedMinutes : fixedMinutes;
+        char buf[32];
+        snprintf(buf, sizeof(buf), "%s UTC%c%02d:%02d", hhmm.c_str(), fixedMinutes < 0 ? '-' : '+', absM / 60,
+                 absM % 60);
+        return buf;
+    }
+    // Compact label for IANA names: "08:02 New_York" would lose context; keep full IANA or short city?
+    // Keep the exact configured name (e.g. "08:02 America/New_York") so it is unambiguous.
+    if (const IanaEntry* e = FindIana(s)) return hhmm + " " + e->iana;
+    return hhmm + " " + s;
+}
+
+std::string FormatCurrentTimezoneBadge(const std::string& tz) {
+    return FormatTimezoneClockBadge(static_cast<int64_t>(std::time(nullptr)), tz);
+}
+
+std::string PosixTzValue(const std::string& tz) {
+    const std::string s = Trim(tz);
+    if (s.empty()) return {};
+    const std::string l = Lower(s);
+    if (l == "local" || l == "system") return {};
+    if (!ValidateTimezone(s)) return {};
+
+    int fixedMinutes = 0;
+    if (ParseFixedOffsetMinutes(s, fixedMinutes)) {
+        if (fixedMinutes == 0) return "UTC0";
+        // POSIX TZ sign is inverted relative to ISO UTC offset: UTC+09:30 -> UTC-9:30.
+        const int posix = -fixedMinutes;
+        const int absM = posix < 0 ? -posix : posix;
+        char buf[24];
+        if (absM % 60 == 0) {
+            snprintf(buf, sizeof(buf), "UTC%c%d", posix < 0 ? '-' : '+', absM / 60);
+        } else {
+            snprintf(buf, sizeof(buf), "UTC%c%d:%02d", posix < 0 ? '-' : '+', absM / 60, absM % 60);
+        }
+        return buf;
+    }
+    if (const IanaEntry* e = FindIana(s)) return e->iana;
+    if (IsPlausibleIanaName(s)) return s;
+    return {};
+}
+
+std::string TimezoneForCloudRegion(const std::string& region) {
+    std::string r = Lower(Trim(region));
+    if (r.empty()) return {};
+    // Strip trailing GCP zone letter (e.g. "us-central1-a" -> "us-central1").
+    if (r.size() >= 3 && r[r.size() - 2] == '-' && std::isalpha(static_cast<unsigned char>(r.back()))) {
+        if (std::isdigit(static_cast<unsigned char>(r[r.size() - 3]))) r = r.substr(0, r.size() - 2);
+    }
+    struct RegionTz {
+        const char* prefix;
+        const char* tz;
+    };
+    constexpr RegionTz kMap[] = {
+        // AWS
+        {"us-east-1", "America/New_York"},
+        {"us-east-2", "America/New_York"},
+        {"us-west-1", "America/Los_Angeles"},
+        {"us-west-2", "America/Los_Angeles"},
+        {"ca-central-1", "America/Toronto"},
+        {"ca-west-1", "America/Vancouver"},
+        {"sa-east-1", "America/Sao_Paulo"},
+        {"eu-west-1", "Europe/Dublin"},
+        {"eu-west-2", "Europe/London"},
+        {"eu-west-3", "Europe/Paris"},
+        {"eu-central-1", "Europe/Berlin"},
+        {"eu-central-2", "Europe/Zurich"},
+        {"eu-north-1", "Europe/Stockholm"},
+        {"eu-south-1", "Europe/Rome"},
+        {"eu-south-2", "Europe/Madrid"},
+        {"me-central-1", "Asia/Dubai"},
+        {"af-south-1", "Africa/Johannesburg"},
+        {"ap-south-1", "Asia/Kolkata"},
+        {"ap-south-2", "Asia/Kolkata"},
+        {"ap-southeast-1", "Asia/Singapore"},
+        {"ap-southeast-2", "Australia/Sydney"},
+        {"ap-southeast-3", "Asia/Jakarta"},
+        {"ap-southeast-4", "Australia/Melbourne"},
+        {"ap-east-1", "Asia/Hong_Kong"},
+        {"ap-northeast-1", "Asia/Tokyo"},
+        {"ap-northeast-2", "Asia/Seoul"},
+        {"ap-northeast-3", "Asia/Tokyo"},
+        // Azure
+        {"eastus", "America/New_York"},
+        {"eastus2", "America/New_York"},
+        {"centralus", "America/Chicago"},
+        {"westus", "America/Los_Angeles"},
+        {"westus2", "America/Los_Angeles"},
+        {"westus3", "America/Phoenix"},
+        {"canadacentral", "America/Toronto"},
+        {"brazilsouth", "America/Sao_Paulo"},
+        {"uksouth", "Europe/London"},
+        {"ukwest", "Europe/London"},
+        {"northeurope", "Europe/Dublin"},
+        {"westeurope", "Europe/Amsterdam"},
+        {"francecentral", "Europe/Paris"},
+        {"germanywestcentral", "Europe/Berlin"},
+        {"swedencentral", "Europe/Stockholm"},
+        {"switzerlandnorth", "Europe/Zurich"},
+        {"uaenorth", "Asia/Dubai"},
+        {"southafricanorth", "Africa/Johannesburg"},
+        {"centralindia", "Asia/Kolkata"},
+        {"southeastasia", "Asia/Singapore"},
+        {"eastasia", "Asia/Hong_Kong"},
+        {"japaneast", "Asia/Tokyo"},
+        {"koreacentral", "Asia/Seoul"},
+        {"australiaeast", "Australia/Sydney"},
+        {"australiasoutheast", "Australia/Melbourne"},
+        {"australiacentral", "Australia/Sydney"},
+        {"newzealandnorth", "Pacific/Auckland"},
+        // GCP
+        {"us-east1", "America/New_York"},
+        {"us-east4", "America/New_York"},
+        {"us-east5", "America/New_York"},
+        {"us-central1", "America/Chicago"},
+        {"us-west1", "America/Los_Angeles"},
+        {"us-west2", "America/Los_Angeles"},
+        {"us-west3", "America/Denver"},
+        {"us-west4", "America/Los_Angeles"},
+        {"northamerica-northeast1", "America/Toronto"},
+        {"southamerica-east1", "America/Sao_Paulo"},
+        {"europe-west1", "Europe/Brussels"},
+        {"europe-west2", "Europe/London"},
+        {"europe-west3", "Europe/Berlin"},
+        {"europe-west4", "Europe/Amsterdam"},
+        {"europe-west6", "Europe/Zurich"},
+        {"europe-west9", "Europe/Paris"},
+        {"europe-north1", "Europe/Helsinki"},
+        {"me-central1", "Asia/Dubai"},
+        {"africa-south1", "Africa/Johannesburg"},
+        {"asia-south1", "Asia/Kolkata"},
+        {"asia-southeast1", "Asia/Singapore"},
+        {"asia-southeast2", "Asia/Jakarta"},
+        {"asia-east2", "Asia/Hong_Kong"},
+        {"asia-northeast1", "Asia/Tokyo"},
+        {"asia-northeast3", "Asia/Seoul"},
+        {"australia-southeast1", "Australia/Sydney"},
+        {"australia-southeast2", "Australia/Melbourne"},
+    };
+    for (const RegionTz& item : kMap) {
+        if (r == item.prefix) return item.tz;
+    }
+    return {};
+}
+
+const std::vector<std::string>& CommonTimezones() {
+    static const std::vector<std::string> kChoices = {
+        "UTC",
+        "America/New_York",
+        "America/Chicago",
+        "America/Denver",
+        "America/Los_Angeles",
+        "America/Toronto",
+        "America/Sao_Paulo",
+        "Europe/London",
+        "Europe/Dublin",
+        "Europe/Paris",
+        "Europe/Berlin",
+        "Europe/Amsterdam",
+        "Europe/Stockholm",
+        "Europe/Zurich",
+        "Africa/Johannesburg",
+        "Asia/Dubai",
+        "Asia/Kolkata",
+        "Asia/Singapore",
+        "Asia/Hong_Kong",
+        "Asia/Shanghai",
+        "Asia/Tokyo",
+        "Asia/Seoul",
+        "Australia/Perth",
+        "Australia/Adelaide",
+        "Australia/Brisbane",
+        "Australia/Sydney",
+        "Australia/Melbourne",
+        "Pacific/Auckland",
+    };
+    return kChoices;
+}
+
+}  // namespace tn

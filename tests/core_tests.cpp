@@ -39,6 +39,7 @@
 #include "../plugins/everything/EverythingIpc.h"
 #include "../src/FileSearch.h"
 #include "../src/ShellPaths.h"
+#include "../src/Timezone.h"
 #include "../plugins/vault/VaultParse.h"
 #include "../plugins/ftp/FtpCore.h"
 #include "../plugins/dosbox/DosBox.h"
@@ -49,6 +50,9 @@
 #include "../plugins/vnc/VncHosts.h"
 #include "../plugins/assistant/AiCore.h"
 #include "../plugins/assistant/Markdown.h"
+#include "../plugins/rcon/RconCore.h"
+#include "../plugins/homeassistant/HaCore.h"
+#include "../plugins/ssh/PrSync.h"
 #include "../src/BannerLayout.h"
 #include "../src/Autostart.h"
 #include "../src/Folds.h"
@@ -6217,6 +6221,522 @@ static void TestTunnelLaunch() {
 #endif
 }
 
+static void TestTimezones() {
+    // Validation: empty, local/system, UTC/GMT, fixed offsets, IANA names, and rejecting unsafe characters/ranges.
+    CHECK(ValidateTimezone(""));
+    CHECK(ValidateTimezone("local"));
+    CHECK(ValidateTimezone("system"));
+    CHECK(ValidateTimezone("UTC"));
+    CHECK(ValidateTimezone("GMT"));
+    CHECK(ValidateTimezone("Z"));
+    CHECK(ValidateTimezone("UTC+09:30"));
+    CHECK(ValidateTimezone("UTC-5"));
+    CHECK(ValidateTimezone("+05:30"));
+    CHECK(ValidateTimezone("-04:00"));
+    CHECK(ValidateTimezone("America/New_York"));
+    CHECK(ValidateTimezone("Australia/Adelaide"));
+    CHECK(ValidateTimezone("Europe/London"));
+    CHECK(!ValidateTimezone("UTC+15:00"));
+    CHECK(!ValidateTimezone("UTC+09:60"));
+    CHECK(!ValidateTimezone("America/New_York;id"));
+    CHECK(!ValidateTimezone("UTC\" && calc"));
+    CHECK(!ValidateTimezone("../etc/passwd"));
+    CHECK(!ValidateTimezone(std::string(80, 'A')));
+
+    // Fixed offset parsing.
+    int mins = 0;
+    CHECK(ParseFixedOffsetMinutes("UTC", mins) && mins == 0);
+    CHECK(ParseFixedOffsetMinutes("UTC+09:30", mins) && mins == 570);
+    CHECK(ParseFixedOffsetMinutes("-05:00", mins) && mins == -300);
+    CHECK(ParseFixedOffsetMinutes("GMT+2", mins) && mins == 120);
+    CHECK(!ParseFixedOffsetMinutes("America/New_York", mins));
+
+    // Effective timezone inheritance & explicit local override.
+    CHECK(EffectiveTimezone("", "") == "");
+    CHECK(EffectiveTimezone("", "UTC") == "UTC");
+    CHECK(EffectiveTimezone("Europe/Berlin", "UTC") == "Europe/Berlin");
+    CHECK(EffectiveTimezone("local", "UTC") == "local");
+    CHECK(EffectiveTimezone("system", "America/New_York") == "local");
+
+    // Deterministic timestamp formatting: 2024-01-02 00:00:00 UTC (winter) & 2024-07-02 00:00:00 UTC (summer).
+    const int64_t winterUtc = 1704153600;
+    const int64_t summerUtc = 1719878400;
+    std::string formatted;
+    CHECK(FormatUnixTimeInTimezone(winterUtc, "UTC", formatted, true) && formatted == "2024-01-02 00:00");
+    CHECK(FormatUnixTimeInTimezone(winterUtc, "UTC+09:30", formatted, true) && formatted == "2024-01-02 09:30");
+    CHECK(FormatUnixTimeInTimezone(winterUtc, "America/New_York", formatted, true) && formatted == "2024-01-01 19:00");
+#ifdef _WIN32
+    // Windows registry DST rules put New York at UTC-4 in July.
+    CHECK(FormatUnixTimeInTimezone(summerUtc, "America/New_York", formatted, true) && formatted == "2024-07-01 20:00");
+#endif
+    CHECK(FormatTimezoneClockBadge(winterUtc, "UTC") == "00:00 UTC");
+    CHECK(FormatTimezoneClockBadge(winterUtc, "UTC+9:30") == "09:30 UTC+09:30");
+    CHECK(FormatTimezoneClockBadge(winterUtc, "America/New_York") == "19:00 America/New_York");
+
+    // POSIX TZ sign inversion & safety.
+    CHECK(PosixTzValue("UTC") == "UTC0");
+    CHECK(PosixTzValue("UTC+09:30") == "UTC-9:30");
+    CHECK(PosixTzValue("UTC-05:00") == "UTC+5");
+    CHECK(PosixTzValue("America/New_York") == "America/New_York");
+    CHECK(PosixTzValue("local").empty());
+    CHECK(PosixTzValue("bad;cmd").empty());
+
+    // Cloud region timezone hints & remote kind detection.
+    CHECK(TimezoneForCloudRegion("us-east-1") == "America/New_York");
+    CHECK(TimezoneForCloudRegion("ap-southeast-2") == "Australia/Sydney");
+    CHECK(TimezoneForCloudRegion("australiaeast") == "Australia/Sydney");
+    CHECK(TimezoneForCloudRegion("us-central1-a") == "America/Chicago");
+    CHECK(TimezoneForCloudRegion("europe-west2-b") == "Europe/London");
+    CHECK(TimezoneForCloudRegion("unknown-region-9").empty());
+
+    CHECK(IsRemoteKind("ssh") && IsRemoteKind("rdp") && IsRemoteKind("vnc") && IsRemoteKind("ftp") &&
+          IsRemoteKind("telnet") && IsRemoteKind("serial") && IsRemoteKind("cloud") && IsRemoteKind("vm"));
+    CHECK(!IsRemoteKind("local") && !IsRemoteKind("wsl") && !IsRemoteKind("diff"));
+}
+
+static void TestProductionAndRemoteTimezones() {
+    // Core Settings: global remoteTimezone & per-profile production/timezone.
+    {
+        Json root;
+        CHECK(Json::Parse(
+            R"({"remoteTimezone":"UTC","profiles":[{"name":"Prod Shell","kind":"ssh","commandline":"ssh prod","production":true,"timezone":"Europe/London"}]})",
+            root));
+        Settings s = ParseSettings(root);
+        CHECK(s.remoteTimezone == "UTC");
+        CHECK(s.warnings.empty());
+        const Profile* p = s.FindProfile("Prod Shell");
+        CHECK(p && p->production && p->timezone == "Europe/London");
+    }
+    {
+        Json bad;
+        CHECK(Json::Parse(R"({"remoteTimezone":"bad;tz"})", bad));
+        Settings s = ParseSettings(bad);
+        CHECK(s.remoteTimezone.empty() && !s.warnings.empty());
+    }
+
+    // SSH Host production & timezone (including -o SendEnv=TZ only when timezone is set).
+    {
+        Host h;
+        h.name = "prod-web";
+        h.host = "web.example.com";
+        h.port = 22;
+        h.user = "ops";
+        h.production = true;
+        h.timezone = "America/New_York";
+        CHECK(ValidateHost(h).empty());
+        const std::string cmd = HostCommandLine(h);
+        CHECK(cmd.find("-o SendEnv=TZ") != std::string::npos);
+        Json arr = Json::MakeArray();
+        arr.push(HostToJson(h));
+        std::vector<std::string> warnings;
+        SshSettings loaded = LoadSshSettings(arr, Json::MakeArray(), &warnings);
+        CHECK(warnings.empty() && loaded.hosts.size() == 1 && loaded.hosts[0] == h);
+
+        Host bad = h;
+        bad.timezone = "UTC;rm -rf /";
+        CHECK(!ValidateHost(bad).empty());
+    }
+
+    // FTP Site production & timezone.
+    {
+        ftp::Site s;
+        s.name = "Prod FTP";
+        s.host = "ftp.prod.example";
+        s.production = true;
+        s.timezone = "UTC";
+        ftp::Site round;
+        CHECK(ftp::SiteFromJson(ftp::SiteToJson(s), round) && round == s);
+    }
+
+    // RDP Host production & timezone.
+    {
+        RdpHost h;
+        h.name = "Prod DC";
+        h.host = "dc01.prod.example";
+        h.production = true;
+        h.timezone = "Australia/Sydney";
+        CHECK(ValidateRdpHost(h).empty());
+        Json arr = Json::MakeArray();
+        arr.push(RdpHostToJson(h));
+        std::vector<std::string> warnings;
+        auto loaded = LoadRdpHosts(arr, &warnings);
+        CHECK(warnings.empty() && loaded.size() == 1 && loaded[0] == h);
+    }
+
+    // VNC Host production & timezone.
+    {
+        VncHost h;
+        h.name = "Prod KVM";
+        h.host = "kvm.prod.example";
+        h.production = true;
+        h.timezone = "Europe/Berlin";
+        CHECK(ValidateVncHost(h).empty());
+        Json arr = Json::MakeArray();
+        arr.push(VncHostToJson(h));
+        std::vector<std::string> warnings;
+        auto loaded = LoadVncHosts(arr, &warnings);
+        CHECK(warnings.empty() && loaded.size() == 1 && loaded[0] == h);
+    }
+
+    // Telnet Host production & timezone.
+    {
+        TelnetHost h;
+        h.name = "Core Switch";
+        h.host = "10.0.0.1";
+        h.production = true;
+        h.timezone = "UTC+10:00";
+        CHECK(ValidateTelnetHost(h).empty());
+        Json arr = Json::MakeArray();
+        arr.push(TelnetHostToJson(h));
+        std::vector<std::string> warnings;
+        auto loaded = LoadTelnetHosts(arr, Json::MakeArray(), &warnings, nullptr);
+        CHECK(warnings.empty() && loaded.size() == 1 && loaded[0] == h);
+    }
+
+    // Serial Preset production & timezone.
+    {
+        SerialPreset p;
+        p.name = "Prod Router Console";
+        p.serial.port = "COM3";
+        p.production = true;
+        p.timezone = "Asia/Tokyo";
+        CHECK(ValidateSerial(p).empty());
+        Json root = Json::MakeObject();
+        Json arr = Json::MakeArray();
+        arr.push(SerialToJson(p));
+        root.set("serialPorts", arr);
+        std::vector<std::string> warnings;
+        auto loaded = LoadSerialPresets(root, &warnings);
+        CHECK(warnings.empty() && loaded.size() == 1 && loaded[0] == p);
+    }
+
+    // Connection Book preserves production and timezone fields across export/merge.
+    {
+        Json settings = Json::MakeObject();
+        Host h;
+        h.name = "prod-db";
+        h.host = "db.prod.example";
+        h.production = true;
+        h.timezone = "UTC";
+        Json hosts = Json::MakeArray();
+        hosts.push(HostToJson(h));
+        settings.set("hosts", hosts);
+        Json book = BuildConnectionBook(settings, "Ops");
+        ConnectionBookSummary summary;
+        auto changes = MergeConnectionBook(Json::MakeObject(), book, false, summary);
+        CHECK(summary.added == 1 && changes.size() == 1);
+        CHECK(changes[0].second.at(0)["production"].asBool(false) &&
+              changes[0].second.at(0)["timezone"].asString() == "UTC");
+    }
+}
+
+static void TestCloudProfilesAndProduction() {
+    using namespace tn::cloud;
+    Json raw;
+    CHECK(Json::Parse(R"({
+        "hyperv": true, "awsSsm": true, "azure": true, "gcp": true,
+        "scopes": [
+            {"provider": "aws", "profile": "prod-admin", "region": "ap-southeast-2", "production": true, "timezone": "Australia/Sydney"},
+            {"provider": "azure", "profile": "sub-prod-01", "region": "australiaeast", "production": true},
+            {"provider": "gcp", "profile": "my-prod-proj", "region": "us-central1", "production": true, "timezone": "America/Chicago"},
+            {"provider": "aws", "profile": "bad;profile", "region": "us-east-1"}
+        ],
+        "hosts": [
+            {"name": "payments-api", "provider": "aws", "target": "i-0123456789abcdef0", "profile": "prod-admin", "region": "us-east-1", "production": true, "timezone": "America/New_York"},
+            {"name": "az-prod-01", "provider": "azure", "target": "vm-prod-01", "resourceGroup": "rg-prod", "profile": "sub-prod-01", "region": "eastus", "user": "ops", "production": true},
+            {"name": "gcp-api", "provider": "gcp", "target": "api-1", "profile": "my-prod-proj", "region": "us-central1-a", "production": true, "timezone": "America/Chicago"},
+            {"name": "hv-prod", "provider": "hyperv", "target": "SQL-PROD", "production": true, "timezone": "UTC"}
+        ]
+    })", raw));
+
+    CloudSettings cs = ParseCloudSettings(raw);
+    CHECK(cs.scopes.size() == 3);  // bad;profile skipped
+    CHECK(cs.hosts.size() == 4);
+    CHECK(cs.scopes[0].profile == "prod-admin" && cs.scopes[0].region == "ap-southeast-2" && cs.scopes[0].production &&
+          cs.scopes[0].timezone == "Australia/Sydney");
+
+    // Round-trip through CloudSettingsToJson.
+    CloudSettings round = ParseCloudSettings(CloudSettingsToJson(cs));
+    CHECK(round == cs);
+
+    // Saved targets generate proper profile/region CLI flags and preserve production + timezone.
+    CloudTarget awsSaved = MakeSavedCloudTarget("powershell.exe", "vmconnect.exe", "aws.exe", "az.cmd", "gcloud.cmd",
+                                                cs.hosts[0], cs);
+    CHECK(awsSaved.production && awsSaved.timezone == "America/New_York");
+    CHECK(awsSaved.commandLine.find("--profile prod-admin") != std::string::npos);
+    CHECK(awsSaved.commandLine.find("--region us-east-1") != std::string::npos);
+    CHECK(awsSaved.displayName.find("prod-admin/us-east-1") != std::string::npos);
+
+    CloudTarget azSaved = MakeSavedCloudTarget("powershell.exe", "vmconnect.exe", "aws.exe", "az.cmd", "gcloud.cmd",
+                                               cs.hosts[1], cs);
+    CHECK(azSaved.production && azSaved.commandLine.find("--subscription sub-prod-01") != std::string::npos);
+    CHECK(azSaved.commandLine.find("--resource-group rg-prod") != std::string::npos);
+
+    CloudTarget gcpSaved = MakeSavedCloudTarget("powershell.exe", "vmconnect.exe", "aws.exe", "az.cmd", "gcloud.cmd",
+                                                cs.hosts[2], cs);
+    CHECK(gcpSaved.production && gcpSaved.timezone == "America/Chicago");
+    CHECK(gcpSaved.commandLine.find("--project=my-prod-proj") != std::string::npos);
+    CHECK(gcpSaved.commandLine.find("--zone=us-central1-a") != std::string::npos);
+
+    // ApplyCloudMarkings propagates scope production/timezone and saved host overrides to discovered instances.
+    AwsSsmInstance inst{"i-0123456789abcdef0", "ip-10-0-0-5", "web-node", "Online", "Linux", "10.0.0.5", true};
+    CloudSettings eff = ScopedSettings(cs, cs.scopes[0]);
+    CloudTarget disc = MakeAwsSsmTarget("aws.exe", inst, eff, true);
+    CHECK(disc.profile == "prod-admin" && disc.region == "ap-southeast-2");
+    CHECK(!ApplyCloudMarkings(disc, cs, &cs.scopes[0]));  // region differs from saved us-east-1, so scope matches only
+    CHECK(disc.production && disc.timezone == "Australia/Sydney");
+
+    // Matching saved host on same region marks matchedSaved=true and applies saved host's timezone & name.
+    CloudSettings effUs = cs;
+    effUs.awsProfile = "prod-admin";
+    effUs.awsRegion = "us-east-1";
+    CloudTarget discUs = MakeAwsSsmTarget("aws.exe", inst, effUs, true);
+    CHECK(ApplyCloudMarkings(discUs, cs, nullptr));
+    CHECK(discUs.production && discUs.timezone == "America/New_York");
+    CHECK(discUs.sessionName.find("payments-api") != std::string::npos);
+
+    // Legacy single-scope display name stays unchanged when tagScopeInLabel=false.
+    CloudTarget legacy = MakeAwsSsmTarget("aws.exe", inst, effUs, false);
+    CHECK(legacy.displayName == "web-node (i-0123456789abcdef0, AWS SSM)");
+}
+
+static void TestRcon() {
+    using namespace tn::rcon;
+
+    // Packet encode & single/chunked/multi-packet decode.
+    const std::string p1 = EncodePacket(7, kAuth, "s3cr3t");
+    const std::string p2 = EncodePacket(8, kExecCommand, "list");
+    const std::string p3 = EncodePacket(8, kResponseValue, "There are 2/20 players online");
+    const std::string stream = p1 + p2 + p3;
+
+    PacketDecoder dec;
+    std::vector<Packet> packets;
+    for (size_t i = 0; i < stream.size(); ++i) {
+        CHECK(dec.Feed(&stream[i], 1, packets));
+    }
+    CHECK(!dec.failed() && packets.size() == 3);
+    CHECK(packets[0].id == 7 && packets[0].type == kAuth && packets[0].body == "s3cr3t");
+    CHECK(packets[1].id == 8 && packets[1].type == kExecCommand && packets[1].body == "list");
+    CHECK(packets[2].id == 8 && packets[2].type == kResponseValue &&
+          packets[2].body == "There are 2/20 players online");
+
+    // Reject malformed lengths (< 10 or > kMaxPacketSize).
+    {
+        PacketDecoder bad;
+        std::vector<Packet> out;
+        const char tiny[4] = {5, 0, 0, 0};
+        CHECK(!bad.Feed(tiny, sizeof(tiny), out) && bad.failed() && !bad.error().empty());
+    }
+    {
+        PacketDecoder huge;
+        std::vector<Packet> out;
+        const char big[4] = {0, 0, 0x20, 0};  // 2 MiB > 1 MiB cap
+        CHECK(!huge.Feed(big, sizeof(big), out) && huge.failed());
+    }
+
+    // Minecraft § colour & 24-bit hex codes -> ANSI SGR.
+    const std::string colored = TranslateGameColors("\xC2\xA7" "aOnline: \xC2\xA7" "l2\xC2\xA7r");
+    CHECK(colored.find("\x1b[92mOnline: ") != std::string::npos);
+    CHECK(colored.find("\x1b[1m2\x1b[0m") != std::string::npos);
+    const std::string hex = TranslateGameColors("\xC2\xA7x\xC2\xA7" "f\xC2\xA7" "f\xC2\xA7" "0\xC2\xA7" "0\xC2\xA7" "8\xC2\xA7" "0Hi");
+    CHECK(hex.find("\x1b[38;2;255;0;128mHi\x1b[0m") != std::string::npos);
+
+    // Defaults, validation, JSON round-trip, and IsRemoteKind.
+    CHECK(DefaultPortForGame("minecraft") == 25575);
+    CHECK(DefaultPortForGame("source") == 27015);
+    CHECK(DefaultPortForGame("factorio") == 27015);
+    CHECK(IsRemoteKind("rcon"));
+
+    RconServer srv;
+    srv.name = "Survival SMP";
+    srv.host = "mc.example.com";
+    srv.port = 25575;
+    srv.game = "minecraft";
+    srv.passwordFrom = "vault:mc_rcon";
+    srv.colorCodes = true;
+    srv.production = true;
+    srv.timezone = "Australia/Sydney";
+    CHECK(ValidateRconServer(srv).empty());
+
+    RconServer badSrv = srv;
+    badSrv.port = 0;
+    CHECK(!ValidateRconServer(badSrv).empty());
+    badSrv = srv;
+    badSrv.host = "bad host;rm";
+    CHECK(!ValidateRconServer(badSrv).empty());
+    badSrv = srv;
+    badSrv.timezone = "Not/A Real;TZ";
+    CHECK(!ValidateRconServer(badSrv).empty());
+
+    Json arr = Json::MakeArray();
+    arr.push(RconServerToJson(srv));
+    std::vector<std::string> warnings;
+    const auto loaded = LoadRconServers(arr, &warnings);
+    CHECK(warnings.empty() && loaded.size() == 1 && loaded[0] == srv);
+}
+
+static void TestHomeAssistant() {
+    using namespace tn::ha;
+
+    CHECK(IsRemoteKind("homeassistant"));
+
+    HaUrlParts parts;
+    CHECK(ParseUrlComponents("http://homeassistant.local:8123", parts));
+    CHECK(!parts.https && parts.host == "homeassistant.local" && parts.port == 8123 && parts.basePath.empty());
+    CHECK(ParseUrlComponents("https://ha.example.com/sub/", parts));
+    CHECK(parts.https && parts.host == "ha.example.com" && parts.port == 443 && parts.basePath == "/sub");
+    CHECK(ParseUrlComponents("http://[::1]:8123", parts));
+    CHECK(parts.host == "::1" && parts.port == 8123);
+
+    for (const char* badUrl : {"", "javascript:alert(1)", "file:///C:/Windows", "ftp://ha.local",
+                               "http://user:pass@ha.local:8123", "http://ha.local:99999", "http://ha local:8123"}) {
+        CHECK(!ParseUrlComponents(badUrl, parts));
+    }
+
+    HaDashboard d;
+    d.name = "Home Prod";
+    d.url = "https://ha.example.com/";
+    d.dashboardPath = "/dashboard-energy/0";
+    d.tokenFrom = "vault:ha_token";
+    d.kioskMode = true;
+    d.production = true;
+    d.timezone = "Europe/London";
+    CHECK(ValidateHaDashboard(d).empty());
+    CHECK(BuildDashboardUrl(d) == "https://ha.example.com/dashboard-energy/0?kiosk");
+    d.dashboardPath = "/lovelace/0?edit=0#top";
+    CHECK(BuildDashboardUrl(d) == "https://ha.example.com/lovelace/0?edit=0&kiosk#top");
+    d.dashboardPath = "/dashboard-energy/0";
+
+    HaDashboard badDash = d;
+    badDash.dashboardPath = "/../secret";
+    CHECK(!ValidateHaDashboard(badDash).empty());
+
+    Json arr = Json::MakeArray();
+    arr.push(HaDashboardToJson(d));
+    std::vector<std::string> warnings;
+    const auto loaded = LoadHaDashboards(arr, &warnings);
+    CHECK(warnings.empty() && loaded.size() == 1 && loaded[0].name == d.name &&
+          loaded[0].url == "https://ha.example.com" && loaded[0].dashboardPath == d.dashboardPath &&
+          loaded[0].tokenFrom == d.tokenFrom && loaded[0].kioskMode && loaded[0].production &&
+          loaded[0].timezone == "Europe/London");
+
+    // REST API entity parsing & service helpers.
+    CHECK(ValidateHaEntityId("light.living_room"));
+    CHECK(!ValidateHaEntityId("light.Living Room"));
+    CHECK(!ValidateHaEntityId("../etc/passwd"));
+    CHECK(ServiceForAction("light", "toggle") == "toggle");
+    CHECK(ServiceForAction("lock", "on") == "lock");
+    CHECK(ServiceForAction("lock", "off") == "unlock");
+    CHECK(ServiceForAction("cover", "on") == "open_cover");
+    CHECK(ServiceForAction("sensor", "toggle").empty());
+    CHECK(BuildHaServicePayload("light.desk").find("\"entity_id\":\"light.desk\"") != std::string::npos);
+
+    const std::string statesJson = R"([
+        {"entity_id":"sensor.temp","state":"22.4","attributes":{"friendly_name":"Office Temp","unit_of_measurement":"C"}},
+        {"entity_id":"light.desk","state":"on","attributes":{"friendly_name":"Desk Lamp"}},
+        {"entity_id":"INVALID ID","state":"bad"}
+    ])";
+    std::string err;
+    const auto entities = ParseHaStates(statesJson, &err);
+    CHECK(err.empty() && entities.size() == 2);
+    // Controllable domains are sorted first.
+    CHECK(entities[0].entityId == "light.desk" && entities[0].friendlyName == "Desk Lamp");
+    CHECK(entities[1].entityId == "sensor.temp" && entities[1].unit == "C");
+}
+
+static void TestPrSshSync() {
+    using namespace tn::prsync;
+
+    // Path normalization & traversal rejection.
+    CHECK(NormalizeRelativePath("src\\main.cpp") == "src/main.cpp");
+    CHECK(NormalizeRelativePath("./a//b/c.txt") == "a/b/c.txt");
+    CHECK(NormalizeRelativePath("../escape.txt").empty());
+    CHECK(NormalizeRelativePath("a/../../escape.txt").empty());
+    CHECK(NormalizeRelativePath("/etc/passwd").empty());
+    CHECK(NormalizeRelativePath("C:\\Windows\\win.ini").empty());
+    CHECK(NormalizeRelativePath("bad\nfile").empty());
+
+    // PR ref validation.
+    CHECK(ValidatePrSource("42").empty());
+    CHECK(ValidatePrSource("https://github.com/org/repo/pull/42").empty());
+    CHECK(ValidatePrSource("origin/main").empty());
+    CHECK(!ValidatePrSource("-oProxyCommand=calc").empty());
+    CHECK(!ValidatePrSource("main;rm -rf /").empty());
+
+    // gh pr view --json files parsing.
+    std::string err;
+    const auto ghFiles = ParseGhPrFilesJson(
+        R"({"files":[{"path":"src/a.cpp","additions":5},{"path":"src/b.cpp","status":"added"},{"path":"old.txt","status":"removed"},{"path":"../evil","status":"added"}]})",
+        &err);
+    CHECK(err.empty() && ghFiles.size() == 3);
+    CHECK(ghFiles[0].path == "src/a.cpp" && ghFiles[0].status == PrFileStatus::Modified);
+    CHECK(ghFiles[1].path == "src/b.cpp" && ghFiles[1].status == PrFileStatus::Added);
+    CHECK(ghFiles[2].path == "old.txt" && ghFiles[2].status == PrFileStatus::Deleted);
+
+    // GitHub REST API /pulls/<n>/files array format.
+    const auto restFiles = ParsePrFileList(
+        R"([{"filename":"web/app.js","status":"modified"},{"filename":"web/new.css","status":"added"}])", &err);
+    CHECK(err.empty() && restFiles.size() == 2 && restFiles[0].path == "web/app.js" &&
+          restFiles[1].status == PrFileStatus::Added);
+
+    // git diff --name-status parsing (including rename R100).
+    const auto gitFiles = ParsePrFileList("M\tsrc/a.cpp\nA\tsrc/new.h\nD\tremoved.txt\nR100\told.cpp\tsrc/moved.cpp\n");
+    CHECK(gitFiles.size() == 4);
+    CHECK(gitFiles[2].path == "removed.txt" && gitFiles[2].status == PrFileStatus::Deleted);
+    CHECK(gitFiles[3].path == "src/moved.cpp" && gitFiles[3].status == PrFileStatus::Renamed);
+
+    // SHA-256 NIST test vectors.
+    CHECK(ComputeSha256Hex("", 0) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    CHECK(ComputeSha256Hex("abc", 3) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+
+    // sha256sum output parsing with remote base stripping.
+    const std::string h1 = ComputeSha256Hex("hello", 5);
+    const std::string h2 = ComputeSha256Hex("world", 5);
+    const auto parsedHashes =
+        ParseSha256SumOutput(h1 + "  /var/www/app/src/a.cpp\n" + h2 + " */var/www/app/src/same.cpp\n", "/var/www/app");
+    CHECK(parsedHashes.size() == 2);
+    CHECK(parsedHashes.at("src/a.cpp") == h1);
+    CHECK(parsedHashes.at("src/same.cpp") == h2);
+
+    // Remote path joining and parent directory creation order.
+    CHECK(JoinRemotePath("/var/www/app/", "src/ui/main.js") == "/var/www/app/src/ui/main.js");
+    const auto parents = RemoteParentDirs("/var/www/app", "src/ui/main.js");
+    CHECK((parents == std::vector<std::string>{"/var/www/app/src", "/var/www/app/src/ui"}));
+
+    // Diff computation: only NewOnRemote and Changed are selected for upload!
+    std::vector<PrFileEntry> pr = {
+        {"src/same.cpp", PrFileStatus::Modified},
+        {"src/changed.cpp", PrFileStatus::Modified},
+        {"src/new.cpp", PrFileStatus::Added},
+        {"src/deleted.cpp", PrFileStatus::Deleted},
+        {"src/missing_local.cpp", PrFileStatus::Modified},
+        {"src/size_changed.txt", PrFileStatus::Modified},
+    };
+    std::map<std::string, LocalFileInfo> local = {
+        {"src/same.cpp", {true, 100, 1000, h1}},
+        {"src/changed.cpp", {true, 100, 1000, h1}},
+        {"src/new.cpp", {true, 50, 1000, h2}},
+        {"src/size_changed.txt", {true, 200, 1000, ""}},
+    };
+    std::map<std::string, RemoteFileInfo> remote = {
+        {"src/same.cpp", {true, 100, 1000, h1}},
+        {"src/changed.cpp", {true, 100, 1000, h2}},
+        {"src/deleted.cpp", {true, 40, 900, ""}},
+        {"src/size_changed.txt", {true, 150, 1000, ""}},
+    };
+    const auto rows = ComputePrSshDiff(pr, local, remote);
+    CHECK(rows.size() == 6);
+    CHECK(rows[0].state == SyncState::Unchanged && !rows[0].selected);
+    CHECK(rows[1].state == SyncState::Changed && rows[1].selected);
+    CHECK(rows[2].state == SyncState::NewOnRemote && rows[2].selected);
+    CHECK(rows[3].state == SyncState::DeletedInPr && !rows[3].selected);
+    CHECK(rows[4].state == SyncState::MissingLocal && !rows[4].selected);
+    CHECK(rows[5].state == SyncState::Changed && rows[5].selected);
+
+    const auto uploads = SelectFilesToUpload(rows);
+    CHECK((uploads == std::vector<std::string>{"src/changed.cpp", "src/new.cpp", "src/size_changed.txt"}));
+}
+
 int main() {
     TestBarScroll();
     TestBasicPrint();
@@ -6275,6 +6795,12 @@ int main() {
     TestAgents();
     TestContainers();
     TestCloudDiscovery();
+    TestTimezones();
+    TestProductionAndRemoteTimezones();
+    TestCloudProfilesAndProduction();
+    TestRcon();
+    TestHomeAssistant();
+    TestPrSshSync();
     TestShellPaths();
     TestFallbackSearch();
     TestVaultParsing();

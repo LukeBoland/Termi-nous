@@ -775,6 +775,7 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
     current.monitor = settings_.tabBarMonitor;
     current.startAtLogin = StartsAtLogin();
     current.explorerMenu = ExplorerMenuInstalled();
+    current.remoteTimezone = settings_.remoteTimezone;
     current.listPlugins = [this] {
         std::vector<DialogSettings::PluginRow> rows;
         if (!plugins_) return rows;
@@ -826,6 +827,7 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
             changes.push_back({"settingsHotkey", KeyChordToConfig(s.settingsHotkey)});
         if (s.tabKeys != before.tabKeys) changes.push_back({"tabSwitchFKeys", s.tabKeys});
         if (s.tabMods != before.tabMods) changes.push_back({"tabSwitchModifier", ModsToConfig(s.tabMods)});
+        if (s.remoteTimezone != before.remoteTimezone) changes.push_back({"remoteTimezone", s.remoteTimezone});
         if (s.keybindings != before.keybindings) {
             Json keys = Json::MakeObject();
             for (const auto& info : ShortcutList()) keys.set(info.action, "none");  // unless it has one

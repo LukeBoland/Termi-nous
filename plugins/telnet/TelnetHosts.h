@@ -13,8 +13,13 @@ struct TelnetHost {
     std::string name;
     std::string host;
     int port = 23;
+    bool production = false;
+    std::string timezone;
 
-    bool operator==(const TelnetHost& o) const { return name == o.name && host == o.host && port == o.port; }
+    bool operator==(const TelnetHost& o) const {
+        return name == o.name && host == o.host && port == o.port && production == o.production &&
+               timezone == o.timezone;
+    }
 };
 
 // Why a host can't be used, or nothing if it can.

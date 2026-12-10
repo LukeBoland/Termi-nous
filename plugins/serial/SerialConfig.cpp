@@ -1,5 +1,7 @@
 #include "SerialConfig.h"
 
+#include "Timezone.h"
+
 #include <algorithm>
 #include <cctype>
 
@@ -38,6 +40,7 @@ std::string ValidateSerial(const SerialPreset& p) {
     if (!oneOf(s.newline, {"cr", "lf", "crlf"})) return "Unknown newline: " + s.newline;
     if (s.charDelayMs < 0 || s.charDelayMs > 1000 || s.lineDelayMs < 0 || s.lineDelayMs > 10000)
         return "The delays can be up to 1000 ms per character and 10000 ms per line.";
+    if (!ValidateTimezone(p.timezone)) return "The timezone must be an IANA name (such as America/New_York or UTC) or a UTC offset.";
     return {};
 }
 
@@ -70,6 +73,8 @@ Json SerialToJson(const SerialPreset& p) {
     j.set("lineDelayMs", s.lineDelayMs);
     j.set("localEcho", s.localEcho);
     j.set("newline", s.newline);
+    if (p.production) j.set("production", true);
+    if (!p.timezone.empty()) j.set("timezone", p.timezone);
     return j;
 }
 
@@ -95,6 +100,8 @@ std::vector<SerialPreset> LoadSerialPresets(const Json& root, std::vector<std::s
         SerialPreset p;
         p.name = ports.at(i)["name"].asString();
         p.serial = SerialFromJson(ports.at(i), p.serial);
+        p.production = ports.at(i)["production"].asBool(false);
+        p.timezone = ports.at(i)["timezone"].asString();
         add(p, "Serial port");
     }
     // Profiles written by hand: their "serial" object, named as the profile is, less any "Serial: " at the front.
@@ -106,6 +113,8 @@ std::vector<SerialPreset> LoadSerialPresets(const Json& root, std::vector<std::s
         p.name = j["name"].asString("Serial");
         if (p.name.rfind("Serial: ", 0) == 0) p.name = p.name.substr(8);
         p.serial = SerialFromJson(j["serial"], SerialSettings{});
+        p.production = j["production"].asBool(false);
+        p.timezone = j["timezone"].asString();
         add(p, "Serial profile");
     }
     return out;

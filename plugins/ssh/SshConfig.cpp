@@ -1,6 +1,7 @@
 #include "SshConfig.h"
 
 #include "SecretVault.h"
+#include "Timezone.h"
 
 #include <algorithm>
 #include <cctype>
@@ -39,6 +40,7 @@ std::string ValidateHost(const Host& h) {
                                 h.jumpHost.find(",-") != std::string::npos || has(h.jumpHost, notJump)))
         return "The jump hosts must be [user@]host[:port], separated by commas, without spaces.";
     if (std::string bad = ValidateCredentialRef(h.passwordFrom); !bad.empty()) return bad;
+    if (!ValidateTimezone(h.timezone)) return "The timezone must be an IANA name (such as America/New_York or UTC) or a UTC offset.";
     return {};
 }
 
@@ -60,6 +62,8 @@ Json HostToJson(const Host& h) {
     if (!h.jumpHost.empty()) j.set("jumpHost", h.jumpHost);
     if (h.forwardAgent) j.set("forwardAgent", true);
     if (!h.passwordFrom.empty()) j.set("passwordFrom", h.passwordFrom);
+    if (h.production) j.set("production", true);
+    if (!h.timezone.empty()) j.set("timezone", h.timezone);
     return j;
 }
 
@@ -69,6 +73,7 @@ std::string HostCommandLine(const Host& h) {
     if (!h.identityFile.empty()) cmd += " -i \"" + h.identityFile + "\"";
     if (!h.jumpHost.empty()) cmd += " -J " + h.jumpHost;
     if (h.forwardAgent) cmd += " -A";
+    if (!h.timezone.empty()) cmd += " -o SendEnv=TZ";
     return cmd + " -- " + h.host;  // Nothing after this can be taken for an option.
 }
 
@@ -90,6 +95,8 @@ SshSettings LoadSshSettings(const Json& hosts, const Json& tunnels, std::vector<
         h.jumpHost = j["jumpHost"].asString();
         h.forwardAgent = j["forwardAgent"].asBool(false);
         h.passwordFrom = j["passwordFrom"].asString();
+        h.production = j["production"].asBool(false);
+        h.timezone = j["timezone"].asString();
         std::string error = protocol == "ssh" ? ValidateHost(h) : "Unknown protocol: " + protocol;
         if (error.empty() && std::any_of(s.hosts.begin(), s.hosts.end(), [&](const Host& o) { return o.name == h.name; }))
             error = "The name is used more than once.";
