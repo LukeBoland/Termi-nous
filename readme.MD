@@ -114,7 +114,13 @@ To fuzz with libFuzzer, configure with `-DTERMINOUS_FUZZ=ON` and build `fuzz_tar
 
 The program's own windows are checked live by `python tests\live_window_leaks_test.py [rounds] [parts]`. It opens and closes tabs, split panes, the settings dialog, the palette and find overlay, and detached panes and tabs, 15 rounds by default. The program's GDI objects, USER objects, kernel handles and top-level windows must not grow. When handles grow, it names the types and named objects there are more of ([tests/handle_types.py](tests/handle_types.py)). Handles that NVIDIA's capture module (`nvspcap64.dll`) opens for each Direct3D device and never closes aren't counted. `python tests\live_ssh_flood_test.py [rounds]` does the same for SSH sessions: a local server floods every shell, and a duplicated SSH pane is closed while connecting, as the flood begins and after seconds of it. Each pane's `ssh.exe` must end and the server must see it go.
 
-There is no installer. `Termi-nous.exe` runs from wherever you put it, with its `plugins` folder beside it.
+`Termi-nous.exe` runs portably from wherever you put it, with its `plugins` folder beside it. To package a release build as a Windows Installer (`.msi`) with WiX (.NET tool v4/v5 and `WixToolset.UI.wixext` installed):
+
+```bat
+cmake --preset windows-x64-release
+cmake --build out/build/windows-x64-release
+cpack --config out/build/windows-x64-release/CPackConfig.cmake -G WIX -B out/packages
+```
 
 ## Using Termi-nous
 
