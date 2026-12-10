@@ -702,3 +702,7 @@ cmake -B build -DTERMINOUS_TESTS_ONLY=ON
 cmake --build build
 ctest --test-dir build
 ```
+
+## License
+
+Termi-nous is licensed under the [GNU General Public License v3.0](LICENSE). The bundled ConPTY binaries (`conpty.dll` and `OpenConsole.exe`) are from Microsoft's Windows Terminal project and are MIT-licensed ([third_party/conpty/LICENSE](third_party/conpty/LICENSE)).

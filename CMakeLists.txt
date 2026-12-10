@@ -326,12 +326,14 @@ endif()
 # Windows MSI packaging through CPack and WiX (.NET tool v4/v5).
 if(TARGET Termi-nous)
     install(TARGETS Termi-nous RUNTIME DESTINATION .)
+    install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE DESTINATION .)
     set_property(INSTALL "Termi-nous.exe" PROPERTY CPACK_START_MENU_SHORTCUTS "Termi-nous")
     if(TARGET conpty_files)
         install(FILES
             ${TERMINOUS_CONPTY_DIR}/conpty.dll
             ${TERMINOUS_CONPTY_DIR}/OpenConsole.exe
             DESTINATION .)
+        install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/conpty/LICENSE DESTINATION third_party/conpty)
     endif()
 
     set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ".")
@@ -343,6 +345,10 @@ if(TARGET Termi-nous)
         endif()
     endif()
     include(InstallRequiredSystemLibraries)
+
+    # CPack's WIX generator converts .txt to RTF for the installer's license page.
+    configure_file(${CMAKE_CURRENT_SOURCE_DIR}/LICENSE ${CMAKE_BINARY_DIR}/LICENSE.txt COPYONLY)
+    set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_BINARY_DIR}/LICENSE.txt")
 
     set(CPACK_PACKAGE_NAME "Termi-nous")
     set(CPACK_PACKAGE_VENDOR "Luke Boland")
