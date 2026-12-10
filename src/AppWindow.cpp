@@ -134,7 +134,11 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const La
     wc.lpfnWndProc = StaticWndProc;
     wc.hInstance = hInstance;
     wc.hCursor = LoadCursorW(nullptr, IDC_IBEAM);
-    wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    wc.hIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(1));
+    if (!wc.hIcon) wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    wc.hIconSm = static_cast<HICON>(LoadImageW(hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                               GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+                                               LR_DEFAULTCOLOR));
     wc.lpszClassName = L"TermiNousWindowClass";
     RegisterClassExW(&wc);
 
@@ -2961,7 +2965,10 @@ void AppWindow::EnsureTrayIcon() {
     nid_.uID = 1;
     nid_.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
     nid_.uCallbackMessage = WM_APP_TRAY;
-    nid_.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    nid_.hIcon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                               GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+                                               LR_DEFAULTCOLOR));
+    if (!nid_.hIcon) nid_.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
     wcscpy_s(nid_.szTip, L"Termi-nous");
     trayAdded_ = Shell_NotifyIconW(NIM_ADD, &nid_) != FALSE;
 }

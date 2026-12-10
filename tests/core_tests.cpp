@@ -2516,6 +2516,37 @@ static void TestIconPacks() {
     CHECK(merged.size() == 4 && SectionIcon(ActiveIconPack("emoji", merged), "SSH") == "[LOCK]");
 }
 
+static void TestApplicationIcon() {
+    std::filesystem::path root = std::filesystem::current_path();
+    for (int i = 0; i < 5; ++i) {
+        if (std::filesystem::exists(root / "src" / "Termi-nous.rc")) break;
+        if (!root.has_parent_path() || root == root.parent_path()) { root.clear(); break; }
+        root = root.parent_path();
+    }
+    if (root.empty()) return;
+    const std::filesystem::path icoPath = root / "src" / "Termi-nous.ico";
+    const std::filesystem::path pngPath = root / "src" / "Termi-nous.png";
+    const std::filesystem::path ptPath = root / "tools" / "powertoys-run" / "Images" / "termi-nous.png";
+
+    CHECK(std::filesystem::exists(icoPath));
+    CHECK(std::filesystem::exists(pngPath));
+    CHECK(std::filesystem::exists(ptPath));
+
+    std::ifstream icoFile(icoPath, std::ios::binary);
+    CHECK(icoFile.is_open());
+    uint16_t reserved = 0, type = 0, count = 0;
+    icoFile.read(reinterpret_cast<char*>(&reserved), 2);
+    icoFile.read(reinterpret_cast<char*>(&type), 2);
+    icoFile.read(reinterpret_cast<char*>(&count), 2);
+    CHECK(reserved == 0 && type == 1 && count >= 7);
+
+    std::ifstream pngFile(pngPath, std::ios::binary);
+    CHECK(pngFile.is_open());
+    unsigned char pngSig[8] = {};
+    pngFile.read(reinterpret_cast<char*>(pngSig), 8);
+    CHECK(pngSig[0] == 0x89 && pngSig[1] == 'P' && pngSig[2] == 'N' && pngSig[3] == 'G');
+}
+
 static void TestConnectionBook() {
     // Parse connectionBooks setting (strings and {path, overwrite} objects).
     {
@@ -6233,6 +6264,7 @@ int main() {
     TestTunnelLaunch();
     TestConnectionBook();
     TestIconPacks();
+    TestApplicationIcon();
     TestAccessibility();
     TestTunnels();
     TestPowerShellVersions();

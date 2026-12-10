@@ -64,7 +64,11 @@ bool DetachedWindow::Create(HINSTANCE hInstance, const DetachedHost& host, std::
         wc.lpfnWndProc = StaticWndProc;
         wc.hInstance = hInstance;
         wc.hCursor = LoadCursorW(nullptr, IDC_IBEAM);
-        wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+        wc.hIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(1));
+        if (!wc.hIcon) wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+        wc.hIconSm = static_cast<HICON>(LoadImageW(hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                                   GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+                                                   LR_DEFAULTCOLOR));
         wc.lpszClassName = kDetachedClass;
         RegisterClassExW(&wc);
         classRegistered = true;
