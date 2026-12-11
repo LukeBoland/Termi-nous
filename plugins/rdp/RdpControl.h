@@ -35,8 +35,18 @@ public:
     HWND window() const { return hwnd_; }
     bool connected() const { return connected_; }
 
+    // Controls whose tab closed while one of Remote Desktop's questions (such as the certificate's) was up are torn
+    // down later, once the question has gone, as Remote Desktop carries on in them after it. Whether any are waiting
+    // (the plugin isn't unloaded meanwhile), and tearing them down now (at Unload, as a last resort).
+    static bool ClosingPending();
+    static void FinishClosing();
+
 private:
     class Site;
+    struct Leftover;
+    static void TearDown(IUnknown* control, Site* site, HWND hwnd);
+    static void Leave(IUnknown* control, Site* site, HWND hwnd);
+    static void CALLBACK LeftoverTimer(HWND hwnd, UINT, UINT_PTR id, DWORD);
     static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT OnMessage(UINT msg, WPARAM wParam, LPARAM lParam);
     void Connect();
@@ -54,6 +64,12 @@ private:
     IDispatch* events_ = nullptr;
     DWORD cookie_ = 0;
     bool connected_ = false, connecting_ = false, ending_ = false;
+    // While Connect waits in Remote Desktop's own Connect, which can run a message loop (its certificate question) in
+    // which the tab is closed and this deleted: the destructor then hands the control and its window to Connect, to
+    // tear down (or leave, see ClosingPending) once Remote Desktop's Connect has returned.
+    struct InConnect;
+    InConnect* inConnect_ = nullptr;
+    void StopEvents();
     int sentWidth_ = 0, sentHeight_ = 0;
 };
 

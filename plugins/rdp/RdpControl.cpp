@@ -1,6 +1,7 @@
 #include "RdpControl.h"
 
 #include <algorithm>
+#include <vector>
 
 #include <ole2.h>
 #include <olectl.h>
@@ -17,6 +18,7 @@ namespace {
 constexpr wchar_t kClass[] = L"TermiNousRdpSession";
 constexpr UINT_PTR kConnectTimer = 1, kResizeTimer = 2;
 constexpr UINT kMsgEnded = WM_APP + 40;
+int g_alive = 0;  // RdpControls in being
 
 // The control's events (IMsTscAxEvents).
 enum : long {
@@ -146,9 +148,163 @@ private:
 
 RdpControl::RdpControl(RdpConnection connection, std::function<void(const std::string&)> status,
                        std::function<void(int)> ended)
-    : connection_(std::move(connection)), status_(std::move(status)), ended_(std::move(ended)) {}
+    : connection_(std::move(connection)), status_(std::move(status)), ended_(std::move(ended)) {
+    ++g_alive;
+}
 
-RdpControl::~RdpControl() { Shutdown(); }
+// What Connect keeps while it waits in Remote Desktop's own Connect (see inConnect_).
+struct RdpControl::InConnect {
+    bool destroyed = false;
+    IUnknown* control = nullptr;  // handed over by the destructor, for Connect to tear down or leave
+    Site* site = nullptr;
+    HWND hwnd = nullptr;
+};
+
+// A control left to be torn down once Remote Desktop's questions have gone (see ClosingPending).
+struct RdpControl::Leftover {
+    IUnknown* control;
+    Site* site;
+    HWND hwnd;
+};
+
+namespace {
+
+constexpr UINT_PTR kLeftoverTimer = 3;
+std::vector<void*> g_leftovers;  // RdpControl::Leftover*, waiting for the questions to go
+
+// Remote Desktop's own questions (dialogs made by mstscax.dll, such as the certificate's) shown on this thread.
+std::vector<HWND> RemoteDesktopQuestions() {
+    std::vector<HWND> found;
+    const HMODULE mstscax = GetModuleHandleW(L"mstscax.dll");
+    if (!mstscax) return found;
+    struct Search {
+        HMODULE module;
+        std::vector<HWND>* found;
+    } search{mstscax, &found};
+    EnumThreadWindows(
+        GetCurrentThreadId(),
+        [](HWND h, LPARAM p) -> BOOL {
+            const auto* s = reinterpret_cast<const Search*>(p);
+            wchar_t cls[16] = L"";
+            GetClassNameW(h, cls, 16);
+            if (wcscmp(cls, L"#32770") == 0 && IsWindowVisible(h) &&
+                reinterpret_cast<HMODULE>(GetWindowLongPtrW(h, GWLP_HINSTANCE)) == s->module)
+                s->found->push_back(h);
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&search));
+    return found;
+}
+
+}  // namespace
+
+bool RdpControl::ClosingPending() { return !g_leftovers.empty(); }
+
+void RdpControl::FinishClosing() {
+    for (void* p : std::vector<void*>(g_leftovers)) {
+        auto* l = static_cast<Leftover*>(p);
+        KillTimer(l->hwnd, kLeftoverTimer);
+        TearDown(l->control, l->site, l->hwnd);
+        delete l;
+    }
+    g_leftovers.clear();
+}
+
+void RdpControl::TearDown(IUnknown* control, Site* site, HWND hwnd) {
+    if (control) {
+        auto* ole = static_cast<IOleObject*>(control);
+        Rdp::IMsRdpClient9* client = nullptr;
+        if (SUCCEEDED(control->QueryInterface(Rdp::IID_IMsRdpClient9, reinterpret_cast<void**>(&client)))) {
+            client->Disconnect();
+            client->Release();
+        }
+        ole->Close(OLECLOSE_NOSAVE);
+        ole->SetClientSite(nullptr);
+        control->Release();
+    }
+    if (site) site->Release();
+    if (hwnd) DestroyWindow(hwnd);
+}
+
+// Torn down now if none of Remote Desktop's questions is up (one being up means Remote Desktop is in a message loop
+// of its own, and carries on in the control after it); otherwise later, by LeftoverTimer, once they have gone.
+void RdpControl::Leave(IUnknown* control, Site* site, HWND hwnd) {
+    if (RemoteDesktopQuestions().empty() || !hwnd) {
+        TearDown(control, site, hwnd);
+        return;
+    }
+    g_leftovers.push_back(new Leftover{control, site, hwnd});
+    SetTimer(hwnd, kLeftoverTimer, 250, LeftoverTimer);
+}
+
+void CALLBACK RdpControl::LeftoverTimer(HWND hwnd, UINT, UINT_PTR id, DWORD) {
+    if (id != kLeftoverTimer || !RemoteDesktopQuestions().empty()) return;  // not yet
+    KillTimer(hwnd, kLeftoverTimer);
+    for (auto it = g_leftovers.begin(); it != g_leftovers.end(); ++it) {
+        auto* l = static_cast<Leftover*>(*it);
+        if (l->hwnd != hwnd) continue;
+        g_leftovers.erase(it);
+        TearDown(l->control, l->site, l->hwnd);
+        delete l;
+        return;
+    }
+}
+
+RdpControl::~RdpControl() {
+    --g_alive;
+    const std::vector<HWND> questions = RemoteDesktopQuestions();
+    if (inConnect_ || !questions.empty()) {
+        // Closed while one of Remote Desktop's questions is up (the computer's certificate): Remote Desktop is in a
+        // message loop of its own, and carries on in the control once it is answered, so the control and its window
+        // can't be torn down now. They are taken out of the pane, and torn down once the question has gone: by
+        // Connect, if it is Remote Desktop's Connect that asks, or else by LeftoverTimer. The question is answered No
+        // (closed) if it can only be this connection's: with other Remote Desktop sessions about, it could be theirs.
+        if (g_alive == 0)
+            for (HWND q : questions) PostMessageW(q, WM_CLOSE, 0, 0);  // a dialog's Cancel: here, No
+        StopEvents();
+        IUnknown* control = control_;
+        Site* site = site_;
+        HWND hwnd = hwnd_;
+        control_ = nullptr;
+        site_ = nullptr;
+        hwnd_ = nullptr;
+        if (hwnd) {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);  // its messages no longer come here
+            ShowWindow(hwnd, SW_HIDE);
+            SetParent(hwnd, nullptr);  // out of the pane, which is going
+        }
+        if (inConnect_) {
+            inConnect_->destroyed = true;
+            inConnect_->control = control;
+            inConnect_->site = site;
+            inConnect_->hwnd = hwnd;
+            inConnect_ = nullptr;
+        } else {
+            Leave(control, site, hwnd);
+        }
+    }
+    Shutdown();
+}
+
+// Nothing more from the control comes here: its events unadvised, and the site's way back cleared.
+void RdpControl::StopEvents() {
+    ending_ = true;
+    status_ = [](const std::string&) {};
+    ended_ = nullptr;
+    if (control_ && cookie_) {
+        IConnectionPointContainer* points = nullptr;
+        if (SUCCEEDED(control_->QueryInterface(IID_IConnectionPointContainer, reinterpret_cast<void**>(&points)))) {
+            IConnectionPoint* point = nullptr;
+            if (SUCCEEDED(points->FindConnectionPoint(Rdp::DIID_IMsTscAxEvents, &point))) {
+                point->Unadvise(cookie_);
+                point->Release();
+            }
+            points->Release();
+        }
+    }
+    cookie_ = 0;
+    if (site_) site_->Detach();
+}
 
 bool RdpControl::Start(HWND over, std::string& error) {
     HINSTANCE module = nullptr;
@@ -264,7 +420,19 @@ void RdpControl::Connect() {
     }
     SecureZeroMemory(connection_.password.data(), connection_.password.size());
     connection_.password.clear();
+    // Remote Desktop's Connect can run a message loop of its own (asking about the computer's certificate), in which
+    // the tab may be closed and this deleted; `client` keeps the control itself alive until it is released here.
+    InConnect waiting;
+    inConnect_ = &waiting;
     const HRESULT hr = client->Connect();
+    if (waiting.destroyed) {
+        // Deleted meanwhile (see the destructor): only what it handed over is left, torn down now that Remote
+        // Desktop's Connect has returned (or later, if another of its questions is up). Nothing of `this` is touched.
+        client->Release();
+        Leave(waiting.control, waiting.site, waiting.hwnd);
+        return;
+    }
+    inConnect_ = nullptr;
     client->Release();
     if (FAILED(hr)) {
         status_("Remote Desktop couldn't start the connection.");
@@ -398,23 +566,9 @@ LRESULT RdpControl::OnMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
 }
 
 void RdpControl::Shutdown() {
-    ending_ = true;
-    status_ = [](const std::string&) {};
-    ended_ = nullptr;
+    StopEvents();
     if (control_) {
         IOleObject* ole = static_cast<IOleObject*>(control_);
-        if (cookie_) {
-            IConnectionPointContainer* points = nullptr;
-            if (SUCCEEDED(ole->QueryInterface(IID_IConnectionPointContainer, reinterpret_cast<void**>(&points)))) {
-                IConnectionPoint* point = nullptr;
-                if (SUCCEEDED(points->FindConnectionPoint(Rdp::DIID_IMsTscAxEvents, &point))) {
-                    point->Unadvise(cookie_);
-                    point->Release();
-                }
-                points->Release();
-            }
-            cookie_ = 0;
-        }
         Rdp::IMsRdpClient9* client = nullptr;
         if (connected_ && SUCCEEDED(ole->QueryInterface(Rdp::IID_IMsRdpClient9, reinterpret_cast<void**>(&client)))) {
             client->Disconnect();
@@ -425,8 +579,7 @@ void RdpControl::Shutdown() {
         Release(control_);
     }
     if (site_) {
-        site_->Detach();
-        site_->Release();
+        site_->Release();  // detached by StopEvents
         site_ = nullptr;
     }
     if (hwnd_) {

@@ -134,12 +134,21 @@ int Load(const TnHostApi* host, char*, size_t) {
     return 1;
 }
 
+// Not while a closed session's control waits for one of Remote Desktop's questions to go: its timer is in this DLL.
+int CanUnload(char* why, size_t size) {
+    if (!RdpControl::ClosingPending()) return 1;
+    plugin::CopyOut("A closed Remote Desktop session is still waiting for Remote Desktop's question to be answered.",
+                    why, size);
+    return 0;
+}
+
 void Unload() {
     for (Running* r : std::vector<Running*>(g_running.begin(), g_running.end())) {
         r->control.reset();
         delete r;
     }
     g_running.clear();
+    RdpControl::FinishClosing();  // as a last resort (Termi-nous closing): nothing of the DLL may be left waiting
     g_hosts.clear();
     plugin::Host() = nullptr;
 }
@@ -286,7 +295,7 @@ const TnPlugin kPlugin = {
     "hosts, and any other computer, with Remote Desktop's recent list.",
     "1.0",
     Load,
-    nullptr,
+    CanUnload,
     Unload,
     Sections,
     Profiles,

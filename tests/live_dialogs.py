@@ -193,6 +193,31 @@ def message_boxes(pid, title='Termi-nous'):
     return found
 
 
+def dialogs_of(pid):
+    """Every visible dialog-class window of process `pid`: [(hwnd, title, [its buttons' texts])]."""
+    found = []
+
+    def each(h, _):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(h, ctypes.byref(owner))
+        if owner.value == pid and class_of(h) == '#32770' and user32.IsWindowVisible(h):
+            buttons = [text_of(c).replace('&', '') for c in children(h) if class_of(c) == 'Button']
+            found.append((h, text_of(h), buttons))
+        return True
+
+    user32.EnumWindows(EnumProc(each), 0)
+    return found
+
+
+def click_button(box, text):
+    """Clicks the button labelled `text` (ignoring &) in `box`; False if it has none."""
+    for c in children(box):
+        if class_of(c) == 'Button' and text_of(c).replace('&', '') == text:
+            user32.PostMessageW(c, BM_CLICK, 0, 0)
+            return True
+    return False
+
+
 def dismiss_box(box):
     """Clicks a message box's first button (its only one, for MB_OK): a WM_COMMAND posted to the box is ignored."""
     buttons = [c for c in children(box) if class_of(c) == 'Button' and user32.IsWindowVisible(c)]
