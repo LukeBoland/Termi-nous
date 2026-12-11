@@ -1,13 +1,14 @@
 # Termi-nous
 
-A drop-down terminal for Windows. A bar of tabs and a terminal slide down from the top of the screen when you need them and back up when you don't. Each tab holds one kind of session: PowerShell, Command Prompt and WSL are built in, and Git Bash, serial, telnet and SSH come from plugins that can be loaded and unloaded while it runs.
+A drop-down terminal for Windows. A bar of tabs and a terminal slide down from the top of the screen when you need them and back up when you don't. Each tab holds one kind of session: PowerShell, Command Prompt and WSL are built in, and 18 plugins add Git Bash, SSH, SFTP, FTP, TFTP, Telnet, Serial, RDP, VNC, Cloud & VMs, Containers, AI Agents, AI Assistant, DOSBox, RCON, Home Assistant, Output Inspector, Everything Search and Password Managers — all loadable and unloadable while Termi-nous runs.
 
-Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It uses no third-party libraries; next to the program it ships Microsoft's own build of ConPTY (`conpty.dll` and `OpenConsole.exe`, MIT-licensed, as Windows Terminal uses it; see [third_party/conpty](third_party/conpty/README.md)), and uses the older one built into Windows if they are missing.
+Termi-nous is a native C++20 program built on ConPTY, Direct2D and DirectWrite. It uses no third-party libraries; next to the program it ships Microsoft's own build of ConPTY (`conpty.dll` and `OpenConsole.exe`, MIT-licensed, as Windows Terminal uses it; see [third_party/conpty](third_party/conpty/README.md)), and uses the older one built into Windows if they are missing.
 
 - [Features](#features)
 - [Requirements](#requirements)
-- [Building](#building)
+- [Installing & Building](#building)
 - [Using Termi-nous](#using-termi-nous)
+- [Production warnings and remote timezones](#production-warnings-and-remote-timezones)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Settings](#settings)
 - [AI agents](#ai-agents)
@@ -15,6 +16,8 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - [FTP](#ftp)
 - [Remote Desktop](#remote-desktop)
 - [VNC](#vnc)
+- [RCON (Game Servers)](#rcon-game-servers)
+- [Home Assistant](#home-assistant)
 - [AI Assistant](#ai-assistant)
 - [File transfers over serial and telnet](#file-transfers-over-serial-and-telnet)
 - [Output Inspector](#output-inspector)
@@ -23,27 +26,32 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 - [Administrator shells](#administrator-shells)
 - [Limitations](#limitations)
 - [Development](#development)
+- [License](#license)
 
 ## Features
 
 - **Drop-down panel** on the monitor with the focused window, the one with the mouse pointer, or a fixed one. It can slide away by itself or stay in view.
-- **One tab per kind of session**, each with a submenu of its open sessions and the new ones you can start. Drag tabs horizontally on the tab bar to reorder them (saved to `sectionOrder`), or reorder and hide them in Settings.
+- **One tab per kind of session**, with multi-resolution icons for every built-in shell and plugin, and a submenu of its open sessions and the new ones you can start. Drag tabs horizontally on the tab bar to reorder them (saved to `sectionOrder`), or reorder and hide them in Settings.
 - **Shells:** Command Prompt, every installed WSL distribution, and every version of PowerShell are found automatically. See [PowerShell versions](#powershell-versions).
 - **Git Bash** (plugin), found where Git for Windows puts it.
 - **AI agents** (plugin): Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, Aider, OpenCode, Hermes, OpenClaw, Goose, OpenHands, Crush, Amp, Kimi CLI, Qwen Code and DeepSeek, installed in Windows or in WSL, each started in the folder you choose. See [AI agents](#ai-agents).
-- **File search** (built in): `Ctrl+Shift+J` (*Find Files...*) finds files and folders by name with Windows Search, together with a scan of the active session's folder. Several words, quoted phrases, `*` and `?` wildcards, `ext:`, `folder:` and `file:` work. A plugin with a search of its own takes over while it can answer: the **Everything Search** plugin does, across all drives with [Everything](https://www.voidtools.com/), while Everything runs (unless `"everything": { "useEverything": false }` is set), and the status line says which search answered. Chosen paths are put into the terminal (translated for WSL and Git Bash, and quoted as the shell needs), `cd`'d to, opened in a new session, opened, shown in Explorer, copied, or, in an SSH session, uploaded with *Upload to SFTP* to the folder the remote files sidebar shows for it (the sidebar opens, and asks first for a folder or a name already there, as a drop on it does). *Start Everything* in the command palette starts Everything when it is installed and not running.
-- **Passwords** (plugin): `Ctrl+Shift+U` types a password or user name from a password manager into the session in use, such as at a login or `sudo` prompt. See [Password managers](#password-managers).
+- **File search** (built in): `Ctrl+Shift+J` (*Find Files...*) finds files and folders by name with Windows Search, together with a scan of the active session's folder. Several words, quoted phrases, `*` and `?` wildcards, `ext:`, `folder:` and `file:` work. A plugin with a search of its own takes over while it can answer: the **Everything Search** plugin does, across all drives with [Everything](https://www.voidtools.com/), while Everything runs (unless `"everything": { "useEverything": false }` is set). The search box placeholder and helper text dynamically reflect the active search provider (`Everything` vs `Windows Search & current folder` vs `Windows Search`). Chosen paths are put into the terminal (translated for WSL and Git Bash, and quoted as the shell needs), `cd`'d to, opened in a new session, opened, shown in Explorer, copied, or, in an SSH session, uploaded with *Upload to SFTP* to the folder the remote files sidebar shows for it (the sidebar opens, and asks first for a folder or a name already there, as a drop on it does). *Start Everything* in the command palette starts Everything when it is installed and not running.
+- **Passwords** (plugin): `Ctrl+Shift+U` types a password or user name from a password manager into the session in use, such as at a login or `sudo` prompt, and lets you save new credentials directly into Windows Credential Manager, Secret Vault, 1Password, Bitwarden, KeePassXC or Keeper. See [Password managers](#password-managers).
 - **DOSBox** (plugin): DOSBox, DOSBox-X and DOSBox Staging in a pane of their own, with a folder of your choice, or a saved game's, as `C:`. See [DOSBox](#dosbox).
 - **Containers** (plugin): a shell in any running Docker or Podman container, from the Containers tab. It uses bash if the container has it, and sh if not. The tab's menu also has, as things stand: *Start Docker* when the engine isn't running (through `docker desktop start`, or by opening Docker Desktop when its CLI can't; Podman's machine through `podman machine start`), *Stop Docker* when it is (asking first when containers are running, as they stop too), and for each container *Stop* while it runs or *Start* when it doesn't, with its status beside it. The list is fetched again when you open the menu, and after starting the engine the tab keeps looking until it answers, showing *Starting Docker...* meanwhile.
-- **Cloud & VMs** (plugin): discovers running Hyper-V virtual machines (connecting via PowerShell Direct or `vmconnect`), AWS Systems Manager (`aws ssm start-session`), Azure Bastion / Azure CLI (`az network bastion ssh` with automatic bastion matching, or `az ssh vm`), and GCP IAP (`gcloud compute ssh --tunnel-through-iap`) in the background, refreshed when opening the tab's menu or via *Look for Hyper-V VMs and Cloud Targets*. Optional `"cloud"` settings configure `awsProfile`, `awsRegion`, `azureBastion`, `azureBastionResourceGroup`, `azureAuthType`, `azureUser`, `gcpProject`, `hypervMode` (`"psdirect"` or `"vmconnect"`), and per-provider enable flags (`hyperv`, `awsSsm`, `azure`, `gcp`).
-- **SSH and telnet hosts** (plugins) saved by name. Hosts in `~/.ssh/config` are listed too. The telnet client is built in.
+- **Cloud & VMs** (plugin): discovers running Hyper-V virtual machines (connecting via PowerShell Direct or `vmconnect`), AWS Systems Manager (`aws ssm start-session`), Azure Bastion / Azure CLI (`az network bastion ssh` with automatic bastion matching, or `az ssh vm`), and GCP IAP (`gcloud compute ssh --tunnel-through-iap`) in the background, refreshed when opening the tab's menu or via *Look for Hyper-V VMs and Cloud Targets*. Supports named cloud scopes (AWS profiles/regions, Azure subscriptions/resource groups/bastions, GCP projects/zones) and saved Cloud hosts with optional production markers and per-host timezones.
+- **SSH and telnet hosts** (plugins) saved by name, with optional production warnings and per-server timezones. Hosts in `~/.ssh/config` are listed too. The telnet client is built in.
 - **SSH tunnels** (SSH plugin): local, remote and SOCKS port forwards through a saved SSH host. They run in the background, can start with Termi-nous, and reconnect when the connection drops.
-- **Remote files** (SSH plugin): a sidebar beside an SSH session lists the files on its host and follows the shell's folder. Download, upload by dragging files onto it, rename, delete and make folders. See [Remote files](#remote-files-sftp).
-- **FTP** (plugin): the files on FTP servers in a window, over TLS (FTPS) unless a site is set to plain FTP: download, upload (also by dropping files onto it), rename, delete and make folders. See [FTP](#ftp).
+- **Remote files & PR diff sync** (SSH plugin): a sidebar beside an SSH session lists the files on its host and follows the shell's folder (download, upload by dragging files onto it, rename, delete and make folders), plus *Sync PR Diff to SSH Host...* to diff a GitHub PR or local `git diff` file list against a remote directory and upload only changed files over SFTP. See [Remote files](#remote-files-sftp).
+- **FTP** (plugin): the files on FTP servers in a window, over TLS (FTPS) unless a site is set to plain FTP: download, upload (also by dropping files onto it), rename, delete and make folders, with production warnings and per-site timezones. See [FTP](#ftp).
 - **TFTP server** (plugin) for loading firmware and configurations onto network devices and saving them back, with a live list of transfers. See [TFTP server](#tftp-server).
 - **Serial ports** (plugin) saved by name, with all the usual line settings. A saved configuration can use a fixed port or ask which one to open.
-- **Remote Desktop** (plugin): RDP sessions in an RDP tab, through Windows' own Remote Desktop control, in their panes. See [Remote Desktop](#remote-desktop).
-- **VNC** (plugin): VNC sessions in a VNC tab, with a client of its own, in their panes. See [VNC](#vnc).
+- **Remote Desktop** (plugin): RDP sessions in an RDP tab, through Windows' own Remote Desktop control, in their panes, with production warnings and per-host timezones. See [Remote Desktop](#remote-desktop).
+- **VNC** (plugin): VNC sessions in a VNC tab, with a client of its own, in their panes, with production warnings and per-host timezones. See [VNC](#vnc).
+- **RCON (Game Servers)** (plugin): Source/Minecraft/Factorio/CS2/Ark RCON consoles in an RCON tab with saved servers, credentials, production warnings and per-server timezones. See [RCON (Game Servers)](#rcon-game-servers).
+- **Home Assistant** (plugin): embedded Lovelace dashboards (via WebView2) and quick entity controls in a Home Assistant tab, supporting saved credentials or directly stored Long-Lived Access Tokens. See [Home Assistant](#home-assistant).
+- **Production warnings & per-server remote timezones:** mark any remote host/profile as Production to display a persistent high-contrast red **⚠ PRODUCTION** banner and header/border, and configure a per-server remote timezone (`UTC`, `America/New_York`, `Europe/London`, `Asia/Tokyo`, `UTC+9`, etc.) to show a live remote clock badge in every session. See [Production warnings and remote timezones](#production-warnings-and-remote-timezones).
+- **Unified Settings & About screen:** scrollable vertical navigation rail with 24×24 icons uniting General, searchable Shortcuts, Plugins, About (GNU GPLv3 link, copyright and third-party licenses), and every loaded plugin's own settings tab.
 - **AI Assistant** (plugin): a chat with Claude, Gemini or a local model (Ollama, LM Studio, Foundry Local) beside the terminal, shown the session's output with secrets masked, and commands suggested from a description and typed at the prompt for you to run. See [AI Assistant](#ai-assistant).
 - **File transfers** over serial and telnet: XMODEM, YMODEM and ZMODEM, sending and receiving, with ZMODEM downloads starting by themselves; and a hex view of what arrives. See [File transfers over serial and telnet](#file-transfers-over-serial-and-telnet).
 - **Plugins:** each of those is a DLL that can be loaded and unloaded from the settings while Termi-nous runs, and you can write your own. See [Plugins](#plugins).
@@ -66,6 +74,8 @@ Termi-nous is a native C++ program built on ConPTY, Direct2D and DirectWrite. It
 Optional: Git for Windows in Program Files for Git Bash, the OpenSSH client for SSH, and WSL for Linux.
 
 ## Building
+
+Prebuilt Windows x64 MSI installers are available on the [GitHub Releases](https://github.com/LukeBoland/Termi-nous/releases) page. To build from source:
 
 ### Visual Studio
 
@@ -222,6 +232,15 @@ Termi-nous exposes a Windows UI Automation provider (`IRawElementProviderSimple`
 
 *Save the Open Sessions as a Workspace...*, in the command palette, asks for a name and keeps every open session under it: its tabs, split panes, folders, titles and profiles. *Open Workspace: name* then opens them all again, alongside the sessions already open, so a workspace is also a group of sessions to start together (the morning's servers, a project's shells). Saving under a name that is there already replaces it; *Delete Workspace: name* removes one, leaving its sessions open. They are kept in `%APPDATA%\Termi-nous\workspaces.json`, apart from `workspace.json`, which holds the sessions open when Termi-nous last closed.
 
+## Production warnings and remote timezones
+
+Any remote host or profile (SSH, FTP, RDP, VNC, Telnet, Cloud & VMs, RCON, Home Assistant, or custom profiles in `settings.json`) can be configured with two safety and operational markers:
+
+- **Production warning (`"production": true`):** displays a persistent, high-contrast red **⚠ PRODUCTION** warning banner and header/border on the session (and a **PROD** pill in section submenus and the session launcher) so you never mistake a production system for dev or staging.
+- **Per-server remote timezone (`"timezone": "America/New_York"`):** accepts IANA names (`UTC`, `America/New_York`, `Europe/London`, `Australia/Sydney`, `Asia/Tokyo`, etc.), Windows timezone names, or fixed UTC offsets (`UTC+9`, `UTC-05:30`), and displays the live remote local time beside the session title.
+
+Serial port presets intentionally omit production warnings and remote timezones.
+
 ## Keyboard shortcuts
 
 All of these can be changed under **Settings > Shortcuts**, or in `keybindings`. The first three work in every program, and the rest in the panel. A plugin's commands are named after it, such as `ssh.toggleFileSidebar`.
@@ -285,18 +304,22 @@ How: PowerShell is started with `-NoExit -EncodedCommand`, which wraps its `prom
 
 ## Settings
 
-Press `Ctrl+Alt+Space`.
+Press `Ctrl+Alt+Space`. All core settings and loaded plugins are unified in a single dialog with a scrollable vertical navigation list and 24×24 icons:
 
-- **General:** which tabs to show and in what order, auto-hide, starting Termi-nous when you sign in to Windows, *Open in Termi-nous* in Explorer's menu for folders, drives and a folder's background (on Windows 11, under *Show more options*), and which monitor to use. Started at sign-in, it waits in the notification area (a pinned tab bar shows) until you press the hotkey. The setting is Windows' own startup entry, so Task Manager's *Startup apps* page shows it and can turn it off too. A hidden tab takes up no shortcut key. If a session of that kind is open, its tab is shown at the end until you close it.
-- **Shortcuts:** select an action, click the box and press the new keys. (Elsewhere in the dialog, `Ctrl+Tab` and `Ctrl+Shift+Tab`, or `Ctrl+Page Down` and `Ctrl+Page Up`, change page; the box takes them as keys.)
-- **Plugins:** which are loaded, and each one's own settings. See [Plugins](#plugins).
+- **General:** which tabs to show and in what order (listing all active built-in and plugin tabs cleanly), auto-hide, starting Termi-nous when you sign in to Windows, *Open in Termi-nous* in Explorer's menu for folders, drives and a folder's background (on Windows 11, under *Show more options*), and which monitor to use. Started at sign-in, it waits in the notification area (a pinned tab bar shows) until you press the hotkey. The setting is Windows' own startup entry, so Task Manager's *Startup apps* page shows it and can turn it off too. A hidden tab takes up no shortcut key. If a session of that kind is open, its tab is shown at the end until you close it.
+- **Shortcuts:** type in the **Search** box to filter by action name or key chord (use Up/Down to select and Enter to focus the key-capture box), click the capture box and press the new keys. (Elsewhere in the dialog, `Ctrl+Tab` and `Ctrl+Shift+Tab`, or `Ctrl+Page Down` and `Ctrl+Page Up`, change page; the capture box takes them as keys.)
+- **Plugins:** tick or untick plugins to load or unload them live, double-click a loaded plugin to jump to its settings tab, or open the `plugins` folder.
+- **About:** version info, clickable links to [GNU GPLv3](https://www.gnu.org/licenses/gpl-3.0.html) and the GitHub repository, a button to view the local `LICENSE` file, copyright notice (`Luke Boland — 2026`), and full third-party license attributions. Also reachable from the Command Palette (*About Termi-nous...*) and the notification area icon menu.
+- **Plugin tabs:** each loaded plugin appears directly below the divider on the left with its own icon, settings overview, and management actions (via Plugin API v9).
 
-The plugins have windows of their own for what they keep, opened with *Settings...* on the Plugins page, from the command palette, or with *Add a host...* and the like in their tab's submenu:
+Plugins also open focused editor dialogs from their settings tabs, the command palette, or their tab's submenu:
 
-- **SSH Hosts and Tunnels:** SSH hosts, with an optional user name and key file, jump hosts to go through first (*Jump via*, as `ssh -J` takes them: `[user@]host[:port]`, several separated by commas) and agent forwarding, and port forwards through them. The jump hosts' keys come from `~/.ssh/config`, the SSH agent or the usual key files (`~/.ssh/id_*`), as ssh uses the key file for the host itself only. Tunnels and the files sidebar go through the jump hosts too. Passwords are never stored. See [SSH tunnels](#ssh-tunnels).
+- **SSH Hosts and Tunnels:** SSH hosts, with an optional user name, key file, jump hosts (*Jump via*, as `ssh -J` takes them: `[user@]host[:port]`, several separated by commas), agent forwarding, production warning, remote timezone, and port forwards through them. The jump hosts' keys come from `~/.ssh/config`, the SSH agent or the usual key files (`~/.ssh/id_*`), as ssh uses the key file for the host itself only. Tunnels and the files sidebar go through the jump hosts too. Passwords are never stored. See [SSH tunnels](#ssh-tunnels).
 - **SSH Keys & Known Hosts** (*SSH Keys & Known Hosts...* in the SSH menu or command palette): lists private keys in `~/.ssh` (or the folder named in `"sshDirectory"`) with their algorithm, passphrase protection, SHA-256 fingerprint and comment; generates Ed25519, RSA 4096, ECDSA 256, and FIDO2 (`ed25519-sk`, `ecdsa-sk`) keys through `ssh-keygen`; imports existing private keys with owner-only Windows file permissions (deriving `.pub` automatically when unencrypted); copies public keys to the clipboard; deletes keys after asking; and lists or removes entries from `known_hosts` without touching comments or other hosts.
-- **Telnet Hosts:** telnet hosts and their ports.
+- **Telnet Hosts:** telnet hosts, ports, production warnings and remote timezones.
 - **Serial Ports:** named serial configurations, with a fixed port or *Ask each time*.
+- **Cloud & VMs:** named cloud scopes (AWS profiles/regions, Azure subscriptions/resource groups/bastions, GCP projects/zones) and saved Cloud hosts.
+- **RCON Servers & Home Assistant Dashboards:** see [RCON (Game Servers)](#rcon-game-servers) and [Home Assistant](#home-assistant).
 - **TFTP Server:** see [TFTP server](#tftp-server).
 
 Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain comments and trailing commas. The dialog changes only the settings you change. Use *Reload settings.json* in the command palette after editing the file by hand. The open tabs are kept in `workspace.json` next to it.
@@ -334,8 +357,8 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `logDirectory` | `Documents\Termi-nous Logs` | Where asciicast recordings and `audit.jsonl` go |
 | `auditLogging` | `false` | Append timestamped session lifecycle and redacted command events to `audit.jsonl` (also per-profile) |
 | `connectionBooks` | `[]` | Shared JSONC connection book files synced on startup and via *Sync Shared Connection Books* |
-| `cloud` | `{}` | Optional settings for the Cloud & VMs plugin (`hyperv`, `awsSsm`, `azure`, `gcp`, `hypervMode`, `awsProfile`, `awsRegion`, `azureBastion`, `azureBastionResourceGroup`, `azureAuthType`, `azureUser`, `gcpProject`) |
-| `hosts`, `tunnels`, `telnetHosts`, `serialPorts`, `tftp` | | Written by the plugins' windows |
+| `cloud` | `{}` | Settings for the Cloud & VMs plugin (`hyperv`, `awsSsm`, `azure`, `gcp`, `hypervMode`, `awsProfile`, `awsRegion`, `azureBastion`, `azureBastionResourceGroup`, `azureAuthType`, `azureUser`, `gcpProject`, `scopes`, `hosts`) |
+| `hosts`, `tunnels`, `telnetHosts`, `serialPorts`, `rdpHosts`, `vncHosts`, `ftpSites`, `rconHosts`, `homeAssistant`, `tftp` | | Written by the plugins' windows |
 | `disabledPlugins` | | Plugins not to load, by id, written by the Plugins page |
 | `profiles`, `defaults` | | Your own profiles, and settings they all share |
 | `schemes` | | Your own colour schemes. *Campbell*, *One Half Light*, *High Contrast* and *Dracula* are built in |
@@ -394,6 +417,14 @@ Press `Ctrl+Shift+L` in an SSH session, or choose *Toggle Remote Files Sidebar* 
 - The buttons along the top go up a folder, refresh, upload and close. A transfer shows its progress at the bottom, with a button to cancel it.
 
 The sidebar opens its own SSH connection, with the same host, user, port and key as the session. If it needs a password or a key's passphrase, a small box asks for it; see [Passwords for tunnels and files](#passwords-for-tunnels-and-files). Sessions that run a command of their own, such as `ssh host -t tmux`, can't show their files. Links inside folders are skipped rather than followed, and remote names that Windows doesn't allow, such as `what?.txt`, are saved with `_` in place of the characters it refuses.
+
+### PR diff and selective SFTP upload
+
+Choose *Sync PR Diff to SSH Host...* in the SSH submenu or command palette to compare a pull request's changed files against a remote directory over SSH and upload only what changed:
+
+- **Source of file list:** fetch a GitHub PR's changed files via `gh pr view <number> --json files` (or PR URL), or diff your local git branch against a base ref (`git diff --name-status`).
+- **Remote comparison:** compares each PR file against the remote SSH directory's file listing (checking existence, size, and status — modified, added, missing, or identical) and pre-selects only the changed/missing files.
+- **Selective upload:** uploads the checked files over SFTP directly into their matching relative paths on the SSH host, creating remote parent directories as needed.
 
 ## SSH tunnels
 
@@ -457,6 +488,20 @@ The *VNC* tab (`Ctrl+Alt+F12`) opens VNC sessions in panes, with a VNC client of
   { "name": "Kiosk", "host": "kiosk.example.com", "viewOnly": true }
 ]
 ```
+
+## RCON (Game Servers)
+
+The *RCON* tab connects to Source RCON game servers (Minecraft, Counter-Strike 2, Factorio, Ark: Survival Evolved, TF2, Palworld and other Source RCON-compatible servers) directly inside a terminal pane with a native RCON TCP client (`rcon.dll`):
+
+- Save servers under *RCON Servers...* (or *Add a server...* in the RCON submenu) with host, port (default `25575` / `27015`), optional saved password reference (`vault:`, `cred:`, or password manager entry), production warning, and per-server remote timezone.
+- Supports multi-packet responses, command history, and masked password prompts if no credential reference is configured.
+
+## Home Assistant
+
+The *Home Assistant* tab embeds your Home Assistant Lovelace dashboards directly inside Termi-nous panes using the Windows Edge WebView2 runtime (`homeassistant.dll`) alongside quick entity state inspection and service controls:
+
+- Configure dashboards in *Home Assistant Dashboards...* with the instance URL, dashboard path (e.g. `/lovelace/0`), optional production warning and remote timezone.
+- **Authentication:** authenticate using either a credential manager reference (`vault:`, `cred:`, 1Password, Bitwarden, KeePassXC, Keeper) **or** a directly saved Long-Lived Access Token (masked in the dialog with a *Show* toggle; automatically stripped when exporting a shared Connection Book).
 
 ## AI Assistant
 
@@ -552,7 +597,7 @@ Press `Ctrl+Shift+U` at a password prompt, find the entry, and choose *Type pass
 - **Dashlane,** through its CLI, `dcli`, logged in once in a terminal (`dcli sync`), with the master password kept by it as it offers to.
 - **Keeper,** through Keeper Commander's CLI (`keeper`), with persistent login turned on (`keeper shell`, then `this-device persistent_login on`). Set `"passwordManagers": { "keeperConfig": "C:\\path\\to\\config.json" }` if your Keeper config file isn't in the default location. Supports both v2 and v3 typed Keeper login/server/database/PAM records.
 
-A saved SSH, RDP or VNC host or FTP site can also sign in with a password manager's entry (*Password from*, `keepass:...`, `bw:...` and so on; see [Remote Desktop](#remote-desktop)); for SSH, its tunnels' and files sidebar's password box offers to fill from it.
+A saved SSH, RDP, VNC, RCON or Home Assistant host or FTP site can also sign in with a password manager's entry (*Password from*, `keepass:...`, `bw:...` and so on; see [Remote Desktop](#remote-desktop)); for SSH, its tunnels' and files sidebar's password box offers to fill from it. You can also save new credentials directly into Windows Credential Manager (`cred:`), the built-in Secret Vault (`vault:`), or configured external password managers (1Password, Bitwarden, KeePassXC, Keeper) via **Save new...** in any credential chooser or **Save Credential...** in **Settings > Password Managers**.
 
 Choosing an entry is the approval for that one use. The password is typed into that session alone: not into other panes (it refuses while typing goes to all of them), not into the command history, not onto the clipboard, and never shown or saved. Buffers that held it are wiped. A program that shows what you type, such as a serial session with local echo, shows it as it would show your typing.
 
@@ -607,20 +652,22 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 | AI Assistant | `assistant.dll` | The AI Assistant panel, suggested commands, and the assistant's settings |
 | VNC | `vnc.dll` | The VNC tab: VNC sessions with a client of its own, in their panes, and the VNC Hosts window |
 | Remote Desktop | `rdp.dll` | The RDP tab: Remote Desktop sessions through Windows' own Remote Desktop control, in their panes, and the Remote Desktop Hosts window |
-| Password Managers | `vault.dll` | Typing a password from Windows Credential Manager, 1Password, Bitwarden, KeePassXC, Dashlane or Keeper |
+| Password Managers | `vault.dll` | Typing and saving passwords across Windows Credential Manager, Secret Vault, 1Password, Bitwarden, KeePassXC, Dashlane and Keeper |
+| RCON | `rcon.dll` | The RCON tab: Source/Minecraft/Factorio/CS2/Ark game server RCON consoles and saved server manager |
+| Home Assistant | `homeassistant.dll` | The Home Assistant tab: embedded Lovelace dashboards (WebView2) and quick entity controls |
 | Serial | `serial.dll` | The Serial tab, saved serial configurations, the Serial Ports window, file transfers and the hex view |
-| SSH | `ssh.dll` | The SSH tab, saved hosts and those in `~/.ssh/config`, tunnels and the remote files sidebar |
+| SSH | `ssh.dll` | The SSH tab, saved hosts and those in `~/.ssh/config`, tunnels, remote files sidebar and PR diff SFTP sync |
 | Telnet | `telnet.dll` | The Telnet tab, its client, the Telnet Hosts window, file transfers and the hex view |
 | FTP | `ftp.dll` | FTP sites and their files, over TLS or plain |
 | TFTP Server | `tftp.dll` | The TFTP server and its window |
 
-**Settings > Plugins** lists them. Untick one to unload it at once, and tick it to load it again; Termi-nous remembers which are off. Unloading a plugin takes away its tab, menus, commands and windows. Sessions it runs itself, serial and telnet, are closed after asking; sessions it only started, such as Git Bash or SSH in a terminal, keep running. Unloading the SSH plugin stops its tunnels. The TFTP server won't unload while a transfer is under way.
+**Settings > Plugins** lists all 18 plugins with their icons. Untick one to unload it at once, and tick it to load it again; Termi-nous remembers which are off. Each loaded plugin also appears as its own vertical tab on the left side of the Settings dialog. Unloading a plugin takes away its tab, menus, commands and windows. Sessions it runs itself, serial and telnet, are closed after asking; sessions it only started, such as Git Bash or SSH in a terminal, keep running. Unloading the SSH plugin stops its tunnels. The TFTP server won't unload while a transfer is under way.
 
 ### Writing a plugin
 
 A plugin is a DLL that exports one function, `TnGetPlugin`, returning a table of what it offers. The plain C interface is in [include/TermiNousPlugin.h](include/TermiNousPlugin.h). Its comments say what each part does, and these are the main rules:
 
-- A plugin can add tabs (sections), profiles, submenu rows, commands with default shortcuts, a choice to make each time a profile opens (such as which serial port, or a folder), marks at the end of the tab bar, modeless windows, a side panel beside the terminals (one is shown at a time: the latest, with the one before it coming back when it goes), and sessions of its own that it reads and writes, or that show another program's window in their pane. It can read the text of the session in use: the selection, the last command's output, the screen or all of it, and tell which of its own sessions is in use. From plugin API 4, each session has a number, and a plugin can read any open session's state (alive, its folder, how many prompts its shell has marked, the last exit code, whether it is at an empty prompt), read its text, and type into it alone without changing the session in use. From plugin API 5, a plugin can ask another to do a named action (`InvokePluginAction`, answered by the other's `HandleAction`), as Find Files asks the SSH plugin to `upload` paths, one a line. From plugin API 6, a plugin's `SearchFiles` can take over Find Files' search (as Everything Search does while Everything runs), returning 0 to leave a query to the built-in Windows Search. From plugin API 7, a plugin can read the saved password a host names (`ReadSavedPassword`: `vault:`, `cred:`, or a password manager's entry) and let the user choose one (`ChooseSavedPassword`); a plugin that holds secrets answers with `ListSecrets` and `ReadSecret`, as Password Managers does for 1Password, Bitwarden, KeePassXC, Dashlane and Keeper.
+- A plugin can add tabs (sections), profiles, submenu rows, commands with default shortcuts, a choice to make each time a profile opens (such as which serial port, or a folder), marks at the end of the tab bar, modeless windows, a side panel beside the terminals (one is shown at a time: the latest, with the one before it coming back when it goes), and sessions of its own that it reads and writes, or that show another program's window in their pane. It can read the text of the session in use: the selection, the last command's output, the screen or all of it, and tell which of its own sessions is in use. From plugin API 4, each session has a number, and a plugin can read any open session's state (alive, its folder, how many prompts its shell has marked, the last exit code, whether it is at an empty prompt), read its text, and type into it alone without changing the session in use. From plugin API 5, a plugin can ask another to do a named action (`InvokePluginAction`, answered by the other's `HandleAction`), as Find Files asks the SSH plugin to `upload` paths, one a line. From plugin API 6, a plugin's `SearchFiles` can take over Find Files' search (as Everything Search does while Everything runs; an empty-query probe with `maxResults == 0` reports the active provider name), returning 0 to leave a query to the built-in Windows Search. From plugin API 7, a plugin can read the saved password a host names (`ReadSavedPassword`: `vault:`, `cred:`, or a password manager's entry) and let the user choose one (`ChooseSavedPassword`); a plugin that holds secrets answers with `ListSecrets` and `ReadSecret`, as Password Managers does for 1Password, Bitwarden, KeePassXC, Dashlane and Keeper. From plugin API 8, profiles and active sessions carry `production` and `timezone` metadata. From plugin API 9, plugins expose unified Settings tabs via `GetSettingsTab` and `RunSettingsAction`, and credential managers can accept newly saved secrets via `ListSaveTargets` and `SaveSecret`.
 - Termi-nous calls a plugin only on its window's thread. A plugin's own threads may write a session's output at any time, but anything else has to be handed to the window's thread first, such as with a message-only window of the plugin's own.
 - `Unload` must leave nothing running: no threads, windows, timers or callbacks. The DLL is freed when it returns.
 - Strings are UTF-8, and settings are read and written as JSON text, one top-level key of `settings.json` at a time.
@@ -646,30 +693,28 @@ Before relying on this, know that:
 - **Serial sessions** haven't been tested with real hardware.
 - **SSH passwords** are asked for by the OpenSSH client. Key passphrases have been tested, in SSH tabs and through the password box for tunnels and the sidebar; password logins themselves haven't.
 
-[progress.MD](progress.MD) lists what is done and remaining polish items, and [features.MD](features.MD) is the full specification.
-
 ## Development
 
 | File | Contents |
 |---|---|
 | `src/Terminal` | Terminal emulator (portable) |
 | `src/Json`, `src/Utf.h` | JSON with comments, text encoding (portable) |
-| `src/Config` | Settings, profiles, shortcuts, finding shells |
+| `src/Config`, `src/Timezone` | Settings, profiles, shortcuts, finding shells, and per-server remote timezone clock formatting |
 | `src/FindFiles`, `src/FileSearch`, `src/ShellPaths` | The Find Files window, Windows Search and the folder scan, and paths as each shell wants them |
 | `src/Workspace` | Tabs, sections, split panes, saving the workspace |
 | `src/Session`, `src/PacedWriter` | Panes, and shells in a pseudoconsole |
 | `src/Elevated` | Administrator shells and their helper |
 | `src/KeyHook` | Shortcuts that other programs hold |
-| `src/Renderer` | Drawing with Direct2D and DirectWrite |
+| `src/Renderer` | Drawing with Direct2D and DirectWrite (including cached tab bar icons) |
 | `src/AppWindow`, `src/TabBar`, `src/DetachedWindow` | The terminal window, drop-down tab bar, hotkeys, and standalone detached tab/pane windows |
-| `src/SettingsDialog`, `src/DialogKit.h` | Settings, and helpers for dialogs |
+| `src/SettingsDialog`, `src/DialogKit.h`, `src/PluginIcons.h`, `src/icons/` | Unified scrollable Settings & About dialog, dialog helpers, and multi-resolution `.ico` assets |
 | `src/Theme`, `src/IconPack`, `src/Accessibility` | UI chrome palettes (`dark`/`light`/`highContrast`), background pictures, scheme import/export, icon packs, and Windows UI Automation screen reader support |
 | `src/SecretVault`, `src/SecretVaultDialog`, `src/AuditLog`, `src/ConnectionBook` | Built-in Credential Manager Secret Vault (`vault:<name>`), structured `audit.jsonl` logging, and shared JSONC connection books |
 | `src/Plugins`, `src/PluginHost` | Loading plugins, and what Termi-nous does for them |
-| `include/TermiNousPlugin.h` | The plugin interface |
+| `include/TermiNousPlugin.h` | The plugin interface (API v9) |
 | `plugins/PluginKit.h` | C++ helpers for plugins |
 | `plugins/agents` | AI agents: finding them, natively and in WSL, and choosing a folder |
-| `plugins/cloud` | Cloud & VMs: Hyper-V VMs, AWS SSM, Azure Bastion / Azure CLI, and GCP IAP discovery |
+| `plugins/cloud` | Cloud & VMs: Hyper-V VMs, AWS SSM, Azure Bastion / Azure CLI, GCP IAP discovery, named scopes and saved cloud hosts |
 | `plugins/containers` | Docker and Podman containers |
 | `plugins/inspector` | The Output Inspector: reading JSON, YAML, CSV, column tables and Markdown (`Structured`), and its panel |
 | `plugins/dosbox` | DOSBox: finding it, games, and its command line |
@@ -678,9 +723,11 @@ Before relying on this, know that:
 | `tests/xfer_peer.cpp` | A telnet server on loopback that sends and receives files, for testing transfers without a device |
 | `plugins/everything` | Searching with Everything (its IPC), answering Find Files through `SearchFiles` |
 | `plugins/gitbash` | Git Bash |
-| `plugins/vault` | Password managers: Credential Manager, 1Password, Bitwarden, KeePassXC, Dashlane and Keeper |
+| `plugins/homeassistant` | Home Assistant: embedded WebView2 Lovelace dashboards, quick entity controls, and long-lived token support |
+| `plugins/rcon` | RCON: Source/Minecraft/Factorio/CS2/Ark game server RCON protocol, sessions, and server manager |
+| `plugins/vault` | Password managers: reading and saving across Credential Manager, 1Password, Bitwarden, KeePassXC, Dashlane and Keeper |
 | `plugins/serial` | Serial ports: finding them, configurations, sessions and their window |
-| `plugins/ssh` | SSH hosts, keys and known_hosts, tunnels, SFTP and the files sidebar |
+| `plugins/ssh` | SSH hosts, keys and `known_hosts`, tunnels, SFTP, the files sidebar, and PR diff selective upload (`PrSync`) |
 | `plugins/telnet` | Telnet protocol, sessions and hosts |
 | `plugins/ftp` | The FTP client (TLS through SChannel) and its window |
 | `plugins/tftp` | The TFTP server and its window |
@@ -705,4 +752,10 @@ ctest --test-dir build
 
 ## License
 
-Termi-nous is licensed under the [GNU General Public License v3.0](LICENSE). The bundled ConPTY binaries (`conpty.dll` and `OpenConsole.exe`) are from Microsoft's Windows Terminal project and are MIT-licensed ([third_party/conpty/LICENSE](third_party/conpty/LICENSE)).
+Copyright © 2026 Luke Boland. Termi-nous is licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`).
+
+### Third-Party Inclusions & Attributions
+
+- **Microsoft Windows Console ConPTY** (`conpty.dll`, `OpenConsole.exe`): from [microsoft/terminal](https://github.com/microsoft/terminal), MIT-licensed ([third_party/conpty/LICENSE](third_party/conpty/LICENSE)).
+- **Microsoft Visual C++ Redistributable Runtime**: bundled in the Windows MSI installer under the Microsoft Visual Studio Software License Terms.
+- **Icons & Brand Marks**: Git, Home Assistant, and Docker icons are adapted from [Simple Icons](https://simpleicons.org) (CC0 1.0 Universal); the Git Logo by Jason Long is licensed under CC BY 3.0; original generic shell, protocol, and utility icons are Copyright © 2026 Luke Boland (`GPL-3.0-or-later`). All third-party product names and trademarks belong to their respective owners.
