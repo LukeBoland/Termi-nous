@@ -57,6 +57,61 @@ def choose(t, number):
     time.sleep(1.0)
 
 
+# --- The Settings dialog's AI Agents page (live_dialogs.py reads it from outside) ---
+from live_dialogs import (BM_CLICK, close_dialog, listview_rows, open_settings, show_page, shot_window,
+                          visible_child)
+
+ID_PLUG_LIST = 222  # a plugin page's rows
+
+
+def settings_page(t, title):
+    """Opens Settings and its page `title`: (dialog, list view of the page's rows), or (dialog, None)."""
+    dialog = open_settings(t)
+    if not dialog or not show_page(dialog, title):
+        return dialog, None
+    return dialog, visible_child(dialog, ctrl_id=ID_PLUG_LIST)
+
+
+def settings_test(t):
+    dialog, lv = settings_page(t, 'AI Agents')
+    t.check(bool(dialog), 'the Settings dialog opened')
+    t.check(bool(lv), 'it has an AI Agents page with its rows')
+    if not lv:
+        if dialog:
+            close_dialog(dialog)
+        return
+    rows = listview_rows(lv, t.proc.pid)
+    print('       rows: %s' % ' | '.join('%s = %s' % (a, b) for a, b in rows), flush=True)
+    shot_window('agents-broken-settings', dialog)
+    broken = {a: b for a, b in rows if a.startswith('Broken: ')}
+    claw = broken.get('Broken: OpenClaw', '')
+    t.check(os.path.join(FOLDER, 'openclaw.exe') in claw and
+            'Invalid executable stub (Error: openclaw native binary not installed.)' in claw,
+            'the page has "Broken: OpenClaw" with its file and the stub\'s message', claw)
+    herm = broken.get('Broken: Hermes', '')
+    t.check(os.path.join(HERMES_BIN, 'hermes.exe') in herm and 'Not a valid 32/64-bit Windows executable' in herm,
+            'the page has "Broken: Hermes" with the program its shim points at', herm)
+    t.check(not any(a in ('Agent: OpenClaw', 'Agent: Hermes') for a, _ in rows),
+            'neither is listed as a detected agent')
+
+    # Mended, then the page's own "Rescan Windows Agents" button.
+    shutil.copyfile(os.path.join(os.environ['SystemRoot'], 'System32', 'where.exe'), os.path.join(FOLDER, 'openclaw.exe'))
+    button = visible_child(dialog, cls='Button', text='Rescan Windows Agents')
+    t.check(bool(button), 'the page has a "Rescan Windows Agents" button')
+    if button:
+        user32.SendMessageW(button, BM_CLICK, 0, 0)
+        time.sleep(1.5)
+        lv = visible_child(dialog, ctrl_id=ID_PLUG_LIST)
+        rows = listview_rows(lv, t.proc.pid) if lv else []
+        print('       rows after rescan: %s' % ' | '.join('%s = %s' % (a, b) for a, b in rows), flush=True)
+        shot_window('agents-broken-settings-rescanned', dialog)
+        names = [a for a, _ in rows]
+        t.check('Broken: OpenClaw' not in names and 'Agent: OpenClaw' in names,
+                'after a rescan, OpenClaw mended is a detected agent and no longer broken')
+        t.check('Broken: Hermes' in names, 'Hermes, still broken, still listed')
+    t.check(close_dialog(dialog), 'Cancel closed the dialog')
+
+
 shutil.rmtree(FOLDER, ignore_errors=True)
 make_broken()
 os.environ['PATH'] = FOLDER + ';' + os.environ.get('PATH', '')
@@ -72,6 +127,10 @@ try:
                 open_menu(t, key)
                 t.shot('agents-broken-probe-F%d' % key, whole_monitor=True)
                 close_menu(t)
+            raise SystemExit(0)
+        if len(sys.argv) > 1 and sys.argv[1] == 'settings':
+            settings_test(t)
+            failures = t.failures
             raise SystemExit(0)
         key = int(sys.argv[1])
         row_openclaw = int(sys.argv[2]) if len(sys.argv) > 2 else 0
