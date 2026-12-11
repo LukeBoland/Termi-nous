@@ -26,6 +26,8 @@ std::string WinHttpError(DWORD code) {
         case ERROR_WINHTTP_TIMEOUT: return "The server took too long to answer.";
         case ERROR_WINHTTP_SECURE_FAILURE: return "The secure connection to the server failed.";
         case ERROR_WINHTTP_CONNECTION_ERROR: return "The connection to the server was lost.";
+        // What a server that stops partway through an answer (it quit or restarted) leaves behind.
+        case ERROR_WINHTTP_INVALID_SERVER_RESPONSE: return "The server stopped answering partway (did it stop or restart?).";
         default: return "The request failed (WinHTTP error " + std::to_string(code) + ").";
     }
 }
