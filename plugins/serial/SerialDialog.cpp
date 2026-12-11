@@ -7,7 +7,6 @@
 #include <cstdlib>
 
 #include "SerialPorts.h"
-#include "Timezone.h"
 #include "Utf.h"
 
 namespace tn {
@@ -17,7 +16,7 @@ namespace {
 enum : WORD {
     kIdName = 140,
     kIdPortName = 180, kIdBaud, kIdDataBits, kIdParity, kIdStopBits, kIdFlow, kIdNewline, kIdCharDelay, kIdLineDelay,
-    kIdEcho, kIdProduction, kIdTimezone,
+    kIdEcho,
     kIdList = 300, kIdAdd, kIdEdit, kIdRemove,
 };
 
@@ -58,7 +57,7 @@ struct SerialEditor {
 
     bool Run(HWND owner) {
         TemplateBuilder t(index < 0 ? L"Add Serial Port" : L"Edit Serial Port",
-                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 244, 214);
+                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 244, 174);
         const DWORD list = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, edit = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWN | CBS_AUTOHSCROLL;
         t.Add(kStatic, L"&Name:", kNoId, SS_LEFT, 10, 12, 50, 9);
         t.Add(kEditBox, L"", kIdName, WS_TABSTOP | ES_AUTOHSCROLL, 64, 10, 170, 13, WS_EX_CLIENTEDGE);
@@ -82,12 +81,8 @@ struct SerialEditor {
         t.Add(kEditBox, L"", kIdLineDelay, WS_TABSTOP | ES_NUMBER, 180, 106, 34, 13, WS_EX_CLIENTEDGE);
         t.Add(kStatic, L"ms", kNoId, SS_LEFT, 218, 108, 16, 9);
         t.Add(kButton, L"S&how what is typed (local echo)", kIdEcho, WS_TABSTOP | BS_AUTOCHECKBOX, 10, 128, 220, 11);
-        t.Add(kStatic, L"Time&zone:", kNoId, SS_LEFT, 10, 146, 50, 9);
-        t.Add(kComboBox, L"", kIdTimezone, edit, 64, 144, 170, 120);
-        t.Add(kButton, L"P&roduction system (show warning banner)", kIdProduction, WS_TABSTOP | BS_AUTOCHECKBOX,
-              10, 164, 220, 11);
-        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 122, 190, 54, 15);
-        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 180, 190, 54, 15);
+        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 122, 150, 54, 15);
+        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 180, 150, 54, 15);
         return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
@@ -135,10 +130,6 @@ struct SerialEditor {
         SetText(hwnd, kIdCharDelay, std::to_string(s.charDelayMs));
         SetText(hwnd, kIdLineDelay, std::to_string(s.lineDelayMs));
         CheckDlgButton(hwnd, kIdEcho, s.localEcho ? BST_CHECKED : BST_UNCHECKED);
-        CheckDlgButton(hwnd, kIdProduction, preset.production ? BST_CHECKED : BST_UNCHECKED);
-        for (const std::string& tz : CommonTimezones())
-            SendDlgItemMessageW(hwnd, kIdTimezone, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(tz).c_str()));
-        SetText(hwnd, kIdTimezone, preset.timezone);
     }
 
     void OnOk() {
@@ -159,8 +150,6 @@ struct SerialEditor {
         s.charDelayMs = std::atoi(GetText(hwnd, kIdCharDelay).c_str());
         s.lineDelayMs = std::atoi(GetText(hwnd, kIdLineDelay).c_str());
         s.localEcho = IsDlgButtonChecked(hwnd, kIdEcho) == BST_CHECKED;
-        p.production = IsDlgButtonChecked(hwnd, kIdProduction) == BST_CHECKED;
-        p.timezone = GetText(hwnd, kIdTimezone);
         std::string error = ValidateSerial(p);
         for (size_t i = 0; error.empty() && i < all->size(); ++i) {
             if (static_cast<int>(i) != index && (*all)[i].name == p.name)

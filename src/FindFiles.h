@@ -27,6 +27,8 @@ struct FindFilesHost {
     std::function<bool(const std::string& query, unsigned maxResults, std::vector<std::pair<std::string, bool>>& matches,
                        std::string& provider)>
         pluginSearch;
+    // Active plugin file-search provider name (e.g. "Everything"), or empty for built-in Windows Search.
+    std::function<std::string()> activeSearchProvider;
 };
 
 // Opens the window, or brings it back with the session in use now.

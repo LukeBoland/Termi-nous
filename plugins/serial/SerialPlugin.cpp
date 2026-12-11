@@ -129,9 +129,7 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
         p.icon = "\xE2\x8C\x81";
         p.color = 0x8E44AD;
         p.sessionName = preset.name.c_str();
-        p.flags = TN_PROFILE_PLUGIN_SESSION | (preset.serial.port.empty() ? TN_PROFILE_CHOOSE_VARIANT : 0) |
-                  (preset.production ? TN_PROFILE_PRODUCTION : 0);
-        p.timezone = preset.timezone.empty() ? nullptr : preset.timezone.c_str();
+        p.flags = TN_PROFILE_PLUGIN_SESSION | (preset.serial.port.empty() ? TN_PROFILE_CHOOSE_VARIANT : 0);
         add(context, &p);
     }
 }
@@ -238,6 +236,33 @@ void SettingsChanged() {
     for (Running* r : g_running) r->transfers->SetAutoReceive(xfer::AutoZmodem() ? xfer::ReceiveFolder() : std::filesystem::path());
 }
 
+void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
+    if (!provide) return;
+    std::vector<std::pair<std::string, std::string>> items;
+    items.push_back({"Saved serial presets", std::to_string(g_presets.size())});
+    for (const SerialPreset& p : g_presets) {
+        std::string v = (p.serial.port.empty() ? std::string("Ask port") : p.serial.port) + "  " + DescribeSerial(p.serial);
+        items.push_back({"Preset: " + p.name, std::move(v)});
+    }
+    const std::vector<std::pair<std::string, std::string>> actions = {
+        {"manage", "Manage Serial Presets..."},
+        {"add", "Add Preset..."},
+    };
+    plugin::ProvideSettingsTab(
+        context, provide, "Serial",
+        "Saved serial COM port presets with speed, framing, flow control, and X/Y/ZMODEM file transfers.",
+        "Presets are stored under \"serialPorts\" in settings.json.", items, actions);
+}
+
+int RunSettingsAction(const char* actionId, void* owner) {
+    if (!actionId) return 0;
+    HWND w = owner ? static_cast<HWND>(owner) : plugin::MainWindow();
+    const std::string id(actionId);
+    if (id == "manage") { EditPresets(w, false); return 1; }
+    if (id == "add") { EditPresets(w, true); return 1; }
+    return 0;
+}
+
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "serial",
@@ -259,6 +284,13 @@ const TnPlugin kPlugin = {
     ShowSettings,
     nullptr,
     SettingsChanged,
+    nullptr,  // VariantChosen
+    nullptr,  // HandleAction
+    nullptr,  // SearchFiles
+    nullptr,  // ListSecrets
+    nullptr,  // ReadSecret
+    GetSettingsTab,
+    RunSettingsAction,
 };
 
 }  // namespace

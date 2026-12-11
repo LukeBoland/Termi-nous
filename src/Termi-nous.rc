@@ -1,13 +1,40 @@
 // The application icon: lowest numeric ID so Explorer uses it as the program icon.
 1 ICON "Termi-nous.ico"
 
+// Settings tab and per-plugin icons (multi-resolution RGBA .ico; see src/PluginIcons.h).
+101 ICON "icons/tab_general.ico"
+102 ICON "icons/tab_shortcuts.ico"
+103 ICON "icons/tab_plugins.ico"
+104 ICON "icons/tab_about.ico"
+105 ICON "icons/sec_powershell.ico"
+106 ICON "icons/sec_cmd.ico"
+107 ICON "icons/sec_wsl.ico"
+110 ICON "icons/agents.ico"
+111 ICON "icons/assistant.ico"
+112 ICON "icons/cloud.ico"
+113 ICON "icons/containers.ico"
+114 ICON "icons/dosbox.ico"
+115 ICON "icons/everything.ico"
+116 ICON "icons/ftp.ico"
+117 ICON "icons/gitbash.ico"
+118 ICON "icons/homeassistant.ico"
+119 ICON "icons/inspector.ico"
+120 ICON "icons/rcon.ico"
+121 ICON "icons/rdp.ico"
+122 ICON "icons/serial.ico"
+123 ICON "icons/ssh.ico"
+124 ICON "icons/telnet.ico"
+125 ICON "icons/tftp.ico"
+126 ICON "icons/vault.ico"
+127 ICON "icons/vnc.ico"
+
 // The program's version information. Windows shows its FileDescription as the program's name where it has no other:
 // in notifications (the source of a Session Finished one), Task Manager and the file's properties.
 #include <winres.h>
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,1,1,0
- PRODUCTVERSION 0,1,1,0
+ FILEVERSION 0,1,2,0
+ PRODUCTVERSION 0,1,2,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS VOS_NT_WINDOWS32
@@ -18,12 +45,14 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
+            VALUE "CompanyName", "Luke Boland"
             VALUE "FileDescription", "Termi-nous"
-            VALUE "FileVersion", "0.1.1"
+            VALUE "FileVersion", "0.1.2"
             VALUE "InternalName", "Termi-nous"
+            VALUE "LegalCopyright", "Copyright (c) 2026 Luke Boland"
             VALUE "OriginalFilename", "Termi-nous.exe"
             VALUE "ProductName", "Termi-nous"
-            VALUE "ProductVersion", "0.1.1"
+            VALUE "ProductVersion", "0.1.2"
         END
     END
     BLOCK "VarFileInfo"

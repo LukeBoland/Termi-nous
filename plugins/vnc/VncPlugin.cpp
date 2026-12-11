@@ -230,6 +230,35 @@ void ShowSettings(void*) { EditHosts(false); }
 
 void SettingsChanged() { Reload(true); }
 
+void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
+    if (!provide) return;
+    std::vector<std::pair<std::string, std::string>> items;
+    items.push_back({"Saved VNC hosts", std::to_string(g_hosts.size())});
+    for (const VncHost& h : g_hosts) {
+        std::string v = VncAddress(h.host, h.port);
+        if (h.viewOnly) v += "  (view only)";
+        if (h.production) v += "  [PROD]";
+        if (!h.timezone.empty()) v += "  (" + h.timezone + ")";
+        items.push_back({"Host: " + h.name, std::move(v)});
+    }
+    const std::vector<std::pair<std::string, std::string>> actions = {
+        {"manage", "Manage VNC Hosts..."},
+        {"add", "Add VNC Host..."},
+    };
+    plugin::ProvideSettingsTab(
+        context, provide, "VNC",
+        "Saved VNC / RFB servers with view-only mode, saved credentials, Production warnings, and per-host timezones.",
+        "Hosts are stored under \"vncHosts\" in settings.json.", items, actions);
+}
+
+int RunSettingsAction(const char* actionId, void*) {
+    if (!actionId) return 0;
+    const std::string id(actionId);
+    if (id == "manage") { EditHosts(false); return 1; }
+    if (id == "add") { EditHosts(true); return 1; }
+    return 0;
+}
+
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "vnc",
@@ -252,6 +281,12 @@ const TnPlugin kPlugin = {
     nullptr,
     SettingsChanged,
     VariantChosen,
+    nullptr,  // HandleAction
+    nullptr,  // SearchFiles
+    nullptr,  // ListSecrets
+    nullptr,  // ReadSecret
+    GetSettingsTab,
+    RunSettingsAction,
 };
 
 }  // namespace

@@ -2223,6 +2223,40 @@ void SettingsChanged() {
     ShowModel();
 }
 
+void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
+    if (!provide) return;
+    const Settings s = LoadSettings();
+    std::string keyDummy, keySource;
+    const bool hasKey = GetKey(s.provider, keyDummy, &keySource);
+    SecureZeroMemory(keyDummy.data(), keyDummy.size());
+
+    std::vector<std::pair<std::string, std::string>> items = {
+        {"Active provider", ProviderName(s.provider)},
+        {"Claude model", s.anthropicModel.empty() ? "(default)" : s.anthropicModel},
+        {"Gemini model", s.geminiModel.empty() ? "(default)" : s.geminiModel},
+        {"Local model", s.localModel.empty() ? "(auto)" : s.localModel},
+        {"Local server URL", s.localServer.empty() ? "(auto-detect Ollama / LM Studio / Foundry Local)" : s.localServer},
+        {"API key status", hasKey ? ("Configured (" + keySource + ")") : "Not configured"},
+    };
+    const std::vector<std::pair<std::string, std::string>> actions = {
+        {"configure", "Configure AI Assistant..."},
+        {"open", "Toggle Assistant Panel"},
+    };
+    plugin::ProvideSettingsTab(
+        context, provide, "AI Assistant",
+        "Side-panel chat with Claude, Gemini, or a local model (Ollama, LM Studio, Foundry Local) with secret masking.",
+        "Stored under \"assistant\" in settings.json; API keys stay in Windows Credential Manager or environment variables.",
+        items, actions);
+}
+
+int RunSettingsAction(const char* actionId, void*) {
+    if (!actionId) return 0;
+    const std::string id(actionId);
+    if (id == "configure") { EditSettings(); return 1; }
+    if (id == "open") { RunCommand("open"); return 0; }
+    return 0;
+}
+
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "assistant",
@@ -2246,6 +2280,12 @@ const TnPlugin kPlugin = {
     nullptr,
     SettingsChanged,
     nullptr,
+    nullptr,  // HandleAction
+    nullptr,  // SearchFiles
+    nullptr,  // ListSecrets
+    nullptr,  // ReadSecret
+    GetSettingsTab,
+    RunSettingsAction,
 };
 
 }  // namespace

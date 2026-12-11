@@ -197,7 +197,7 @@ bool IsPlausibleIanaName(const std::string& s) {
 
 bool IsRemoteKind(const std::string& kind) {
     const std::string k = Lower(Trim(kind));
-    return k == "ssh" || k == "rdp" || k == "vnc" || k == "telnet" || k == "serial" || k == "ftp" || k == "cloud" ||
+    return k == "ssh" || k == "rdp" || k == "vnc" || k == "telnet" || k == "ftp" || k == "cloud" ||
            k == "vm" || k == "remote" || k == "rcon" || k == "homeassistant";
 }
 

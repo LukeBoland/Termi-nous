@@ -36,7 +36,15 @@ std::wstring EverythingProgram() {
 int SearchFiles(const char* query, unsigned maxResults, void* context, void (*add)(void*, const char*, int), char* provider,
                 size_t providerSize) {
     if (!query || !add) return 0;  // null: nothing to do
-    if (!query || !*query || !UseEverythingSetting() || !EverythingRunning()) return 0;
+    if (!UseEverythingSetting() || !EverythingRunning()) return 0;
+    if (!*query) {
+        // Empty-query probe with maxResults == 0 reports active provider availability without searching.
+        if (maxResults == 0) {
+            plugin::CopyOut("Everything", provider, providerSize);
+            return 1;
+        }
+        return 0;
+    }
     std::vector<Hit> hits;
     std::wstring error;
     if (!EverythingSearch(Utf8ToWide(query), maxResults, hits, error)) return 0;  // the built-in search instead
@@ -73,6 +81,46 @@ void RunCommand(const char* id) {
     plugin::Banner("Starting Everything. Find Files (Ctrl+Shift+J) searches with it once it runs.", 5000);
 }
 
+void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
+    if (!provide) return;
+    const bool enabled = UseEverythingSetting();
+    const bool running = EverythingRunning();
+    const std::wstring exe = EverythingProgram();
+    std::vector<std::pair<std::string, std::string>> items = {
+        {"Use Everything in Find Files", enabled ? "Enabled" : "Disabled (using built-in Windows Search)"},
+        {"Everything IPC status", running ? "Running" : "Not running"},
+        {"Installed executable", exe.empty() ? "Not found" : WideToUtf8(exe)},
+        {"Shortcut", "Ctrl+Shift+J (Find Files)"},
+    };
+    std::vector<std::pair<std::string, std::string>> actions = {
+        {"toggle", enabled ? "Disable Everything Search" : "Enable Everything Search"},
+    };
+    if (!running && !exe.empty()) actions.push_back({"start", "Start Everything"});
+    plugin::ProvideSettingsTab(
+        context, provide, "Everything Search",
+        "Uses voidtools Everything IPC for instant all-drive file search inside Find Files (Ctrl+Shift+J).",
+        "Stored under \"everything.useEverything\" in settings.json.", items, actions);
+}
+
+int RunSettingsAction(const char* actionId, void*) {
+    if (!actionId) return 0;
+    const std::string id(actionId);
+    if (id == "toggle") {
+        Json j = plugin::Setting("everything");
+        if (!j.isObject()) j = Json::MakeObject();
+        j.set("useEverything", !UseEverythingSetting());
+        std::string err;
+        if (!plugin::SaveSetting("everything", j, &err))
+            plugin::Banner("Could not save Everything settings: " + err, 5000);
+        return 1;
+    }
+    if (id == "start") {
+        RunCommand("start");
+        return 1;
+    }
+    return 0;
+}
+
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "everything",
@@ -97,6 +145,10 @@ const TnPlugin kPlugin = {
     nullptr,
     nullptr,
     SearchFiles,
+    nullptr,  // ListSecrets
+    nullptr,  // ReadSecret
+    GetSettingsTab,
+    RunSettingsAction,
 };
 
 }  // namespace

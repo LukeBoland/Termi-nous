@@ -315,4 +315,82 @@ void Wipe(std::string& s) {
     s.clear();
 }
 
+std::string BuildOnePasswordCreateJson(const std::string& title, const std::string& username, const std::string& password) {
+    Json root = Json::MakeObject();
+    root.set("title", title);
+    root.set("category", "LOGIN");
+    Json fields = Json::MakeArray();
+    if (!username.empty()) {
+        Json u = Json::MakeObject();
+        u.set("id", "username");
+        u.set("type", "STRING");
+        u.set("purpose", "USERNAME");
+        u.set("label", "username");
+        u.set("value", username);
+        fields.push(std::move(u));
+    }
+    Json p = Json::MakeObject();
+    p.set("id", "password");
+    p.set("type", "CONCEALED");
+    p.set("purpose", "PASSWORD");
+    p.set("label", "password");
+    p.set("value", password);
+    fields.push(std::move(p));
+    root.set("fields", std::move(fields));
+    return root.Dump(0);
+}
+
+std::string BuildBitwardenCreateJson(const std::string& title, const std::string& username, const std::string& password) {
+    Json root = Json::MakeObject();
+    root.set("type", 1);
+    root.set("name", title);
+    Json login = Json::MakeObject();
+    login.set("username", username);
+    login.set("password", password);
+    root.set("login", std::move(login));
+    return root.Dump(0);
+}
+
+std::string ParseCreatedItemId(const std::string& jsonText) {
+    Json root;
+    if (!Json::Parse(jsonText, root) || !root.isObject()) return {};
+    const std::string id = root["id"].asString();
+    if (id.empty() || id[0] == '-') return {};
+    for (unsigned char c : id) {
+        if (c < 0x20 || c == 0x7F) return {};
+    }
+    return id;
+}
+
+std::string ParseKeeperCreatedUid(const std::string& output) {
+    Json root;
+    if (Json::Parse(output, root) && root.isObject()) {
+        const std::string uid = root["record_uid"].asString();
+        if (IsKeeperUid(uid)) return uid;
+    }
+    std::istringstream in(output);
+    std::string line, candidate;
+    while (std::getline(in, line)) {
+        TrimLineEnd(line);
+        std::istringstream words(line);
+        std::string tok;
+        while (words >> tok) {
+            if (tok.size() >= 16 && IsKeeperUid(tok)) candidate = tok;
+        }
+    }
+    return candidate;
+}
+
+std::string SanitizeKeePassEntryPath(const std::string& title) {
+    std::string s = title;
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '/')) s.erase(s.begin());
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '/')) s.pop_back();
+    if (s.empty() || s.size() > 256 || s.front() == '-') return {};
+    if (s.find('|') != std::string::npos || s.find("..") != std::string::npos) return {};
+    for (unsigned char c : s) {
+        if (c < 0x20 || c == 0x7F) return {};
+    }
+    return s;
+}
+
 }  // namespace tn::vault

@@ -11,13 +11,14 @@
 namespace tn::ha {
 
 // A saved Home Assistant dashboard under "homeAssistantDashboards" in settings.json.
-// Long-Lived Access Tokens are never stored in settings.json; `tokenFrom` references the Secret Vault,
-// Windows Credential Manager, or a password manager.
+// Supports either a direct Long-Lived Access Token (`token`) saved in settings.json or an optional
+// Secret Vault / Credential Manager / password manager reference (`tokenFrom`).
 struct HaDashboard {
     std::string name;
     std::string url;                      // e.g. "http://homeassistant.local:8123" or "https://ha.example.com"
     std::string dashboardPath = "/lovelace/0";
-    std::string tokenFrom;                // optional Long-Lived Access Token ref for Quick Control REST API
+    std::string token;                    // optional direct Long-Lived Access Token saved in settings.json
+    std::string tokenFrom;                // optional credential reference (vault:/cred:/manager) for Quick Control
     bool kioskMode = false;               // appends ?kiosk (or &kiosk) to the dashboard URL
     bool production = false;
     std::string timezone;

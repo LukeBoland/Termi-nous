@@ -208,6 +208,9 @@ std::string ValidateHaDashboard(const HaDashboard& d) {
         if (path.find("..") != std::string::npos)
             return "The dashboard path cannot contain '..'.";
     }
+    if (!d.token.empty() && HasWhitespaceOrControl(d.token)) {
+        return "The Long-Lived Access Token cannot contain spaces or line breaks.";
+    }
     if (!d.tokenFrom.empty()) {
         const std::string err = ValidateCredentialRef(d.tokenFrom);
         if (!err.empty()) return err;
@@ -224,6 +227,7 @@ Json HaDashboardToJson(const HaDashboard& d) {
     o.set("url", Json(NormalizeBaseUrl(d.url)));
     if (!d.dashboardPath.empty() && d.dashboardPath != "/lovelace/0")
         o.set("dashboardPath", Json(d.dashboardPath));
+    if (!d.token.empty()) o.set("token", Json(d.token));
     if (!d.tokenFrom.empty()) o.set("tokenFrom", Json(d.tokenFrom));
     if (d.kioskMode) o.set("kioskMode", Json(true));
     if (d.production) o.set("production", Json(true));
@@ -249,6 +253,7 @@ std::vector<HaDashboard> LoadHaDashboards(const Json& list, std::vector<std::str
         d.url = NormalizeBaseUrl(item["url"].asString());
         d.dashboardPath = item["dashboardPath"].asString("/lovelace/0");
         if (d.dashboardPath.empty()) d.dashboardPath = "/lovelace/0";
+        d.token = Trim(item["token"].asString());
         d.tokenFrom = item["tokenFrom"].asString();
         d.kioskMode = item["kioskMode"].asBool(false);
         d.production = item["production"].asBool(false);

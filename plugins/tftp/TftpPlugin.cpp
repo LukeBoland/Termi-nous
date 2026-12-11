@@ -134,6 +134,39 @@ void RunCommand(const char* id) {
 void ShowSettings(void*) { OpenWindow(); }
 void BarMarkClicked(const char*) { OpenWindow(); }
 
+void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
+    if (!provide) return;
+    const TftpSettings s = LoadSettings();
+    const bool running = g && g->server && g->server->running();
+    std::vector<std::pair<std::string, std::string>> items = {
+        {"Server state", running ? "Running" : "Stopped"},
+        {"Root folder", s.folder.empty() ? "(not set)" : WideToUtf8(s.folder)},
+        {"Listen address", (s.address.empty() ? "0.0.0.0" : s.address) + ":" + std::to_string(s.port)},
+        {"Allow uploads (WRQ)", s.allowUploads ? "Yes" : "No (read-only)"},
+        {"Allow overwrite", s.allowOverwrite ? "Yes" : "No"},
+    };
+    std::vector<std::pair<std::string, std::string>> actions = {
+        {"open", "Open TFTP Server..."},
+    };
+    if (running) actions.push_back({"stop", "Stop Server"});
+    plugin::ProvideSettingsTab(
+        context, provide, "TFTP Server",
+        "Built-in TFTP server for serving firmware images and saving network device configurations.",
+        "Stored under \"tftp\" in settings.json.", items, actions);
+}
+
+int RunSettingsAction(const char* actionId, void*) {
+    if (!actionId || !g) return 0;
+    const std::string id(actionId);
+    if (id == "open") { OpenWindow(); return 1; }
+    if (id == "stop" && g->server && g->server->running()) {
+        g->server->Stop();
+        plugin::Banner("Stopped the TFTP server", 3500);
+        return 1;
+    }
+    return 0;
+}
+
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "tftp",
@@ -154,6 +187,13 @@ const TnPlugin kPlugin = {
     ShowSettings,
     BarMarkClicked,
     nullptr,
+    nullptr,  // VariantChosen
+    nullptr,  // HandleAction
+    nullptr,  // SearchFiles
+    nullptr,  // ListSecrets
+    nullptr,  // ReadSecret
+    GetSettingsTab,
+    RunSettingsAction,
 };
 
 }  // namespace

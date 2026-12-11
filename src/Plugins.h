@@ -86,6 +86,14 @@ public:
         HWND hwnd = nullptr;
         int width = 0;
     };
+    struct SettingsTab {
+        std::string pluginId;
+        std::string title;
+        std::string subtitle;
+        std::string details;
+        std::vector<std::pair<std::string, std::string>> items;    // (setting/label, value)
+        std::vector<std::pair<std::string, std::string>> actions;  // (actionId, button label)
+    };
 
     explicit PluginManager(PluginHost& host);
     ~PluginManager();  // unloads them all
@@ -117,14 +125,22 @@ public:
     // folder) and its name when one answered; false to use the built-in search.
     bool SearchFiles(const std::string& query, unsigned maxResults,
                      std::vector<std::pair<std::string, bool>>& matches, std::string& provider);
+    // Name of the active plugin file-search provider (e.g. "Everything"), or empty when built-in search is in charge.
+    std::string SearchProvider() const;
     // Saved passwords (API 7). ListSecrets: what the plugins can read, as (reference, label). ReadSavedPassword: the
     // one `ref` names, from Credential Manager (vault:, cred:) or the plugin that has it; false with why.
     // ChooseSavedPassword: the box for choosing one; false if cancelled.
     std::vector<std::pair<std::string, std::string>> ListSecrets() const;
+    std::vector<std::pair<std::string, std::string>> ListSaveTargets() const;
+    bool SaveSecretToTarget(const std::string& targetId, const std::string& title, const std::string& username,
+                            const std::string& secret, HWND owner, std::string& refOut, std::string& why) const;
     bool ReadSavedPassword(const std::string& ref, const std::string& purpose, HWND owner, std::string& secret,
                            std::string& why) const;
     bool ChooseSavedPassword(HWND owner, std::string& ref) const;
     void ShowSettings(const std::string& pluginId, HWND owner);
+    bool GetSettingsTab(const std::string& pluginId, SettingsTab& out) const;
+    std::vector<SettingsTab> SettingsTabs() const;
+    bool RunSettingsAction(const std::string& pluginId, const std::string& actionId, HWND owner);
     void BarMarkClicked(const std::string& pluginId, const std::string& markId);
     void SettingsChanged();
 

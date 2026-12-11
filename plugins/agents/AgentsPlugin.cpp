@@ -373,6 +373,35 @@ void SettingsChanged() {
     Discover();
 }
 
+void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
+    if (!provide) return;
+    std::vector<std::pair<std::string, std::string>> items;
+    items.push_back({"Detected agents", std::to_string(g_installs.size())});
+    for (const Install& inst : g_installs) items.push_back({"Agent: " + inst.name, inst.commandLine});
+    items.push_back({"WSL distributions scanned", std::to_string(g_wsl.size())});
+    items.push_back({"Recent project folders", std::to_string(g_recent.size())});
+    const std::vector<std::pair<std::string, std::string>> actions = {
+        {"rescan", "Rescan Windows Agents"},
+        {"scanWsl", "Scan WSL Agents"},
+    };
+    plugin::ProvideSettingsTab(
+        context, provide, "AI Agents",
+        "Auto-discovered terminal AI coding agents (Claude Code, Codex, Gemini, Copilot, Antigravity, Aider, etc.) in Windows and WSL.",
+        "Recent folders are saved automatically when launching agents from the AI Agents tab.", items, actions);
+}
+
+int RunSettingsAction(const char* actionId, void*) {
+    if (!actionId) return 0;
+    const std::string id(actionId);
+    if (id == "rescan") {
+        Discover();
+        if (plugin::Host()) plugin::Host()->ContributionsChanged(plugin::Host()->host, "agents");
+        return 1;
+    }
+    if (id == "scanWsl") { ScanWsl(); return 1; }
+    return 0;
+}
+
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "agents",
@@ -396,6 +425,12 @@ const TnPlugin kPlugin = {
     nullptr,
     SettingsChanged,
     VariantChosen,
+    nullptr,  // HandleAction
+    nullptr,  // SearchFiles
+    nullptr,  // ListSecrets
+    nullptr,  // ReadSecret
+    GetSettingsTab,
+    RunSettingsAction,
 };
 
 }  // namespace

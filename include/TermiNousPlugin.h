@@ -30,7 +30,7 @@
 extern "C" {
 #endif
 
-#define TN_PLUGIN_API_VERSION 8
+#define TN_PLUGIN_API_VERSION 9
 
 #ifdef _WIN32
 #define TN_PLUGIN_EXPORT __declspec(dllexport)
@@ -222,6 +222,27 @@ typedef struct TnHostApi {
     int (*ChooseSavedPassword)(void* host, void* owner, char* ref, size_t size);
 } TnHostApi;
 
+/* API 9: a plugin's settings tab displayed inside the main Termi-nous Settings dialog. */
+typedef struct TnSettingsItem {
+    const char* label;   /* left column, e.g. "Saved hosts", "Host: prod-web", "Status" */
+    const char* value;   /* right column, e.g. "ops@web.example.com:22 | PROD | America/New_York" */
+} TnSettingsItem;
+
+typedef struct TnSettingsAction {
+    const char* id;      /* passed back to RunSettingsAction */
+    const char* label;   /* button caption, e.g. "Manage Hosts..." */
+} TnSettingsAction;
+
+typedef struct TnSettingsTab {
+    const char* title;               /* vertical tab caption, e.g. "SSH", "Home Assistant", "RCON" */
+    const char* subtitle;            /* heading / summary sentence shown above the settings list */
+    const char* details;             /* optional multi-line notes or hints shown below the list (or NULL) */
+    const TnSettingsItem* items;     /* live settings / status rows (or NULL) */
+    size_t itemCount;
+    const TnSettingsAction* actions; /* interactive action buttons (or NULL) */
+    size_t actionCount;
+} TnSettingsTab;
+
 /* A plugin: what TnGetPlugin returns. It must stay valid while the DLL is loaded. */
 typedef struct TnPlugin {
     uint32_t apiVersion;      /* TN_PLUGIN_API_VERSION */
@@ -275,6 +296,18 @@ typedef struct TnPlugin {
     void (*ListSecrets)(void* context, void (*add)(void* context, const char* ref, const char* label));
     int (*ReadSecret)(const char* ref, const char* purpose, void* owner, void* context,
                       void (*got)(void* context, const char* secret, size_t size), char* error, size_t errorSize);
+    /* API 9: unified settings tab inside the main Termi-nous Settings dialog. GetSettingsTab calls `provide` with
+     * the plugin's tab description (title, live settings rows, notes, and action buttons). RunSettingsAction handles
+     * an action button clicked inside that tab (owned by `owner` HWND) and returns 1 if the tab should refresh. */
+    void (*GetSettingsTab)(void* context, void (*provide)(void* context, const TnSettingsTab* tab));
+    int (*RunSettingsAction)(const char* actionId, void* owner);
+    /* API 9: saving a new credential into an available password manager (1Password, Bitwarden, KeePassXC, Keeper).
+     * ListSaveTargets calls `add` with (targetId, displayLabel). SaveSecret saves (title, username, secret) into
+     * `targetId` (asking to unlock if needed, owned by `owner`), writes the resulting ref (e.g. "op:<id>") into
+     * `refOut`, and returns 1; returns 0 with why in `error`, or -1 if `targetId` isn't one of this plugin's targets. */
+    void (*ListSaveTargets)(void* context, void (*add)(void* context, const char* targetId, const char* label));
+    int (*SaveSecret)(const char* targetId, const char* title, const char* username, const char* secret, void* owner,
+                      char* refOut, size_t refOutSize, char* error, size_t errorSize);
 } TnPlugin;
 
 typedef const TnPlugin* (*TnGetPluginFunction)(void);

@@ -355,6 +355,52 @@ void Exercise(const TnPlugin& p, const std::string& name, Lists& lists, bool fir
                 (void)p.ReadSecret(s, s, nullptr, nullptr, [](void*, const char*, size_t) {}, b, n);
             });
         });
+    g_step = "GetSettingsTab";
+    if (p.GetSettingsTab) {
+        p.GetSettingsTab(nullptr, nullptr);
+        struct TabCheck {
+            std::string name;
+            bool got = false;
+        } tc{name};
+        p.GetSettingsTab(&tc, [](void* c, const TnSettingsTab* t) {
+            auto* x = static_cast<TabCheck*>(c);
+            x->got = true;
+            Check(t && t->title && *t->title, x->name + ": GetSettingsTab returned a tab with no title");
+            if (!t) return;
+            for (size_t i = 0; i < t->itemCount; ++i)
+                Check(t->items && t->items[i].label && *t->items[i].label && t->items[i].value,
+                      x->name + ": GetSettingsTab returned an incomplete item");
+            for (size_t i = 0; i < t->actionCount; ++i)
+                Check(t->actions && t->actions[i].id && *t->actions[i].id && t->actions[i].label && *t->actions[i].label,
+                      x->name + ": GetSettingsTab returned an incomplete action");
+        });
+        Check(tc.got, name + ": GetSettingsTab didn't provide a tab");
+    }
+    g_step = "RunSettingsAction";
+    if (p.RunSettingsAction) {
+        EachJunk([&](const char* s) {
+            Check(p.RunSettingsAction(s, nullptr) == 0, name + ": RunSettingsAction accepted an unknown action");
+        });
+    }
+    g_step = "ListSaveTargets";
+    if (p.ListSaveTargets) {
+        p.ListSaveTargets(nullptr, nullptr);
+        p.ListSaveTargets(const_cast<std::string*>(&name), [](void* c, const char* id, const char* label) {
+            const auto* n = static_cast<const std::string*>(c);
+            Check(id && *id && label && *label, *n + ": ListSaveTargets returned an incomplete target");
+        });
+    }
+    g_step = "SaveSecret";
+    if (p.SaveSecret) {
+        EachJunk([&](const char* s) {
+            guarded("SaveSecret", [&](char* b, size_t n) {
+                Guarded refBuf(n);
+                const int r = p.SaveSecret(s, s, s, s, nullptr, refBuf.data(), refBuf.size(), b, n);
+                Check(r <= 0, name + ": SaveSecret accepted a junk target");
+                Check(refBuf.Intact(), name + ": SaveSecret wrote past its ref buffer");
+            });
+        });
+    }
 }
 
 void TestPlugin(const std::filesystem::path& dll) {

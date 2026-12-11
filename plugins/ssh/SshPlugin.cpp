@@ -298,6 +298,50 @@ void ShowSettings(void* owner) { EditSettings(static_cast<HWND>(owner), SshDialo
 
 void SettingsChanged() { Reload(true); }
 
+void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
+    if (!provide) return;
+    std::vector<std::pair<std::string, std::string>> items;
+    items.push_back({"Saved SSH hosts", std::to_string(g_settings.hosts.size())});
+    for (const Host& h : g_settings.hosts) {
+        std::string v = (h.user.empty() ? std::string() : h.user + "@") + h.host + ":" + std::to_string(h.port);
+        if (h.production) v += "  [PROD]";
+        if (!h.timezone.empty()) v += "  (" + h.timezone + ")";
+        items.push_back({"Host: " + h.name, std::move(v)});
+    }
+    items.push_back({"~/.ssh/config hosts", std::to_string(g_configHosts.size())});
+    items.push_back({"SSH tunnels", std::to_string(g_settings.tunnels.size())});
+    for (size_t i = 0; g_tunnels && i < g_tunnels->size(); ++i) {
+        const Tunnel& t = g_tunnels->tunnel(i);
+        items.push_back({"Tunnel: " + t.name, DescribeTunnel(t) + " (" + TunnelStateName(g_tunnels->state(i)) + ")"});
+    }
+    items.push_back({"SSH keys folder", WideToUtf8(ConfiguredSshDirectory())});
+
+    const std::vector<std::pair<std::string, std::string>> actions = {
+        {"manage", "Manage Hosts & Tunnels..."},
+        {"addHost", "Add Host..."},
+        {"addTunnel", "Add Tunnel..."},
+        {"keys", "SSH Keys..."},
+        {"prSync", "PR Diff & Upload..."},
+    };
+    plugin::ProvideSettingsTab(
+        context, provide, "SSH",
+        "Saved SSH hosts, background port-forwarding tunnels, SSH keys, SFTP sidebar, and PR diff upload.",
+        "Configure per-host Production warnings, remote timezones, jump hosts, and saved passwords from Manage Hosts.",
+        items, actions);
+}
+
+int RunSettingsAction(const char* actionId, void* owner) {
+    if (!actionId) return 0;
+    HWND w = owner ? static_cast<HWND>(owner) : plugin::MainWindow();
+    const std::string id(actionId);
+    if (id == "manage") { EditSettings(w, SshDialogStart::List); return 1; }
+    if (id == "addHost") { EditSettings(w, SshDialogStart::AddHost); return 1; }
+    if (id == "addTunnel") { EditSettings(w, SshDialogStart::AddTunnel); return 1; }
+    if (id == "keys") { ShowSshKeysDialog(w, ConfiguredSshDirectory()); return 1; }
+    if (id == "prSync") { OpenPrSync(); return 0; }
+    return 0;
+}
+
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "ssh",
@@ -321,6 +365,11 @@ const TnPlugin kPlugin = {
     SettingsChanged,
     nullptr,
     HandleAction,
+    nullptr,  // SearchFiles
+    nullptr,  // ListSecrets
+    nullptr,  // ReadSecret
+    GetSettingsTab,
+    RunSettingsAction,
 };
 
 }  // namespace

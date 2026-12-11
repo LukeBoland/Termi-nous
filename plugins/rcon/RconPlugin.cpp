@@ -253,6 +253,35 @@ void ShowSettings(void*) { EditServers(false); }
 
 void SettingsChanged() { Reload(true); }
 
+void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
+    if (!provide) return;
+    std::vector<std::pair<std::string, std::string>> items;
+    items.push_back({"Saved RCON servers", std::to_string(g_servers.size())});
+    for (const RconServer& s : g_servers) {
+        std::string v = s.host + ":" + std::to_string(s.port) + "  (" + s.game + ")";
+        if (s.production) v += "  [PROD]";
+        if (!s.timezone.empty()) v += "  (" + s.timezone + ")";
+        items.push_back({"Server: " + s.name, std::move(v)});
+    }
+    const std::vector<std::pair<std::string, std::string>> actions = {
+        {"manage", "Manage RCON Servers..."},
+        {"add", "Add RCON Server..."},
+    };
+    plugin::ProvideSettingsTab(
+        context, provide, "RCON",
+        "Saved Source RCON game servers (Minecraft, CS2, Valve Source, Factorio, Ark, Palworld) with colour translation, Production warnings, and per-server timezones.",
+        "Stored under \"rconServers\" in settings.json; passwords stay in Secret Vault or Credential Manager.",
+        items, actions);
+}
+
+int RunSettingsAction(const char* actionId, void*) {
+    if (!actionId) return 0;
+    const std::string id(actionId);
+    if (id == "manage") { EditServers(false); return 1; }
+    if (id == "add") { EditServers(true); return 1; }
+    return 0;
+}
+
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "rcon",
@@ -276,6 +305,11 @@ const TnPlugin kPlugin = {
     SettingsChanged,
     VariantChosen,
     nullptr,  // HandleAction
+    nullptr,  // SearchFiles
+    nullptr,  // ListSecrets
+    nullptr,  // ReadSecret
+    GetSettingsTab,
+    RunSettingsAction,
 };
 
 }  // namespace

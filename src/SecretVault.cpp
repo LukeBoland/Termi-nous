@@ -203,6 +203,72 @@ bool DeleteVaultSecret(const std::string& name, std::string* error) {
 #endif
 }
 
+bool SetGenericCredential(const std::string& targetName, const std::string& username, const std::string& value,
+                          std::string* error) {
+    CredentialRef parsed;
+    if (targetName.empty() || !ParseCredentialRef("cred:" + targetName, parsed)) {
+        if (error) *error = "Enter a valid credential name (up to 256 characters, no control characters or '*').";
+        return false;
+    }
+    if (targetName.rfind("Termi-nous ", 0) == 0) {
+        if (error) *error = "Names starting with \"Termi-nous \" are reserved; pick another name or save to Secret Vault.";
+        return false;
+    }
+    if (value.empty()) {
+        if (error) *error = "Enter a password or secret value.";
+        return false;
+    }
+#ifdef _WIN32
+    std::wstring wideVal = Utf8ToWide(value);
+    const size_t byteLen = wideVal.size() * sizeof(wchar_t);
+    if (byteLen > 2560) {
+        SecureZeroMemory(wideVal.data(), byteLen);
+        if (error) *error = "The secret value is too large for Windows Credential Manager (max 1280 characters).";
+        return false;
+    }
+    std::wstring target = Utf8ToWide(targetName);
+    std::wstring user = Utf8ToWide(username);
+    std::wstring comment = L"Saved by Termi-nous";
+    CREDENTIALW cred{};
+    cred.Type = CRED_TYPE_GENERIC;
+    cred.TargetName = target.data();
+    cred.Comment = comment.data();
+    if (!user.empty()) cred.UserName = user.data();
+    cred.CredentialBlobSize = static_cast<DWORD>(byteLen);
+    cred.CredentialBlob = reinterpret_cast<LPBYTE>(wideVal.data());
+    cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
+    const BOOL ok = CredWriteW(&cred, 0);
+    if (!wideVal.empty()) SecureZeroMemory(wideVal.data(), byteLen);
+    if (!ok) {
+        if (error) *error = "Couldn't save the credential in Windows Credential Manager.";
+        return false;
+    }
+    return true;
+#else
+    (void)username;
+    if (error) *error = "Windows Credential Manager is only available on Windows.";
+    return false;
+#endif
+}
+
+bool DeleteGenericCredential(const std::string& targetName, std::string* error) {
+    CredentialRef parsed;
+    if (targetName.empty() || !ParseCredentialRef("cred:" + targetName, parsed)) {
+        if (error) *error = "Invalid credential target name.";
+        return false;
+    }
+#ifdef _WIN32
+    if (!CredDeleteW(Utf8ToWide(targetName).c_str(), CRED_TYPE_GENERIC, 0)) {
+        if (error) *error = "Couldn't delete the credential from Windows Credential Manager.";
+        return false;
+    }
+    return true;
+#else
+    if (error) *error = "Windows Credential Manager is only available on Windows.";
+    return false;
+#endif
+}
+
 bool ParseCredentialRef(const std::string& text, CredentialRef& ref) {
     if (text.rfind("vault:", 0) == 0) {
         ref.kind = CredentialRef::Vault;

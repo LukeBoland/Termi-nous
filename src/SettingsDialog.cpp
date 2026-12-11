@@ -2,20 +2,25 @@
 
 #include <commctrl.h>
 #include <commdlg.h>
+#include <shellapi.h>
 #include <uxtheme.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
+#include <cwchar>
+#include <filesystem>
 #include <utility>
 
 #include "DialogKit.h"
+#include "PluginIcons.h"
 #include "SecretVault.h"
-#include "Timezone.h"
 #include "Utf.h"
 
 // Themed controls.
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "uxtheme.lib")
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
@@ -26,9 +31,12 @@ namespace {
 enum : WORD {
     kIdTabs = 90,
     kIdList = 100, kIdUp, kIdDown, kIdAutoHide, kIdFocused, kIdPointer, kIdTerminal, kIdStartAtLogin, kIdExplorerMenu,
-    kIdRemoteTimezone,
-    kIdShortcuts = 200, kIdCapture, kIdClear, kIdDefault, kIdResetAll,
+    kIdShortcuts = 200, kIdShortcutFilter, kIdShortcutFilterClear, kIdCapture, kIdClear, kIdDefault, kIdResetAll,
     kIdPlugins = 210, kIdPluginSettings, kIdPluginFolder, kIdPluginAbout,
+    kIdPlugIcon = 219, kIdPlugTitle = 220, kIdPlugSubtitle, kIdPlugList, kIdPlugDetails,
+    kIdPlugAction0 = 230, kIdPlugAction1, kIdPlugAction2, kIdPlugAction3, kIdPlugAction4,
+    kIdAboutIcon = 240, kIdAboutTitle, kIdAboutSubtitle, kIdAboutCopyright, kIdAboutLinks,
+    kIdAboutGplBtn, kIdAboutLicenseBtn, kIdAboutLicenses,
     kIdName = 140, kIdNote,  // in the small boxes that ask for text
     kIdFillSaved, kIdChooseSaved, kIdSavedList,  // in the askpass box: a saved password
 };
@@ -348,17 +356,22 @@ void SettingsDialog::Show(HMONITOR monitor, Page page, const DialogSettings& ini
         onCapture_ = std::move(onCapture);
         onSave_ = std::move(onSave);
 
-        INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES | ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES};
+        INITCOMMONCONTROLSEX icc{sizeof(icc),
+                                 ICC_STANDARD_CLASSES | ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES | ICC_LINK_CLASS};
         InitCommonControlsEx(&icc);
 
-        TemplateBuilder t(L"Termi-nous Settings", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME, 0, 0, 290, 274);
-        t.Add(WC_TABCONTROLW, L"", kIdTabs, WS_TABSTOP | WS_CLIPSIBLINGS, 7, 7, 276, 238);
-        t.Add(kButton, L"Save", IDOK, WS_TABSTOP | WS_GROUP | BS_DEFPUSHBUTTON, 171, 252, 54, 15);
-        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 229, 252, 54, 15);
+        TemplateBuilder t(L"Termi-nous Settings", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME, 0, 0, 476, 324);
+        t.Add(L"ListBox", L"", kIdTabs,
+              WS_TABSTOP | WS_VSCROLL | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
+              7, 7, 134, 288, WS_EX_CLIENTEDGE);
+        t.Add(kButton, L"Save", IDOK, WS_TABSTOP | WS_GROUP | BS_DEFPUSHBUTTON, 357, 302, 54, 15);
+        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 415, 302, 54, 15);
         CreateDialogIndirectParamW(GetModuleHandleW(nullptr), t.get(), nullptr, DialogProc,
                                    reinterpret_cast<LPARAM>(this));
         if (!hwnd_) return;
     } else {
+        SyncSections();
+        RebuildPluginTabs();
         ShowPage(page);
     }
     ShowWindow(hwnd_, SW_SHOWNORMAL);
@@ -371,6 +384,14 @@ void SettingsDialog::Close() {
 
 // Serves the dialog and its pages, which pass their notifications to it.
 INT_PTR CALLBACK SettingsDialog::DialogProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == WM_MEASUREITEM) {
+        auto* mis = reinterpret_cast<MEASUREITEMSTRUCT*>(lParam);
+        if (mis && mis->CtlID == kIdTabs) {
+            const UINT dpi = GetDpiForWindow(hwnd);
+            mis->itemHeight = static_cast<UINT>(MulDiv(30, static_cast<int>(dpi ? dpi : 96), 96));
+            return TRUE;
+        }
+    }
     if (msg == WM_INITDIALOG) SetWindowLongPtrW(hwnd, DWLP_USER, lParam);
     auto* self = reinterpret_cast<SettingsDialog*>(GetWindowLongPtrW(hwnd, DWLP_USER));
     return self ? self->OnMessage(hwnd, msg, wParam, lParam) : FALSE;
@@ -394,16 +415,31 @@ INT_PTR SettingsDialog::OnMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
             TogglePlugin(static_cast<int>(wParam), lParam != 0);
             return TRUE;
         case kMsgPressed:
-            AssignShortcut(SelectedRow(kIdShortcuts), pressed_);
+            AssignShortcut(SelectedShortcutIndex(), pressed_);
             return TRUE;
         case WM_DESTROY:
             if (main) SetCapturing(false);
             return FALSE;
+        case WM_MEASUREITEM: {
+            auto* mis = reinterpret_cast<MEASUREITEMSTRUCT*>(lParam);
+            if (main && mis && mis->CtlID == kIdTabs) {
+                const UINT dpi = GetDpiForWindow(hwnd);
+                mis->itemHeight = static_cast<UINT>(MulDiv(30, static_cast<int>(dpi ? dpi : 96), 96));
+                return TRUE;
+            }
+            return FALSE;
+        }
+        case WM_DRAWITEM: {
+            const auto* dis = reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+            if (main && dis && dis->CtlID == kIdTabs) {
+                OnDrawTabItem(dis);
+                return TRUE;
+            }
+            return FALSE;
+        }
         case WM_NOTIFY: {
             const auto* n = reinterpret_cast<const NMHDR*>(lParam);
-            if (n->idFrom == kIdTabs && n->code == TCN_SELCHANGE) {
-                ShowPage(static_cast<int>(SendMessageW(n->hwndFrom, TCM_GETCURSEL, 0, 0)));
-            } else if (n->idFrom == kIdList && n->code == LVN_ITEMCHANGED && !filling_) {
+            if (n->idFrom == kIdList && n->code == LVN_ITEMCHANGED && !filling_) {
                 const auto* v = reinterpret_cast<const NMLISTVIEW*>(lParam);
                 const UINT before = v->uOldState & LVIS_STATEIMAGEMASK, now = v->uNewState & LVIS_STATEIMAGEMASK;
                 if (now && before && now != before) SetHidden(v->iItem, now == INDEXTOSTATEIMAGEMASK(1));
@@ -411,13 +447,27 @@ INT_PTR SettingsDialog::OnMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
             } else if (n->idFrom == kIdShortcuts) {
                 if (n->code == LVN_ITEMCHANGED && !filling_) UpdateButtons();
                 else if (n->code == NM_DBLCLK && SelectedRow(kIdShortcuts) >= 0) SetFocus(Item(kIdCapture));
-            } else if (n->idFrom == kIdPlugins && n->code == LVN_ITEMCHANGED && !filling_) {
-                // A tick loads it; taking it away unloads it.
-                const auto* v = reinterpret_cast<const NMLISTVIEW*>(lParam);
-                const UINT before = v->uOldState & LVIS_STATEIMAGEMASK, now = v->uNewState & LVIS_STATEIMAGEMASK;
-                if (now && before && now != before)
-                    PostMessageW(hwnd_, kMsgTogglePlugin, static_cast<WPARAM>(v->iItem), now == INDEXTOSTATEIMAGEMASK(2));
-                UpdateButtons();
+            } else if (n->idFrom == kIdPlugins) {
+                if (n->code == LVN_ITEMCHANGED && !filling_) {
+                    // A tick loads it; taking it away unloads it.
+                    const auto* v = reinterpret_cast<const NMLISTVIEW*>(lParam);
+                    const UINT before = v->uOldState & LVIS_STATEIMAGEMASK, now = v->uNewState & LVIS_STATEIMAGEMASK;
+                    if (now && before && now != before)
+                        PostMessageW(hwnd_, kMsgTogglePlugin, static_cast<WPARAM>(v->iItem),
+                                     now == INDEXTOSTATEIMAGEMASK(2));
+                    UpdateButtons();
+                } else if (n->code == NM_DBLCLK) {
+                    const int row = SelectedRow(kIdPlugins);
+                    if (row >= 0 && row < static_cast<int>(pluginRows_.size()) &&
+                        pluginRows_[static_cast<size_t>(row)].loaded) {
+                        SelectPluginTabById(pluginRows_[static_cast<size_t>(row)].id);
+                    }
+                }
+            } else if (n->idFrom == kIdAboutLinks && (n->code == NM_CLICK || n->code == NM_RETURN)) {
+                const auto* link = reinterpret_cast<const NMLINK*>(lParam);
+                if (link && wcsncmp(link->item.szUrl, L"https://", 8) == 0) {
+                    ShellExecuteW(hwnd_, L"open", link->item.szUrl, nullptr, nullptr, SW_SHOWNORMAL);
+                }
             }
             return FALSE;
         }
@@ -426,6 +476,30 @@ INT_PTR SettingsDialog::OnMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
             return TRUE;
         case WM_NCDESTROY:
             if (main) {
+                if (boldFont_) {
+                    DeleteObject(boldFont_);
+                    boldFont_ = nullptr;
+                }
+                if (titleFont_) {
+                    DeleteObject(titleFont_);
+                    titleFont_ = nullptr;
+                }
+                if (pluginImageList_) {
+                    ImageList_Destroy(pluginImageList_);
+                    pluginImageList_ = nullptr;
+                }
+                if (appIconLarge_) {
+                    DestroyIcon(appIconLarge_);
+                    appIconLarge_ = nullptr;
+                }
+                for (auto& [id, hIcon] : iconsSmall_) {
+                    if (hIcon) DestroyIcon(hIcon);
+                }
+                iconsSmall_.clear();
+                for (auto& [id, hIcon] : iconsLarge_) {
+                    if (hIcon) DestroyIcon(hIcon);
+                }
+                iconsLarge_.clear();
                 hwnd_ = nullptr;
                 for (HWND& page : pages_) page = nullptr;
             }
@@ -435,61 +509,180 @@ INT_PTR SettingsDialog::OnMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 }
 
 void SettingsDialog::OnInit() {
-    HWND tabs = GetDlgItem(hwnd_, kIdTabs);
-    const wchar_t* titles[] = {L"General", L"Shortcuts", L"Plugins"};
-    for (int i = 0; i < kPageCount; ++i) {
-        TCITEMW item{};
-        item.mask = TCIF_TEXT;
-        item.pszText = const_cast<wchar_t*>(titles[i]);
-        SendMessageW(tabs, TCM_INSERTITEMW, static_cast<WPARAM>(i), reinterpret_cast<LPARAM>(&item));
+    if (HFONT dlgFont = reinterpret_cast<HFONT>(SendMessageW(hwnd_, WM_GETFONT, 0, 0))) {
+        LOGFONTW lf{};
+        if (GetObjectW(dlgFont, sizeof(lf), &lf) > 0) {
+            lf.lfWeight = FW_SEMIBOLD;
+            boldFont_ = CreateFontIndirectW(&lf);
+            lf.lfWeight = FW_BOLD;
+            lf.lfHeight = MulDiv(lf.lfHeight, 125, 100);
+            titleFont_ = CreateFontIndirectW(&lf);
+        }
     }
+
+    HWND tabs = GetDlgItem(hwnd_, kIdTabs);
+    const UINT dpi = GetDpiForWindow(hwnd_);
+    const int tabHeight = MulDiv(30, static_cast<int>(dpi), 96);
+    SendMessageW(tabs, LB_SETITEMHEIGHT, 0, static_cast<LPARAM>(tabHeight));
 
     const DWORD pageStyle = WS_CHILD | DS_CONTROL;
-    TemplateBuilder general(L"", pageStyle, 10, 24, 270, 218, WS_EX_CONTROLPARENT);
-    general.Add(kStatic, L"Ta&bs to show, in order:", kNoId, SS_LEFT, 8, 6, 180, 9);
+    TemplateBuilder general(L"", pageStyle, 144, 7, 326, 288, WS_EX_CONTROLPARENT);
+    general.Add(kStatic, L"Ta&bs to show, in order:", kNoId, SS_LEFT, 8, 6, 220, 9);
     general.Add(WC_LISTVIEWW, L"", kIdList,
-                WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER, 8, 17, 190, 70);
-    general.Add(kButton, L"Move &Up", kIdUp, WS_TABSTOP | BS_PUSHBUTTON, 206, 17, 56, 15);
-    general.Add(kButton, L"Move &Down", kIdDown, WS_TABSTOP | BS_PUSHBUTTON, 206, 36, 56, 15);
+                WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER, 8, 17, 240, 114);
+    general.Add(kButton, L"Move &Up", kIdUp, WS_TABSTOP | BS_PUSHBUTTON, 256, 17, 62, 15);
+    general.Add(kButton, L"Move &Down", kIdDown, WS_TABSTOP | BS_PUSHBUTTON, 256, 36, 62, 15);
     general.Add(kButton, L"&Auto-hide (slide the tabs and terminal up when not in use)", kIdAutoHide,
-                WS_TABSTOP | BS_AUTOCHECKBOX, 8, 94, 250, 11);
+                WS_TABSTOP | BS_AUTOCHECKBOX, 8, 140, 308, 11);
     general.Add(kButton, L"&Start Termi-nous when I sign in to Windows", kIdStartAtLogin,
-                WS_TABSTOP | BS_AUTOCHECKBOX, 8, 107, 250, 11);
+                WS_TABSTOP | BS_AUTOCHECKBOX, 8, 154, 308, 11);
     general.Add(kButton, L"Add \"Open in Termi-nous\" to &Explorer's menu for folders", kIdExplorerMenu,
-                WS_TABSTOP | BS_AUTOCHECKBOX, 8, 120, 250, 11);
-    general.Add(kButton, L"Show on", kNoId, BS_GROUPBOX, 8, 135, 254, 54);
+                WS_TABSTOP | BS_AUTOCHECKBOX, 8, 168, 308, 11);
+    general.Add(kButton, L"Show on", kNoId, BS_GROUPBOX, 8, 186, 310, 58);
     general.Add(kButton, L"The monitor with the &focused window", kIdFocused,
-                WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON, 16, 146, 230, 11);
-    general.Add(kButton, L"The monitor with the mouse &pointer", kIdPointer, BS_AUTORADIOBUTTON, 16, 159, 230, 11);
-    general.Add(kButton, L"&The monitor Termi-nous is on now", kIdTerminal, BS_AUTORADIOBUTTON, 16, 172, 230, 11);
-    general.Add(kStatic, L"Remote time&zone:", kNoId, SS_LEFT, 8, 197, 64, 9);
-    general.Add(kComboBox, L"", kIdRemoteTimezone, WS_TABSTOP | WS_GROUP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL,
-                74, 195, 188, 120);
+                WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON, 16, 198, 288, 11);
+    general.Add(kButton, L"The monitor with the mouse &pointer", kIdPointer, BS_AUTORADIOBUTTON, 16, 212, 288, 11);
+    general.Add(kButton, L"&The monitor Termi-nous is on now", kIdTerminal, BS_AUTORADIOBUTTON, 16, 226, 288, 11);
 
-    TemplateBuilder plugins(L"", pageStyle, 10, 24, 270, 218, WS_EX_CONTROLPARENT);
-    plugins.Add(kStatic, L"P&lugins (ticked ones are loaded; a change takes effect at once):", kNoId, SS_LEFT, 8, 6, 254, 9);
+    TemplateBuilder plugins(L"", pageStyle, 144, 7, 326, 288, WS_EX_CONTROLPARENT);
+    plugins.Add(kStatic, L"P&lugins (ticked ones are loaded; each loaded plugin appears as a tab on the left):",
+                kNoId, SS_LEFT, 8, 6, 310, 18);
     plugins.Add(WC_LISTVIEWW, L"", kIdPlugins,
-                WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 17, 190, 118);
-    plugins.Add(kButton, L"&Settings...", kIdPluginSettings, WS_TABSTOP | BS_PUSHBUTTON, 206, 17, 56, 15);
-    plugins.Add(kButton, L"Open &folder", kIdPluginFolder, WS_TABSTOP | BS_PUSHBUTTON, 206, 36, 56, 15);
-    plugins.Add(kStatic, L"", kIdPluginAbout, SS_LEFT | SS_NOPREFIX, 8, 141, 254, 48);
+                WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 26, 240, 190);
+    plugins.Add(kButton, L"&Settings...", kIdPluginSettings, WS_TABSTOP | BS_PUSHBUTTON, 256, 26, 62, 15);
+    plugins.Add(kButton, L"Open &folder", kIdPluginFolder, WS_TABSTOP | BS_PUSHBUTTON, 256, 45, 62, 15);
+    plugins.Add(kStatic, L"", kIdPluginAbout, SS_LEFT | SS_NOPREFIX, 8, 222, 310, 58);
 
-    TemplateBuilder keys(L"", pageStyle, 10, 24, 270, 218, WS_EX_CONTROLPARENT);
-    keys.Add(kStatic, L"&Shortcuts:", kNoId, SS_LEFT, 8, 6, 180, 9);
+    TemplateBuilder keys(L"", pageStyle, 144, 7, 326, 288, WS_EX_CONTROLPARENT);
+    keys.Add(kStatic, L"&Search:", kNoId, SS_LEFT, 8, 8, 30, 9);
+    keys.Add(kEditBox, L"", kIdShortcutFilter, WS_TABSTOP | ES_AUTOHSCROLL, 40, 6, 214, 13, WS_EX_CLIENTEDGE);
+    keys.Add(kButton, L"Clear &filter", kIdShortcutFilterClear, WS_TABSTOP | BS_PUSHBUTTON, 258, 5, 60, 15);
     keys.Add(WC_LISTVIEWW, L"", kIdShortcuts,
-             WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 17, 254, 126);
-    keys.Add(kStatic, L"&Press new keys here:", kNoId, SS_LEFT, 8, 152, 74, 9);
-    keys.Add(kEditBox, L"", kIdCapture, WS_TABSTOP | ES_READONLY | ES_AUTOHSCROLL, 84, 150, 82, 13, WS_EX_CLIENTEDGE);
-    keys.Add(kButton, L"&Clear", kIdClear, WS_TABSTOP | BS_PUSHBUTTON, 172, 149, 42, 15);
-    keys.Add(kButton, L"&Default", kIdDefault, WS_TABSTOP | BS_PUSHBUTTON, 220, 149, 42, 15);
-    keys.Add(kButton, L"&Reset all to defaults", kIdResetAll, WS_TABSTOP | BS_PUSHBUTTON, 172, 170, 90, 15);
+             WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 24, 310, 198);
+    keys.Add(kStatic, L"&Press new keys here:", kNoId, SS_LEFT, 8, 232, 74, 9);
+    keys.Add(kEditBox, L"", kIdCapture, WS_TABSTOP | ES_READONLY | ES_AUTOHSCROLL, 86, 230, 134, 13, WS_EX_CLIENTEDGE);
+    keys.Add(kButton, L"&Clear", kIdClear, WS_TABSTOP | BS_PUSHBUTTON, 224, 229, 44, 15);
+    keys.Add(kButton, L"&Default", kIdDefault, WS_TABSTOP | BS_PUSHBUTTON, 272, 229, 46, 15);
+    keys.Add(kButton, L"&Reset all to defaults", kIdResetAll, WS_TABSTOP | BS_PUSHBUTTON, 224, 252, 94, 15);
 
-    const DLGTEMPLATE* templates[] = {general.get(), keys.get(), plugins.get()};
-    for (int i = 0; i < kPageCount; ++i) {
+    TemplateBuilder about(L"", pageStyle, 144, 7, 326, 288, WS_EX_CONTROLPARENT);
+    about.Add(kStatic, L"", kIdAboutIcon, SS_ICON | SS_CENTERIMAGE, 8, 6, 24, 24);
+    about.Add(kStatic, L"", kIdAboutTitle, SS_LEFT | SS_NOPREFIX, 38, 6, 280, 14);
+    about.Add(kStatic, L"Built by Luke Boland \u2014 2026", kIdAboutSubtitle, SS_LEFT | SS_NOPREFIX, 38, 21, 280, 11);
+    about.Add(kStatic,
+              L"Copyright \u00A9 2026 Luke Boland. All rights reserved.\r\n"
+              L"Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).",
+              kIdAboutCopyright, SS_LEFT | SS_NOPREFIX, 8, 36, 310, 20);
+    about.Add(WC_LINK,
+              L"License: <a href=\"https://www.gnu.org/licenses/gpl-3.0.html\">GNU GPLv3</a>"
+              L"    |    Source: <a href=\"https://github.com/LukeBoland/Termi-nous\">github.com/LukeBoland/Termi-nous</a>",
+              kIdAboutLinks, WS_TABSTOP, 8, 59, 310, 13);
+    about.Add(kButton, L"Open &GPLv3...", kIdAboutGplBtn, WS_TABSTOP | BS_PUSHBUTTON, 8, 75, 76, 15);
+    about.Add(kButton, L"View Local &LICENSE...", kIdAboutLicenseBtn, WS_TABSTOP | BS_PUSHBUTTON, 88, 75, 96, 15);
+    about.Add(kStatic, L"Copyright Notices && Third-Party Licenses:", kNoId, SS_LEFT, 8, 96, 310, 9);
+    about.Add(kEditBox, L"", kIdAboutLicenses,
+              WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+              8, 107, 310, 174, WS_EX_CLIENTEDGE);
+
+    TemplateBuilder plugPage(L"", pageStyle, 144, 7, 326, 288, WS_EX_CONTROLPARENT);
+    plugPage.Add(kStatic, L"", kIdPlugIcon, SS_ICON | SS_CENTERIMAGE, 8, 6, 20, 20);
+    plugPage.Add(kStatic, L"", kIdPlugTitle, SS_LEFT | SS_NOPREFIX, 34, 4, 284, 14);
+    plugPage.Add(kStatic, L"", kIdPlugSubtitle, SS_LEFT | SS_NOPREFIX, 34, 20, 284, 20);
+    plugPage.Add(WC_LISTVIEWW, L"", kIdPlugList,
+                 WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
+                 8, 44, 310, 174);
+    plugPage.Add(kStatic, L"", kIdPlugDetails, SS_LEFT | SS_NOPREFIX, 8, 222, 310, 32);
+    for (int i = 0; i < kMaxPluginActions; ++i) {
+        plugPage.Add(kButton, L"", static_cast<WORD>(kIdPlugAction0 + i), WS_TABSTOP | BS_PUSHBUTTON,
+                     static_cast<short>(8 + i * 62), 262, 60, 16);
+    }
+
+    const DLGTEMPLATE* templates[] = {general.get(), keys.get(), plugins.get(), about.get(), plugPage.get()};
+    for (int i = 0; i < kChildPageCount; ++i) {
         pages_[i] = CreateDialogIndirectParamW(GetModuleHandleW(nullptr), templates[i], hwnd_, DialogProc,
                                                reinterpret_cast<LPARAM>(this));
-        SetWindowPos(pages_[i], HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);  // above the tab control
+        SetWindowPos(pages_[i], HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
+    if (titleFont_) {
+        SendDlgItemMessageW(pages_[kPluginPageIndex], kIdPlugTitle, WM_SETFONT,
+                            reinterpret_cast<WPARAM>(titleFont_), FALSE);
+        SendDlgItemMessageW(pages_[kAbout], kIdAboutTitle, WM_SETFONT,
+                            reinterpret_cast<WPARAM>(titleFont_), FALSE);
+    }
+    if (boldFont_) {
+        SendDlgItemMessageW(pages_[kAbout], kIdAboutSubtitle, WM_SETFONT,
+                            reinterpret_cast<WPARAM>(boldFont_), FALSE);
+    }
+    {
+        const int appIconSz = MulDiv(32, static_cast<int>(dpi), 96);
+        appIconLarge_ = reinterpret_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(kIconIdApp),
+                                                           IMAGE_ICON, appIconSz, appIconSz, LR_DEFAULTCOLOR));
+        if (appIconLarge_) {
+            SendDlgItemMessageW(pages_[kAbout], kIdAboutIcon, STM_SETICON,
+                                reinterpret_cast<WPARAM>(appIconLarge_), 0);
+        }
+#ifdef TERMINOUS_VERSION
+        SetText(pages_[kAbout], kIdAboutTitle, std::string("Termi-nous v") + TERMINOUS_VERSION);
+#else
+        SetText(pages_[kAbout], kIdAboutTitle, "Termi-nous");
+#endif
+        const std::wstring licenseText =
+            L"Termi-nous\r\n"
+            L"Copyright (c) 2026 Luke Boland. All rights reserved.\r\n"
+            L"Built by Luke Boland — 2026.\r\n\r\n"
+            L"This program is free software: you can redistribute it and/or modify it under the terms of the "
+            L"GNU General Public License as published by the Free Software Foundation, either version 3 of the "
+            L"License, or (at your option) any later version.\r\n\r\n"
+            L"This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without "
+            L"even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU "
+            L"General Public License for more details: https://www.gnu.org/licenses/gpl-3.0.html\r\n\r\n"
+            L"============================================================\r\n"
+            L"THIRD-PARTY INCLUSIONS & LICENSES\r\n"
+            L"============================================================\r\n\r\n"
+            L"1. Microsoft Windows Console ConPTY (conpty.dll, OpenConsole.exe)\r\n"
+            L"   Package: Microsoft.Windows.Console.ConPTY 1.25.261109001\r\n"
+            L"   Source:  https://github.com/microsoft/terminal\r\n"
+            L"   License: MIT License\r\n\r\n"
+            L"   Copyright (c) Microsoft Corporation. All rights reserved.\r\n\r\n"
+            L"   Permission is hereby granted, free of charge, to any person obtaining a copy of this software "
+            L"and associated documentation files (the \"Software\"), to deal in the Software without restriction, "
+            L"including without limitation the rights to use, copy, modify, merge, publish, distribute, "
+            L"sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is "
+            L"furnished to do so, subject to the following conditions:\r\n\r\n"
+            L"   The above copyright notice and this permission notice shall be included in all copies or "
+            L"substantial portions of the Software.\r\n\r\n"
+            L"   THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING "
+            L"BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND "
+            L"NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, "
+            L"DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, "
+            L"OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.\r\n\r\n"
+            L"------------------------------------------------------------\r\n\r\n"
+            L"2. Microsoft Visual C++ Redistributable Runtime\r\n"
+            L"   Bundled in the Windows MSI installer for C/C++ runtime support.\r\n"
+            L"   Copyright (c) Microsoft Corporation. All rights reserved.\r\n"
+            L"   Redistributed under the Microsoft Visual Studio Software License Terms.\r\n\r\n"
+            L"------------------------------------------------------------\r\n\r\n"
+            L"3. Dynamically Loaded Windows System Components (not redistributed)\r\n"
+            L"   - Microsoft Edge WebView2 Runtime (optional, for Home Assistant dashboards)\r\n"
+            L"   - Microsoft Remote Desktop ActiveX Control (mstscax.dll, for RDP plugin)\r\n"
+            L"   - Windows OpenSSH Client (ssh.exe / sftp.exe, for SSH and PR diff sync)\r\n\r\n"
+            L"------------------------------------------------------------\r\n\r\n"
+            L"4. Plugin Icons & Brand Marks\r\n"
+            L"   - Git, Home Assistant, and Docker icons are adapted from Simple Icons\r\n"
+            L"     (https://simpleicons.org), dedicated to the public domain under CC0 1.0 Universal\r\n"
+            L"     (https://creativecommons.org/publicdomain/zero/1.0/).\r\n"
+            L"   - Git Logo by Jason Long is licensed under CC BY 3.0\r\n"
+            L"     (https://creativecommons.org/licenses/by/3.0/).\r\n"
+            L"   - Home Assistant is a trademark of the Open Home Foundation.\r\n"
+            L"   - Docker and the Docker logo are trademarks of Docker, Inc.\r\n"
+            L"   - All other generic protocol and utility icons are original works:\r\n"
+            L"     Copyright (c) 2026 Luke Boland, licensed under GPL-3.0-or-later.\r\n"
+            L"   - All third-party product names, logos, and brands are the property of their\r\n"
+            L"     respective owners and are used for identification purposes only.";
+        SetDlgItemTextW(pages_[kAbout], kIdAboutLicenses, licenseText.c_str());
+    }
+    SetColumns(Item(kIdPlugList), {{L"Setting", 34}, {L"Value", 66}});
+    ListView_SetExtendedListViewStyle(Item(kIdPlugList), LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
 
     CheckDlgButton(pages_[kGeneral], kIdAutoHide, values_.autoHide ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(pages_[kGeneral], kIdStartAtLogin, values_.startAtLogin ? BST_CHECKED : BST_UNCHECKED);
@@ -498,24 +691,29 @@ void SettingsDialog::OnInit() {
                  : values_.monitor == BarMonitor::Terminal ? kIdTerminal
                                                            : kIdFocused;
     CheckRadioButton(pages_[kGeneral], kIdFocused, kIdTerminal, radio);
-    for (const std::string& tz : CommonTimezones())
-        SendDlgItemMessageW(pages_[kGeneral], kIdRemoteTimezone, CB_ADDSTRING, 0,
-                            reinterpret_cast<LPARAM>(Utf8ToWide(tz).c_str()));
-    SetText(pages_[kGeneral], kIdRemoteTimezone, values_.remoteTimezone);
     SetColumns(Item(kIdList), {{L"", 100}});
     SendMessageW(Item(kIdList), LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_CHECKBOXES, LVS_EX_CHECKBOXES);
     FillOrder(0);
+    const int smallIconSz = MulDiv(16, static_cast<int>(dpi), 96);
+    pluginImageList_ = ImageList_Create(smallIconSz, smallIconSz, ILC_COLOR32 | ILC_MASK, 20, 8);
+    if (pluginImageList_) ListView_SetImageList(Item(kIdPlugins), pluginImageList_, LVSIL_SMALL);
     SetColumns(Item(kIdPlugins), {{L"Plugin", 46}, {L"Version", 18}, {L"State", 36}});
     SendMessageW(Item(kIdPlugins), LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_CHECKBOXES, LVS_EX_CHECKBOXES);
     FillPlugins(0);
 
-    SetColumns(Item(kIdShortcuts), {{L"Action", 60}, {L"Shortcut", 40}});
+    SetColumns(Item(kIdShortcuts), {{L"Action", 62}, {L"Shortcut", 38}});
+    SendMessageW(Item(kIdShortcutFilter), EM_SETCUEBANNER, TRUE,
+                 reinterpret_cast<LPARAM>(L"Filter shortcuts by action or key..."));
+    SetWindowSubclass(Item(kIdShortcutFilter), FilterProc, 2, reinterpret_cast<DWORD_PTR>(this));
     shortcuts_ = {{kRowPanel, "Show or hide the terminal (in any program)"},
                   {kRowSettings, "Settings (in any program)"},
                   {kRowTabs, "Tabs (in any program)"}};
     for (const auto& info : ShortcutList()) shortcuts_.push_back({info.action, info.label});
+    shortcutFilter_.clear();
     SetWindowSubclass(Item(kIdCapture), CaptureProc, 1, reinterpret_cast<DWORD_PTR>(this));
     FillShortcuts();
+
+    RebuildPluginTabs();
     ShowPage(firstPage_);
 
     MONITORINFO mi{sizeof(mi)};
@@ -529,29 +727,62 @@ void SettingsDialog::OnInit() {
 
 void SettingsDialog::OnCommand(WORD id, WORD code) {
     switch (id) {
+        case kIdTabs:
+            if (code == LBN_SELCHANGE) {
+                const LRESULT sel = SendDlgItemMessageW(hwnd_, kIdTabs, LB_GETCURSEL, 0, 0);
+                if (sel != LB_ERR) ShowPage(static_cast<int>(sel));
+            }
+            break;
+        case kIdShortcutFilter:
+            if (code == EN_CHANGE && !filling_) {
+                const int sel = SelectedShortcutIndex();
+                const std::string keep = sel >= 0 ? shortcuts_[static_cast<size_t>(sel)].first : std::string();
+                shortcutFilter_ = GetText(pages_[kShortcuts], kIdShortcutFilter);
+                FillShortcuts(keep);
+            }
+            break;
+        case kIdShortcutFilterClear:
+            SetText(pages_[kShortcuts], kIdShortcutFilter, "");
+            SetFocus(Item(kIdShortcutFilter));
+            break;
         case kIdCapture:
             if (code == EN_SETFOCUS) SetCapturing(true);
             else if (code == EN_KILLFOCUS) SetCapturing(false);
             break;
         case kIdClear:
-            if (SelectedRow(kIdShortcuts) >= 0) AssignShortcut(SelectedRow(kIdShortcuts), KeyChord());
+            if (const int idx = SelectedShortcutIndex(); idx >= 0) AssignShortcut(idx, KeyChord());
             break;
         case kIdDefault:
-            if (SelectedRow(kIdShortcuts) >= 0)
-                AssignShortcut(SelectedRow(kIdShortcuts),
-                               DefaultOf(shortcuts_[static_cast<size_t>(SelectedRow(kIdShortcuts))].first));
+            if (const int idx = SelectedShortcutIndex(); idx >= 0)
+                AssignShortcut(idx, DefaultOf(shortcuts_[static_cast<size_t>(idx)].first));
             break;
         case kIdResetAll: ResetShortcuts(); break;
         case kIdUp: MoveSection(-1); break;
         case kIdDown: MoveSection(1); break;
         case kIdPluginSettings: {
             const int row = SelectedRow(kIdPlugins);
-            if (row >= 0 && row < static_cast<int>(pluginRows_.size()) && values_.showPluginSettings)
-                values_.showPluginSettings(pluginRows_[static_cast<size_t>(row)].id, hwnd_);
+            if (row >= 0 && row < static_cast<int>(pluginRows_.size()) &&
+                pluginRows_[static_cast<size_t>(row)].loaded) {
+                SelectPluginTabById(pluginRows_[static_cast<size_t>(row)].id);
+            }
             break;
         }
+        case kIdPlugAction0:
+        case kIdPlugAction1:
+        case kIdPlugAction2:
+        case kIdPlugAction3:
+        case kIdPlugAction4:
+            RunPluginAction(static_cast<int>(id - kIdPlugAction0));
+            break;
         case kIdPluginFolder:
             if (values_.openPluginsFolder) values_.openPluginsFolder();
+            break;
+        case kIdAboutGplBtn:
+            ShellExecuteW(hwnd_, L"open", L"https://www.gnu.org/licenses/gpl-3.0.html", nullptr, nullptr,
+                          SW_SHOWNORMAL);
+            break;
+        case kIdAboutLicenseBtn:
+            OpenLocalLicense();
             break;
         case IDOK:
             values_.autoHide = IsDlgButtonChecked(pages_[kGeneral], kIdAutoHide) == BST_CHECKED;
@@ -560,14 +791,6 @@ void SettingsDialog::OnCommand(WORD id, WORD code) {
             values_.monitor = IsDlgButtonChecked(pages_[kGeneral], kIdPointer)    ? BarMonitor::Pointer
                               : IsDlgButtonChecked(pages_[kGeneral], kIdTerminal) ? BarMonitor::Terminal
                                                                                   : BarMonitor::Focused;
-            values_.remoteTimezone = GetText(pages_[kGeneral], kIdRemoteTimezone);
-            if (!ValidateTimezone(values_.remoteTimezone)) {
-                MessageBoxW(hwnd_,
-                            L"Enter an IANA timezone (such as America/New_York or UTC), a UTC offset (such as UTC+09:30), "
-                            L"or leave empty for local system time.",
-                            L"Termi-nous", MB_ICONWARNING);
-                break;
-            }
             if (!onSave_ || onSave_(hwnd_, values_)) Close();
             break;
         case IDCANCEL: Close(); break;
@@ -589,20 +812,236 @@ bool SettingsDialog::TranslateKey(const MSG& msg) {
     else if (msg.wParam == VK_NEXT) step = 1;
     else if (msg.wParam == VK_PRIOR) step = -1;
     if (step == 0) return false;
-    const int current = static_cast<int>(SendDlgItemMessageW(hwnd_, kIdTabs, TCM_GETCURSEL, 0, 0));
-    const int next = ((current < 0 ? 0 : current) + step + kPageCount) % kPageCount;
+    const int count = TotalTabCount();
+    if (count <= 0) return false;
+    const int current = static_cast<int>(SendDlgItemMessageW(hwnd_, kIdTabs, LB_GETCURSEL, 0, 0));
+    const int next = ((current < 0 ? 0 : current) + step + count) % count;
     const HWND focus = GetFocus();
-    const bool inPage = current >= 0 && current < kPageCount && focus && IsChild(pages_[current], focus);
+    const int curChild = current >= kPageCount ? kPluginPageIndex : current;
+    const int nextChild = next >= kPageCount ? kPluginPageIndex : next;
+    const bool inPage = curChild >= 0 && curChild < kChildPageCount && focus && IsChild(pages_[curChild], focus);
     ShowPage(next);
     // Focus on the page that went away would be on a hidden control: to the new page's first one instead.
-    if (inPage)
-        if (HWND first = GetNextDlgTabItem(pages_[next], nullptr, FALSE)) SetFocus(first);
+    if (inPage && nextChild >= 0 && nextChild < kChildPageCount)
+        if (HWND first = GetNextDlgTabItem(pages_[nextChild], nullptr, FALSE)) SetFocus(first);
     return true;
 }
 
-void SettingsDialog::ShowPage(int page) {
-    SendDlgItemMessageW(hwnd_, kIdTabs, TCM_SETCURSEL, static_cast<WPARAM>(page), 0);
-    for (int i = 0; i < kPageCount; ++i) ShowWindow(pages_[i], i == page ? SW_SHOW : SW_HIDE);
+HICON SettingsDialog::LoadIconCached(unsigned resId, bool large) {
+    auto& cache = large ? iconsLarge_ : iconsSmall_;
+    if (auto it = cache.find(resId); it != cache.end()) return it->second;
+    const UINT dpi = hwnd_ ? GetDpiForWindow(hwnd_) : 96;
+    const int sz = MulDiv(large ? 24 : 16, static_cast<int>(dpi), 96);
+    HICON hIcon = reinterpret_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(resId),
+                                                     IMAGE_ICON, sz, sz, LR_DEFAULTCOLOR));
+    if (!hIcon && resId != kIconIdTabPlugins) {
+        hIcon = reinterpret_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(kIconIdTabPlugins),
+                                                   IMAGE_ICON, sz, sz, LR_DEFAULTCOLOR));
+    }
+    cache[resId] = hIcon;
+    return hIcon;
+}
+
+HICON SettingsDialog::IconForTab(int tabIndex) {
+    if (tabIndex == kGeneral) return LoadIconCached(kIconIdTabGeneral, true);
+    if (tabIndex == kShortcuts) return LoadIconCached(kIconIdTabShortcuts, true);
+    if (tabIndex == kPlugins) return LoadIconCached(kIconIdTabPlugins, true);
+    if (tabIndex == kAbout) return LoadIconCached(kIconIdTabAbout, true);
+    if (tabIndex >= kPageCount && static_cast<size_t>(tabIndex - kPageCount) < pluginTabs_.size()) {
+        return LoadIconCached(PluginIconResourceId(pluginTabs_[static_cast<size_t>(tabIndex - kPageCount)].pluginId),
+                              true);
+    }
+    return nullptr;
+}
+
+void SettingsDialog::OpenLocalLicense() {
+    wchar_t exePath[MAX_PATH] = {};
+    if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) > 0) {
+        std::error_code ec;
+        std::filesystem::path dir = std::filesystem::path(exePath).parent_path();
+        for (int depth = 0; depth < 4 && !dir.empty(); ++depth) {
+            const std::filesystem::path candidate = dir / L"LICENSE";
+            if (std::filesystem::is_regular_file(candidate, ec)) {
+                ShellExecuteW(hwnd_, L"open", candidate.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                return;
+            }
+            dir = dir.parent_path();
+        }
+    }
+    ShellExecuteW(hwnd_, L"open", L"https://www.gnu.org/licenses/gpl-3.0.html", nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void SettingsDialog::OnDrawTabItem(const DRAWITEMSTRUCT* dis) {
+    if (!dis || !dis->hDC || dis->itemID == static_cast<UINT>(-1)) return;
+    const int idx = static_cast<int>(dis->itemID);
+    const bool selected = (dis->itemState & ODS_SELECTED) != 0;
+    RECT rc = dis->rcItem;
+
+    HBRUSH bg = CreateSolidBrush(selected ? GetSysColor(COLOR_HIGHLIGHT) : GetSysColor(COLOR_WINDOW));
+    FillRect(dis->hDC, &rc, bg);
+    DeleteObject(bg);
+
+    // Subtle visual divider between core tabs (General/Shortcuts/Plugins/About) and loaded plugin tabs.
+    if (idx == kPageCount) {
+        HPEN pen = CreatePen(PS_SOLID, 1, GetSysColor(COLOR_3DSHADOW));
+        HGDIOBJ oldPen = SelectObject(dis->hDC, pen);
+        MoveToEx(dis->hDC, rc.left + 4, rc.top, nullptr);
+        LineTo(dis->hDC, rc.right - 4, rc.top);
+        SelectObject(dis->hDC, oldPen);
+        DeleteObject(pen);
+    }
+
+    const UINT dpi = hwnd_ ? GetDpiForWindow(hwnd_) : 96;
+    const int iconSz = MulDiv(24, static_cast<int>(dpi), 96);
+    const int padLeft = MulDiv((idx >= kPageCount) ? 8 : 6, static_cast<int>(dpi), 96);
+    const int gap = MulDiv(7, static_cast<int>(dpi), 96);
+
+    if (HICON hIcon = IconForTab(idx)) {
+        const int iconY = rc.top + ((rc.bottom - rc.top) - iconSz) / 2;
+        DrawIconEx(dis->hDC, rc.left + padLeft, iconY, hIcon, iconSz, iconSz, 0, nullptr, DI_NORMAL);
+    }
+
+    std::wstring label;
+    if (idx == kGeneral) label = L"General";
+    else if (idx == kShortcuts) label = L"Shortcuts";
+    else if (idx == kPlugins) label = L"Plugins";
+    else if (idx == kAbout) label = L"About";
+    else if (idx >= kPageCount && static_cast<size_t>(idx - kPageCount) < pluginTabs_.size())
+        label = Utf8ToWide(pluginTabs_[static_cast<size_t>(idx - kPageCount)].title);
+
+    HFONT useFont = selected && boldFont_ ? boldFont_
+                                          : reinterpret_cast<HFONT>(SendMessageW(hwnd_, WM_GETFONT, 0, 0));
+    HGDIOBJ oldFont = useFont ? SelectObject(dis->hDC, useFont) : nullptr;
+    SetBkMode(dis->hDC, TRANSPARENT);
+    SetTextColor(dis->hDC, GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
+
+    RECT textRc = rc;
+    textRc.left += padLeft + iconSz + gap;
+    textRc.right -= 4;
+    DrawTextW(dis->hDC, label.c_str(), -1, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    if (oldFont) SelectObject(dis->hDC, oldFont);
+
+    if (dis->itemState & ODS_FOCUS) {
+        RECT focusRc = rc;
+        InflateRect(&focusRc, -1, -1);
+        DrawFocusRect(dis->hDC, &focusRc);
+    }
+}
+
+void SettingsDialog::RebuildPluginTabs(const std::string& keepPluginId) {
+    HWND tabs = GetDlgItem(hwnd_, kIdTabs);
+    if (!tabs) return;
+    pluginTabs_ = values_.listPluginTabs ? values_.listPluginTabs() : std::vector<DialogSettings::PluginTab>{};
+    SendMessageW(tabs, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(tabs, LB_RESETCONTENT, 0, 0);
+
+    const wchar_t* coreTitles[] = {L"General", L"Shortcuts", L"Plugins", L"About"};
+    for (int i = 0; i < kPageCount; ++i) {
+        SendMessageW(tabs, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(coreTitles[i]));
+    }
+    int restoreIdx = currentTab_;
+    for (size_t i = 0; i < pluginTabs_.size(); ++i) {
+        const std::wstring wtitle = Utf8ToWide(pluginTabs_[i].title);
+        const int tabIdx = kPageCount + static_cast<int>(i);
+        SendMessageW(tabs, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wtitle.c_str()));
+        if (!keepPluginId.empty() && pluginTabs_[i].pluginId == keepPluginId) restoreIdx = tabIdx;
+    }
+    SendMessageW(tabs, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(tabs, nullptr, TRUE);
+
+    if (restoreIdx < 0 || restoreIdx >= TotalTabCount()) restoreIdx = kPlugins;
+    ShowPage(restoreIdx);
+}
+
+void SettingsDialog::PopulatePluginPage(size_t pluginTabIndex) {
+    if (pluginTabIndex >= pluginTabs_.size()) return;
+    HWND page = pages_[kPluginPageIndex];
+    const auto& tab = pluginTabs_[pluginTabIndex];
+    HICON hIcon = LoadIconCached(PluginIconResourceId(tab.pluginId), true);
+    SendDlgItemMessageW(page, kIdPlugIcon, STM_SETICON, reinterpret_cast<WPARAM>(hIcon), 0);
+    SetText(page, kIdPlugTitle, tab.title);
+    SetText(page, kIdPlugSubtitle, tab.subtitle);
+    SetText(page, kIdPlugDetails, tab.details);
+
+    HWND list = GetDlgItem(page, kIdPlugList);
+    SendMessageW(list, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+    for (size_t i = 0; i < tab.items.size(); ++i) {
+        SetRow(list, static_cast<int>(i), {Utf8ToWide(tab.items[i].first), Utf8ToWide(tab.items[i].second)});
+    }
+    SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(list, nullptr, TRUE);
+
+    RECT pageRc{};
+    GetClientRect(page, &pageRc);
+    const UINT dpi = GetDpiForWindow(hwnd_);
+    auto sc = [dpi](int px) { return MulDiv(px, static_cast<int>(dpi), 96); };
+    const int pad = sc(6);
+    const int btnH = sc(24);
+    const int btnY = std::max(0, static_cast<int>(pageRc.bottom) - btnH - sc(8));
+    int x = sc(10);
+
+    HDC hdc = GetDC(page);
+    HFONT dlgFont = reinterpret_cast<HFONT>(SendMessageW(page, WM_GETFONT, 0, 0));
+    HGDIOBJ oldFont = (hdc && dlgFont) ? SelectObject(hdc, dlgFont) : nullptr;
+    const size_t nActions = std::min(tab.actions.size(), static_cast<size_t>(kMaxPluginActions));
+    for (int i = 0; i < kMaxPluginActions; ++i) {
+        HWND btn = GetDlgItem(page, kIdPlugAction0 + i);
+        if (!btn) continue;
+        if (static_cast<size_t>(i) < nActions) {
+            const std::wstring wlabel = Utf8ToWide(tab.actions[static_cast<size_t>(i)].second);
+            SetWindowTextW(btn, wlabel.c_str());
+            SIZE sz{sc(80), btnH};
+            if (hdc) GetTextExtentPoint32W(hdc, wlabel.c_str(), static_cast<int>(wlabel.size()), &sz);
+            const int btnW = std::clamp(static_cast<int>(sz.cx) + sc(20), sc(68), sc(180));
+            MoveWindow(btn, x, btnY, btnW, btnH, TRUE);
+            ShowWindow(btn, SW_SHOW);
+            EnableWindow(btn, TRUE);
+            x += btnW + pad;
+        } else {
+            ShowWindow(btn, SW_HIDE);
+            EnableWindow(btn, FALSE);
+        }
+    }
+    if (hdc) {
+        if (oldFont) SelectObject(hdc, oldFont);
+        ReleaseDC(page, hdc);
+    }
+}
+
+void SettingsDialog::RunPluginAction(int actionSlot) {
+    if (currentTab_ < kPageCount) return;
+    const size_t tabIdx = static_cast<size_t>(currentTab_ - kPageCount);
+    if (tabIdx >= pluginTabs_.size()) return;
+    const auto& tab = pluginTabs_[tabIdx];
+    if (actionSlot < 0 || static_cast<size_t>(actionSlot) >= tab.actions.size()) return;
+    if (!values_.runPluginSettingsAction) return;
+    const std::string pluginId = tab.pluginId;
+    const std::string actionId = tab.actions[static_cast<size_t>(actionSlot)].first;
+    if (values_.runPluginSettingsAction(pluginId, actionId, hwnd_)) {
+        RebuildPluginTabs(pluginId);
+    }
+}
+
+void SettingsDialog::SelectPluginTabById(const std::string& pluginId) {
+    for (size_t i = 0; i < pluginTabs_.size(); ++i) {
+        if (pluginTabs_[i].pluginId == pluginId) {
+            ShowPage(kPageCount + static_cast<int>(i));
+            return;
+        }
+    }
+    if (values_.showPluginSettings) values_.showPluginSettings(pluginId, hwnd_);
+}
+
+void SettingsDialog::ShowPage(int tabIndex) {
+    if (tabIndex < 0 || tabIndex >= TotalTabCount()) tabIndex = kGeneral;
+    currentTab_ = tabIndex;
+    SendDlgItemMessageW(hwnd_, kIdTabs, LB_SETCURSEL, static_cast<WPARAM>(tabIndex), 0);
+    if (tabIndex >= kPageCount) {
+        PopulatePluginPage(static_cast<size_t>(tabIndex - kPageCount));
+    }
+    const int visibleChild = tabIndex >= kPageCount ? kPluginPageIndex : tabIndex;
+    for (int i = 0; i < kChildPageCount; ++i) ShowWindow(pages_[i], i == visibleChild ? SW_SHOW : SW_HIDE);
 }
 
 void SettingsDialog::FillOrder(int selected) {
@@ -619,22 +1058,36 @@ void SettingsDialog::FillOrder(int selected) {
     UpdateButtons();
 }
 
+void SettingsDialog::SyncSections() {
+    if (!values_.listSections) return;
+    const std::vector<std::string> active = values_.listSections();
+    std::vector<std::string> merged;
+    merged.reserve(active.size());
+    // Preserve the user's current unsaved ordering for sections that are still active.
+    for (const std::string& s : values_.order) {
+        if (std::find(active.begin(), active.end(), s) != active.end()) merged.push_back(s);
+    }
+    for (const std::string& s : active) {
+        if (std::find(merged.begin(), merged.end(), s) == merged.end()) merged.push_back(s);
+    }
+    if (merged != values_.order) {
+        const int sel = std::max(0, SelectedRow(kIdList));
+        values_.order = std::move(merged);
+        FillOrder(sel);
+    }
+}
+
 bool SettingsDialog::IsHidden(const std::string& section) const {
     return std::find(values_.hidden.begin(), values_.hidden.end(), section) != values_.hidden.end();
 }
 
-// Shows each section's key, which depends on the ones before it, and whether it is checked.
+// Shows each section's name and whether it is checked (visible on the main tab bar).
 void SettingsDialog::LabelSections() {
     HWND list = Item(kIdList);
     const bool was = std::exchange(filling_, true);
-    unsigned key = 0;
     for (size_t i = 0; i < values_.order.size(); ++i) {
         const bool hidden = IsHidden(values_.order[i]);
-        std::string text = values_.order[i];
-        if (!hidden && values_.tabKeys && key < 12)
-            text += "  (" + KeyChordToString(KeyChord{values_.tabMods, VK_F1 + key}) + ")";
-        if (!hidden) ++key;
-        const std::wstring wide = Utf8ToWide(text);
+        const std::wstring wide = Utf8ToWide(values_.order[i]);
         LVITEMW item{};
         item.mask = LVIF_TEXT;
         item.iItem = static_cast<int>(i);
@@ -703,22 +1156,76 @@ LRESULT CALLBACK SettingsDialog::CaptureProc(HWND hwnd, UINT msg, WPARAM wParam,
     return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
-void SettingsDialog::FillShortcuts() {
+LRESULT CALLBACK SettingsDialog::FilterProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id,
+                                            DWORD_PTR self) {
+    auto* dialog = reinterpret_cast<SettingsDialog*>(self);
+    switch (msg) {
+        case WM_KEYDOWN:
+            if (dialog && (wParam == VK_DOWN || wParam == VK_UP || wParam == VK_NEXT || wParam == VK_PRIOR)) {
+                SendMessageW(dialog->Item(kIdShortcuts), msg, wParam, lParam);
+                return 0;
+            }
+            if (dialog && wParam == VK_RETURN) {
+                if (dialog->SelectedShortcutIndex() >= 0) SetFocus(dialog->Item(kIdCapture));
+                return 0;
+            }
+            break;
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(hwnd, FilterProc, id);
+            break;
+    }
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
+int SettingsDialog::SelectedShortcutIndex() const {
+    const int row = SelectedRow(kIdShortcuts);
+    if (row < 0 || static_cast<size_t>(row) >= visibleShortcuts_.size()) return -1;
+    return static_cast<int>(visibleShortcuts_[static_cast<size_t>(row)]);
+}
+
+void SettingsDialog::FillShortcuts(const std::string& keepAction) {
     HWND list = Item(kIdShortcuts);
+    auto lower = [](std::string s) {
+        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    };
+    const std::string needle = lower(shortcutFilter_);
+    visibleShortcuts_.clear();
+    int selectRow = 0;
+    for (size_t i = 0; i < shortcuts_.size(); ++i) {
+        if (!needle.empty()) {
+            const KeyChord chord = ShortcutOf(shortcuts_[i].first);
+            std::string chordStr = chord.valid() ? KeyChordToString(chord) : "None";
+            if (chord.valid() && shortcuts_[i].first == kRowTabs) chordStr += " to F12";
+            if (lower(shortcuts_[i].second).find(needle) == std::string::npos &&
+                lower(shortcuts_[i].first).find(needle) == std::string::npos &&
+                lower(chordStr).find(needle) == std::string::npos) {
+                continue;
+            }
+        }
+        if (!keepAction.empty() && shortcuts_[i].first == keepAction) {
+            selectRow = static_cast<int>(visibleShortcuts_.size());
+        }
+        visibleShortcuts_.push_back(i);
+    }
+
     filling_ = true;
     SendMessageW(list, WM_SETREDRAW, FALSE, 0);
-    for (size_t i = 0; i < shortcuts_.size(); ++i)
-        SetRow(list, static_cast<int>(i), {Utf8ToWide(shortcuts_[i].second), L""});
+    SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+    for (size_t row = 0; row < visibleShortcuts_.size(); ++row)
+        SetRow(list, static_cast<int>(row), {Utf8ToWide(shortcuts_[visibleShortcuts_[row]].second), L""});
     LabelShortcuts();
-    SelectRow(list, 0, static_cast<int>(shortcuts_.size()));
+    if (!visibleShortcuts_.empty()) SelectRow(list, selectRow, static_cast<int>(visibleShortcuts_.size()));
     SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(list, nullptr, TRUE);
     filling_ = false;
     UpdateButtons();
 }
 
 void SettingsDialog::LabelShortcuts() {
     HWND list = Item(kIdShortcuts);
-    for (size_t i = 0; i < shortcuts_.size(); ++i) {
+    for (size_t row = 0; row < visibleShortcuts_.size(); ++row) {
+        const size_t i = visibleShortcuts_[row];
         const KeyChord chord = ShortcutOf(shortcuts_[i].first);
         std::string text = chord.valid() ? KeyChordToString(chord) : "None";
         if (chord.valid() && shortcuts_[i].first == kRowTabs) text += " to F12";
@@ -726,7 +1233,7 @@ void SettingsDialog::LabelShortcuts() {
         LVITEMW item{};
         item.iSubItem = 1;
         item.pszText = const_cast<wchar_t*>(wide.c_str());
-        SendMessageW(list, LVM_SETITEMTEXTW, i, reinterpret_cast<LPARAM>(&item));
+        SendMessageW(list, LVM_SETITEMTEXTW, row, reinterpret_cast<LPARAM>(&item));
     }
 }
 
@@ -826,10 +1333,24 @@ void SettingsDialog::FillPlugins(int selected) {
     filling_ = true;
     SendMessageW(list, WM_SETREDRAW, FALSE, 0);
     SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+    if (pluginImageList_) ImageList_RemoveAll(pluginImageList_);
     for (size_t i = 0; i < pluginRows_.size(); ++i) {
         const auto& p = pluginRows_[i];
         const std::wstring state = p.loaded ? L"Loaded" : p.problem.empty() ? L"Not loaded" : L"Couldn't load";
         SetRow(list, static_cast<int>(i), {Utf8ToWide(p.name), Utf8ToWide(p.version), state});
+        if (pluginImageList_) {
+            HICON hIcon = LoadIconCached(PluginIconResourceId(p.id), false);
+            if (hIcon) {
+                const int imgIdx = ImageList_AddIcon(pluginImageList_, hIcon);
+                if (imgIdx >= 0) {
+                    LVITEMW imgItem{};
+                    imgItem.mask = LVIF_IMAGE;
+                    imgItem.iItem = static_cast<int>(i);
+                    imgItem.iImage = imgIdx;
+                    SendMessageW(list, LVM_SETITEMW, 0, reinterpret_cast<LPARAM>(&imgItem));
+                }
+            }
+        }
         LVITEMW item{};
         item.stateMask = LVIS_STATEIMAGEMASK;
         item.state = INDEXTOSTATEIMAGEMASK(p.loaded ? 2 : 1);
@@ -851,6 +1372,8 @@ void SettingsDialog::TogglePlugin(int row, bool load) {
         MessageBoxW(hwnd_, message.c_str(), L"Termi-nous", MB_ICONWARNING);
     }
     FillPlugins(row);  // shows how it really is now
+    SyncSections();
+    RebuildPluginTabs();
 }
 
 void SettingsDialog::UpdateButtons() {
@@ -872,9 +1395,10 @@ void SettingsDialog::UpdateButtons() {
     if (plugin) about = plugin->description + (plugin->problem.empty() ? "" : "\n\n" + plugin->problem);
     else if (pluginRows_.empty()) about = "No plugins were found. They go in the \"plugins\" folder next to Termi-nous.exe.";
     SetText(pages_[kPlugins], kIdPluginAbout, about);
-    const bool shortcut = SelectedRow(kIdShortcuts) >= 0;
+    const bool shortcut = SelectedShortcutIndex() >= 0;
     enable(kIdClear, kIdShortcuts, shortcut);
     enable(kIdDefault, kIdShortcuts, shortcut);
+    enable(kIdShortcutFilterClear, kIdShortcutFilter, !shortcutFilter_.empty());
 }
 
 }  // namespace tn

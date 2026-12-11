@@ -547,10 +547,6 @@ Settings ParseSettings(const Json& root) {
         s.warnings.push_back("Invalid settingsHotkey: " + hk);
     s.editorCommand = root["editorCommand"].asString(s.editorCommand);
     s.logDirectory = root["logDirectory"].asString();
-    if (const std::string rtz = root["remoteTimezone"].asString(); !rtz.empty()) {
-        if (ValidateTimezone(rtz)) s.remoteTimezone = rtz;
-        else s.warnings.push_back("Invalid remoteTimezone: " + rtz);
-    }
     s.auditLogging = root["auditLogging"].asBool(false);
     s.connectionBooks = ParseConnectionBookRefs(root["connectionBooks"]);
 

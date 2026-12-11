@@ -248,6 +248,36 @@ void ShowSettings(void*) { EditHosts(false); }
 
 void SettingsChanged() { Reload(true); }
 
+void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
+    if (!provide) return;
+    std::vector<std::pair<std::string, std::string>> items;
+    items.push_back({"Saved RDP hosts", std::to_string(g_hosts.size())});
+    for (const RdpHost& h : g_hosts) {
+        std::string v = RdpAddress(h.host, h.port);
+        if (!h.user.empty()) v = h.user + "@" + v;
+        if (h.admin) v += "  (admin)";
+        if (h.production) v += "  [PROD]";
+        if (!h.timezone.empty()) v += "  (" + h.timezone + ")";
+        items.push_back({"Host: " + h.name, std::move(v)});
+    }
+    const std::vector<std::pair<std::string, std::string>> actions = {
+        {"manage", "Manage RDP Hosts..."},
+        {"add", "Add RDP Host..."},
+    };
+    plugin::ProvideSettingsTab(
+        context, provide, "Remote Desktop",
+        "Saved Windows Remote Desktop (RDP) hosts with NLA, saved credentials, Production warnings, and per-host timezones.",
+        "Hosts are stored under \"rdpHosts\" in settings.json.", items, actions);
+}
+
+int RunSettingsAction(const char* actionId, void*) {
+    if (!actionId) return 0;
+    const std::string id(actionId);
+    if (id == "manage") { EditHosts(false); return 1; }
+    if (id == "add") { EditHosts(true); return 1; }
+    return 0;
+}
+
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "rdp",
@@ -270,6 +300,12 @@ const TnPlugin kPlugin = {
     nullptr,
     SettingsChanged,
     VariantChosen,
+    nullptr,  // HandleAction
+    nullptr,  // SearchFiles
+    nullptr,  // ListSecrets
+    nullptr,  // ReadSecret
+    GetSettingsTab,
+    RunSettingsAction,
 };
 
 }  // namespace

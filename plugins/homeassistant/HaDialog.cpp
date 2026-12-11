@@ -22,6 +22,8 @@ enum : WORD {
     kIdName = 140,
     kIdUrl,
     kIdPath,
+    kIdToken,
+    kIdShowToken,
     kIdTokenFrom,
     kIdChooseToken,
     kIdKiosk,
@@ -141,29 +143,32 @@ struct DashboardEditor {
 
     bool Run(HWND owner) {
         TemplateBuilder t(index < 0 ? L"Add Home Assistant Dashboard" : L"Edit Home Assistant Dashboard",
-                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 260, 212);
+                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 266, 232);
         t.Add(kStatic, L"&Name:", kNoId, SS_LEFT, 10, 12, 58, 9);
-        t.Add(kEditBox, L"", kIdName, WS_TABSTOP | ES_AUTOHSCROLL, 72, 10, 178, 13, WS_EX_CLIENTEDGE);
+        t.Add(kEditBox, L"", kIdName, WS_TABSTOP | ES_AUTOHSCROLL, 72, 10, 184, 13, WS_EX_CLIENTEDGE);
         t.Add(kStatic, L"Base &URL:", kNoId, SS_LEFT, 10, 30, 58, 9);
-        t.Add(kEditBox, L"", kIdUrl, WS_TABSTOP | ES_AUTOHSCROLL, 72, 28, 178, 13, WS_EX_CLIENTEDGE);
+        t.Add(kEditBox, L"", kIdUrl, WS_TABSTOP | ES_AUTOHSCROLL, 72, 28, 184, 13, WS_EX_CLIENTEDGE);
         t.Add(kStatic, L"Example: http://homeassistant.local:8123 or https://ha.example.com", kNoId, SS_LEFT,
-              72, 43, 178, 9);
+              72, 43, 184, 9);
         t.Add(kStatic, L"Dashboard &path:", kNoId, SS_LEFT, 10, 58, 58, 9);
-        t.Add(kEditBox, L"", kIdPath, WS_TABSTOP | ES_AUTOHSCROLL, 72, 56, 178, 13, WS_EX_CLIENTEDGE);
-        t.Add(kButton, L"&Kiosk mode (append ?kiosk)", kIdKiosk, WS_TABSTOP | BS_AUTOCHECKBOX, 72, 74, 178, 11);
+        t.Add(kEditBox, L"", kIdPath, WS_TABSTOP | ES_AUTOHSCROLL, 72, 56, 184, 13, WS_EX_CLIENTEDGE);
+        t.Add(kButton, L"&Kiosk mode (append ?kiosk)", kIdKiosk, WS_TABSTOP | BS_AUTOCHECKBOX, 72, 74, 184, 11);
         t.Add(kStatic, L"Access &token:", kNoId, SS_LEFT, 10, 92, 58, 9);
-        t.Add(kComboBox, L"", kIdTokenFrom, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, 72, 90, 158, 120);
-        t.Add(kButton, L"...", kIdChooseToken, WS_TABSTOP | BS_PUSHBUTTON, 232, 90, 18, 13);
-        t.Add(kStatic, L"Optional Long-Lived Access Token (Secret Vault / Credential Manager) for Quick Control.",
-              kNoId, SS_LEFT, 72, 106, 178, 18);
-        t.Add(kStatic, L"Time&zone:", kNoId, SS_LEFT, 10, 132, 58, 9);
-        t.Add(kComboBox, L"", kIdTimezone, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, 72, 130, 178, 120);
+        t.Add(kEditBox, L"", kIdToken, WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD, 72, 90, 148, 13, WS_EX_CLIENTEDGE);
+        t.Add(kButton, L"&Show", kIdShowToken, WS_TABSTOP | BS_AUTOCHECKBOX, 224, 91, 34, 11);
+        t.Add(kStatic, L"Paste a Long-Lived Access Token directly (saved in settings.json), or pick a saved vault entry below:",
+              kNoId, SS_LEFT, 72, 106, 184, 18);
+        t.Add(kStatic, L"Or &from vault:", kNoId, SS_LEFT, 10, 129, 58, 9);
+        t.Add(kComboBox, L"", kIdTokenFrom, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, 72, 127, 164, 120);
+        t.Add(kButton, L"...", kIdChooseToken, WS_TABSTOP | BS_PUSHBUTTON, 238, 127, 18, 13);
+        t.Add(kStatic, L"Time&zone:", kNoId, SS_LEFT, 10, 150, 58, 9);
+        t.Add(kComboBox, L"", kIdTimezone, WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, 72, 148, 184, 120);
         t.Add(kButton, L"P&roduction system (show warning banner)", kIdProduction, WS_TABSTOP | BS_AUTOCHECKBOX,
-              72, 152, 178, 11);
+              72, 170, 184, 11);
         t.Add(kStatic, L"Dashboards render in an embedded Edge WebView2 pane with persistent login cookies.",
-              kNoId, SS_LEFT, 10, 168, 240, 16);
-        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 138, 188, 54, 15);
-        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 196, 188, 54, 15);
+              kNoId, SS_LEFT, 10, 188, 246, 16);
+        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 144, 208, 54, 15);
+        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 202, 208, 54, 15);
         return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
@@ -181,6 +186,13 @@ struct DashboardEditor {
         switch (LOWORD(wParam)) {
             case IDOK: self->OnOk(); return TRUE;
             case IDCANCEL: EndDialog(hwnd, IDCANCEL); return TRUE;
+            case kIdShowToken: {
+                const bool show = IsDlgButtonChecked(hwnd, kIdShowToken) == BST_CHECKED;
+                HWND edit = GetDlgItem(hwnd, kIdToken);
+                SendMessageW(edit, EM_SETPASSWORDCHAR, show ? 0 : static_cast<WPARAM>(L'\u25CF'), 0);
+                InvalidateRect(edit, nullptr, TRUE);
+                return TRUE;
+            }
             case kIdChooseToken: {
                 std::string ref = GetText(hwnd, kIdTokenFrom);
                 if (plugin::ChooseSavedPassword(hwnd, ref)) SetText(hwnd, kIdTokenFrom, ref);
@@ -196,6 +208,7 @@ struct DashboardEditor {
         SetText(hwnd, kIdUrl, dashboard.url.empty() ? "http://homeassistant.local:8123" : dashboard.url);
         SetText(hwnd, kIdPath, dashboard.dashboardPath.empty() ? "/lovelace/0" : dashboard.dashboardPath);
         CheckDlgButton(hwnd, kIdKiosk, dashboard.kioskMode ? BST_CHECKED : BST_UNCHECKED);
+        SetText(hwnd, kIdToken, dashboard.token);
         for (const std::string& ref : ListCredentialRefs())
             SendDlgItemMessageW(hwnd, kIdTokenFrom, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(ref).c_str()));
         SetText(hwnd, kIdTokenFrom, dashboard.tokenFrom);
@@ -212,6 +225,13 @@ struct DashboardEditor {
         d.dashboardPath = GetText(hwnd, kIdPath);
         if (d.dashboardPath.empty()) d.dashboardPath = "/lovelace/0";
         d.kioskMode = IsDlgButtonChecked(hwnd, kIdKiosk) == BST_CHECKED;
+        d.token = GetText(hwnd, kIdToken);
+        while (!d.token.empty() && (d.token.front() == ' ' || d.token.front() == '\t' || d.token.front() == '\r' ||
+                                    d.token.front() == '\n'))
+            d.token.erase(d.token.begin());
+        while (!d.token.empty() && (d.token.back() == ' ' || d.token.back() == '\t' || d.token.back() == '\r' ||
+                                    d.token.back() == '\n'))
+            d.token.pop_back();
         d.tokenFrom = GetText(hwnd, kIdTokenFrom);
         d.timezone = GetText(hwnd, kIdTimezone);
         d.production = IsDlgButtonChecked(hwnd, kIdProduction) == BST_CHECKED;

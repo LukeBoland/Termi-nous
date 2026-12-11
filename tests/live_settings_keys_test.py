@@ -122,20 +122,25 @@ with Live(start_wait=5, keyboard=True) as t:
                                      'Cancel', 'SysListView32', 'SysTabControl32')),
             'Tab reaches the list, the buttons, the boxes, a choice of monitor, the tabs, Save and Cancel')
 
-    # Ctrl+Tab and Ctrl+Shift+Tab: another page.
+    # Ctrl+Tab and Ctrl+Shift+Tab: another page (General, Shortcuts, Plugins, plus one vertical tab per loaded plugin).
+    TCM_GETITEMCOUNT = 0x1304
+    tab_count = user32.SendMessageW(tabs, TCM_GETITEMCOUNT, 0, 0)
+    t.check(tab_count >= 3, 'vertical settings tabs include core and loaded plugin tabs (%d total)' % tab_count)
     page = user32.SendMessageW(tabs, TCM_GETCURSEL, 0, 0)
     key(VK_TAB, [VK_CONTROL])
     after = user32.SendMessageW(tabs, TCM_GETCURSEL, 0, 0)
-    t.check(after == (page + 1) % 3, 'Ctrl+Tab goes to the next page', 'page %d to %d' % (page, after))
+    t.check(after == (page + 1) % tab_count, 'Ctrl+Tab goes to the next page', 'page %d to %d' % (page, after))
     f = focused()
     t.check(user32.IsWindowVisible(f), 'with the focus on a control that shows (%s "%s")' % (class_of(f), text_of(f)[:30]))
-    key(VK_TAB, [VK_CONTROL])
-    key(VK_TAB, [VK_CONTROL])
-    t.check(user32.SendMessageW(tabs, TCM_GETCURSEL, 0, 0) == page, 'Ctrl+Tab comes round to the first page again')
-    key(VK_TAB, [VK_CONTROL])
     key(VK_TAB, [VK_CONTROL, VK_SHIFT])
     t.check(user32.SendMessageW(tabs, TCM_GETCURSEL, 0, 0) == page, 'Ctrl+Shift+Tab comes back',
             'page %d' % user32.SendMessageW(tabs, TCM_GETCURSEL, 0, 0))
+    # Wrap around backwards from page 0 to the last plugin tab and forward again to page 0.
+    key(VK_TAB, [VK_CONTROL, VK_SHIFT])
+    t.check(user32.SendMessageW(tabs, TCM_GETCURSEL, 0, 0) == (page - 1) % tab_count,
+            'Ctrl+Shift+Tab wraps to the last vertical plugin tab')
+    key(VK_TAB, [VK_CONTROL])
+    t.check(user32.SendMessageW(tabs, TCM_GETCURSEL, 0, 0) == page, 'Ctrl+Tab wraps back to the first page')
 
     # Alt+A: Auto-hide ticked and unticked.
     box = find_child(dialog, 'Button', 'Auto-hide')

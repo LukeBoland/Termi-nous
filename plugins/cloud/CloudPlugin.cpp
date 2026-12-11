@@ -482,6 +482,76 @@ void SettingsChanged() {
     Look();
 }
 
+void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
+    if (!provide) return;
+    auto providerLabel = [](Provider p) -> std::string {
+        switch (p) {
+            case Provider::HyperV: return "hyperv";
+            case Provider::AwsSsm: return "aws";
+            case Provider::Azure: return "azure";
+            case Provider::GcpIap: return "gcp";
+        }
+        return "cloud";
+    };
+    std::vector<std::pair<std::string, std::string>> items;
+    items.push_back({"Hyper-V VMs", g_settings.hyperv ? ("Enabled (" + g_settings.hypervMode + ")") : "Disabled"});
+    items.push_back({"AWS SSM", g_settings.awsSsm
+                                    ? ("Enabled" +
+                                       (g_settings.awsProfile.empty() ? std::string() : " | profile: " + g_settings.awsProfile) +
+                                       (g_settings.awsRegion.empty() ? std::string() : " | region: " + g_settings.awsRegion))
+                                    : "Disabled"});
+    items.push_back({"Azure Bastion", g_settings.azure
+                                          ? ("Enabled" +
+                                             (g_settings.azureBastion.empty() ? std::string() : " | bastion: " + g_settings.azureBastion))
+                                          : "Disabled"});
+    items.push_back({"GCP IAP", g_settings.gcp
+                                    ? ("Enabled" +
+                                       (g_settings.gcpProject.empty() ? std::string() : " | project: " + g_settings.gcpProject) +
+                                       (g_settings.gcpZone.empty() ? std::string() : " | zone: " + g_settings.gcpZone))
+                                    : "Disabled"});
+    items.push_back({"Profile / region scopes", std::to_string(g_settings.scopes.size())});
+    for (const CloudScope& sc : g_settings.scopes) {
+        std::string v = providerLabel(sc.provider);
+        if (!sc.profile.empty()) v += " profile=" + sc.profile;
+        if (!sc.region.empty()) v += " region=" + sc.region;
+        if (sc.production) v += "  [PROD]";
+        if (!sc.timezone.empty()) v += "  (" + sc.timezone + ")";
+        items.push_back({"Scope", std::move(v)});
+    }
+    items.push_back({"Saved / marked cloud hosts", std::to_string(g_settings.hosts.size())});
+    for (const CloudHost& h : g_settings.hosts) {
+        std::string v = providerLabel(h.provider) + ":" + h.target;
+        if (!h.profile.empty()) v += " (" + h.profile + ")";
+        if (!h.region.empty()) v += " [" + h.region + "]";
+        if (h.production) v += "  [PROD]";
+        if (!h.timezone.empty()) v += "  (" + h.timezone + ")";
+        items.push_back({"Host: " + (h.name.empty() ? h.target : h.name), std::move(v)});
+    }
+    const std::vector<std::pair<std::string, std::string>> actions = {
+        {"configure", "Configure Cloud & VMs..."},
+        {"refresh", "Refresh Discovery"},
+    };
+    plugin::ProvideSettingsTab(
+        context, provide, "Cloud & VMs",
+        "Hyper-V VMs, AWS SSM, Azure Bastion, and GCP IAP profiles, regions, saved hosts, Production flags, and timezones.",
+        "Stored under \"cloud\" in settings.json.", items, actions);
+}
+
+int RunSettingsAction(const char* actionId, void* owner) {
+    if (!actionId) return 0;
+    const std::string id(actionId);
+    if (id == "configure") {
+        ShowSettings(owner ? owner : plugin::MainWindow());
+        return 1;
+    }
+    if (id == "refresh") {
+        FindTools();
+        Look();
+        return 1;
+    }
+    return 0;
+}
+
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "cloud",
@@ -503,6 +573,12 @@ const TnPlugin kPlugin = {
     nullptr,
     SettingsChanged,
     nullptr,
+    nullptr,  // HandleAction
+    nullptr,  // SearchFiles
+    nullptr,  // ListSecrets
+    nullptr,  // ReadSecret
+    GetSettingsTab,
+    RunSettingsAction,
 };
 
 }  // namespace

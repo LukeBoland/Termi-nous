@@ -8,6 +8,8 @@
 
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include <shellapi.h>
 #include <shobjidl.h>
@@ -234,5 +236,29 @@ private:
     Handler handler_ = nullptr;
     const wchar_t* className_ = nullptr;
 };
+
+// Convenience builder for API 9 GetSettingsTab callbacks: keeps backing strings alive during the callback.
+inline void ProvideSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*), const std::string& title,
+                               const std::string& subtitle, const std::string& details,
+                               const std::vector<std::pair<std::string, std::string>>& items,
+                               const std::vector<std::pair<std::string, std::string>>& actions) {
+    if (!provide) return;
+    std::vector<TnSettingsItem> cItems;
+    cItems.reserve(items.size());
+    for (const auto& kv : items) cItems.push_back({kv.first.c_str(), kv.second.c_str()});
+    std::vector<TnSettingsAction> cActions;
+    cActions.reserve(actions.size());
+    for (const auto& kv : actions) cActions.push_back({kv.first.c_str(), kv.second.c_str()});
+    const TnSettingsTab tab{
+        title.c_str(),
+        subtitle.c_str(),
+        details.empty() ? nullptr : details.c_str(),
+        cItems.empty() ? nullptr : cItems.data(),
+        cItems.size(),
+        cActions.empty() ? nullptr : cActions.data(),
+        cActions.size(),
+    };
+    provide(context, &tab);
+}
 
 }  // namespace tn::plugin

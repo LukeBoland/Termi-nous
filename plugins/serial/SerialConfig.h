@@ -31,12 +31,10 @@ struct SerialSettings {
 struct SerialPreset {
     std::string name;
     SerialSettings serial;
-    bool production = false;
-    std::string timezone;
 
     SerialPreset() { serial.port.clear(); }
     bool operator==(const SerialPreset& o) const {
-        return name == o.name && serial == o.serial && production == o.production && timezone == o.timezone;
+        return name == o.name && serial == o.serial;
     }
 };
 

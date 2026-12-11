@@ -34,6 +34,10 @@ std::vector<std::string> ListVaultSecrets();
 bool GetVaultSecret(const std::string& name, std::string& valueOut);
 bool SetVaultSecret(const std::string& name, const std::string& value, std::string* error = nullptr);
 bool DeleteVaultSecret(const std::string& name, std::string* error = nullptr);
+// Writes/deletes a generic Windows Credential Manager entry referenced as "cred:<targetName>".
+bool SetGenericCredential(const std::string& targetName, const std::string& username, const std::string& value,
+                          std::string* error = nullptr);
+bool DeleteGenericCredential(const std::string& targetName, std::string* error = nullptr);
 
 // A saved password, as a host names where it comes from ("passwordFrom"): "vault:<name>" for an entry of the Secret
 // Vault, "cred:<target>" for a generic Windows Credential Manager entry (as other programs and `cmdkey /generic`

@@ -84,6 +84,33 @@ void RunCommand(const char* id) {
 
 void SettingsChanged() { Discover(); }
 
+void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
+    if (!provide) return;
+    std::vector<std::pair<std::string, std::string>> items;
+    items.push_back({"Detected Git Bash installs", std::to_string(g_installs.size())});
+    for (const Install& i : g_installs) {
+        items.push_back({i.name, i.commandLine + (i.elevatable ? "  (elevatable)" : "")});
+    }
+    items.push_back({"Admin shortcut", "Ctrl+Shift+G (New Git Bash as Administrator)"});
+    const std::vector<std::pair<std::string, std::string>> actions = {
+        {"rescan", "Rescan Git Bash"},
+    };
+    plugin::ProvideSettingsTab(
+        context, provide, "Git Bash",
+        "Auto-discovers Git for Windows bash.exe installations under Program Files and LocalAppData.",
+        "Program Files installations can also be launched elevated as Administrator.", items, actions);
+}
+
+int RunSettingsAction(const char* actionId, void*) {
+    if (!actionId) return 0;
+    if (std::string(actionId) == "rescan") {
+        Discover();
+        if (plugin::Host()) plugin::Host()->ContributionsChanged(plugin::Host()->host, "gitbash");
+        return 1;
+    }
+    return 0;
+}
+
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "gitbash",
@@ -104,6 +131,13 @@ const TnPlugin kPlugin = {
     nullptr,
     nullptr,
     SettingsChanged,
+    nullptr,  // VariantChosen
+    nullptr,  // HandleAction
+    nullptr,  // SearchFiles
+    nullptr,  // ListSecrets
+    nullptr,  // ReadSecret
+    GetSettingsTab,
+    RunSettingsAction,
 };
 
 }  // namespace

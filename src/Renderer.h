@@ -45,6 +45,7 @@ struct BarItem {
     std::wstring label;
     std::wstring badge;
     float badgeWidth = 0.0f;
+    unsigned iconResId = 0;  // embedded resource icon drawn before label when no text icon pack overrides it
     uint32_t color = 0;
     bool open = false;      // has open sessions
     bool active = false;    // holds the current session
@@ -200,6 +201,9 @@ private:
     // Background pictures by path as written, decoded once (failed ones not tried again until settings change).
     ID2D1Bitmap* BackgroundBitmap(const std::string& path);
     std::unordered_map<std::string, CachedImage> backgroundCache_;
+    // Embedded Win32 icon resources decoded to Direct2D bitmaps for the main tab bar.
+    ID2D1Bitmap* ResourceIconBitmap(unsigned resId);
+    std::unordered_map<unsigned, CachedImage> iconBitmapCache_;
     ComPtr<IWICImagingFactory> wic_;
     uint64_t frame_ = 0;
     void DrawOverlay(const RenderState& state, float width, float height);

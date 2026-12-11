@@ -1,6 +1,7 @@
 # CMake (presets build into out/)
 /out/
 /build/
+/dist/
 
 # Visual Studio
 /.vs/

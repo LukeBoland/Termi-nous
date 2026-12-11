@@ -271,6 +271,7 @@ void AppWindow::ShowFindFilesWindow() {
                             std::string& provider) {
         return plugins_ && plugins_->SearchFiles(query, max, matches, provider);
     };
+    h.activeSearchProvider = [this]() { return plugins_ ? plugins_->SearchProvider() : std::string(); };
     ShowFindFiles(std::move(h));
 }
 
@@ -375,7 +376,7 @@ bool AppWindow::ActiveSessionForPlugins(ActiveSession& out) {
     out.sessionContext = pane->pluginContext();
     out.sessionId = pane->id();
     out.production = p.production;
-    out.timezone = EffectiveTimezone(p.timezone, IsRemoteKind(p.kind) ? settings_.remoteTimezone : std::string());
+    out.timezone = EffectiveTimezone(p.timezone, std::string());
     return true;
 }
 

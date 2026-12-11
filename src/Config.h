@@ -157,7 +157,6 @@ struct Settings {
 
     std::string editorCommand = "code -g \"{path}:{line}\"";
     std::string logDirectory;          // empty = %USERPROFILE%\Documents\Termi-nous Logs
-    std::string remoteTimezone;        // default local timezone for remote sessions (empty = system local)
     bool auditLogging = false;         // record all sessions' lifecycle & redacted commands to audit.jsonl
     std::vector<ConnectionBookRef> connectionBooks;  // shared JSONC connection books synced into settings.json
 

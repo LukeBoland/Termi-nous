@@ -390,6 +390,41 @@ void SettingsChanged() {
     Look();
 }
 
+void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
+    if (!provide) return;
+    std::vector<std::pair<std::string, std::string>> items;
+    items.push_back({"Detected engines", std::to_string(g_engines.size())});
+    for (const Engine& e : g_engines) {
+        auto it = g_found.find(e.id);
+        std::string status = WideToUtf8(e.exe);
+        if (it != g_found.end() && it->second.answered) {
+            status = "Running (" + std::to_string(it->second.containers.size()) + " container(s))";
+        } else if (g_looked) {
+            status = "Installed (not running)";
+        }
+        items.push_back({"Engine: " + e.name, std::move(status)});
+    }
+    items.push_back({"Running containers", std::to_string(g_shown.size())});
+    const std::vector<std::pair<std::string, std::string>> actions = {
+        {"refresh", "Refresh Containers"},
+    };
+    plugin::ProvideSettingsTab(
+        context, provide, "Containers",
+        "Docker and Podman container discovery, quick shell sessions, and engine start/stop controls.",
+        "Start/stop individual containers or Docker Desktop / Podman machine from the Containers tab menu.",
+        items, actions);
+}
+
+int RunSettingsAction(const char* actionId, void*) {
+    if (!actionId) return 0;
+    if (std::string(actionId) == "refresh") {
+        FindEngines();
+        Look();
+        return 1;
+    }
+    return 0;
+}
+
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "containers",
@@ -412,6 +447,12 @@ const TnPlugin kPlugin = {
     nullptr,
     SettingsChanged,
     nullptr,
+    nullptr,  // HandleAction
+    nullptr,  // SearchFiles
+    nullptr,  // ListSecrets
+    nullptr,  // ReadSecret
+    GetSettingsTab,
+    RunSettingsAction,
 };
 
 }  // namespace

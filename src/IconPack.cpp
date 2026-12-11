@@ -56,6 +56,8 @@ std::vector<IconPack> BuiltinIconPacks() {
         {"telnet", "\xE2\x8B\xAF"},            // ⋯
         {"ftp", "\xE2\x87\x85"},               // ⇅
         {"dosbox", "\xE2\x97\xA7"},            // ◧
+        {"rcon", "\xE2\x97\x89"},              // ◉
+        {"home assistant", "\xE2\x8C\x82"},    // ⌂
         {"custom", "\xE2\x97\x8B"},            // ○
     };
     minimal.kinds = {
@@ -70,6 +72,8 @@ std::vector<IconPack> BuiltinIconPacks() {
         {"ftp", "\xE2\x87\x85"},
         {"cloud", "\xE2\x98\x81"},
         {"vm", "\xE2\x96\xA3"},
+        {"rcon", "\xE2\x97\x89"},
+        {"homeassistant", "\xE2\x8C\x82"},
     };
     minimal.fallback = "\xE2\x96\xB8";
     packs.push_back(std::move(minimal));
@@ -92,6 +96,8 @@ std::vector<IconPack> BuiltinIconPacks() {
         {"telnet", "\xF0\x9F\x93\xA1"},              // 📡
         {"ftp", "\xF0\x9F\x93\x82"},                 // 📂
         {"dosbox", "\xF0\x9F\x8E\xAE"},              // 🎮
+        {"rcon", "\xF0\x9F\x8E\xAE"},                // 🎮
+        {"home assistant", "\xF0\x9F\x8F\xA0"},      // 🏠
         {"custom", "\xE2\x9A\x99"},                  // ⚙
     };
     emoji.kinds = {
@@ -106,6 +112,8 @@ std::vector<IconPack> BuiltinIconPacks() {
         {"ftp", "\xF0\x9F\x93\x82"},
         {"cloud", "\xE2\x98\x81"},
         {"vm", "\xF0\x9F\x96\xA5"},
+        {"rcon", "\xF0\x9F\x8E\xAE"},
+        {"homeassistant", "\xF0\x9F\x8F\xA0"},
     };
     emoji.fallback = "\xF0\x9F\x92\xBB";
     packs.push_back(std::move(emoji));

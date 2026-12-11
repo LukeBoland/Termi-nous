@@ -6290,28 +6290,28 @@ static void TestTimezones() {
     CHECK(TimezoneForCloudRegion("unknown-region-9").empty());
 
     CHECK(IsRemoteKind("ssh") && IsRemoteKind("rdp") && IsRemoteKind("vnc") && IsRemoteKind("ftp") &&
-          IsRemoteKind("telnet") && IsRemoteKind("serial") && IsRemoteKind("cloud") && IsRemoteKind("vm"));
-    CHECK(!IsRemoteKind("local") && !IsRemoteKind("wsl") && !IsRemoteKind("diff"));
+          IsRemoteKind("telnet") && IsRemoteKind("cloud") && IsRemoteKind("vm"));
+    CHECK(!IsRemoteKind("serial") && !IsRemoteKind("local") && !IsRemoteKind("wsl") && !IsRemoteKind("diff"));
 }
 
 static void TestProductionAndRemoteTimezones() {
-    // Core Settings: global remoteTimezone & per-profile production/timezone.
+    // Core Settings: per-profile production & timezone.
     {
         Json root;
         CHECK(Json::Parse(
-            R"({"remoteTimezone":"UTC","profiles":[{"name":"Prod Shell","kind":"ssh","commandline":"ssh prod","production":true,"timezone":"Europe/London"}]})",
+            R"({"profiles":[{"name":"Prod Shell","kind":"ssh","commandline":"ssh prod","production":true,"timezone":"Europe/London"}]})",
             root));
         Settings s = ParseSettings(root);
-        CHECK(s.remoteTimezone == "UTC");
         CHECK(s.warnings.empty());
         const Profile* p = s.FindProfile("Prod Shell");
         CHECK(p && p->production && p->timezone == "Europe/London");
     }
     {
         Json bad;
-        CHECK(Json::Parse(R"({"remoteTimezone":"bad;tz"})", bad));
+        CHECK(Json::Parse(R"({"profiles":[{"name":"Bad TZ","kind":"ssh","commandline":"ssh x","timezone":"bad;tz"}]})", bad));
         Settings s = ParseSettings(bad);
-        CHECK(s.remoteTimezone.empty() && !s.warnings.empty());
+        const Profile* p = s.FindProfile("Bad TZ");
+        CHECK(p && p->timezone.empty());
     }
 
     // SSH Host production & timezone (including -o SendEnv=TZ only when timezone is set).
@@ -6393,21 +6393,35 @@ static void TestProductionAndRemoteTimezones() {
         CHECK(warnings.empty() && loaded.size() == 1 && loaded[0] == h);
     }
 
-    // Serial Preset production & timezone.
+    // Password manager credential creation helpers & Windows Credential Manager generic save round-trip.
     {
-        SerialPreset p;
-        p.name = "Prod Router Console";
-        p.serial.port = "COM3";
-        p.production = true;
-        p.timezone = "Asia/Tokyo";
-        CHECK(ValidateSerial(p).empty());
-        Json root = Json::MakeObject();
-        Json arr = Json::MakeArray();
-        arr.push(SerialToJson(p));
-        root.set("serialPorts", arr);
-        std::vector<std::string> warnings;
-        auto loaded = LoadSerialPresets(root, &warnings);
-        CHECK(warnings.empty() && loaded.size() == 1 && loaded[0] == p);
+        const std::string opJson = vault::BuildOnePasswordCreateJson("Prod SSH", "ops", "s3cr3t!");
+        Json opParsed;
+        CHECK(Json::Parse(opJson, opParsed) && opParsed["title"].asString() == "Prod SSH" &&
+              opParsed["category"].asString() == "LOGIN" && opParsed["fields"].size() == 2);
+
+        const std::string bwJson = vault::BuildBitwardenCreateJson("Home Assistant", "admin", "tok_123");
+        Json bwParsed;
+        CHECK(Json::Parse(bwJson, bwParsed) && bwParsed["name"].asString() == "Home Assistant" &&
+              bwParsed["login"]["password"].asString() == "tok_123");
+
+        CHECK(vault::ParseCreatedItemId(R"({"id":"abc123xyz"})") == "abc123xyz");
+        CHECK(vault::ParseCreatedItemId(R"({"id":"-bad"})").empty());
+        CHECK(vault::ParseKeeperCreatedUid("Record created\nAbCdEfGhIjKlMnOpQrStUv\n") == "AbCdEfGhIjKlMnOpQrStUv");
+        CHECK(vault::ParseKeeperCreatedUid(R"({"record_uid":"AbCdEfGhIjKlMnOpQrStUv"})") == "AbCdEfGhIjKlMnOpQrStUv");
+        CHECK(vault::SanitizeKeePassEntryPath("/Servers/Prod Web/") == "Servers/Prod Web");
+        CHECK(vault::SanitizeKeePassEntryPath("../escape").empty());
+        CHECK(vault::SanitizeKeePassEntryPath("a|b").empty());
+
+#ifdef _WIN32
+        const std::string testTarget = "TermiNousUnitTestCred_012";
+        std::string err, readBack;
+        CHECK(SetGenericCredential(testTarget, "testuser", "TestPass#42", &err) && err.empty());
+        CHECK(ReadCredentialRef("cred:" + testTarget, readBack) && readBack == "TestPass#42");
+        WipeString(readBack);
+        CHECK(DeleteGenericCredential(testTarget, &err));
+        CHECK(!SetGenericCredential("Termi-nous Reserved", "u", "p", &err));
+#endif
     }
 
     // Connection Book preserves production and timezone fields across export/merge.
@@ -6597,6 +6611,7 @@ static void TestHomeAssistant() {
     d.name = "Home Prod";
     d.url = "https://ha.example.com/";
     d.dashboardPath = "/dashboard-energy/0";
+    d.token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.test_token";
     d.tokenFrom = "vault:ha_token";
     d.kioskMode = true;
     d.production = true;
@@ -6610,6 +6625,9 @@ static void TestHomeAssistant() {
     HaDashboard badDash = d;
     badDash.dashboardPath = "/../secret";
     CHECK(!ValidateHaDashboard(badDash).empty());
+    badDash = d;
+    badDash.token = "has space";
+    CHECK(!ValidateHaDashboard(badDash).empty());
 
     Json arr = Json::MakeArray();
     arr.push(HaDashboardToJson(d));
@@ -6617,8 +6635,15 @@ static void TestHomeAssistant() {
     const auto loaded = LoadHaDashboards(arr, &warnings);
     CHECK(warnings.empty() && loaded.size() == 1 && loaded[0].name == d.name &&
           loaded[0].url == "https://ha.example.com" && loaded[0].dashboardPath == d.dashboardPath &&
-          loaded[0].tokenFrom == d.tokenFrom && loaded[0].kioskMode && loaded[0].production &&
-          loaded[0].timezone == "Europe/London");
+          loaded[0].token == d.token && loaded[0].tokenFrom == d.tokenFrom && loaded[0].kioskMode &&
+          loaded[0].production && loaded[0].timezone == "Europe/London");
+
+    // Exporting a shared connection book strips direct "token" values automatically.
+    Json settingsRoot = Json::MakeObject();
+    settingsRoot.set("homeAssistantDashboards", arr);
+    const Json book = BuildConnectionBook(settingsRoot, "Share");
+    CHECK(book["homeAssistantDashboards"].isArray() && book["homeAssistantDashboards"].size() == 1);
+    CHECK(!book["homeAssistantDashboards"].at(0).has("token"));
 
     // REST API entity parsing & service helpers.
     CHECK(ValidateHaEntityId("light.living_room"));

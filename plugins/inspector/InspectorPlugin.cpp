@@ -683,6 +683,31 @@ void SettingsChanged() {
     ApplyTheme();
 }
 
+void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
+    if (!provide) return;
+    const std::vector<std::pair<std::string, std::string>> items = {
+        {"Panel state", g_width > 0 ? "Open" : "Closed"},
+        {"Supported formats", "JSON, YAML, CSV, TSV, Markdown, aligned column tables"},
+        {"Shortcut", "Ctrl+Shift+I (Inspect Output)"},
+    };
+    const std::vector<std::pair<std::string, std::string>> actions = {
+        {"inspect", "Inspect Active Output"},
+    };
+    plugin::ProvideSettingsTab(
+        context, provide, "Output Inspector",
+        "Inspects structured terminal output (selection, last command block, or screen) as a filterable tree or sortable table.",
+        "Copy values, jq paths, or rows directly from the inspector side panel.", items, actions);
+}
+
+int RunSettingsAction(const char* actionId, void*) {
+    if (!actionId) return 0;
+    if (std::string(actionId) == "inspect") {
+        Inspect();
+        return 1;
+    }
+    return 0;
+}
+
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "inspector",
@@ -705,6 +730,12 @@ const TnPlugin kPlugin = {
     nullptr,
     SettingsChanged,
     nullptr,
+    nullptr,  // HandleAction
+    nullptr,  // SearchFiles
+    nullptr,  // ListSecrets
+    nullptr,  // ReadSecret
+    GetSettingsTab,
+    RunSettingsAction,
 };
 
 }  // namespace

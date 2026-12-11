@@ -9,6 +9,7 @@
 #include "BannerLayout.h"
 #include "Folds.h"
 #include "PaneGrid.h"
+#include "PluginIcons.h"
 #include "Theme.h"
 #include "Timezone.h"
 #include "Utf.h"
@@ -189,6 +190,7 @@ bool Renderer::EnsureDeviceResources() {
 void Renderer::DiscardDeviceResources() {
     imageCache_.clear();  // bitmaps belong to the render target
     backgroundCache_.clear();
+    iconBitmapCache_.clear();
     brush_.Reset();
     rt_.Reset();
 }
@@ -259,6 +261,31 @@ ID2D1Bitmap* Renderer::BackgroundBitmap(const std::string& path) {
                                      WICBitmapPaletteTypeCustom)) ||
         FAILED(rt_->CreateBitmapFromWicBitmap(converter.Get(), nullptr, c.bitmap.GetAddressOf())))
         return nullptr;
+    c.failed = false;
+    return c.bitmap.Get();
+}
+
+ID2D1Bitmap* Renderer::ResourceIconBitmap(unsigned resId) {
+    if (resId == 0 || !rt_) return nullptr;
+    CachedImage& c = iconBitmapCache_[resId];
+    if (c.bitmap || c.failed) return c.bitmap.Get();
+    c.failed = true;  // until it works
+    if (!wic_ && FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                         IID_PPV_ARGS(wic_.GetAddressOf()))))
+        return nullptr;
+    HICON hIcon = reinterpret_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(resId), IMAGE_ICON, 32,
+                                                     32, LR_DEFAULTCOLOR));
+    if (!hIcon) return nullptr;
+    ComPtr<IWICBitmap> wicBmp;
+    ComPtr<IWICFormatConverter> converter;
+    const bool ok =
+        SUCCEEDED(wic_->CreateBitmapFromHICON(hIcon, wicBmp.GetAddressOf())) &&
+        SUCCEEDED(wic_->CreateFormatConverter(converter.GetAddressOf())) &&
+        SUCCEEDED(converter->Initialize(wicBmp.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr,
+                                        0.0, WICBitmapPaletteTypeCustom)) &&
+        SUCCEEDED(rt_->CreateBitmapFromWicBitmap(converter.Get(), nullptr, c.bitmap.GetAddressOf()));
+    DestroyIcon(hIcon);
+    if (!ok) return nullptr;
     c.failed = false;
     return c.bitmap.Get();
 }
@@ -471,6 +498,7 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
         it.open = open > 0;
         it.color = state.sections[i].color;
         const std::string secIcon = SectionIcon(state.settings->ActiveIcons(), state.sections[i].name);
+        it.iconResId = secIcon.empty() ? SectionIconResourceId(state.sections[i].name) : 0;
         it.label = Utf8ToWide((secIcon.empty() ? std::string() : secIcon + " ") + state.sections[i].name);
         if (open > 0) it.label += L" (" + std::to_wstring(open) + L")";
         if (i < firstShown || i >= lastShown) {
@@ -480,7 +508,8 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
             arrow.activity = arrow.activity || it.activity;
             continue;
         }
-        labelW[i] = MeasureText(it.label, uiFormat_.Get());
+        constexpr float kBarIconSpan = 21.0f;  // 16 DIP icon + 5 DIP gap
+        labelW[i] = MeasureText(it.label, uiFormat_.Get()) + (it.iconResId != 0 ? kBarIconSpan : 0.0f);
         float longText = 0.0f, shortText = 0.0f;
         if (const int key = keyOf(i); key >= 0) {
             const unsigned vk = VK_F1 + static_cast<unsigned>(key);
@@ -693,6 +722,16 @@ void Renderer::DrawTabBar(const RenderState& state) {
             brush_->SetColor(RgbToD2D(ui.isHighContrast && lit ? 0x000000 : ui.badgeText));
             rt_->DrawText(it.badge.c_str(), static_cast<UINT32>(it.badge.size()), uiSmallFormat_.Get(),
                           D2D1::RectF(tr.left + 8.5f, tr.top + 8.0f, badgeRight + 4.0f, tr.bottom - 5.0f), brush_.Get());
+        }
+        if (it.iconResId != 0) {
+            constexpr float kIconSize = 16.0f;
+            if (ID2D1Bitmap* iconBmp = ResourceIconBitmap(it.iconResId)) {
+                const float iconTop = tr.top + 3.0f + ((tr.bottom - (tr.top + 3.0f)) - kIconSize) * 0.5f;
+                const float iconAlpha = it.open || lit || ui.isHighContrast ? 1.0f : 0.85f;
+                rt_->DrawBitmap(iconBmp, D2D1::RectF(labelLeft, iconTop, labelLeft + kIconSize, iconTop + kIconSize),
+                                iconAlpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            }
+            labelLeft += kIconSize + 5.0f;
         }
         uint32_t textColor = lit ? ui.tabActiveText : ui.tabInactiveText;
         brush_->SetColor(RgbToD2D(textColor, it.open || lit || ui.isHighContrast ? 1.0f : 0.75f));
@@ -955,8 +994,7 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
         }
 
         float textRight = bounds.right - 8.0f;
-        const std::string effTz =
-            EffectiveTimezone(prof.timezone, IsRemoteKind(prof.kind) ? cfg.remoteTimezone : std::string());
+        const std::string effTz = EffectiveTimezone(prof.timezone, std::string());
         if (!effTz.empty()) {
             const std::string clockStr = FormatCurrentTimezoneBadge(effTz);
             if (!clockStr.empty()) {

@@ -450,9 +450,9 @@ inline void SettingsMore(const uint8_t* data, size_t size) {
     (void)tn::ImportWindowsTerminal(j, tn::ParseSettings(j).profiles, {});
     const auto cs = tn::cloud::ParseCloudSettings(j["cloud"]);
     (void)tn::cloud::CloudSettingsToJson(cs);
-    (void)tn::ValidateTimezone(j["remoteTimezone"].asString());
-    (void)tn::PosixTzValue(j["remoteTimezone"].asString());
-    (void)tn::FormatTimezoneClockBadge(1704153600, j["remoteTimezone"].asString());
+    (void)tn::ValidateTimezone(j["timezone"].asString());
+    (void)tn::PosixTzValue(j["timezone"].asString());
+    (void)tn::FormatTimezoneClockBadge(1704153600, j["timezone"].asString());
     std::vector<std::string> warnings;
     bool legacy = false;
     (void)tn::LoadTelnetHosts(j["telnetHosts"], j["hosts"], &warnings, &legacy);

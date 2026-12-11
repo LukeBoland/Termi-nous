@@ -563,7 +563,7 @@ std::shared_ptr<PaneSession> AppWindow::CreatePaneSession(const Profile& profile
     if (!overrideCwd.empty()) effective.startingDirectory = overrideCwd;
     effective.shellIntegration = settings_.shellIntegration;
     if (IsRemoteKind(effective.kind)) {
-        const std::string tz = EffectiveTimezone(effective.timezone, settings_.remoteTimezone);
+        const std::string tz = EffectiveTimezone(effective.timezone, std::string());
         if (const std::string posixTz = PosixTzValue(tz); !posixTz.empty()) {
             const bool hasTz = std::any_of(effective.environment.begin(), effective.environment.end(),
                                            [](const auto& kv) { return _stricmp(kv.first.c_str(), "TZ") == 0; });
@@ -1211,6 +1211,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "exportColorScheme") { ExportColorScheme(); return true; }
     if (action == "importColorSchemes") { ImportColorSchemes(); return true; }
     if (action == "settings") { OpenSettingsDialog(); return true; }
+    if (action == "about") { OpenSettingsDialog(SettingsDialog::kAbout); return true; }
     if (action == "togglePanel") { TogglePanel(); return true; }
     if (action == "exit") { PostMessageW(hwnd_, WM_CLOSE, 0, 0); return true; }
     if (action == "plugins") { OpenSettingsDialog(SettingsDialog::kPlugins); return true; }
@@ -1309,6 +1310,7 @@ void AppWindow::RebuildOverlayItems() {
             {"New Command Prompt as Administrator", "newElevatedTab"},
             {"New Windows PowerShell as Administrator", "newElevatedPowerShellTab"},
             {"Settings...", "settings"},
+            {"About Termi-nous...", "about"},
             {"Open settings.json in Editor", "openSettings"},
             {"Reload settings.json", "reloadSettings"},
             {"Import Profiles and Colour Schemes from Windows Terminal", "importWindowsTerminal"},
@@ -2991,10 +2993,11 @@ void AppWindow::EnsureTrayIcon() {
 }
 
 void AppWindow::ShowTrayMenu() {
-    enum : UINT_PTR { kShow = 1, kSettings, kExit };
+    enum : UINT_PTR { kShow = 1, kSettings, kAbout, kExit };
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, kShow, L"Show or hide");
     AppendMenuW(menu, MF_STRING, kSettings, L"Settings...");
+    AppendMenuW(menu, MF_STRING, kAbout, L"About Termi-nous...");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kExit, L"Exit Termi-nous");
     POINT pt{};
@@ -3008,6 +3011,7 @@ void AppWindow::ShowTrayMenu() {
     if (GetForegroundWindow() == bar_ && IsWindow(returnFocus_)) SetForegroundWindow(returnFocus_);
     if (chosen == kShow) TogglePanelFromTray();
     else if (chosen == kSettings) OpenSettingsDialog();
+    else if (chosen == kAbout) OpenSettingsDialog(SettingsDialog::kAbout);
     else if (chosen == kExit) ExecuteAction("exit");
 }
 

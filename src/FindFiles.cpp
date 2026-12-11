@@ -63,6 +63,37 @@ int Selected() {
 
 void SetStatus(const std::wstring& text) { SetDlgItemTextW(g_window, kIdStatus, text.c_str()); }
 
+std::string CurrentProviderName() {
+    return g_host.activeSearchProvider ? g_host.activeSearchProvider() : std::string();
+}
+
+std::wstring IdleHelperText(const std::string& provider) {
+    if (!provider.empty()) {
+        const std::wstring wprov = Utf8ToWide(provider);
+        if (provider == "Everything") {
+            return L"Search provider: Everything \u2014 type part of a name to search all drives (* ? ext: folder: file: work).";
+        }
+        return L"Search provider: " + wprov + L" \u2014 type part of a name to search (* ? ext: folder: file: work).";
+    }
+    if (!g_cwd.empty()) {
+        return L"Search provider: Windows Search & current folder \u2014 type part of a name (* ? ext: folder: file: work).";
+    }
+    return L"Search provider: Windows Search \u2014 type part of a name (* ? ext: folder: file: work).";
+}
+
+void UpdateSearchCue(const std::string& provider) {
+    if (!g_window) return;
+    std::wstring cue;
+    if (!provider.empty()) {
+        cue = provider == "Everything" ? L"Search all drives with Everything (* ? ext: folder: file:)..."
+                                       : L"Search files with " + Utf8ToWide(provider) + L"...";
+    } else {
+        cue = g_cwd.empty() ? L"Search with Windows Search (* ? ext: folder: file:)..."
+                            : L"Search with Windows Search & current folder (* ? ext: folder: file:)...";
+    }
+    SendDlgItemMessageW(g_window, kIdQuery, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(cue.c_str()));
+}
+
 void UpdateButtons() {
     const bool any = Selected() >= 0;
     for (int id : {static_cast<int>(IDOK), static_cast<int>(kIdCd), static_cast<int>(kIdSession), static_cast<int>(kIdOpen),
@@ -185,14 +216,15 @@ Hit HitFromPath(const std::string& utf8, bool isFolder) {
 
 void Search() {
     const std::wstring query = Utf8ToWide(GetText(g_window, kIdQuery));
+    const std::string activeProvider = CurrentProviderName();
+    UpdateSearchCue(activeProvider);
     g_cancel.store(true);
     ++g_generation;
     if (query.empty()) {
         HWND list = Item(kIdResults);
         SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
         g_hits.clear();
-        SetStatus(L"Type part of a name to search with Windows Search and the current folder (or a plugin's search, "
-                  L"such as Everything's, when it answers). * ? ext: folder: file: work.");
+        SetStatus(IdleHelperText(activeProvider));
         UpdateButtons();
         return;
     }
@@ -205,7 +237,8 @@ void Search() {
         ShowResults(std::move(hits), L" (" + Utf8ToWide(provider) + L")");
         return;
     }
-    SetStatus(L"Searching...");
+    SetStatus(g_cwd.empty() ? L"Searching with Windows Search..."
+                            : L"Searching with Windows Search & current folder...");
     StartBuiltIn(query);
     UpdateButtons();
 }
@@ -355,6 +388,9 @@ void ShowFindFiles(FindFilesHost host) {
     g_cwd = g_host.haveSession ? LocalFolderFromCwd(g_host.workingDirectory) : std::wstring();
     g_ssh = g_host.haveSession && g_host.kind == "ssh";
     if (g_window) {
+        const std::string provider = CurrentProviderName();
+        UpdateSearchCue(provider);
+        if (GetText(g_window, kIdQuery).empty()) SetStatus(IdleHelperText(provider));
         SetForegroundWindow(g_window);
         SetFocus(Item(kIdQuery));
         SendDlgItemMessageW(g_window, kIdQuery, EM_SETSEL, 0, -1);

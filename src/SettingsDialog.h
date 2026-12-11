@@ -1,14 +1,16 @@
-// Modeless settings dialog: the tab bar (section order, auto-hide, monitor), starting at sign-in, the keyboard
-// shortcuts, and the plugins.
+// Modeless unified settings dialog: vertical tabs for General, Shortcuts, Plugins, and each loaded plugin's own
+// settings tab (API 9).
 #pragma once
 
 #include <functional>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Config.h"
 #include "Win32Common.h"
+#include <commctrl.h>
 
 namespace tn {
 
@@ -23,17 +25,28 @@ struct DialogSettings {
     KeyChord globalHotkey, settingsHotkey;
     bool tabKeys = true;  // F1 to F12 with tabMods open the sections
     uint8_t tabMods = 0;
-    std::string remoteTimezone;  // default local timezone for remote sessions (empty = system local)
 
     // The plugins, and what to do with them; they act at once rather than on Save.
     struct PluginRow {
         std::string id, name, description, version, problem;
         bool loaded = false, hasSettings = false;
     };
+    // One loaded plugin's unified settings tab information (from API 9 GetSettingsTab).
+    struct PluginTab {
+        std::string pluginId;
+        std::string title;
+        std::string subtitle;
+        std::string details;
+        std::vector<std::pair<std::string, std::string>> items;    // (setting, value)
+        std::vector<std::pair<std::string, std::string>> actions;  // (actionId, label)
+    };
     std::function<std::vector<PluginRow>()> listPlugins;
     std::function<bool(const std::string& id, bool load, std::string& error)> setPluginLoaded;
     std::function<void(const std::string& id, HWND owner)> showPluginSettings;
     std::function<void()> openPluginsFolder;
+    std::function<std::vector<PluginTab>()> listPluginTabs;
+    std::function<bool(const std::string& pluginId, const std::string& actionId, HWND owner)> runPluginSettingsAction;
+    std::function<std::vector<std::string>()> listSections;
 };
 
 // Runs Termi-nous as ssh's askpass program: shows what ssh asks (a password, a passphrase, whether to trust a host
@@ -45,7 +58,7 @@ bool AskForText(HWND owner, const std::wstring& title, const std::wstring& promp
 
 class SettingsDialog {
 public:
-    enum Page { kGeneral, kShortcuts, kPlugins, kPageCount };
+    enum Page { kGeneral, kShortcuts, kPlugins, kAbout, kPageCount };
 
     ~SettingsDialog() { Close(); }
 
@@ -55,50 +68,71 @@ public:
               std::function<bool(HWND, const DialogSettings&)> onSave);
     void Close();
     HWND hwnd() const { return hwnd_; }
-
-private:
-    static INT_PTR CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
-    INT_PTR OnMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
-    void OnInit();
-    void OnCommand(WORD id, WORD code);
-    void ShowPage(int page);
-    HWND Item(int id) const;  // a control on any page
-    // Ctrl+Tab and Ctrl+Shift+Tab (or Ctrl+Page Down and Up) for a message to the dialog: the next or previous
-    // page, as in Windows' own dialogs with tabs. Not while a shortcut is being pressed in its box, which takes
-    // them. Whether it was one; called before IsDialogMessage.
-public:
+    // Handles Ctrl+Tab and Ctrl+Shift+Tab between pages (IsDialogMessage doesn't).
     bool TranslateKey(const MSG& msg);
 
 private:
+    static constexpr int kPluginPageIndex = kPageCount;
+    static constexpr int kChildPageCount = kPageCount + 1;  // General, Shortcuts, Plugins, About, and shared Plugin tab view
+    static constexpr int kMaxPluginActions = 5;
+
+    static INT_PTR CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    static LRESULT CALLBACK CaptureProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR self);
+    static LRESULT CALLBACK FilterProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR self);
+    INT_PTR OnMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    void OnInit();
+    void OnCommand(WORD id, WORD code);
+    void OnDrawTabItem(const DRAWITEMSTRUCT* dis);
+    HICON LoadIconCached(unsigned resId, bool large);
+    HICON IconForTab(int tabIndex);
+    void OpenLocalLicense();
+    void ShowPage(int tabIndex);
+    void RebuildPluginTabs(const std::string& keepPluginId = {});
+    void PopulatePluginPage(size_t pluginTabIndex);
+    void RunPluginAction(int actionSlot);
+    void SelectPluginTabById(const std::string& pluginId);
     void FillOrder(int selected);
-    void MoveSection(int delta);
+    void SyncSections();
     void LabelSections();
     bool IsHidden(const std::string& section) const;
     void SetHidden(int row, bool hidden);
-    static LRESULT CALLBACK CaptureProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR self);
-    void SetCapturing(bool on);
-    void FillShortcuts();
+    void MoveSection(int delta);
+    void FillShortcuts(const std::string& keepAction = {});
     void LabelShortcuts();
+    int SelectedShortcutIndex() const;
+    void SetCapturing(bool on);
+    void AssignShortcut(int row, KeyChord chord);
+    void ResetShortcuts();
     KeyChord ShortcutOf(const std::string& action) const;
     KeyChord DefaultOf(const std::string& action) const;
     void PutShortcut(const std::string& action, const KeyChord& chord);
-    void AssignShortcut(int row, KeyChord chord);
-    void ResetShortcuts();
-    int SelectedRow(int listId) const;  // or -1
-    void UpdateButtons();
     void FillPlugins(int selected);
     void TogglePlugin(int row, bool load);
+    void UpdateButtons();
+    HWND Item(int id) const;
+    int SelectedRow(int listId) const;
+    int TotalTabCount() const { return kPageCount + static_cast<int>(pluginTabs_.size()); }
 
     HWND hwnd_ = nullptr;
-    HWND pages_[kPageCount] = {};
+    HWND pages_[kChildPageCount] = {};
+    HFONT boldFont_ = nullptr;
+    HFONT titleFont_ = nullptr;
+    HIMAGELIST pluginImageList_ = nullptr;
+    std::map<unsigned, HICON> iconsSmall_;
+    std::map<unsigned, HICON> iconsLarge_;
+    HICON appIconLarge_ = nullptr;
     HMONITOR monitor_ = nullptr;
-    int firstPage_ = kGeneral;
+    Page firstPage_ = kGeneral;
+    int currentTab_ = 0;
     DialogSettings values_;
-    std::vector<DialogSettings::PluginRow> pluginRows_;  // behind the Plugins page's rows
-    std::vector<std::pair<std::string, std::string>> shortcuts_;  // rows of the Shortcuts page: action and label
-    KeyChord pressed_;
+    std::vector<std::pair<std::string, std::string>> shortcuts_;  // action id (or @...), label
+    std::vector<size_t> visibleShortcuts_;                        // filtered indices into shortcuts_
+    std::string shortcutFilter_;
+    std::vector<DialogSettings::PluginRow> pluginRows_;
+    std::vector<DialogSettings::PluginTab> pluginTabs_;
+    bool filling_ = false;
     bool capturing_ = false;
-    bool filling_ = false;  // ignore notifications from a list that is being filled
+    KeyChord pressed_;
     std::function<void(bool)> onCapture_;
     std::function<bool(HWND, const DialogSettings&)> onSave_;
 };

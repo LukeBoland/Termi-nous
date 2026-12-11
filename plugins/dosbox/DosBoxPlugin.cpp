@@ -653,6 +653,47 @@ void SettingsChanged() {
     ReadSettings(true);
 }
 
+void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
+    if (!provide) return;
+    std::vector<std::pair<std::string, std::string>> items;
+    items.push_back({"Embed DOSBox in pane", g_embed ? "Yes" : "No (separate window)"});
+    items.push_back({"Detected emulators", std::to_string(g_emulators.size())});
+    for (const Emulator& e : g_emulators) items.push_back({"Emulator: " + e.name, WideToUtf8(e.exe)});
+    items.push_back({"Saved games", std::to_string(g_games.size())});
+    for (const Game& g : g_games) items.push_back({"Game: " + g.name, g.folder});
+    const std::vector<std::pair<std::string, std::string>> actions = {
+        {"addGame", "Add DOSBox Game..."},
+        {"toggleEmbed", g_embed ? "Disable Pane Embed" : "Enable Pane Embed"},
+        {"rescan", "Rescan Emulators"},
+    };
+    plugin::ProvideSettingsTab(
+        context, provide, "DOSBox",
+        "Run DOSBox, DOSBox-X, and DOSBox Staging sessions embedded in Termi-nous panes with saved game configs.",
+        "Stored under \"dosbox\" in settings.json.", items, actions);
+}
+
+int RunSettingsAction(const char* actionId, void*) {
+    if (!actionId) return 0;
+    const std::string id(actionId);
+    if (id == "addGame") { AddGame(); return 1; }
+    if (id == "toggleEmbed") {
+        g_embed = !g_embed;
+        Json cur = plugin::Setting("dosbox");
+        if (!cur.isObject()) cur = Json::MakeObject();
+        cur.set("embed", g_embed);
+        std::string err;
+        if (!plugin::SaveSetting("dosbox", cur, &err))
+            plugin::Banner("Could not save DOSBox settings: " + err, 5000);
+        return 1;
+    }
+    if (id == "rescan") {
+        FindEmulators();
+        if (plugin::Host()) plugin::Host()->ContributionsChanged(plugin::Host()->host, "dosbox");
+        return 1;
+    }
+    return 0;
+}
+
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "dosbox",
@@ -675,6 +716,12 @@ const TnPlugin kPlugin = {
     nullptr,
     SettingsChanged,
     VariantChosen,
+    nullptr,  // HandleAction
+    nullptr,  // SearchFiles
+    nullptr,  // ListSecrets
+    nullptr,  // ReadSecret
+    GetSettingsTab,
+    RunSettingsAction,
 };
 
 }  // namespace

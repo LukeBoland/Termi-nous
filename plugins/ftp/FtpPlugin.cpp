@@ -107,8 +107,7 @@ const Site* ActiveSite() {
 
 std::string ActiveEffectiveTimezone() {
     const Site* s = ActiveSite();
-    const std::string globalTz = plugin::Setting("remoteTimezone").asString();
-    return EffectiveTimezone(s ? s->timezone : std::string(), globalTz);
+    return EffectiveTimezone(s ? s->timezone : std::string(), std::string());
 }
 
 void UpdateProductionBanner() {
@@ -1079,6 +1078,50 @@ void SettingsChanged() {
     FillSites();
 }
 
+void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
+    if (!provide) return;
+    std::vector<Site> sites = g_sites;
+    if (!g_window) {
+        sites.clear();
+        const Json arr = plugin::Setting("ftpSites");
+        if (arr.isArray()) {
+            for (size_t i = 0; i < arr.size(); ++i) {
+                Site s;
+                if (SiteFromJson(arr.at(i), s)) sites.push_back(std::move(s));
+            }
+        }
+    }
+    std::vector<std::pair<std::string, std::string>> items;
+    items.push_back({"Saved FTP sites", std::to_string(sites.size())});
+    items.push_back({"Connection", g_connected && g_site >= 0 && g_site < static_cast<int>(g_sites.size())
+                                       ? ("Connected to " + g_sites[static_cast<size_t>(g_site)].name)
+                                       : "Not connected"});
+    for (const Site& s : sites) {
+        std::string v = std::string(s.security == Security::kNone ? "ftp://" : "ftps://") + s.host + ":" +
+                        std::to_string(s.port);
+        if (s.production) v += "  [PROD]";
+        if (!s.timezone.empty()) v += "  (" + s.timezone + ")";
+        items.push_back({"Site: " + s.name, std::move(v)});
+    }
+    const std::vector<std::pair<std::string, std::string>> actions = {
+        {"open", "Open FTP Sites Window..."},
+    };
+    plugin::ProvideSettingsTab(
+        context, provide, "FTP",
+        "Saved FTP and FTPS sites with per-site TLS policy, Production warnings, and remote timezone timestamp conversion.",
+        "Sites are stored under \"ftpSites\" in settings.json; passwords stay in Secret Vault or Credential Manager.",
+        items, actions);
+}
+
+int RunSettingsAction(const char* actionId, void*) {
+    if (!actionId) return 0;
+    if (std::string(actionId) == "open") {
+        Show();
+        return 1;
+    }
+    return 0;
+}
+
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "ftp",
@@ -1100,6 +1143,12 @@ const TnPlugin kPlugin = {
     nullptr,
     SettingsChanged,
     nullptr,
+    nullptr,  // HandleAction
+    nullptr,  // SearchFiles
+    nullptr,  // ListSecrets
+    nullptr,  // ReadSecret
+    GetSettingsTab,
+    RunSettingsAction,
 };
 
 }  // namespace

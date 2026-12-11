@@ -44,13 +44,17 @@ void EditDashboards(bool addOne) {
 }
 
 void OpenQuickControlFor(const HaDashboard& d) {
-    if (d.tokenFrom.empty()) {
+    std::string token;
+    if (!d.token.empty()) {
+        token = d.token;
+    } else if (!d.tokenFrom.empty()) {
+        std::string problem;
+        if (!plugin::ReadSavedPassword(d.tokenFrom, "for Home Assistant (" + d.name + ")", nullptr, token, problem)) {
+            plugin::Banner(problem.empty() ? "Could not read the Home Assistant access token." : problem, 6000);
+            return;
+        }
+    } else {
         plugin::Banner("Configure a Long-Lived Access Token on \"" + d.name + "\" to use Quick Control.", 6000);
-        return;
-    }
-    std::string token, problem;
-    if (!plugin::ReadSavedPassword(d.tokenFrom, "for Home Assistant (" + d.name + ")", nullptr, token, problem)) {
-        plugin::Banner(problem.empty() ? "Could not read the Home Assistant access token." : problem, 6000);
         return;
     }
     ShowHaQuickControl(plugin::MainWindow(), d, token);
@@ -124,6 +128,7 @@ void Unload() {
         delete r;
     }
     g_running.clear();
+    for (HaDashboard& d : g_dashboards) SecureZeroMemory(d.token.data(), d.token.size());
     g_dashboards.clear();
     g_ids.clear();
     g_names.clear();
@@ -264,6 +269,43 @@ void ShowSettings(void*) { EditDashboards(false); }
 
 void SettingsChanged() { Reload(true); }
 
+void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
+    if (!provide) return;
+    std::vector<std::pair<std::string, std::string>> items;
+    items.push_back({"Saved dashboards", std::to_string(g_dashboards.size())});
+    for (const HaDashboard& d : g_dashboards) {
+        std::string v = BuildDashboardUrl(d);
+        if (!d.token.empty() || !d.tokenFrom.empty()) v += "  [token]";
+        if (d.production) v += "  [PROD]";
+        if (!d.timezone.empty()) v += "  (" + d.timezone + ")";
+        items.push_back({"Dashboard: " + d.name, std::move(v)});
+    }
+    const std::vector<std::pair<std::string, std::string>> actions = {
+        {"manage", "Manage Dashboards..."},
+        {"add", "Add Dashboard..."},
+        {"quick", "Quick Control..."},
+    };
+    plugin::ProvideSettingsTab(
+        context, provide, "Home Assistant",
+        "Embedded Home Assistant Lovelace dashboards (Edge WebView2) and REST API Quick Control with per-dashboard Production flags and timezones.",
+        "Stored under \"homeAssistantDashboards\" in settings.json; Long-Lived Access Tokens can be saved directly or referenced from Secret Vault / Credential Manager.",
+        items, actions);
+}
+
+int RunSettingsAction(const char* actionId, void*) {
+    if (!actionId) return 0;
+    const std::string id(actionId);
+    if (id == "manage") { EditDashboards(false); return 1; }
+    if (id == "add") { EditDashboards(true); return 1; }
+    if (id == "quick") {
+        if (Running* r = ActiveRunning()) OpenQuickControlFor(r->dashboard);
+        else if (!g_dashboards.empty()) OpenQuickControlFor(g_dashboards.front());
+        else plugin::Banner("Add a Home Assistant dashboard with an access token first.", 5000);
+        return 0;
+    }
+    return 0;
+}
+
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "homeassistant",
@@ -287,6 +329,11 @@ const TnPlugin kPlugin = {
     SettingsChanged,
     VariantChosen,
     nullptr,  // HandleAction
+    nullptr,  // SearchFiles
+    nullptr,  // ListSecrets
+    nullptr,  // ReadSecret
+    GetSettingsTab,
+    RunSettingsAction,
 };
 
 }  // namespace

@@ -73,4 +73,14 @@ void TrimLineEnd(std::string& s);
 // Overwrites a string's characters before it is let go, so that a secret doesn't linger in freed memory.
 void Wipe(std::string& s);
 
+// Helpers for creating new login items in external password managers (secrets passed via stdin JSON whenever possible).
+std::string BuildOnePasswordCreateJson(const std::string& title, const std::string& username, const std::string& password);
+std::string BuildBitwardenCreateJson(const std::string& title, const std::string& username, const std::string& password);
+// Extracts the "id" field from JSON returned by `op item create --format json` or `bw create item`.
+std::string ParseCreatedItemId(const std::string& jsonText);
+// Extracts a created record UID from `keeper record-add` stdout.
+std::string ParseKeeperCreatedUid(const std::string& output);
+// Cleans a KeePassXC entry title/path; returns empty string if unsafe/empty.
+std::string SanitizeKeePassEntryPath(const std::string& title);
+
 }  // namespace tn::vault

@@ -210,6 +210,35 @@ void SettingsChanged() {
     for (Running* r : g_running) r->transfers->SetAutoReceive(xfer::AutoZmodem() ? xfer::ReceiveFolder() : std::filesystem::path());
 }
 
+void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
+    if (!provide) return;
+    std::vector<std::pair<std::string, std::string>> items;
+    items.push_back({"Saved Telnet hosts", std::to_string(g_hosts.size())});
+    for (const TelnetHost& h : g_hosts) {
+        std::string v = h.host + ":" + std::to_string(h.port);
+        if (h.production) v += "  [PROD]";
+        if (!h.timezone.empty()) v += "  (" + h.timezone + ")";
+        items.push_back({"Host: " + h.name, std::move(v)});
+    }
+    const std::vector<std::pair<std::string, std::string>> actions = {
+        {"manage", "Manage Telnet Hosts..."},
+        {"add", "Add Telnet Host..."},
+    };
+    plugin::ProvideSettingsTab(
+        context, provide, "Telnet",
+        "Saved Telnet devices with X/Y/ZMODEM file transfers, hex view, Production warnings, and per-host timezones.",
+        "Hosts are stored under \"telnetHosts\" in settings.json.", items, actions);
+}
+
+int RunSettingsAction(const char* actionId, void* owner) {
+    if (!actionId) return 0;
+    HWND w = owner ? static_cast<HWND>(owner) : plugin::MainWindow();
+    const std::string id(actionId);
+    if (id == "manage") { EditHosts(w, false); return 1; }
+    if (id == "add") { EditHosts(w, true); return 1; }
+    return 0;
+}
+
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "telnet",
@@ -231,6 +260,13 @@ const TnPlugin kPlugin = {
     ShowSettings,
     nullptr,
     SettingsChanged,
+    nullptr,  // VariantChosen
+    nullptr,  // HandleAction
+    nullptr,  // SearchFiles
+    nullptr,  // ListSecrets
+    nullptr,  // ReadSecret
+    GetSettingsTab,
+    RunSettingsAction,
 };
 
 }  // namespace
