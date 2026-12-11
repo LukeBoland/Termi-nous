@@ -5,17 +5,23 @@
 #     settings page gone) and ticked again (loaded: "Loaded", its page back), twice, with no message box;
 #   - afterwards, the AI Agents tab's menu still built (a screenshot);
 #   - AI Agents refusing to unload while it looks for agents in WSL: "Scan WSL Agents" on its page, then unticked at
-#     once: a message box saying why, the plugin still loaded and ticked; once the scan has finished, unloading works.
+#     once: a message box saying why, the plugin still loaded and ticked; once the scan has finished, unloading works;
+#   - Find Files (Ctrl+Shift+J) with Everything Search unloaded: the built-in search in charge, finding two files just
+#     made in the session's folder; the plugin then loaded again.
 #
 # The dialog is driven from outside (live_dialogs.py): ticks set through the list view, buttons clicked by message.
 #
-#   python tests\live_plugins_reload_test.py [cycle] [refuse]     (both parts by default)
+#   python tests\live_plugins_reload_test.py [cycle] [refuse] [findfiles]     (all three by default)
+import ctypes
+import os
+import shutil
 import sys
+import tempfile
 import time
 
 from live_dialogs import (BM_CLICK, close_dialog, dismiss_box, listview_checked, listview_rows,
                           listview_set_checked, message_boxes, open_settings, settings_pages, show_page, shot_window,
-                          visible_child, wait_until)
+                          text_of, visible_child, wait_until)
 from live_harness import Live, pane, user32
 
 ID_PLUGINS = 210  # the Plugins page's list
@@ -139,11 +145,53 @@ def refuse_test(t):
     close_dialog(dialog)
 
 
-parts = sys.argv[1:] or ['cycle', 'refuse']
-with Live(tabs=[pane('Command Prompt')], start_wait=6) as t:
-    if 'cycle' in parts:
-        cycle_test(t)
-    if 'refuse' in parts:
-        refuse_test(t)
-    failures = t.failures
+def find_files_test(t, folder, token):
+    """Everything Search unloaded from the Plugins page: Find Files (Ctrl+Shift+J) answered by the built-in search,
+    finding what was just made in the session's folder; then the plugin loaded again."""
+    from live_harness import VK_CONTROL, VK_SHIFT
+    dialog = open_settings(t)
+    state = set_loaded(t, dialog, 'Everything Search', False) if dialog else None
+    t.check(state == 'Not loaded', 'Everything Search unloaded for Find Files', str(state))
+    close_dialog(dialog)
+    time.sleep(1.0)
+    t.press(0x4A, [VK_CONTROL, VK_SHIFT], 1.5)  # Ctrl+Shift+J
+    box = wait_until(lambda: user32.FindWindowW(None, 'Find Files'), 5.0)
+    t.check(bool(box), 'Find Files opens with Everything Search unloaded')
+    if box:
+        query, status = user32.GetDlgItem(box, 100), user32.GetDlgItem(box, 102)
+        first = text_of(status)
+        print('       status at first: %r' % first, flush=True)
+        t.check('Everything' not in first or 'Windows Search' in first,
+                'it says the built-in search is in charge, not Everything', first)
+        buf = ctypes.create_unicode_buffer(token)
+        user32.SendMessageW(query, 0x000C, 0, ctypes.cast(buf, ctypes.c_void_p).value)  # WM_SETTEXT
+        found = wait_until(lambda: text_of(status).startswith('2 match') and 'Searching' not in text_of(status), 15)
+        t.check(bool(found), 'the built-in search finds both files made in the session\'s folder', text_of(status))
+        shot_window('plugins-findfiles-builtin', box)
+        user32.PostMessageW(box, 0x0010, 0, 0)  # WM_CLOSE
+        wait_until(lambda: not user32.FindWindowW(None, 'Find Files'), 4)
+    dialog = open_settings(t)
+    state = set_loaded(t, dialog, 'Everything Search', True) if dialog else None
+    t.check(state == 'Loaded', 'Everything Search loaded again', str(state))
+    close_dialog(dialog)
+
+
+parts = sys.argv[1:] or ['cycle', 'refuse', 'findfiles']
+token = 'tnreload%d' % os.getpid()
+folder = tempfile.mkdtemp(prefix=token + '_')
+for name in ('a.txt', 'b.log'):
+    with open(os.path.join(folder, token + '_' + name), 'w') as f:
+        f.write(name)
+try:
+    with Live(tabs=[pane('Command Prompt', cwd=folder)], start_wait=6) as t:
+        time.sleep(1.0)  # Command Prompt's folder reported (OSC 9;9)
+        if 'cycle' in parts:
+            cycle_test(t)
+        if 'refuse' in parts:
+            refuse_test(t)
+        if 'findfiles' in parts:
+            find_files_test(t, folder, token)
+        failures = t.failures
+finally:
+    shutil.rmtree(folder, ignore_errors=True)
 raise SystemExit(1 if failures else 0)

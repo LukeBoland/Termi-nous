@@ -58,7 +58,6 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **File transfers in the running program:** sending several files at once from the picker; *Receive a File with XMODEM...*, which asks for a name; `autoZmodem` off and `folder` set; a transfer under way when the plugin is unloaded or the tab closed; a large file (speed, and the progress line); the hex view in a serial session (its local echo goes through the hex view too).
 - [ ] **Folding output, the rest:** Oh My Posh itself (not installed; a prompt of the profile's own was imitated).
 - [ ] **Everything Search's *Start Everything*** (now a command-palette entry) when Everything isn't running (it would mean closing the user's Everything first).
-- [ ] **Find Files with the Everything plugin unloaded** from the Plugins page while Termi-nous runs, so the built-in Windows Search answers at once.
 - [ ] **Tab bar scrolling by mouse and real keys**: clicking the arrows (and a dimmed one doing nothing), the real `Ctrl+Alt+F1`/`F12` with the bar hidden (auto-hide on), and the arrows' dots for a bell or new output in a tab scrolled out of view.
 - [ ] **RDP *Password from***: a host signing in with its saved password (needs a Remote Desktop server), with and without NLA, and a missing entry saying so before Windows asks.
 - [ ] **The *Password from* boxes** in the RDP and FTP host editors (VNC's is tested, through the same chooser): the entries listed, one chosen and saved, and one that can't name an entry refused.
