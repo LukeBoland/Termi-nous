@@ -16,3 +16,10 @@ __pycache__/
 /tools/powertoys-run/obj/
 /tests/powertoys_run_test/bin/
 /tests/powertoys_run_test/obj/
+
+# graphify knowledge graph (generated, ~9 MB)
+/graphify-out/
+
+# Local planning notes
+/progress.MD
+/features.MD
