@@ -10,6 +10,17 @@
 //   window    Load makes a window that Unload leaves behind
 //   thread    Load starts a thread that Unload leaves running
 //   null      RunCommand reads the string it is given without checking for NULL
+//   untitled  GetSettingsTab gives a tab with no title
+//   refover   SaveSecret writes one byte past the ref buffer it is given
+//
+// TN_PROBE_TAB, read on each GetSettingsTab call, chooses what the settings tab holds, so that the host side's
+// handling of it (PluginManager::GetSettingsTab) can be checked:
+//   (unset)   a well-formed tab: a title, subtitle, details, one item and one action
+//   messy     the same, plus rows and actions with null or empty fields that the host has to leave out
+//   none      GetSettingsTab answers without calling `provide`, so the host falls back to its own rows
+//
+// It is also a password manager with one save target, "probe-target": SaveSecret answers "probe:<title>" for it,
+// refuses a title of "fail" with "probe refused", and answers -1 for any other target.
 #include <windows.h>
 
 #include <cstring>
@@ -72,6 +83,62 @@ void RunCommand(const char* id) {
 
 void Unload() { g_host = nullptr; }
 
+// Copies `text` into `out` (of `size` bytes), cut short to fit, always ending in a NUL; nothing if there's no room.
+void CopyOut(const char* text, char* out, size_t size) {
+    if (!out || !size) return;
+    size_t n = text ? std::strlen(text) : 0;
+    if (n >= size) n = size - 1;
+    if (n) std::memcpy(out, text, n);
+    out[n] = '\0';
+}
+
+void GetSettingsTab(void* context, void (*provide)(void* context, const TnSettingsTab* tab)) {
+    if (!provide) return;
+    char mode[16] = "";
+    if (!GetEnvironmentVariableA("TN_PROBE_TAB", mode, sizeof(mode))) mode[0] = '\0';
+    if (std::strcmp(mode, "none") == 0) return;
+    if (Fault("untitled")) {
+        const TnSettingsTab tab{"", "No title", nullptr, nullptr, 0, nullptr, 0};
+        provide(context, &tab);
+        return;
+    }
+    const bool messy = std::strcmp(mode, "messy") == 0;
+    const TnSettingsItem items[] = {{"Host", "a"}, {nullptr, "no label"}, {"", "empty label"}, {"NullValue", nullptr}};
+    const TnSettingsAction actions[] = {{"refresh", "Refresh"}, {"", "no id"}, {nullptr, "null id"},
+                                        {"noLabel", ""}, {"nullLabel", nullptr}};
+    const TnSettingsTab tab{"Probe Tab", "Probe subtitle", "Probe details",
+                            items,       messy ? 4u : 1u,   actions,
+                            messy ? 5u : 1u};
+    provide(context, &tab);
+}
+
+int RunSettingsAction(const char* actionId, void*) { return actionId && std::strcmp(actionId, "refresh") == 0 ? 1 : 0; }
+
+void ListSaveTargets(void* context, void (*add)(void* context, const char* targetId, const char* label)) {
+    if (add) add(context, "probe-target", "Probe Target");
+}
+
+int SaveSecret(const char* targetId, const char* title, const char*, const char*, void*, char* refOut,
+               size_t refOutSize, char* error, size_t errorSize) {
+    if (refOut && refOutSize && Fault("refover")) {
+        std::memset(refOut, 'x', refOutSize + 1);
+        return 0;
+    }
+    if (!targetId || std::strcmp(targetId, "probe-target") != 0) return -1;
+    if (!title || !*title || std::strcmp(title, "fail") == 0) {
+        CopyOut("probe refused", error, errorSize);
+        return 0;
+    }
+    char ref[256] = "probe:";
+    strncat_s(ref, sizeof(ref), title, _TRUNCATE);
+    if (!refOut || refOutSize <= std::strlen(ref)) {
+        CopyOut("the ref doesn't fit", error, errorSize);
+        return 0;
+    }
+    CopyOut(ref, refOut, refOutSize);
+    return 1;
+}
+
 TnPlugin MakePlugin() {
     TnPlugin p{};
     p.apiVersion = TN_PLUGIN_API_VERSION;
@@ -83,6 +150,10 @@ TnPlugin MakePlugin() {
     p.CanUnload = CanUnload;
     p.Unload = Unload;
     p.RunCommand = RunCommand;
+    p.GetSettingsTab = GetSettingsTab;
+    p.RunSettingsAction = RunSettingsAction;
+    p.ListSaveTargets = ListSaveTargets;
+    p.SaveSecret = SaveSecret;
     return p;
 }
 

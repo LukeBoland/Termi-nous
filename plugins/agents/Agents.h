@@ -25,6 +25,25 @@ std::string WslProbeCommand();
 // The agents' ids in what that printed.
 std::vector<std::string> ParseProbe(const std::string& output);
 
+// True if `data` starts with a valid 32-bit or 64-bit Windows PE executable header (MZ + PE\0\0 + known machine),
+// rejecting plain-text stub scripts, 16-bit/DOS binaries, ELF binaries, or empty files.
+bool IsValidWindowsPe(const unsigned char* data, size_t size);
+
+// Extracts a short single-line message if a non-PE stub contains readable text (e.g. an npm placeholder script).
+std::string StubHint(const unsigned char* data, size_t size);
+
+// Extracts target `.exe` paths referenced by a Windows `.cmd`/`.bat` wrapper script (e.g. npm shims using `%dp0%` or
+// `%~dp0`), resolving relative directory macros against `cmdDir`.
+std::vector<std::string> ExtractCmdTargetExes(const std::string& cmdContent, const std::string& cmdDir);
+
+// (AgentFiles.cpp, reading the disk.) Whether the .exe at `exePath` is a real 32/64-bit Windows program (or an App
+// Execution Alias); if not, `reasonOut` says why.
+bool CheckPeExecutable(const std::wstring& exePath, std::string& reasonOut);
+// Whether an agent found as `file` in `folder` can start: an .exe must be a real program, and a .cmd/.bat shim must
+// not point at an .exe that isn't one. If it can't, `brokenPath` is the bad program and `reasonOut` why.
+bool ValidateAgentCandidate(const std::wstring& file, const std::wstring& folder, std::string& brokenPath,
+                            std::string& reasonOut);
+
 // Shared with other plugins.
 using folders::DistroOf;
 using folders::Remember;

@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -384,6 +385,21 @@ inline void CloudAndContainers(const uint8_t* data, size_t size) {
     (void)tn::agents::ParseProbe(text);
 }
 
+// What an agent's install left on disk: an .exe that may be a text stub (read as given, so that a read past the end
+// is caught), and an npm .cmd shim, resolved against a folder taken from the input itself.
+inline void AgentStubs(const uint8_t* data, size_t size) {
+    // In a block of exactly `size` bytes: a std::string's (robustness_tests) has room after the end.
+    const std::unique_ptr<uint8_t[]> exact(size ? new uint8_t[size] : nullptr);
+    if (size) std::memcpy(exact.get(), data, size);
+    (void)tn::agents::IsValidWindowsPe(exact.get(), size);
+    (void)tn::agents::StubHint(exact.get(), size);
+    const std::string text = Str(data, size);
+    const size_t split = SplitPoint(data, size);
+    for (const std::string& exe : tn::agents::ExtractCmdTargetExes(text.substr(split), text.substr(0, split)))
+        (void)exe;
+    (void)tn::agents::ExtractCmdTargetExes(text, "C:\\Users\\me\\AppData\\Roaming\\npm\\");
+}
+
 inline void SshFiles(const uint8_t* data, size_t size) {
     const std::string text = Str(data, size);
     for (const auto& entry : tn::ParseKnownHosts(text)) (void)entry;
@@ -623,6 +639,14 @@ inline const std::vector<Target>& Targets() {
           "{\"InstanceInformationList\":[{\"InstanceId\":\"i-1\",\"PingStatus\":\"Online\",\"ComputerName\":\"c\"}]}",
           "[{\"name\":\"b\",\"resourceGroup\":\"g\",\"id\":\"/s/1\"}]", "[{\"name\":\"i\",\"zone\":\"z/us\",\"status\":\"RUNNING\"}]",
           "abc123\tweb\tnginx\tUp 5 minutes\tdocker\n", "claude /usr/bin/claude\ncodex\n"}},
+        {"agent-stubs", AgentStubs,
+         {Bytes("MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff\x00\x00\xb8\x00\x00\x00\x00\x00\x00\x00\x40\x00"
+                "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+                "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x40\x00\x00\x00PE\x00\x00\x64\x86\x06\x00\x00\x00\x00\x00"
+                "\x00\x00\x00\x00\x00\x00\x00\x00\xf0\x00\x22\x00"),
+          "echo \"Error: claude native binary not installed.\" >&2\nexit 1\n",
+          "@ECHO off\r\nSET dp0=%~dp0\r\n\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\" %*\r\n",
+          "\x0c" "C:\\npm\\tools\"%dp0%\\node.exe\" \"%~dp0\\a.exe\" \\\\srv\\share\\b.exe"}},
         {"ssh-files", SshFiles,
          {"github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n"
           "|1|abc=|def= ssh-rsa AAAAB3NzaC1yc2E=\n@cert-authority *.x ecdsa-sha2-nistp256 AAAA\n# comment\n",

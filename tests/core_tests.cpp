@@ -9,6 +9,7 @@
 #include <iterator>
 #include <set>
 #include <map>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -3212,6 +3213,254 @@ static void TestSerialPresets() {
     CHECK(leafJson(ask) == "COM3" && leafJson(fixed).empty());
 }
 
+// The bytes of `s` in a heap block of exactly their size, so that a read one past the end is caught by the debug
+// heap or AddressSanitizer (a std::string has room for its NUL, and more, after them).
+static std::unique_ptr<unsigned char[]> ExactBytes(const std::string& s) {
+    auto p = std::make_unique<unsigned char[]>(s.size() ? s.size() : 1);
+    if (!s.empty()) std::memcpy(p.get(), s.data(), s.size());
+    return p;
+}
+
+// A minimal PE header: MZ, e_lfanew = `peOff`, and at peOff "PE\0\0" with `machine`, in `size` bytes.
+static std::string MakePe(size_t size, uint32_t peOff, uint16_t machine = 0x8664) {
+    std::string s(size, '\0');
+    if (size >= 2) s[0] = 'M', s[1] = 'Z';
+    if (size >= 0x40)
+        for (int i = 0; i < 4; ++i) s[0x3C + i] = static_cast<char>((peOff >> (8 * i)) & 0xFF);
+    if (static_cast<uint64_t>(peOff) + 6 <= size) {
+        s[peOff] = 'P', s[peOff + 1] = 'E';
+        s[peOff + 4] = static_cast<char>(machine & 0xFF), s[peOff + 5] = static_cast<char>(machine >> 8);
+    }
+    return s;
+}
+
+// IsValidWindowsPe, StubHint and ExtractCmdTargetExes at their edges: sizes one short or exact, offsets that would
+// overflow, text that never ends, and input far larger than a real shim.
+static void TestAgentStubsEdges() {
+    using namespace tn::agents;
+    auto pe = [](const std::string& s) { return IsValidWindowsPe(ExactBytes(s).get(), s.size()); };
+    auto hint = [](const std::string& s) { return StubHint(ExactBytes(s).get(), s.size()); };
+
+    // The smallest valid one: the header at 64, its 24 bytes ending exactly at the end.
+    CHECK(pe(MakePe(88, 64)));
+    CHECK(!pe(MakePe(87, 64)));                 // one byte short of the 24
+    CHECK(pe(MakePe(200, 200 - 24)));          // header ending at the last byte
+    CHECK(!pe(MakePe(200, 200 - 23)));         // one past
+    CHECK(!pe(MakePe(200, 0x3C)));             // pointing back into the DOS header
+    CHECK(!pe(MakePe(200, 0)));
+    CHECK(!pe(MakePe(200, 0xFFFFFFFFu)));      // would wrap 32-bit arithmetic
+    CHECK(!pe(MakePe(200, 0xFFFFFFE8u)));      // + 24 == 2^32
+    CHECK(!pe(MakePe(200, 0x80000000u)));
+    CHECK(pe(MakePe(200, 64, 0x01C4)));        // ARMNT
+    CHECK(!pe(MakePe(200, 64, 0x0200)));       // IA-64: not one that runs here
+    CHECK(!pe(MakePe(200, 64, 0x0000)));
+    CHECK(!pe(MakePe(63, 0)));                 // shorter than a DOS header
+    CHECK(!pe(std::string("MZ")));
+    CHECK(!pe(std::string(64, '\0')));
+    CHECK(!pe(std::string("\x7f" "ELF") + std::string(200, '\0')));
+    {
+        std::string ne = MakePe(200, 64);
+        ne[64] = 'N', ne[65] = 'E';
+        CHECK(!pe(ne));
+        std::string pe1 = MakePe(200, 64);
+        pe1[66] = 1;  // "PE\1\0"
+        CHECK(!pe(pe1));
+    }
+    CHECK(!IsValidWindowsPe(nullptr, 4096));
+    {
+        const std::string ok = MakePe(88, 64);
+        CHECK(!IsValidWindowsPe(reinterpret_cast<const unsigned char*>(ok.data()), 0));
+    }
+
+    // StubHint: the first line of readable text, trimmed and cut short, and nothing for binaries.
+    CHECK(hint("").empty() && StubHint(nullptr, 100).empty());
+    CHECK(hint("\r\n\r\n  Not installed  \r\nmore") == "Not installed");
+    CHECK(hint("#!/bin/sh\necho hi\n").empty());
+    CHECK(hint("echo 'single quoted' >&2") == "single quoted");
+    CHECK(hint("ECHO plain words") == "plain words");
+    CHECK(hint("echo \"") == "\"");           // a lone quote: no crash, nothing removed
+    CHECK(hint("echo \"\"").empty());
+    CHECK(hint("echo") == "echo" && hint("echo ") == "echo");
+    CHECK(hint("echo  >&2").empty());
+    CHECK(hint("MZ\x90\x00\x03").empty());
+    CHECK(hint("caf\xC3\xA9 not ascii").empty());
+    CHECK(hint("tab\there").empty());          // control characters mean binary
+    CHECK(hint(std::string(300, 'a')) == std::string(120, 'a'));
+    CHECK(hint(std::string(256, ' ') + "x").empty());        // the line starts past what is looked at
+    CHECK(hint(std::string(255, ' ') + "x") == "x");         // the last byte looked at
+    CHECK(hint(std::string(250, ' ') + "abcdef") == "abcdef");  // ends exactly at 256
+    CHECK(hint(std::string(256, '\n')).empty());
+    CHECK(hint(std::string(200, 'b') + std::string(1, '\x01')).empty());  // a control byte anywhere looked at
+    CHECK(hint(std::string(256, 'c') + "\x01").size() == 120);  // binary only past 256: not looked at
+    CHECK(hint("\x7f").empty() && hint("~").size() == 1);
+
+    // ExtractCmdTargetExes: macros, separators, roots and names.
+    const std::string dir = "C:\\npm";
+    using V = std::vector<std::string>;
+    CHECK(ExtractCmdTargetExes("", dir).empty());
+    CHECK(ExtractCmdTargetExes("\"", dir).empty());
+    CHECK(ExtractCmdTargetExes("\"C:\\a.exe\" \"unterminated", dir) == V{"C:\\a.exe"});
+    CHECK(ExtractCmdTargetExes("\"%~dp0claude.exe\" %*", dir) == V{"C:\\npm\\claude.exe"});
+    CHECK(ExtractCmdTargetExes("\"%DP0%\\x.EXE\"", dir) == V{"C:\\npm\\x.EXE"});
+    CHECK(ExtractCmdTargetExes("%~DP0x.exe", dir) == V{"C:\\npm\\x.exe"});
+    CHECK(ExtractCmdTargetExes("\"%dp0%/sub//x.exe\"", dir) == V{"C:\\npm\\sub\\x.exe"});
+    CHECK(ExtractCmdTargetExes("\"%dp0%\\x.exe\"", "C:\\npm\\\\//") == V{"C:\\npm\\x.exe"});
+    CHECK(ExtractCmdTargetExes("\"%dp0%\\x.exe\"", "").empty());  // nothing to resolve against: relative, left out
+    CHECK(ExtractCmdTargetExes("x.exe relative\\y.exe .exe a.ex", dir).empty());
+    CHECK(ExtractCmdTargetExes("\\\\srv\\share\\\\a.exe", dir) == V{"\\\\srv\\share\\a.exe"});
+    CHECK(ExtractCmdTargetExes("C:\\a.exe c:\\A.exe C:\\a.exe", dir) == V({"C:\\a.exe", "c:\\A.exe"}));
+    CHECK(ExtractCmdTargetExes("C:\\x\\NODE.EXE C:\\x\\Cmd.exe C:\\x\\pwsh.exe C:\\x\\powershell.exe", dir).empty());
+    CHECK(ExtractCmdTargetExes("C:\\a.exe%dp0%", dir).empty());
+    CHECK(ExtractCmdTargetExes("\"C:\\Program Files\\A b\\a.exe\"\t\"D:\\b.exe\"\r\n", dir) ==
+          V({"C:\\Program Files\\A b\\a.exe", "D:\\b.exe"}));
+    CHECK(ExtractCmdTargetExes("C:\\a\"C:\\b.exe\"", dir) == V{"C:\\b.exe"});
+    // A folder that itself looks like the macro is put in once, not over and over.
+    CHECK(ExtractCmdTargetExes("\"%dp0%\\x.exe\"", "C:\\%dp0%") == V{"C:\\%dp0%\\x.exe"});
+    CHECK(ExtractCmdTargetExes("%dp0%%dp0%x.exe", "C:\\d") == V{"C:\\d\\C:\\d\\x.exe"});
+    {
+        // Large and hostile: a megabyte of quotes, macros and separators, and a 70 000-character path.
+        std::string big;
+        for (int i = 0; i < 40000; ++i) big += (i % 3 == 0) ? "\"%dp0%\\" : (i % 3 == 1) ? "x.exe\" " : "%~dp0\t\r\n";
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto many = ExtractCmdTargetExes(big, dir);
+        CHECK(many.size() <= 2);
+        CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(10));
+        const std::string longPath = "C:\\" + std::string(70000, 'q') + ".exe";
+        CHECK(ExtractCmdTargetExes("\"" + longPath + "\"", dir) == V{longPath});
+        CHECK(ExtractCmdTargetExes(std::string(100000, '"'), dir).empty());
+        CHECK(ExtractCmdTargetExes(std::string("\0C:\\a.exe\0", 11), dir).size() <= 1);
+    }
+}
+
+// CheckPeExecutable and ValidateAgentCandidate with real files: this program, hand-made headers, text stubs, shims.
+static void TestAgentFiles() {
+    using namespace tn::agents;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "tn_agent_files";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir / "node_modules" / "pkg" / "bin", ec);
+    auto write = [](const fs::path& p, const std::string& bytes) {
+        std::ofstream(p, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    };
+    std::string reason, broken;
+
+    // This test program is a real one.
+    wchar_t self[MAX_PATH] = L"";
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    CHECK(CheckPeExecutable(self, reason) && reason.empty());
+    CHECK(ValidateAgentCandidate(self, fs::path(self).parent_path().wstring(), broken, reason) && broken.empty());
+
+    // Hand-made headers: within the first 4 KB, past it (read by seeking), past the end, and absurd.
+    write(dir / "small.exe", MakePe(88, 64));
+    CHECK(CheckPeExecutable((dir / "small.exe").wstring(), reason));
+    write(dir / "far.exe", MakePe(5000 + 24, 5000));
+    CHECK(CheckPeExecutable((dir / "far.exe").wstring(), reason));
+    write(dir / "edge.exe", MakePe(4096, 4096 - 24));
+    CHECK(CheckPeExecutable((dir / "edge.exe").wstring(), reason));
+    write(dir / "straddle.exe", MakePe(4200, 4096 - 10));  // header split across the first read
+    CHECK(CheckPeExecutable((dir / "straddle.exe").wstring(), reason));
+    {
+        std::string cut = MakePe(5000 + 24, 5000);
+        cut.resize(5000 + 23);  // the header one byte short of the end of the file
+        write(dir / "cut.exe", cut);
+        CHECK(!CheckPeExecutable((dir / "cut.exe").wstring(), reason) && !reason.empty());
+    }
+    write(dir / "beyond.exe", MakePe(200, 100000));
+    CHECK(!CheckPeExecutable((dir / "beyond.exe").wstring(), reason));
+    write(dir / "wrap.exe", MakePe(200, 0xFFFFFFF0u));
+    CHECK(!CheckPeExecutable((dir / "wrap.exe").wstring(), reason));
+    write(dir / "far-ne.exe", [] {
+        std::string s = MakePe(5000 + 24, 5000);
+        s[5000] = 'N', s[5001] = 'E';
+        return s;
+    }());
+    CHECK(!CheckPeExecutable((dir / "far-ne.exe").wstring(), reason) &&
+          reason == "Not a valid 32/64-bit Windows executable");
+    write(dir / "far-ia64.exe", MakePe(5000 + 24, 5000, 0x0200));
+    CHECK(!CheckPeExecutable((dir / "far-ia64.exe").wstring(), reason));
+
+    // npm's placeholder: a text file named .exe, with what it says given as the reason.
+    write(dir / "stub.exe", "echo \"Error: claude native binary not installed.\" >&2\nexit 1\n");
+    CHECK(!CheckPeExecutable((dir / "stub.exe").wstring(), reason) &&
+          reason == "Invalid executable stub (Error: claude native binary not installed.)");
+    write(dir / "empty.exe", "");
+    CHECK(!CheckPeExecutable((dir / "empty.exe").wstring(), reason) &&
+          reason == "Not a valid 32/64-bit Windows executable");
+    write(dir / "mz.exe", "MZ");
+    CHECK(!CheckPeExecutable((dir / "mz.exe").wstring(), reason));
+    write(dir / "big-text.exe", std::string(10000, 'A'));
+    CHECK(!CheckPeExecutable((dir / "big-text.exe").wstring(), reason) &&
+          reason == "Invalid executable stub (" + std::string(120, 'A') + ")");
+    fs::create_directories(dir / "folder.exe", ec);
+    CHECK(!CheckPeExecutable((dir / "folder.exe").wstring(), reason));
+    CHECK(!CheckPeExecutable((dir / "missing.exe").wstring(), reason) && reason == "Not found");
+    CHECK(!CheckPeExecutable(L"", reason));
+    CHECK(!CheckPeExecutable(std::wstring(40000, L'q') + L".exe", reason));
+    // A file open by someone else for writing is still read.
+    {
+        HANDLE held = CreateFileW((dir / "small.exe").c_str(), GENERIC_READ | GENERIC_WRITE,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(held != INVALID_HANDLE_VALUE && CheckPeExecutable((dir / "small.exe").wstring(), reason));
+        if (held != INVALID_HANDLE_VALUE) CloseHandle(held);
+    }
+    // An App Execution Alias (a reparse point Windows won't open as a file), if this computer has one.
+    if (wchar_t local[MAX_PATH] = L""; GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH)) {
+        for (const char* alias : {"winget.exe", "wt.exe", "python.exe"}) {
+            const fs::path p = fs::path(local) / "Microsoft" / "WindowsApps" / alias;
+            if (!fs::exists(fs::symlink_status(p, ec))) continue;
+            CHECK(CheckPeExecutable(p.wstring(), reason));
+            break;
+        }
+    }
+
+    // As an agent: an .exe stub is broken, named by its path; other kinds of file aren't looked into.
+    CHECK(!ValidateAgentCandidate((dir / "stub.exe").wstring(), dir.wstring(), broken, reason) &&
+          broken == (dir / "stub.exe").string() && reason.find("not installed") != std::string::npos);
+    CHECK(ValidateAgentCandidate((dir / "small.exe").wstring(), dir.wstring(), broken, reason) && broken.empty() &&
+          reason.empty());
+    CHECK(ValidateAgentCandidate((dir / "nothing.ps1").wstring(), dir.wstring(), broken, reason));
+    CHECK(ValidateAgentCandidate(L"", L"", broken, reason) && broken.empty());
+
+    // npm shims: pointing at a stub (broken), a real program (fine), one not there (fine), and node with a script.
+    const fs::path bin = dir / "node_modules" / "pkg" / "bin";
+    const std::string shim = "@ECHO off\r\nSET dp0=%~dp0\r\n\"%dp0%\\node_modules\\pkg\\bin\\agent.exe\" %*\r\n";
+    write(dir / "agent.cmd", shim);
+    write(bin / "agent.exe", "echo \"Error: agent native binary not installed.\" >&2\n");
+    CHECK(!ValidateAgentCandidate((dir / "agent.cmd").wstring(), dir.wstring(), broken, reason) &&
+          broken == (bin / "agent.exe").string() &&
+          reason == "Invalid executable stub (Error: agent native binary not installed.)");
+    // With a slash at the end of the folder, as a PATH entry may have.
+    CHECK(!ValidateAgentCandidate((dir / "agent.cmd").wstring(), dir.wstring() + L"\\", broken, reason) &&
+          broken == (bin / "agent.exe").string());
+    write(dir / "agent.bat", shim);
+    CHECK(!ValidateAgentCandidate((dir / "agent.bat").wstring(), dir.wstring(), broken, reason));
+    write(bin / "agent.exe", MakePe(1024, 128));
+    CHECK(ValidateAgentCandidate((dir / "agent.cmd").wstring(), dir.wstring(), broken, reason) && broken.empty() &&
+          reason.empty());
+    fs::remove(bin / "agent.exe", ec);
+    CHECK(ValidateAgentCandidate((dir / "agent.cmd").wstring(), dir.wstring(), broken, reason) && broken.empty());
+    write(dir / "node.exe", "not a program");
+    write(dir / "js.cmd", "\"%dp0%\\node.exe\" \"%dp0%\\node_modules\\pkg\\cli.js\" %*\r\n");
+    CHECK(ValidateAgentCandidate((dir / "js.cmd").wstring(), dir.wstring(), broken, reason));
+    write(dir / "blank.cmd", "");
+    CHECK(ValidateAgentCandidate((dir / "blank.cmd").wstring(), dir.wstring(), broken, reason));
+    CHECK(ValidateAgentCandidate((dir / "gone.cmd").wstring(), dir.wstring(), broken, reason));
+    // A shim bigger than what is read: the reference past 8 KB isn't seen, and nothing is read past the buffer.
+    write(bin / "agent.exe", "stub");
+    write(dir / "long.cmd", std::string(8192, ' ') + "\"%dp0%\\node_modules\\pkg\\bin\\agent.exe\"");
+    CHECK(ValidateAgentCandidate((dir / "long.cmd").wstring(), dir.wstring(), broken, reason));
+    const std::string ref = "\"%dp0%\\node_modules\\pkg\\bin\\agent.exe\"";
+    write(dir / "edge.cmd", std::string(8192 - ref.size(), ' ') + ref);  // ending at the last byte read
+    CHECK(!ValidateAgentCandidate((dir / "edge.cmd").wstring(), dir.wstring(), broken, reason));
+    // The first of several targets that is broken is the one named.
+    write(dir / "two.cmd", "\"%dp0%\\small.exe\" \"%dp0%\\stub.exe\" \"%dp0%\\empty.exe\"");
+    CHECK(!ValidateAgentCandidate((dir / "two.cmd").wstring(), dir.wstring(), broken, reason) &&
+          broken == (dir / "stub.exe").string());
+
+    fs::remove_all(dir, ec);
+}
+
 static void TestAgents() {
     using namespace tn::agents;
     CHECK(KnownAgents().size() == 16 && FindAgent("claude") && FindAgent("codex") && FindAgent("openclaw") &&
@@ -3252,6 +3501,41 @@ static void TestAgents() {
     for (int i = 0; i < 20; ++i) recent = Remember(recent, "C:\\f" + std::to_string(i));
     CHECK(recent.size() == 8 && recent.front() == "C:\\f19");
     CHECK(Remember(recent, "").size() == 8);
+
+    // PE header validation & npm .cmd shim target extraction (guards against non-PE stub .exe files).
+    {
+        unsigned char pe64[128] = {};
+        pe64[0] = 'M'; pe64[1] = 'Z';
+        pe64[0x3C] = 0x40;
+        pe64[0x40] = 'P'; pe64[0x41] = 'E'; pe64[0x42] = 0; pe64[0x43] = 0;
+        pe64[0x44] = 0x64; pe64[0x45] = 0x86;  // IMAGE_FILE_MACHINE_AMD64
+        CHECK(IsValidWindowsPe(pe64, sizeof(pe64)));
+        pe64[0x44] = 0x4C; pe64[0x45] = 0x01;  // IMAGE_FILE_MACHINE_I386
+        CHECK(IsValidWindowsPe(pe64, sizeof(pe64)));
+        pe64[0x44] = 0x64; pe64[0x45] = 0xAA;  // IMAGE_FILE_MACHINE_ARM64
+        CHECK(IsValidWindowsPe(pe64, sizeof(pe64)));
+        pe64[0x40] = 'N'; pe64[0x41] = 'E';    // 16-bit NE binary must fail
+        CHECK(!IsValidWindowsPe(pe64, sizeof(pe64)));
+
+        const std::string stub = "echo \"Error: claude native binary not installed.\" >&2\nexit 1\n";
+        CHECK(!IsValidWindowsPe(reinterpret_cast<const unsigned char*>(stub.data()), stub.size()));
+        CHECK(!IsValidWindowsPe(nullptr, 0));
+        CHECK(StubHint(reinterpret_cast<const unsigned char*>(stub.data()), stub.size()) ==
+              "Error: claude native binary not installed.");
+
+        const std::string npmCmd =
+            "@ECHO off\r\n"
+            "SET dp0=%~dp0\r\n"
+            "\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\" %*\r\n";
+        const auto exes = ExtractCmdTargetExes(npmCmd, "C:\\Users\\me\\AppData\\Roaming\\npm");
+        CHECK(exes.size() == 1 &&
+              exes[0] == "C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe");
+        // Wrapper invoking node.exe on a .js script should not flag node.exe as an agent binary stub.
+        const std::string nodeCmd = "\"%dp0%\\node.exe\" \"%dp0%\\node_modules\\pkg\\cli.js\" %*\r\n";
+        CHECK(ExtractCmdTargetExes(nodeCmd, "C:\\Users\\me\\AppData\\Roaming\\npm").empty());
+    }
+    TestAgentStubsEdges();
+    TestAgentFiles();
 }
 
 static void TestContainers() {

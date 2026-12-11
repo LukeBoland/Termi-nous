@@ -31,6 +31,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <string>
 #include <thread>
@@ -42,6 +43,7 @@
 
 #include "../include/TermiNousPlugin.h"
 #include "Plugins.h"
+#include "SecretVault.h"
 
 namespace {
 
@@ -177,6 +179,7 @@ HWND g_main = nullptr;  // the stand-in terminal window, hidden
 // Top-level settings the stand-in host has (none, but for the session tests), as JSON text.
 std::map<std::string, std::string> g_settings;
 int g_hostTag = 0;  // what plugins pass back as `host`: never read
+std::vector<std::string> g_banners;  // what plugins showed, copied as they showed it
 
 TnHostApi FakeHost() {
     TnHostApi api{};
@@ -186,8 +189,10 @@ TnHostApi FakeHost() {
     api.ActiveMonitor = [](void*) -> void* { return MonitorFromWindow(g_main, MONITOR_DEFAULTTOPRIMARY); };
     api.Theme = [](void*) -> const char* { return "dark"; };
     api.ProgramPath = [](void*) -> const wchar_t* { return L"C:\\nowhere\\Termi-nous.exe"; };
-    api.ShowBanner = [](void*, const char*, int) {};
-    api.GetSetting = [](void*, const char* key, char* buffer, size_t size) -> size_t {
+    api.ShowBanner = [](void*, const char* text, int) {
+        if (text) g_banners.push_back(text);
+    };
+    api.GetSetting =[](void*, const char* key, char* buffer, size_t size) -> size_t {
         const auto it = key ? g_settings.find(key) : g_settings.end();
         if (it == g_settings.end()) return 0;
         const size_t need = it->second.size() + 1;
@@ -511,6 +516,127 @@ public:
     bool SessionTextForPlugins(int, std::string&, int&) override { return false; }
 };
 
+// API 9 on Termi-nous's side: the unified Settings tabs (taken from the probe, which TN_PROBE_TAB makes well formed,
+// messy, or silent) and saving a new credential into the Secret Vault, Credential Manager, or a plugin's target.
+void TestHostSettingsAndSaving(tn::PluginManager& manager) {
+    using Pairs = std::vector<std::pair<std::string, std::string>>;
+    tn::PluginManager::SettingsTab tab;
+
+    // Well formed: everything the plugin gave, as it gave it.
+    SetEnvironmentVariableA("TN_PROBE_TAB", nullptr);
+    Check(manager.GetSettingsTab("probe", tab), "host side: GetSettingsTab of the loaded probe");
+    Check(tab.pluginId == "probe" && tab.title == "Probe Tab" && tab.subtitle == "Probe subtitle" &&
+              tab.details == "Probe details",
+          "host side: GetSettingsTab keeps the plugin's title, subtitle and details");
+    Check(tab.items == Pairs{{"Host", "a"}} && tab.actions == Pairs{{"refresh", "Refresh"}},
+          "host side: GetSettingsTab keeps the plugin's item and action");
+
+    // Messy: rows without a label and actions without an id or label are left out; a null value becomes "".
+    SetEnvironmentVariableA("TN_PROBE_TAB", "messy");
+    Check(manager.GetSettingsTab("probe", tab), "host side: GetSettingsTab of a messy tab");
+    Check(tab.items == Pairs({{"Host", "a"}, {"NullValue", ""}}),
+          "host side: GetSettingsTab leaves out unlabelled rows and blanks a null value");
+    Check(tab.actions == Pairs{{"refresh", "Refresh"}},
+          "host side: GetSettingsTab leaves out actions with no id or no label");
+
+    // Silent: the host's own rows, from the plugin's entry; no Open Settings button, as the probe has no ShowSettings.
+    SetEnvironmentVariableA("TN_PROBE_TAB", "none");
+    Check(manager.GetSettingsTab("probe", tab), "host side: GetSettingsTab when the plugin provides nothing");
+    Check(tab.title == "Probe" && tab.subtitle == "Keeps the host API, for tests." && tab.details.empty(),
+          "host side: the fallback tab is titled and described from the plugin's entry");
+    Check(tab.items == Pairs({{"Version", "1.0"}, {"Status", "Loaded"}}) && tab.actions.empty(),
+          "host side: the fallback tab shows the version and status, and no actions");
+    SetEnvironmentVariableA("TN_PROBE_TAB", nullptr);
+
+    // Plugins that aren't loaded have no tab, and leave nothing behind in the one passed in.
+    tab.title = "stale";
+    EachJunk([&](const char* s) {
+        Check(!manager.GetSettingsTab(s ? s : "", tab), "host side: GetSettingsTab of a plugin that isn't loaded");
+    });
+    Check(tab.title.empty() && tab.items.empty() && tab.actions.empty(),
+          "host side: GetSettingsTab clears the tab it is given when there is none");
+
+    const auto tabs = manager.SettingsTabs();
+    Check(std::count_if(tabs.begin(), tabs.end(), [](const auto& t) { return t.pluginId == "probe"; }) == 1,
+          "host side: SettingsTabs has the probe's tab once");
+    Check(std::is_sorted(tabs.begin(), tabs.end(),
+                         [](const auto& a, const auto& b) { return _stricmp(a.title.c_str(), b.title.c_str()) < 0; }),
+          "host side: SettingsTabs are in order of title");
+
+    Check(manager.RunSettingsAction("probe", "refresh", nullptr), "host side: RunSettingsAction passes on a refresh");
+    Check(!manager.RunSettingsAction("probe", "", nullptr), "host side: RunSettingsAction with no action");
+    Check(!manager.RunSettingsAction("probe", "_openSettings", nullptr),
+          "host side: RunSettingsAction's Open Settings for a plugin without ShowSettings");
+    EachJunk([&](const char* s) {
+        const std::string junk = s ? s : "";
+        Check(!manager.RunSettingsAction("probe", junk, nullptr), "host side: RunSettingsAction of an unknown action");
+        Check(!manager.RunSettingsAction(junk, "refresh", nullptr), "host side: RunSettingsAction of an unknown plugin");
+    });
+
+    // The save targets: the Secret Vault and Credential Manager first, then the plugins', each once.
+    const auto targets = manager.ListSaveTargets();
+    Check(targets.size() >= 3 && targets[0].first == "vault" && targets[1].first == "cred",
+          "host side: ListSaveTargets starts with the Secret Vault and Credential Manager");
+    Check(std::count_if(targets.begin(), targets.end(),
+                        [](const auto& t) { return t.first == "probe-target" && t.second == "Probe Target"; }) == 1,
+          "host side: ListSaveTargets has the probe's target once");
+    for (size_t i = 0; i < targets.size(); ++i) {
+        Check(!targets[i].first.empty() && !targets[i].second.empty(), "host side: a save target with no id or label");
+        for (size_t j = i + 1; j < targets.size(); ++j)
+            Check(targets[i].first != targets[j].first, "host side: two save targets share the id " + targets[i].first);
+    }
+
+    std::string ref = "stale", why = "stale";
+    Check(manager.SaveSecretToTarget("probe-target", "web", "ops", "pw", nullptr, ref, why) && ref == "probe:web" &&
+              why.empty(),
+          "host side: SaveSecretToTarget passes the plugin's ref back");
+    Check(!manager.SaveSecretToTarget("probe-target", "fail", "ops", "pw", nullptr, ref, why) && ref.empty() &&
+              why == "probe refused",
+          "host side: SaveSecretToTarget passes the plugin's reason back");
+    EachJunk([&](const char* s) {
+        Check(!manager.SaveSecretToTarget(s ? s : "", "web", "ops", "pw", nullptr, ref, why) && ref.empty() &&
+                  !why.empty(),
+              "host side: SaveSecretToTarget into a target nobody has");
+    });
+    Check(why == "That credential manager isn't available.", "host side: the reason for a target nobody has");
+
+    // Credential Manager: a name it can't take, a reserved one, an empty secret; then one saved, read and deleted.
+    for (const char* bad : {"", "has*star", "Termi-nous reserved"}) {
+        Check(!manager.SaveSecretToTarget("cred", bad, "u", "pw", nullptr, ref, why) && ref.empty() && !why.empty(),
+              std::string("host side: SaveSecretToTarget(cred) took the name \"") + bad + "\"");
+    }
+    Check(!manager.SaveSecretToTarget("cred", "TermiNousContractTestCred_7f3a", "u", "", nullptr, ref, why) &&
+              !why.empty(),
+          "host side: SaveSecretToTarget(cred) took an empty secret");
+    const std::string credName = "TermiNousContractTestCred_7f3a";
+    if (manager.SaveSecretToTarget("cred", credName, "tester", "Pass\xC3\xA9#1", nullptr, ref, why)) {
+        Check(ref == "cred:" + credName, "host side: SaveSecretToTarget(cred) answers a cred: ref");
+        std::string secret;
+        Check(manager.ReadSavedPassword(ref, "for a test", nullptr, secret, why) && secret == "Pass\xC3\xA9#1",
+              "host side: the credential saved reads back the same");
+        tn::WipeString(secret);
+        Check(tn::DeleteGenericCredential(credName), "host side: the test credential could be deleted");
+    } else {
+        Check(false, "host side: SaveSecretToTarget(cred) couldn't save a test credential: " + why);
+    }
+
+    // The Secret Vault: saved, read back by its vault: ref, and deleted.
+    const std::string vaultName = "contract-test-7f3a";
+    if (manager.SaveSecretToTarget("vault", vaultName, "ignored", "vault-secret-1", nullptr, ref, why)) {
+        Check(ref == "vault:" + vaultName, "host side: SaveSecretToTarget(vault) answers a vault: ref");
+        std::string secret;
+        Check(manager.ReadSavedPassword(ref, "for a test", nullptr, secret, why) && secret == "vault-secret-1",
+              "host side: the Secret Vault entry saved reads back the same");
+        tn::WipeString(secret);
+        Check(tn::DeleteVaultSecret(vaultName), "host side: the test Secret Vault entry could be deleted");
+    } else {
+        Check(false, "host side: SaveSecretToTarget(vault) couldn't save a test secret: " + why);
+    }
+
+    // No file-search plugin is loaded, so the built-in search is in charge.
+    Check(manager.SearchProvider().empty(), "host side: SearchProvider with no search plugin loaded");
+}
+
 void TestHostSide(const std::filesystem::path& probeFolder) {
     FakePluginHost fake;
     tn::PluginManager manager(fake);
@@ -579,6 +705,7 @@ void TestHostSide(const std::filesystem::path& probeFolder) {
         Check(api->GetSessionTextOf(h, 12345, what, nullptr, nullptr) == 0, "host side: GetSessionTextOf without a callback");
     }
     Check(api->GetSessionState(h, 12345, nullptr, nullptr) == 0, "host side: GetSessionState without a callback");
+    TestHostSettingsAndSaving(manager);
     manager.UnloadAll();
 }
 
@@ -829,6 +956,141 @@ void TestSessions(const std::filesystem::path& folder) {
                           ServeVnc});
 }
 
+// The AI Agents plugin with a broken install on PATH (npm's text placeholder as openclaw.exe, and a hermes.cmd shim
+// pointing at one): the "(broken install)" rows, choosing them (also once the list they came from is stale, and after
+// Unload and a new Load), the settings tab, and a rescan once the stub is mended or removed. Each row's strings are
+// the plugin's, alive only during the call, so the host copies them; under AddressSanitizer any use after the plugin
+// cleared its list is reported.
+void TestAgentsBroken(const std::filesystem::path& folder) {
+    namespace fs = std::filesystem;
+    const fs::path dll = folder / "agents.dll";
+    if (!fs::exists(dll)) return;
+    g_where = "agents broken installs";
+    std::error_code ec;
+    const fs::path bin = fs::temp_directory_path() / "tn_contract_agents";
+    fs::remove_all(bin, ec);
+    fs::create_directories(bin / "node_modules" / "hermes" / "bin", ec);
+    auto write = [](const fs::path& p, const std::string& bytes) {
+        std::ofstream(p, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    };
+    write(bin / "openclaw.exe", "echo \"Error: openclaw native binary not installed.\" >&2\nexit 1\n");
+    write(bin / "hermes.cmd", "@ECHO off\r\n\"%~dp0node_modules\\hermes\\bin\\hermes.exe\" %*\r\n");
+    std::string ne(256, '\0');  // a 16-bit program: what made Windows ask about 16-bit support
+    ne[0] = 'M', ne[1] = 'Z', ne[0x3C] = 0x40, ne[0x40] = 'N', ne[0x41] = 'E';
+    write(bin / "node_modules" / "hermes" / "bin" / "hermes.exe", ne);
+
+    std::vector<wchar_t> oldPath(32767);
+    const DWORD oldLen = GetEnvironmentVariableW(L"PATH", oldPath.data(), static_cast<DWORD>(oldPath.size()));
+    const std::wstring was = oldLen ? std::wstring(oldPath.data(), oldLen) : std::wstring();
+    SetEnvironmentVariableW(L"PATH", (bin.wstring() + L";" + was).c_str());
+
+    struct Row {
+        std::string id, label, badge;
+    };
+    auto menu = [](const TnPlugin& p) {
+        std::vector<Row> rows;
+        p.SectionMenu("AI Agents", &rows, [](void* c, const TnMenuItem* item) {
+            if (item && item->id && item->label)
+                static_cast<std::vector<Row>*>(c)->push_back({item->id, item->label, item->badge ? item->badge : ""});
+        });
+        return rows;
+    };
+    auto has = [](const std::vector<Row>& rows, const std::string& id) {
+        return std::any_of(rows.begin(), rows.end(), [&](const Row& r) { return r.id == id; });
+    };
+    auto tabText = [](const TnPlugin& p) {
+        std::string all;
+        p.GetSettingsTab(&all, [](void* c, const TnSettingsTab* t) {
+            auto* s = static_cast<std::string*>(c);
+            for (size_t i = 0; t && i < t->itemCount; ++i)
+                *s += std::string(t->items[i].label) + "=" + (t->items[i].value ? t->items[i].value : "") + "\n";
+        });
+        return all;
+    };
+
+    TnHostApi host = FakeHost();
+    for (int cycle = 0; cycle < 4; ++cycle) {
+        HMODULE module = LoadLibraryW(dll.c_str());
+        auto get = module ? reinterpret_cast<TnGetPluginFunction>(GetProcAddress(module, "TnGetPlugin")) : nullptr;
+        const TnPlugin* p = get ? get() : nullptr;
+        g_step = "Load";
+        if (!p || !p->Load || !p->SectionMenu || !p->MenuItemChosen || !p->GetSettingsTab || !p->Load(&host, nullptr, 0)) {
+            Check(false, "agents broken installs: the plugin didn't load, or lacks SectionMenu/MenuItemChosen/GetSettingsTab");
+            if (module) FreeLibrary(module);
+            break;
+        }
+        // Chosen before any menu was built since Load: the list may be empty, or rebuilt; either way nothing stale.
+        g_step = "MenuItemChosen before SectionMenu";
+        p->MenuItemChosen("broken:openclaw");
+
+        g_step = "SectionMenu";
+        std::vector<Row> rows = menu(*p);
+        Check(has(rows, "broken:openclaw"), "agents broken installs: no broken:openclaw row for a text stub openclaw.exe");
+        Check(has(rows, "broken:hermes"), "agents broken installs: no broken:hermes row for a shim pointing at a 16-bit program");
+        for (const Row& r : rows)
+            if (r.id.rfind("broken:", 0) == 0)
+                Check(r.label.find("(broken install)") != std::string::npos && r.badge == "fix",
+                      "agents broken installs: the row " + r.id + " is labelled \"" + r.label + "\" [" + r.badge + "]");
+        Check(std::count_if(rows.begin(), rows.end(), [](const Row& r) { return r.id == "broken:openclaw"; }) <= 1,
+              "agents broken installs: broken:openclaw listed twice");
+
+        g_step = "MenuItemChosen";
+        g_banners.clear();
+        p->MenuItemChosen("broken:openclaw");
+        Check(g_banners.size() == 1 && g_banners[0].find("OpenClaw cannot start") != std::string::npos &&
+                  g_banners[0].find((bin / "openclaw.exe").string()) != std::string::npos &&
+                  g_banners[0].find("Error: openclaw native binary not installed.") != std::string::npos,
+              "agents broken installs: choosing broken:openclaw didn't say what is wrong and where" +
+                  (g_banners.empty() ? std::string() : " (said \"" + g_banners.back() + "\")"));
+        g_banners.clear();
+        p->MenuItemChosen("broken:hermes");
+        Check(g_banners.size() == 1 && g_banners[0].find("hermes.exe") != std::string::npos &&
+                  g_banners[0].find("Not a valid 32/64-bit Windows executable") != std::string::npos,
+              "agents broken installs: choosing broken:hermes didn't name the program the shim points at");
+        g_banners.clear();
+        const std::string longId = "broken:" + std::string(70000, 'q');
+        for (const char* junk : {"broken:", "broken:nonsense", "broken:OPENCLAW", "broken:openclaw\n", "broken",
+                                 "Broken:openclaw", longId.c_str()})
+            p->MenuItemChosen(junk);
+        Check(g_banners.empty(), "agents broken installs: a junk broken: id showed a banner");
+
+        g_step = "GetSettingsTab";
+        const std::string tab = tabText(*p);
+        Check(tab.find("Broken: OpenClaw=") != std::string::npos && tab.find("Broken: Hermes=") != std::string::npos,
+              "agents broken installs: the settings tab doesn't list both broken agents");
+
+        // Mended (openclaw becomes a real program: this test's own copy) and gone (hermes' target removed), then
+        // the old ids chosen again, from a list that no longer has them.
+        g_step = "rescan after mending";
+        if (cycle == 2) {
+            wchar_t self[MAX_PATH] = L"";
+            GetModuleFileNameW(nullptr, self, MAX_PATH);
+            fs::copy_file(self, bin / "openclaw.exe", fs::copy_options::overwrite_existing, ec);
+            fs::remove(bin / "node_modules" / "hermes" / "bin" / "hermes.exe", ec);
+            if (p->RunSettingsAction) Check(p->RunSettingsAction("rescan", nullptr) == 1, "agents broken installs: rescan");
+            rows = menu(*p);
+            Check(!has(rows, "broken:openclaw") && !has(rows, "broken:hermes"),
+                  "agents broken installs: mended or removed installs are still listed as broken");
+            Check(tabText(*p).find("Broken:") == std::string::npos,
+                  "agents broken installs: the settings tab still lists a mended install");
+            g_banners.clear();
+            p->MenuItemChosen("broken:openclaw");
+            p->MenuItemChosen("broken:hermes");
+            Check(g_banners.empty(), "agents broken installs: a stale broken: id showed a banner after the rescan");
+            // Broken again for the last round.
+            write(bin / "openclaw.exe", "echo \"Error: openclaw native binary not installed.\" >&2\nexit 1\n");
+            write(bin / "node_modules" / "hermes" / "bin" / "hermes.exe", ne);
+        }
+        g_step = "Unload";
+        p->Unload();
+        FreeLibrary(module);
+    }
+    SetEnvironmentVariableW(L"PATH", was.empty() ? nullptr : was.c_str());
+    fs::remove_all(bin, ec);
+    g_banners.clear();
+    std::printf("ok     agents: broken installs listed, explained, mended and chosen when stale, over 4 loads\n");
+}
+
 // Runs this program on the probe plugin alone with TN_PROBE_FAULT set: its exit code, and what it printed.
 int RunFaulty(const std::filesystem::path& self, const std::filesystem::path& folder, const char* fault, std::string& out) {
     SetEnvironmentVariableA("TN_PROBE_FAULT", fault);
@@ -872,6 +1134,8 @@ int SelfTest(const std::filesystem::path& self, const std::filesystem::path& her
                                {"handle", "handles grew"},
                                {"window", "left its windows behind"},
                                {"thread", "left threads running"},
+                               {"untitled", "GetSettingsTab returned a tab with no title"},
+                               {"refover", "SaveSecret wrote past its ref buffer"},
 #if defined(__SANITIZE_ADDRESS__)
                                {"null", "AddressSanitizer: access-violation"}};  // its report comes first
 #else
@@ -930,6 +1194,7 @@ int main(int argc, char** argv) {
     }
     Check(plugins > 0, "no plugins found in " + folder.string());
     TestSessions(folder);
+    TestAgentsBroken(folder);
     TestHostSide(here / "test_plugins");
     std::printf("ok     host side (PluginManager, through the probe plugin)\n");
     DestroyWindow(g_main);

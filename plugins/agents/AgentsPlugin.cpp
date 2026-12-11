@@ -28,7 +28,12 @@ struct Install {
     unsigned color = 0;
 };
 
+struct BrokenInstall {
+    std::string id, name, path, reason;
+};
+
 std::vector<Install> g_installs;
+std::vector<BrokenInstall> g_broken;
 std::vector<std::string> g_recent;                       // folders agents were started in, latest first
 std::map<std::string, std::vector<std::string>> g_wsl;   // distribution -> agents found there
 plugin::Mailbox g_mailbox;
@@ -138,21 +143,32 @@ void SaveSettings() {
 
 void Discover() {
     g_installs.clear();
+    g_broken.clear();
     const std::vector<std::wstring> folders = SearchFolders();
     for (const Agent& a : KnownAgents()) {
         std::wstring found;
+        std::string brokenPath, brokenReason;
         for (const std::wstring& folder : folders) {
             for (const wchar_t* ext : {L".exe", L".cmd", L".bat"}) {
                 const std::wstring file = folder + (folder.back() == L'\\' ? L"" : L"\\") + Utf8ToWide(a.command) + ext;
-                if (IsFile(file)) {
+                if (!IsFile(file)) continue;
+                std::string bp, br;
+                if (ValidateAgentCandidate(file, folder, bp, br)) {
                     found = file;
                     break;
+                }
+                if (brokenPath.empty()) {
+                    brokenPath = std::move(bp);
+                    brokenReason = std::move(br);
                 }
             }
             if (!found.empty()) break;
         }
-        if (!found.empty())
+        if (!found.empty()) {
             g_installs.push_back({std::string("native:") + a.id, a.name, a.name, CommandLineFor(found), "local", a.color});
+        } else if (!brokenPath.empty()) {
+            g_broken.push_back({a.id, a.name, brokenPath, brokenReason});
+        }
     }
     for (const auto& [distro, ids] : g_wsl) {
         for (const std::string& id : ids) {
@@ -285,6 +301,7 @@ void Unload() {
     g_scanning = false;
     g_mailbox.Close();
     g_installs.clear();
+    g_broken.clear();
     plugin::Host() = nullptr;
 }
 
@@ -320,13 +337,34 @@ void SectionMenu(const char* section, void* context, void (*add)(void*, const Tn
     std::vector<std::string> after;
     for (const Install& i : g_installs) after.push_back(i.profileId + "\n" + i.commandLine);
     if (after != before) g_mailbox.Post(kAgentsChanged);
+    for (const BrokenInstall& b : g_broken) {
+        const std::string itemId = "broken:" + b.id;
+        const std::string label = b.name + " (broken install)";
+        const TnMenuItem warn{itemId.c_str(), label.c_str(), "fix"};
+        add(context, &warn);
+    }
     const TnMenuItem item{"scanWsl", g_scanning ? "Looking for agents in WSL..." : "Look for agents in WSL", nullptr};
     add(context, &item);
 }
 
 void MenuItemChosen(const char* id) {
     if (!id) return;  // null: nothing to do
-    if (std::string(id) == "scanWsl") ScanWsl();
+    const std::string s(id);
+    if (s == "scanWsl") {
+        ScanWsl();
+        return;
+    }
+    if (s.rfind("broken:", 0) == 0) {
+        const std::string agentId = s.substr(7);
+        for (const BrokenInstall& b : g_broken) {
+            if (b.id == agentId) {
+                plugin::Banner(b.name + " cannot start: " + b.path + " — " + b.reason +
+                                   ". Reinstall the agent or run its postinstall script.",
+                               10000);
+                return;
+            }
+        }
+    }
 }
 
 // Where to start: the folder of the session in use, recent ones, or another.
@@ -378,6 +416,7 @@ void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*))
     std::vector<std::pair<std::string, std::string>> items;
     items.push_back({"Detected agents", std::to_string(g_installs.size())});
     for (const Install& inst : g_installs) items.push_back({"Agent: " + inst.name, inst.commandLine});
+    for (const BrokenInstall& b : g_broken) items.push_back({"Broken: " + b.name, b.path + " — " + b.reason});
     items.push_back({"WSL distributions scanned", std::to_string(g_wsl.size())});
     items.push_back({"Recent project folders", std::to_string(g_recent.size())});
     const std::vector<std::pair<std::string, std::string>> actions = {

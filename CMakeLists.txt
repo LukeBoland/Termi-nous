@@ -102,7 +102,7 @@ add_library(tn_folders STATIC plugins/FolderKit.cpp)
 target_link_libraries(tn_folders PUBLIC terminous_core)
 terminous_warnings(tn_folders)
 
-add_library(tn_agents STATIC plugins/agents/Agents.cpp)
+add_library(tn_agents STATIC plugins/agents/Agents.cpp plugins/agents/AgentFiles.cpp)
 target_include_directories(tn_agents PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/agents)
 target_link_libraries(tn_agents PUBLIC tn_folders)
 terminous_warnings(tn_agents)
