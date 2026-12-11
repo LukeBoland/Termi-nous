@@ -123,6 +123,20 @@ struct ICoreWebView2 : IUnknown {
     virtual HRESULT STDMETHODCALLTYPE Stop() = 0;
 };
 
+// ICoreWebView2Settings (v1.0) - the object ICoreWebView2::get_Settings returns.
+struct ICoreWebView2Settings : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE get_IsScriptEnabled(BOOL*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE put_IsScriptEnabled(BOOL) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_IsWebMessageEnabled(BOOL*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE put_IsWebMessageEnabled(BOOL) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_AreDefaultScriptDialogsEnabled(BOOL*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE put_AreDefaultScriptDialogsEnabled(BOOL) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_IsStatusBarEnabled(BOOL*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE put_IsStatusBarEnabled(BOOL) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_AreDevToolsEnabled(BOOL*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE put_AreDevToolsEnabled(BOOL) = 0;
+};
+
 constexpr GUID kIidEnvHandler = {
     0x4e8a3389, 0xc9d8, 0x4bd2, {0xb6, 0xb5, 0x12, 0x4f, 0xee, 0x6c, 0xc1, 0x4d}};
 constexpr GUID kIidCtrlHandler = {
@@ -471,6 +485,12 @@ void HaView::StartWebView() {
             wv_->controller = ctrl;
             wv_->controller->AddRef();
             if (SUCCEEDED(ctrl->get_CoreWebView2(&wv_->webview)) && wv_->webview) {
+                // The dashboard is not a browser: keep Ctrl+Shift+J/I/C, F12 and "Inspect" from opening DevTools.
+                IUnknown* settings = nullptr;
+                if (SUCCEEDED(wv_->webview->get_Settings(&settings)) && settings) {
+                    static_cast<ICoreWebView2Settings*>(settings)->put_AreDevToolsEnabled(FALSE);
+                    settings->Release();
+                }
                 webViewReady_ = true;
                 ShowWindow(hostPanel_, SW_SHOW);
                 Layout();
