@@ -68,7 +68,7 @@ def question_box(pid):
     return found[0] if found else None
 
 
-SECTION_KEY = int(sys.argv[2]) if len(sys.argv) > 2 else 9  # the Containers tab's F key
+SECTION_KEY = int(sys.argv[2]) if len(sys.argv) > 2 else 10  # the Containers tab's F key (F9 is Cloud & VMs)
 
 
 def open_menu(t):
