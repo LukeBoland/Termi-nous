@@ -232,6 +232,7 @@ private:
     ComPtr<IDWriteTextFormat> termBoldFormat_;
     ComPtr<IDWriteTextFormat> uiFormat_;
     ComPtr<IDWriteTextFormat> uiSmallFormat_;
+    ComPtr<IDWriteTextFormat> clockFormat_;    // the host's clock in a pane's terminal area
     ComPtr<IDWriteTextFormat> iconFormat_;     // Segoe MDL2 Assets
     ComPtr<IDWriteTextFormat> trimmedFormat_;  // small UI text ending in "..." when it doesn't fit
     ComPtr<IDWriteTextFormat> rightFormat_;    // small UI text, right-aligned

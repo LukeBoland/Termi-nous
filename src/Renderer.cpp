@@ -120,6 +120,15 @@ void Renderer::UpdateTextFormat() {
                                  DWRITE_FONT_STRETCH_NORMAL, 11.0f, L"en-us", uiSmallFormat_.GetAddressOf());
     if (uiFormat_) uiFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     if (uiSmallFormat_) uiSmallFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    // The host's clock: twice the UI's text, centred in its box.
+    clockFormat_.Reset();
+    dwFactory_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL,
+                                 DWRITE_FONT_STRETCH_NORMAL, 25.0f, L"en-us", clockFormat_.GetAddressOf());
+    if (clockFormat_) {
+        clockFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        clockFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        clockFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    }
 
     iconFormat_.Reset();
     trimmedFormat_.Reset();
@@ -909,29 +918,28 @@ void Renderer::DrawSectionMenu(const RenderState& state) {
 }
 
 void Renderer::DrawHostClock(const RenderState& state, const Profile& prof, const RectF& content, bool production) {
-    if (!uiFormat_) return;
+    if (!clockFormat_) return;
     const std::string tz = EffectiveTimezone(prof.timezone, std::string());
     if (tz.empty()) return;  // no timezone given for this host
     const int64_t now = static_cast<int64_t>(std::time(nullptr));
     const std::string text = FormatTimezoneClockBadge(now, tz);
     if (text.empty()) return;
     const std::wstring wtext = Utf8ToWide(text);
-    const RectF box = PlaceHostClock(content, MeasureText(wtext, uiFormat_.Get()) + 16.0f, 24.0f);
+    const RectF box = PlaceHostClock(content, MeasureText(wtext, clockFormat_.Get()) + 32.0f, 48.0f);
     if (box.width() <= 0.0f) return;  // the pane is too small for it
     hostClockMinute_ = now / 60;
     // Where it is in the window (the panes may be drawn shifted), for the mouse to be measured against.
     hostClocks_.push_back({box.left, box.top - state.paneShift, box.right, box.bottom - state.paneShift});
     if (HostClockHidden(hostClocks_.back(), state.mouseX, state.mouseY)) return;  // out of the way of the mouse
     const UiPalette ui = UiPaletteFor(state.settings->theme);
-    const D2D1_ROUNDED_RECT pill = D2D1::RoundedRect(D2D1::RectF(box.left, box.top, box.right, box.bottom), 4.0f, 4.0f);
+    const D2D1_ROUNDED_RECT pill = D2D1::RoundedRect(D2D1::RectF(box.left, box.top, box.right, box.bottom), 8.0f, 8.0f);
     brush_->SetColor(RgbToD2D(production ? 0x7F1D1D : ui.paneHeaderInactiveBg, ui.isHighContrast ? 1.0f : 0.88f));
     rt_->FillRoundedRectangle(pill, brush_.Get());
     brush_->SetColor(RgbToD2D(production ? kProductionAccent : ui.divider, 0.9f));
-    rt_->DrawRoundedRectangle(pill, brush_.Get(), 1.0f);
+    rt_->DrawRoundedRectangle(pill, brush_.Get(), 1.5f);
     brush_->SetColor(RgbToD2D(production ? 0xFFFFFF : ui.paneHeaderActiveText));
-    rt_->DrawText(wtext.c_str(), static_cast<UINT32>(wtext.size()), uiFormat_.Get(),
-                  D2D1::RectF(box.left + 8.0f, box.top + 3.0f, box.right, box.bottom), brush_.Get(),
-                  D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    rt_->DrawText(wtext.c_str(), static_cast<UINT32>(wtext.size()), clockFormat_.Get(),
+                  D2D1::RectF(box.left, box.top, box.right, box.bottom), brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
 void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& bounds, bool isActive, bool isZoomed,
@@ -1022,30 +1030,6 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
         }
 
         float textRight = bounds.right - 8.0f;
-        const std::string effTz = EffectiveTimezone(prof.timezone, std::string());
-        if (!effTz.empty()) {
-            const std::string clockStr = FormatCurrentTimezoneBadge(effTz);
-            if (!clockStr.empty()) {
-                const std::wstring wclock = Utf8ToWide(clockStr);
-                const float clockW = MeasureText(wclock, uiSmallFormat_.Get()) + 10.0f;
-                if (textRight - clockW > textLeft + 40.0f) {
-                    const float clockLeft = textRight - clockW;
-                    brush_->SetColor(RgbToD2D(production ? 0x7F1D1D : ui.paneHeaderInactiveBg, 0.75f));
-                    rt_->FillRoundedRectangle(
-                        D2D1::RoundedRect(D2D1::RectF(clockLeft, bounds.top + 4.0f, textRight,
-                                                      bounds.top + kPaneHeaderHeight - 4.0f),
-                                          3.0f, 3.0f),
-                        brush_.Get());
-                    brush_->SetColor(RgbToD2D(production ? 0xFFFFFF : (isActive ? ui.paneHeaderActiveText : ui.paneHeaderInactiveText)));
-                    rt_->DrawText(wclock.c_str(), static_cast<UINT32>(wclock.size()), uiSmallFormat_.Get(),
-                                  D2D1::RectF(clockLeft + 5.0f, bounds.top + 4.0f, textRight,
-                                              bounds.top + kPaneHeaderHeight),
-                                  brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
-                    textRight = clockLeft - 8.0f;
-                }
-            }
-        }
-
         const std::string pIcon = ProfileIcon(cfg.ActiveIcons(), prof.name, prof.section, prof.kind, prof.icon);
         std::string info = (pIcon.empty() ? std::string() : pIcon + " ") + pane->DisplayTitle();
         if (!pane->terminal().workingDirectory().empty()) info += "  \xE2\x80\x94  " + pane->terminal().workingDirectory();

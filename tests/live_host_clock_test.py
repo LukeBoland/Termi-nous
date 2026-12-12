@@ -6,7 +6,8 @@
 # isn't there), so the test starts only when the PC has been idle a few seconds, stops if the mouse is moved under it
 # or another window comes in front, and puts the cursor back where it was.
 #
-#   python tests\live_host_clock_test.py
+#   python tests\live_host_clock_test.py               (the clock, with the real mouse)
+#   python tests\live_host_clock_test.py production    (a production host's warnings and clock, for a screenshot)
 import ctypes
 import sys
 import time
@@ -79,7 +80,7 @@ def client_origin(hwnd):
 def region(t, scale):
     """The top right of the pane's terminal area, in screen pixels: (left, top, width, height)."""
     x0, y0, w, h = client_origin(t.hwnd)
-    width, height = int(380 * scale), int(44 * scale)
+    width, height = int(460 * scale), int(74 * scale)  # the clock is 48 DIPs high, 6 in from the edges
     return x0 + w - width - int(4 * scale), y0 + int(26 * scale), width, height
 
 
@@ -196,7 +197,31 @@ def run():
         return t.failures
 
 
+PROD_PROFILE = {'name': 'TN Clock Production', 'guid': 'tn-live-clock-prod', 'commandline': 'cmd.exe',
+                'kind': 'ssh', 'production': True, 'timezone': 'America/New_York'}
+
+
+def run_production():
+    """A production host with a timezone: its warnings and its clock, for a screenshot (no mouse needed: the clock
+    shows while the mouse isn't over the window)."""
+    def settings(current):
+        profiles = [p for p in current.get('profiles', []) if p.get('guid') != PROD_PROFILE['guid']]
+        return {'profiles': profiles + [PROD_PROFILE]}
+
+    with Live(tabs=[pane(PROD_PROFILE['name'])], start_wait=6, settings=settings) as t:
+        t.run('echo This is the production test host', wait=1.5)
+        t.shot('clock-production')
+        scale = user32.GetDpiForWindow(t.hwnd) / 96.0
+        w, h, data = grab(t, scale)
+        # The clock's pill is red on a production host: many pixels in the region are strongly red.
+        red = sum(1 for i in range(0, len(data), 4) if data[i + 2] > 100 and data[i + 2] > 2 * data[i + 1])
+        t.check(red > w * h * 0.03, 'the production host\'s clock is drawn in red', '%d red pixels' % red)
+        return t.failures
+
+
 if __name__ == '__main__':
+    if sys.argv[1:] == ['production']:
+        raise SystemExit(1 if run_production() else 0)
     if idle_seconds() < 5:
         raise SystemExit('The PC is being used: not starting (the real mouse is moved).')
     failures = run()

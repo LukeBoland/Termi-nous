@@ -336,7 +336,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
             } else if (wParam == kTimerCursorBlink) {
                 InvalidateBar();  // Also keeps the bar's session counts and activity dots current.
-                // The hosts' clocks (and the clocks in the pane headers) when the minute changes.
+                // The hosts' clocks when the minute changes.
                 if (!renderer_.hostClocks().empty() && std::time(nullptr) / 60 != renderer_.hostClockMinute())
                     InvalidateRect(hwnd_, nullptr, FALSE);
                 bool late = false;
