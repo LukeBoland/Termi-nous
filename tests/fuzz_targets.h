@@ -56,6 +56,7 @@
 #include "Timezone.h"
 #include "Terminal.h"
 #include "Theme.h"
+#include "Updater.h"
 #include "WtImport.h"
 
 namespace tn::fuzz {
@@ -106,6 +107,15 @@ inline void Json(const uint8_t* data, size_t size) {
         (void)tn::LoadRdpHosts(out["rdpHosts"], &warnings);
         (void)tn::LoadVncHosts(out["vncHosts"], &warnings);
     }
+    // GitHub's answer about the newest release: whatever it holds, a release it accepts downloads only from this
+    // project's releases, into a file name of its own, and has a SHA-256 to check it against.
+    tn::update::Release release;
+    if (tn::update::ParseLatestRelease(Str(data, size), release, error) &&
+        (!tn::update::TrustedDownloadUrl(release.assetUrl) || !tn::update::IsSha256Hex(release.sha256) ||
+         release.assetName.find_first_of("/\\:") != std::string::npos || release.assetSize == 0))
+        abort();
+    (void)tn::update::NotesSummary(Str(data, size), 64);
+    (void)tn::update::CompareVersions(Str(data, size), "0.1.3 beta");
 }
 
 inline void Sixel(const uint8_t* data, size_t size) {
@@ -581,6 +591,14 @@ inline const std::vector<Target>& Targets() {
              "keybindings": [{"keys": "ctrl+shift+t", "command": "newTab"}]} // comment
             )",
           "[1, 2.5e300, -0, \"\\u0041\\ud83d\\ude00\", true, false, null, {\"a\": [[[]]]}]",
+          // GitHub's newest release: the installer with its digest, and one whose SHA-256 is only in the notes
+          R"({"tag_name": "v0.1.5", "name": "Termi-nous v0.1.5", "draft": false, "prerelease": false, "body": "## New\n- **x**",
+             "html_url": "https://github.com/LukeBoland/Termi-nous/releases/tag/v0.1.5", "assets": [{"name":
+             "Termi-nous-0.1.5-win64.msi", "size": 4431872, "digest": "sha256:5f1566c580dcd206a55d21f53df5780f5e9e987264bb7b835aa2cf0e96389cb6",
+             "browser_download_url": "https://github.com/LukeBoland/Termi-nous/releases/download/v0.1.5/Termi-nous-0.1.5-win64.msi"}]})",
+          R"({"tag_name": "0.2", "body": "**SHA-256:** `5F1566C580DCD206A55D21F53DF5780F5E9E987264BB7B835AA2CF0E96389CB6`", "assets": [{"name":
+             "Termi-nous-0.2-win64.msi", "size": 1, "browser_download_url":
+             "https://github.com/LukeBoland/Termi-nous/releases/download/0.2/Termi-nous-0.2-win64.msi"}]})",
           // SSH options: allowed, typed as one string, and refused (a program run here, a space, a quote)
           R"({"hosts": [{"name": "o", "host": "o.example", "user": "me", "jumpHost": "j:22",
              "options": ["MACs=hmac-sha2-256-etm@openssh.com", "ServerAliveInterval=30", "RemoteCommand=tmux"]},

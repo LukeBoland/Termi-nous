@@ -805,6 +805,7 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
             names.push_back(section.name);
         return names;
     };
+    current.checkForUpdates = [this] { CheckForUpdates(true); };
     current.openPluginsFolder = [] {
         std::wstring self(32768, L'\0');
         self.resize(GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size())));

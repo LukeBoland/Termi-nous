@@ -1,6 +1,7 @@
 // Main Win32 application window hosting the multi-tab, split-pane terminal workspace.
 #pragma once
 
+#include <atomic>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -16,6 +17,7 @@
 #include "Plugins.h"
 #include "SettingsDialog.h"
 #include "ShellIntegration.h"
+#include "Updater.h"
 #include "Win32Common.h"
 #include "Workspace.h"
 
@@ -181,6 +183,19 @@ private:
     bool mouseTracked_ = false;  // TrackMouseEvent asked for WM_MOUSELEAVE
     void ShowToastNotification(const std::string& title, const std::string& body);
     void HandleFileDrop(HDROP hDrop);
+    // Updates from the GitHub releases (AppUpdate.cpp). `asked`: by the user, who is told the outcome whatever it
+    // is; otherwise only a newer version is told of, once.
+    static constexpr UINT kFirstUpdateCheckMs = 20 * 1000;
+    static constexpr UINT kUpdateCheckIntervalMs = 24 * 60 * 60 * 1000;
+    void CheckForUpdates(bool asked);
+    void OnUpdateMessage(WPARAM what, LPARAM result);
+    void OfferUpdate(const update::Release& release);
+    void DownloadUpdate(const update::Release& release);
+    void OfferInstall(const update::Release& release, const std::wstring& file);
+    HWND UpdateDialogOwner() const;
+    bool updateBusy_ = false;          // checking or downloading
+    std::string updateAnnounced_;      // the version the automatic check last told of
+    std::shared_ptr<std::atomic<bool>> updateCancel_;  // the download's
     // Plugins (Plugins.cpp does the loading).
     std::vector<SessionSection> PluginSections() const;
     void ApplyPluginContributions();  // profiles, sections and shortcuts from the loaded plugins

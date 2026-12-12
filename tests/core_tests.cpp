@@ -71,6 +71,7 @@
 #endif
 #include "../src/Utf.h"
 #include "../src/Paste.h"
+#include "../src/Updater.h"
 #include "../src/Workspace.h"
 
 #ifdef _WIN32
@@ -1072,6 +1073,120 @@ static void TestJumpList() {
 }
 
 // Named workspaces: names, saving over one of the same name in its place, finding in any case, deleting.
+// Updates from the GitHub releases: versions compared, GitHub's answer read, and what is refused.
+static void TestUpdates() {
+    using namespace tn::update;
+    CHECK(CompareVersions("0.1.4", "0.1.3") > 0 && CompareVersions("v0.1.3", "0.1.3") == 0 &&
+          CompareVersions("0.1.10", "0.1.9") > 0 && CompareVersions("0.2", "0.1.99") > 0 &&
+          CompareVersions("1.0", "1.0.0") == 0 && CompareVersions("0.1.3", "0.1.4") < 0);
+    // A prerelease (TERMINOUS_VERSION writes it after a space) is older than its release.
+    CHECK(CompareVersions("0.1.4", "0.1.4 beta") > 0 && CompareVersions("0.1.4-beta", "0.1.4") < 0 &&
+          CompareVersions("0.1.4-beta", "0.1.4-alpha") > 0 && CompareVersions("0.1.4+build.7", "0.1.4") == 0);
+    CHECK(CompareVersions("latest", "0.1.3") < 0 && CompareVersions("0.0.1", "") > 0 && CompareVersions("x", "y") == 0);
+    std::vector<int> numbers;
+    std::string pre;
+    CHECK(ParseVersion("v12.0.3-rc.1", numbers, pre) && numbers == std::vector<int>({12, 0, 3}) && pre == "rc.1");
+    CHECK(!ParseVersion("v", numbers, pre) && !ParseVersion("99999999999.1", numbers, pre));
+
+    const std::string hash = "5f1566c580dcd206a55d21f53df5780f5e9e987264bb7b835aa2cf0e96389cb6";
+    const std::string url = "https://github.com/LukeBoland/Termi-nous/releases/download/v0.1.5/Termi-nous-0.1.5-win64.msi";
+    const auto answer = [&](const std::string& asset, const std::string& extra = {}) {
+        return R"({"tag_name": "v0.1.5", "name": "Termi-nous v0.1.5", "draft": false, "prerelease": false,
+                   "html_url": "https://github.com/LukeBoland/Termi-nous/releases/tag/v0.1.5",
+                   "body": "## Termi-nous v0.1.5\n\n### Fixes\n- **Hosts:** fixed `x`.\n\n### Installer\n- **SHA-256:** `)" +
+               std::string(64, 'A') + R"(`", "assets": [)" + asset + "]" + extra + "}";
+    };
+    const std::string msi = R"({"name": "Termi-nous-0.1.5-win64.msi", "size": 4431872, "digest": "sha256:)" + hash +
+                            R"(", "browser_download_url": ")" + url + R"("})";
+    Release r;
+    std::string error;
+    CHECK(ParseLatestRelease(answer(R"({"name": "notes.txt", "size": 5, "browser_download_url": "x"}, )" + msi), r, error));
+    CHECK(r.tag == "v0.1.5" && r.version == "0.1.5" && r.assetName == "Termi-nous-0.1.5-win64.msi" && r.assetUrl == url &&
+          r.assetSize == 4431872 && r.sha256 == hash && r.page.find("/tag/v0.1.5") != std::string::npos);
+    // Without a digest, the SHA-256 in the notes (any case, made lowercase).
+    std::string noDigest = msi;
+    noDigest.replace(noDigest.find("sha256:"), 7 + 64, "");
+    CHECK(ParseLatestRelease(answer(noDigest), r, error) && r.sha256 == std::string(64, 'a'));
+    // Refused: no installer, a download from elsewhere, no SHA-256 at all, a prerelease, a believable size only.
+    CHECK(!ParseLatestRelease(answer(""), r, error) && error.find("no Windows installer") != std::string::npos);
+    std::string elsewhere = msi;
+    elsewhere.replace(elsewhere.find("https://github.com/LukeBoland"), 29, "https://github.com/Someone");
+    CHECK(!ParseLatestRelease(answer(elsewhere), r, error) && error.find("isn't from this project") != std::string::npos);
+    std::string unchecked = R"({"tag_name": "v0.1.5", "assets": [)" + noDigest + "]}";
+    CHECK(!ParseLatestRelease(unchecked, r, error) && error.find("SHA-256") != std::string::npos);
+    CHECK(!ParseLatestRelease(answer(msi, R"(, "prerelease": true)"), r, error));
+    std::string huge = msi;
+    huge.replace(huge.find("4431872"), 7, "9999999999");
+    CHECK(!ParseLatestRelease(answer(huge), r, error));
+    std::string slashed = msi;
+    slashed.replace(slashed.find("Termi-nous-0.1.5-win64.msi"), 26, "Termi-nous-..\\\\x-win64.msi");
+    CHECK(!ParseLatestRelease(answer(slashed), r, error));
+    CHECK(!ParseLatestRelease("{", r, error) && !ParseLatestRelease("[]", r, error) &&
+          !ParseLatestRelease(R"({"tag_name": "nightly"})", r, error));
+
+    CHECK(TrustedDownloadUrl(url) && !TrustedDownloadUrl("http://github.com/LukeBoland/Termi-nous/releases/download/a.msi") &&
+          !TrustedDownloadUrl("https://github.com/LukeBoland/Termi-nous/releases/download/") &&
+          !TrustedDownloadUrl("https://github.com/LukeBoland/Termi-nous/releases/download/../../x/a.msi") &&
+          !TrustedDownloadUrl("https://github.com/LukeBoland/Termi-nous/releases/download/v1/a.msi?x=1") &&
+          !TrustedDownloadUrl("https://github.com.evil/LukeBoland/Termi-nous/releases/download/v1/a.msi"));
+    CHECK(IsSha256Hex(hash) && !IsSha256Hex(hash.substr(1)) && !IsSha256Hex(std::string(64, 'g')));
+
+    // The notes for the dialog: no Markdown marks, the installer's details left out, and kept short.
+    const std::string notes = NotesSummary("## Termi-nous v0.1.5\r\n\r\n### Fixes\n- **Hosts:** fixed `x`.\n\n\n"
+                                           "### Installer\n- **SHA-256:** `abc`\n", 500);
+    CHECK(notes == "Termi-nous v0.1.5\n\nFixes\n- Hosts: fixed x.");
+    const std::string longNotes = NotesSummary(std::string(300, 'a') + "\n" + std::string(300, 'b'), 400);
+    CHECK(longNotes.size() <= 405 && longNotes.size() > 300 && longNotes.substr(longNotes.size() - 3) == "...");
+    CHECK(NotesSummary("", 10).empty());
+
+    // The SHA-256 of a file, and where downloads go. This test program wasn't installed by the installer.
+    const std::wstring folder = DownloadFolder();
+    CHECK(GetFileAttributesW(folder.c_str()) & FILE_ATTRIBUTE_DIRECTORY);
+    const std::wstring file = folder + L"\\core_tests_sha.txt";
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << "abc";
+    }
+    std::string sha;
+    CHECK(FileSha256(file, sha, error) && sha == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    DeleteFileW(file.c_str());
+    CHECK(!FileSha256(file, sha, error) && !error.empty());
+    CHECK(!InstalledByInstaller());
+    // A path cmd.exe would read something into is refused before anything runs.
+    CHECK(!StartInstaller(L"C:\\a%PATH%.msi", L"C:\\T\\Termi-nous.exe", error) &&
+          !StartInstaller(L"C:\\a.msi", L"C:\\\"T\\Termi-nous.exe", error));
+
+    // Against GitHub itself, only when asked (TN_NETWORK_TEST=1): the newest release read, its installer downloaded
+    // and checked, a stopped download leaving nothing, and a SHA-256 that doesn't match refused.
+    if (GetEnvironmentVariableW(L"TN_NETWORK_TEST", nullptr, 0) == 0) return;
+    Release latest;
+    CHECK(FetchLatestRelease(latest, error));
+    std::printf("  newest release: %s, %s, %llu bytes, sha256 %s%s%s\n", latest.tag.c_str(), latest.assetName.c_str(),
+                static_cast<unsigned long long>(latest.assetSize), latest.sha256.c_str(), error.empty() ? "" : ", ",
+                error.c_str());
+    if (latest.assetName.empty()) return;
+    const std::wstring msiPath = folder + L"\\core_tests_" + tn::Utf8ToWide(latest.assetName);
+    uint64_t lastDone = 0, calls = 0;
+    std::atomic<bool> cancel{false};
+    CHECK(DownloadInstaller(latest, msiPath, [&](uint64_t done, uint64_t total) {
+        lastDone = done;
+        ++calls;
+        CHECK(total == latest.assetSize);
+    }, cancel, error));
+    CHECK(lastDone == latest.assetSize && calls > 1 && FileSha256(msiPath, sha, error) && sha == latest.sha256);
+    DeleteFileW(msiPath.c_str());
+    // Stopped partway: nothing left behind, not even the partial file.
+    CHECK(!DownloadInstaller(latest, msiPath, [&](uint64_t done, uint64_t) { if (done > 100000) cancel = true; }, cancel,
+                             error) && error == "Stopped.");
+    CHECK(GetFileAttributesW(msiPath.c_str()) == INVALID_FILE_ATTRIBUTES &&
+          GetFileAttributesW((msiPath + L".part").c_str()) == INVALID_FILE_ATTRIBUTES);
+    cancel = false;
+    Release wrong = latest;
+    wrong.sha256 = std::string(64, '0');
+    CHECK(!DownloadInstaller(wrong, msiPath, nullptr, cancel, error) && error.find("SHA-256") != std::string::npos &&
+          GetFileAttributesW(msiPath.c_str()) == INVALID_FILE_ATTRIBUTES);
+}
+
 static void TestNamedWorkspaces() {
     CHECK(CleanWorkspaceName("  Morning checks ") == "Morning checks");
     CHECK(CleanWorkspaceName("   ").empty() && CleanWorkspaceName("a \"b\"").empty() &&
@@ -7346,6 +7461,7 @@ int main() {
     TestStartAtLogin();
     TestShellIntegration();
     TestJumpList();
+    TestUpdates();
     TestNamedWorkspaces();
     TestWtImport();
     TestShortcutSettings();

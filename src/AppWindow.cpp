@@ -110,6 +110,7 @@ uint8_t CurrentModifiers() {
 }  // namespace
 
 AppWindow::~AppWindow() {
+    if (updateCancel_) *updateCancel_ = true;  // a download under way stops
     if (trayAdded_) {
         Shell_NotifyIconW(NIM_DELETE, &nid_);
         trayAdded_ = false;
@@ -161,6 +162,8 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const La
 
     SetTimer(hwnd_, kTimerTabBar, 16, nullptr);
     SetTimer(hwnd_, kTimerCursorBlink, 530, nullptr);
+    // Whether a newer version is out: a little after starting, then once a day (if "checkForUpdates" allows).
+    SetTimer(hwnd_, kTimerUpdateCheck, kFirstUpdateCheckMs, nullptr);
 
     // Plugins, from the folder next to the program, before the sessions that may need their profiles come back.
     baseProfiles_ = settings_.profiles;
@@ -371,9 +374,16 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                 KillTimer(hwnd_, kTimerStatus);
                 renderState_.statusBanner.clear();
                 InvalidateRect(hwnd_, nullptr, FALSE);
+            } else if (wParam == kTimerUpdateCheck) {
+                SetTimer(hwnd_, kTimerUpdateCheck, kUpdateCheckIntervalMs, nullptr);
+                if (settings_.checkForUpdates) CheckForUpdates(false);
             }
             return 0;
         }
+
+        case WM_APP_UPDATE:
+            OnUpdateMessage(wParam, lParam);
+            return 0;
 
         case WM_APP_SESSION_OUTPUT: {
             uint64_t id = static_cast<uint64_t>(wParam);
@@ -1240,6 +1250,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "importColorSchemes") { ImportColorSchemes(); return true; }
     if (action == "settings") { OpenSettingsDialog(); return true; }
     if (action == "about") { OpenSettingsDialog(SettingsDialog::kAbout); return true; }
+    if (action == "checkForUpdates") { CheckForUpdates(true); return true; }
     if (action == "togglePanel") { TogglePanel(); return true; }
     if (action == "exit") { PostMessageW(hwnd_, WM_CLOSE, 0, 0); return true; }
     if (action == "plugins") { OpenSettingsDialog(SettingsDialog::kPlugins); return true; }
@@ -1312,6 +1323,7 @@ void AppWindow::RebuildOverlayItems() {
             {"Fold All Command Output", "foldAll"},
             {"Unfold All Command Output", "unfoldAll"},
             {"Clipboard History...", "clipboardHistory"},
+            {"Check for Updates...", "checkForUpdates"},
             {"Session Command History...", "commandHistory"},
             {"Export Active Session Output to File...", "exportSession"},
             {"Export All Sessions Output to File...", "exportAllSessions"},

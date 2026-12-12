@@ -36,7 +36,7 @@ enum : WORD {
     kIdPlugIcon = 219, kIdPlugTitle = 220, kIdPlugSubtitle, kIdPlugList, kIdPlugDetails,
     kIdPlugAction0 = 230, kIdPlugAction1, kIdPlugAction2, kIdPlugAction3, kIdPlugAction4,
     kIdAboutIcon = 240, kIdAboutTitle, kIdAboutSubtitle, kIdAboutCopyright, kIdAboutLinks,
-    kIdAboutGplBtn, kIdAboutLicenseBtn, kIdAboutLicenses,
+    kIdAboutGplBtn, kIdAboutLicenseBtn, kIdAboutLicenses, kIdAboutUpdateBtn,
     kIdName = 140, kIdNote,  // in the small boxes that ask for text
     kIdFillSaved, kIdChooseSaved, kIdSavedList,  // in the askpass box: a saved password
 };
@@ -579,6 +579,7 @@ void SettingsDialog::OnInit() {
               kIdAboutLinks, WS_TABSTOP, 8, 59, 310, 13);
     about.Add(kButton, L"Open &GPLv3...", kIdAboutGplBtn, WS_TABSTOP | BS_PUSHBUTTON, 8, 75, 76, 15);
     about.Add(kButton, L"View Local &LICENSE...", kIdAboutLicenseBtn, WS_TABSTOP | BS_PUSHBUTTON, 88, 75, 96, 15);
+    about.Add(kButton, L"Check for &Updates...", kIdAboutUpdateBtn, WS_TABSTOP | BS_PUSHBUTTON, 188, 75, 92, 15);
     about.Add(kStatic, L"Copyright Notices && Third-Party Licenses:", kNoId, SS_LEFT, 8, 96, 310, 9);
     about.Add(kEditBox, L"", kIdAboutLicenses,
               WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
@@ -783,6 +784,9 @@ void SettingsDialog::OnCommand(WORD id, WORD code) {
             break;
         case kIdAboutLicenseBtn:
             OpenLocalLicense();
+            break;
+        case kIdAboutUpdateBtn:
+            if (values_.checkForUpdates) values_.checkForUpdates();
             break;
         case IDOK:
             values_.autoHide = IsDlgButtonChecked(pages_[kGeneral], kIdAutoHide) == BST_CHECKED;

@@ -74,6 +74,7 @@ add_library(terminous_core STATIC
     src/ShellPaths.cpp
     src/Timezone.cpp
     src/Paste.cpp
+    src/Updater.cpp
 )
 target_include_directories(terminous_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 terminous_warnings(terminous_core)
@@ -82,6 +83,7 @@ if(MSVC)
 endif()
 if(WIN32)
     target_link_libraries(terminous_core PUBLIC ole32 oleaut32)  # Windows Search, through OLE DB
+    target_link_libraries(terminous_core PUBLIC winhttp bcrypt msi)  # updates from the GitHub releases
 endif()
 
 # Each plugin's workings, as a static library, so that the tests can use them without loading the DLL.
@@ -192,6 +194,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         src/DetachedWindow.cpp
         src/KeyHook.cpp
         src/PluginHost.cpp
+        src/AppUpdate.cpp
         src/HostClockWindow.cpp
         src/Plugins.cpp
         src/FindFiles.cpp

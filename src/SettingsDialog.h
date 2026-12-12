@@ -47,6 +47,7 @@ struct DialogSettings {
     std::function<std::vector<PluginTab>()> listPluginTabs;
     std::function<bool(const std::string& pluginId, const std::string& actionId, HWND owner)> runPluginSettingsAction;
     std::function<std::vector<std::string>()> listSections;
+    std::function<void()> checkForUpdates;  // the About page's button
 };
 
 // Runs Termi-nous as ssh's askpass program: shows what ssh asks (a password, a passphrase, whether to trust a host

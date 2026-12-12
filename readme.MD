@@ -52,6 +52,7 @@ Termi-nous is a native C++20 program built on ConPTY, Direct2D and DirectWrite. 
 - **Home Assistant** (plugin): embedded Lovelace dashboards (via WebView2) and quick entity controls in a Home Assistant tab, supporting saved credentials or directly stored Long-Lived Access Tokens. See [Home Assistant](#home-assistant).
 - **Production warnings & per-server remote timezones:** mark any remote host/profile as Production to display a persistent high-contrast red **⚠ PRODUCTION** banner and header/border, and configure a per-server remote timezone (`UTC`, `America/New_York`, `Europe/London`, `Asia/Tokyo`, `UTC+9`, etc.) to show the host's local time as a large clock at the top right of its terminal area (and over Remote Desktop and VNC screens), hidden while the mouse is near it. See [Production warnings and remote timezones](#production-warnings-and-remote-timezones).
 - **Unified Settings & About screen:** scrollable vertical navigation rail with 24×24 icons uniting General, searchable Shortcuts, Plugins, About (GNU GPLv3 link, copyright and third-party licenses), and every loaded plugin's own settings tab.
+- **Updates** from the GitHub releases: *Check for Updates...* shows what changed, then downloads the installer, checks its SHA-256 and installs it, Termi-nous closing while it runs and starting again afterwards. It also looks once a day. See [Updates](#updates).
 - **AI Assistant** (plugin): a chat with Claude, Gemini or a local model (Ollama, LM Studio, Foundry Local) beside the terminal, shown the session's output with secrets masked, and commands suggested from a description and typed at the prompt for you to run. See [AI Assistant](#ai-assistant).
 - **File transfers** over serial and telnet: XMODEM, YMODEM and ZMODEM, sending and receiving, with ZMODEM downloads starting by themselves; and a hex view of what arrives. See [File transfers over serial and telnet](#file-transfers-over-serial-and-telnet).
 - **Plugins:** each of those is a DLL that can be loaded and unloaded from the settings while Termi-nous runs, and you can write your own. See [Plugins](#plugins).
@@ -199,6 +200,15 @@ The name offered is `<tab name>_<section>_<YYYY-MM-DD>_<HH-MM-SS>.txt`, such as 
 
 *Save This Session as Text...* and *Save All Sessions as Text...* do the same, but strip secrets: what looks like one is replaced by `[REDACTED]`, so the file can be shared. The commands and their messages don't say so; this is what they remove: private key blocks, API keys and tokens of known forms (Anthropic, OpenAI, GitHub, GitLab, AWS, Google, Slack, Stripe, JSON web tokens), `Authorization` headers and bearer tokens, passwords in URLs (`https://user:[REDACTED]@host`), options such as `--password` and `--token`, and the values of settings named like password, secret, token or key (`DB_PASSWORD=[REDACTED]`). The rest of each line is kept. It is the same masking the AI Assistant uses for what it sends, and like it, it goes by the look of things: a password with nothing around it to say so (one typed at a prompt that echoes it, say) can't be told from other text, so read the file before sharing it. Both have no shortcut at first; give them one under *Shortcuts* in Settings.
 
+## Updates
+
+*Check for Updates...*, in the command palette or on the About page of Settings, asks GitHub for the newest release of Termi-nous (not prereleases). When it is newer, a box shows what changed, with *Download and install* and *Open the release's page on GitHub*.
+
+*Download and install* downloads the release's installer (`Termi-nous-<version>-win64.msi`) to `%TEMP%\Termi-nous Update` and checks it against the SHA-256 GitHub gives for it (or, in older releases, the one in the release's notes). An installer that doesn't match is deleted, not run. Asked to install it, Termi-nous saves the open tabs and closes, the installer runs with only its progress shown (Windows asks for permission), and Termi-nous starts again when it has finished, whether it installed or not. Its log is kept beside it, as `<installer>.msi.log`. *Later* keeps the download, and *Check for Updates...* installs it then, after checking it again.
+
+Only a copy that the installer put there can update itself. A portable copy, or one you built, is offered the release's page instead.
+
+With `checkForUpdates` on (the default), Termi-nous also asks 20 seconds after it starts and once a day after that. A newer version is told of once, in a banner and a Windows notification (when `notifications` is on), and nothing is downloaded until you ask. Nothing is sent to GitHub but the request itself.
 ## Session recording and audit logging
 
 - **Asciicast v2 recordings:** *Toggle Session Recording (Asciicast)* in the command palette starts or stops recording the active session to a `.cast` file in `logDirectory` (recording output frames and resize events, flushed as they arrive). Setting `"logging": true` on a profile records its sessions automatically from the start. *Open Session Logs Folder* opens `logDirectory` in Explorer.
@@ -346,6 +356,7 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `shellIntegration` | `true` | Mark prompts, commands and the folder in PowerShell and Command Prompt (see below) |
 | `pasteWarnings` | `true` | Warn before risky pastes |
 | `clipboardHistory` | `true` | Remember what is copied, until exit |
+| `checkForUpdates` | `true` | Ask GitHub for a newer release 20 seconds after starting, then once a day, and say so when there is one (see [Updates](#updates)) |
 | `restoreSession` | `true` | Bring back tabs on start |
 | `notifications` | `true` | Tell you when a session ends in the background |
 | `tabBarAutoHide` | `true` | Slide away when not in use |

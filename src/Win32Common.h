@@ -40,12 +40,15 @@ constexpr UINT WM_APP_DETACHED_ACTION = WM_APP + 5;
 constexpr WPARAM kDetachedActionClosed = 1;
 constexpr WPARAM kDetachedActionMergeTab = 2;
 constexpr WPARAM kDetachedActionMergePane = 3;
+// Posted by the update check's and download's threads (AppUpdate.cpp): wParam = what, lParam = its result.
+constexpr UINT WM_APP_UPDATE = WM_APP + 6;
 // The registered message a second copy of Termi-nous posts to the running one, to show it before it exits.
 inline constexpr const wchar_t* kShowRunningInstance = L"TermiNous.ShowRunningInstance";
 
 constexpr UINT_PTR kTimerTabBar = 1;
 constexpr UINT_PTR kTimerCursorBlink = 2;
 constexpr UINT_PTR kTimerStatus = 3;
+constexpr UINT_PTR kTimerUpdateCheck = 4;
 
 inline std::wstring LastErrorMessage(DWORD err = GetLastError()) {
     wchar_t* buf = nullptr;
