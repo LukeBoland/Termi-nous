@@ -1,5 +1,7 @@
 # Live test of installing an update, on the copy the installer put in Program Files (see live_harness.py). It
-# reinstalls the newest release over itself: TN_UPDATE_AS_VERSION=0.1.0 makes that copy think it is older.
+# reinstalls the newest release over itself: TN_UPDATE_AS_VERSION=0.1.0 makes that copy think it is older. With
+# --real it doesn't pretend: the installed copy must be older than the newest release, and is upgraded to it (its
+# file version checked before and after).
 #   - Check for Updates...: the offer, now with Download and install (this is the installed copy);
 #   - the download (progress in the banner), then Install now? answered Later;
 #   - Check for Updates... again: the kept download is used, so Install now? comes straight away;
@@ -8,9 +10,11 @@
 # Run from an elevated terminal the installer doesn't ask for permission; from an ordinary one, Windows asks and the
 # prompt must be answered by hand.
 #
-#   python tests\live_update_install_test.py --yes
+#   python tests\live_update_install_test.py --yes [--real]
+import ctypes
 import glob
 import os
+import re
 import subprocess
 import sys
 import time
@@ -64,6 +68,23 @@ def press(t, label, where, seconds=60):
     return True
 
 
+def file_version(path):
+    """The ProductVersion string of an exe ('0.1.5'), or ''."""
+    ver = ctypes.windll.version
+    size = ver.GetFileVersionInfoSizeW(path, None)
+    if not size:
+        return ''
+    data = ctypes.create_string_buffer(size)
+    if not ver.GetFileVersionInfoW(path, 0, size, data):
+        return ''
+    value = ctypes.c_void_p()
+    length = ctypes.c_uint()
+    if not ver.VerQueryValueW(data, '\\StringFileInfo\\040904b0\\ProductVersion', ctypes.byref(value),
+                              ctypes.byref(length)) or not length.value:
+        return ''
+    return ctypes.wstring_at(value.value, length.value).rstrip('\0')
+
+
 def running_copies():
     out = subprocess.run(['powershell', '-NoProfile', '-Command',
                           "Get-Process Termi-nous -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.Id)|$($_.Path)\" }"],
@@ -79,7 +100,11 @@ def main():
     folder = os.path.join(os.environ['TEMP'], 'Termi-nous Update')
     for old in glob.glob(os.path.join(folder, 'Termi-nous-*-win64.msi*')):
         os.remove(old)
-    os.environ['TN_UPDATE_AS_VERSION'] = '0.1.0'
+    real = '--real' in sys.argv
+    before = file_version(INSTALLED)
+    print('installed version: %s%s' % (before or '(unknown)', ', upgrading for real' if real else ''), flush=True)
+    if not real:
+        os.environ['TN_UPDATE_AS_VERSION'] = '0.1.0'
     settings = {'checkForUpdates': False, 'notifications': False}
     relaunched = None
     try:
@@ -127,6 +152,13 @@ def main():
             t.check(bool(ok_line), "the installer's log says how it went", ok_line[-1] if ok_line else 'no log')
             if ok_line:
                 print('log    ' + ok_line[-1].strip(), flush=True)
+            name = re.search(r'Termi-nous-(\d+\.\d+\.\d+)-win64\.msi', msis[0] if msis else '')
+            after = file_version(INSTALLED)
+            if real:
+                t.check(bool(name) and after == name.group(1) and after != before,
+                        'Program Files now has %s (was %s)' % (after, before), msis[0] if msis else 'no download')
+            else:
+                t.check(after == before, 'Program Files still has %s' % before, after)
             time.sleep(4)
             relaunched = window
             if window:
