@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <ctime>
 #include <functional>
 #include <string>
 #include <vector>
@@ -48,6 +49,15 @@ bool TrustedDownloadUrl(const std::string& url);
 std::string NotesSummary(const std::string& markdown, size_t maxChars);
 // Whether text is 64 hex digits.
 bool IsSha256Hex(const std::string& text);
+
+// The automatic check, at start, at most once a day. When the last one was made is kept in settings.json as
+// "lastUpdateCheck", in UTC: "2026-12-12T22:30:00Z".
+inline constexpr long long kCheckIntervalSeconds = 24 * 60 * 60;
+std::string FormatCheckTime(std::time_t when);
+bool ParseCheckTime(const std::string& text, std::time_t& when);
+// Whether a check is due at `now`: none made yet, the last a day or more ago, or one that can't be read or is more
+// than a day ahead (the clock was set back).
+bool CheckDue(const std::string& lastCheck, std::time_t now);
 
 // --- Windows only
 

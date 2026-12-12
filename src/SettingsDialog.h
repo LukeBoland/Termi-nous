@@ -19,6 +19,8 @@ struct DialogSettings {
     bool autoHide = true;
     bool startAtLogin = false;  // Windows' Run key, not settings.json (see Autostart.h)
     bool explorerMenu = false;  // "Open in Termi-nous" in Explorer's menu, in the registry (ShellIntegration.h)
+    bool updateAtStart = true;  // "checkForUpdates"
+    std::string lastUpdateCheck;  // shown under it: "Updates were last looked for on ..."
     BarMonitor monitor = BarMonitor::Focused;
     std::vector<std::string> hidden;  // section names
     std::map<std::string, KeyChord> keybindings;

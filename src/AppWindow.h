@@ -177,17 +177,21 @@ private:
         renderState_.sections =
             BuildSections(settings_.profiles, tabs_, settings_.sectionOrder, settings_.hiddenSections, PluginSections());
     }
-    void ShowStatusBanner(const std::string& msg, UINT durationMs = 3500);
+    // onClick: what a click on it does, as well as closing it (a message offering something: "Click here to ...").
+    void ShowStatusBanner(const std::string& msg, UINT durationMs = 3500, std::function<void()> onClick = nullptr);
+    std::function<void()> bannerAction_;
     void DismissStatusBanner();
     void TrackBannerHover(float x, float y);
     bool mouseTracked_ = false;  // TrackMouseEvent asked for WM_MOUSELEAVE
-    void ShowToastNotification(const std::string& title, const std::string& body);
+    void ShowToastNotification(const std::string& title, const std::string& body, std::function<void()> onClick = nullptr);
+    std::function<void()> toastAction_;  // what a click on the last notification does, until it goes
     void HandleFileDrop(HDROP hDrop);
     // Updates from the GitHub releases (AppUpdate.cpp). `asked`: by the user, who is told the outcome whatever it
-    // is; otherwise only a newer version is told of, once.
-    static constexpr UINT kFirstUpdateCheckMs = 20 * 1000;
-    static constexpr UINT kUpdateCheckIntervalMs = 24 * 60 * 60 * 1000;
+    // is; otherwise (the check at start) only a newer version is told of: "Click here to update".
+    static constexpr UINT kFirstUpdateCheckMs = 10 * 1000;  // after starting, so as not to slow it
     void CheckForUpdates(bool asked);
+    void RecordUpdateCheck();  // "lastUpdateCheck" in settings.json
+    update::Release updateFound_;  // what the check at start found, for its banner and notification
     void OnUpdateMessage(WPARAM what, LPARAM result);
     void OfferUpdate(const update::Release& release);
     void DownloadUpdate(const update::Release& release);

@@ -132,7 +132,8 @@ struct Settings {
     bool restoreSession = true;
     bool notifications = true;
     bool clipboardHistory = true;
-    bool checkForUpdates = true;  // ask GitHub for a newer release a little after starting, then once a day
+    bool checkForUpdates = true;  // ask GitHub for a newer release when starting, at most once a day
+    std::string lastUpdateCheck;  // when it last did, in UTC ("2026-12-12T22:30:00Z"), written by Termi-nous
 
     std::string theme = "dark";        // dark, light, highContrast (UI chrome)
     std::string iconPack = "none";     // none, minimal, emoji, nerd, or a custom pack name

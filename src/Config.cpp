@@ -513,6 +513,7 @@ Settings ParseSettings(const Json& root) {
     s.notifications = root["notifications"].asBool(s.notifications);
     s.clipboardHistory = root["clipboardHistory"].asBool(s.clipboardHistory);
     s.checkForUpdates = root["checkForUpdates"].asBool(s.checkForUpdates);
+    s.lastUpdateCheck = root["lastUpdateCheck"].asString();
     s.theme = root["theme"].asString(s.theme);
     s.iconPack = root["iconPack"].asString(s.iconPack);
     std::vector<IconPack> customIcons;

@@ -775,6 +775,17 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
     current.monitor = settings_.tabBarMonitor;
     current.startAtLogin = StartsAtLogin();
     current.explorerMenu = ExplorerMenuInstalled();
+    current.updateAtStart = settings_.checkForUpdates;
+    {
+        std::time_t when = 0;
+        std::tm local{};
+        char text[64] = {};
+        if (update::ParseCheckTime(settings_.lastUpdateCheck, when) && localtime_s(&local, &when) == 0 &&
+            std::strftime(text, sizeof(text), "%#d %B %Y at %H:%M", &local))
+            current.lastUpdateCheck = std::string("Updates were last looked for on ") + text + ".";
+        else
+            current.lastUpdateCheck = "Updates haven't been looked for yet.";
+    }
     current.listPlugins = [this] {
         std::vector<DialogSettings::PluginRow> rows;
         if (!plugins_) return rows;
@@ -843,6 +854,7 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
         if (!(s.settingsHotkey == before.settingsHotkey))
             changes.push_back({"settingsHotkey", KeyChordToConfig(s.settingsHotkey)});
         if (s.tabKeys != before.tabKeys) changes.push_back({"tabSwitchFKeys", s.tabKeys});
+        if (s.updateAtStart != before.updateAtStart) changes.push_back({"checkForUpdates", s.updateAtStart});
         if (s.tabMods != before.tabMods) changes.push_back({"tabSwitchModifier", ModsToConfig(s.tabMods)});
         if (s.keybindings != before.keybindings) {
             Json keys = Json::MakeObject();

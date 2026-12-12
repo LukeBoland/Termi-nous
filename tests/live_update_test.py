@@ -3,14 +3,22 @@
 #   - pretending to be older (TN_UPDATE_AS_VERSION=0.1.0): the offer dialog, with the release's notes and, as this
 #     copy isn't the installed one, only the release's page offered, not Download and install;
 #   - the About page's Check for Updates... button: the same dialog, over the Settings dialog;
-#   - the automatic check, 20 s after starting: a banner (no notification, as "notifications" is off for the test).
+#   - the check at start (10 s after it), never made before: the banner "Click here to update", a click on it
+#     opening the offer, and "lastUpdateCheck" written to settings.json (no notification: "notifications" is off);
+#   - Settings' General page: the box ticked, when updates were last looked for, and unticking it saving
+#     "checkForUpdates": false;
+#   - no check at start when the last was an hour ago, nor when "checkForUpdates" is false.
 #
 # It asks GitHub's API a few times (unauthenticated: 60 an hour from one address).
 #
 #   python tests\live_update_test.py
+import calendar
+import ctypes
+import json
 import os
 import sys
 import time
+from ctypes import wintypes
 
 from live_harness import Live, VK_CONTROL, VK_RETURN, VK_SHIFT, pane
 from live_dialogs import (close_dialog, dialogs_of, open_settings, show_page, shot_window, wait_until, click_button,
@@ -74,16 +82,83 @@ def main():
                 close_dialog(dialog)
         failures += t.failures
 
-        # 3. The automatic check, a little after starting: only a banner.
+        # 3. The check at start, never made before: a banner saying "Click here to update", which a click answers
+        #    with the offer; when it was made is written to settings.json.
         with Live(tabs=[pane('Command Prompt')], start_wait=4,
-                  settings={'checkForUpdates': True, 'notifications': False}) as t:
-            time.sleep(19)  # the check is 20 s after the window appears (4 s of them waited above); its banner, 10 s
-            t.shot('update-automatic')  # "Termi-nous 0.1.x is available. Choose Check for Updates..."
-            t.check(update_dialog(t.proc.pid) is None, 'the automatic check opens no dialog')
+                  settings={'checkForUpdates': True, 'notifications': False, 'lastUpdateCheck': ''}) as t:
+            time.sleep(10)  # the check is 10 s after starting (4 s of them waited above)
+            t.shot('update-automatic')  # "Termi-nous 0.1.x is available. Click here to update."
+            t.check(update_dialog(t.proc.pid) is None, 'the check at start opens no dialog by itself')
+            last = settings_now(t).get('lastUpdateCheck', '')
+            t.check(len(last) == 20 and last.endswith('Z') and abs(time.time() - utc_seconds(last)) < 120,
+                    'lastUpdateCheck written to settings.json', last)
+            click_banner(t)
+            check_offer(t, 'banner')
+            # Settings: the box ticked, and when updates were last looked for.
+            dialog = open_settings(t)
+            if dialog and show_page(dialog, 'General'):
+                box = find_child(dialog, ID_CHECK_UPDATES)
+                t.check(bool(box) and user32.SendMessageW(box, BM_GETCHECK, 0, 0) == 1, 'the box is ticked')
+                line = find_child(dialog, ID_LAST_CHECK)
+                t.check(bool(line) and text_of(line).startswith('Updates were last looked for on '),
+                        'Settings says when updates were last looked for', text_of(line) if line else '')
+                shot_window('update-settings-general', dialog)
+                # Unticked and saved: "checkForUpdates": false.
+                user32.SendMessageW(box, BM_CLICK, 0, 0)
+                user32.SendMessageW(dialog, WM_COMMAND, IDOK, 0)
+                t.check(wait_until(lambda: settings_now(t).get('checkForUpdates') is False, 4),
+                        'unticking it saves "checkForUpdates": false')
+        failures += t.failures
+
+        # 4. Checked an hour ago: no check at start (settings.json's date stays as it was).
+        recent = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - 3600))
+        with Live(tabs=[pane('Command Prompt')], start_wait=4,
+                  settings={'checkForUpdates': True, 'notifications': False, 'lastUpdateCheck': recent}) as t:
+            time.sleep(13)
+            t.check(settings_now(t).get('lastUpdateCheck') == recent, 'no check within a day of the last')
+        failures += t.failures
+
+        # 5. Turned off: no check at start, though none was ever made.
+        with Live(tabs=[pane('Command Prompt')], start_wait=4,
+                  settings={'checkForUpdates': False, 'notifications': False, 'lastUpdateCheck': ''}) as t:
+            time.sleep(13)
+            t.check(settings_now(t).get('lastUpdateCheck') == '', 'no check when "checkForUpdates" is false')
         failures += t.failures
     finally:
         os.environ.pop('TN_UPDATE_AS_VERSION', None)
     sys.exit(1 if failures else 0)
+
+
+ID_CHECK_UPDATES, ID_LAST_CHECK = 120, 121  # the General page's box and the line under it (SettingsDialog.cpp)
+BM_GETCHECK, BM_CLICK, WM_COMMAND, IDOK = 0x00F0, 0x00F5, 0x0111, 1
+WM_LBUTTONDOWN, WM_LBUTTONUP = 0x0201, 0x0202
+user32.GetDlgCtrlID.argtypes = [wintypes.HWND]
+user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+
+
+def settings_now(t):
+    with open(t.settings_path, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def utc_seconds(text):
+    return calendar.timegm(time.strptime(text, '%Y-%m-%dT%H:%M:%SZ'))
+
+
+def find_child(parent, ctrl_id):
+    for c in children(parent):
+        if user32.GetDlgCtrlID(c) == ctrl_id:
+            return c
+    return None
+
+
+def click_banner(t):
+    """A click on the status message, at the bottom right of the panel."""
+    r = wintypes.RECT()
+    user32.GetClientRect(t.hwnd, ctypes.byref(r))
+    x, y = r.right - 40, r.bottom - 20
+    user32.PostMessageW(t.hwnd, WM_LBUTTONDOWN, 1, (y << 16) | x)
+    user32.PostMessageW(t.hwnd, WM_LBUTTONUP, 0, (y << 16) | x)
 
 
 def dialog_about_page(dialog):

@@ -1139,6 +1139,27 @@ static void TestUpdates() {
     CHECK(longNotes.size() <= 405 && longNotes.size() > 300 && longNotes.substr(longNotes.size() - 3) == "...");
     CHECK(NotesSummary("", 10).empty());
 
+    // When the last check was made, kept in settings.json, and whether the check at start is due: at most once a day.
+    const std::time_t noon = 1797076800;  // 2026-12-12T12:00:00Z
+    CHECK(FormatCheckTime(noon) == "2026-12-12T12:00:00Z");
+    std::time_t parsed = 0;
+    CHECK(ParseCheckTime("2026-12-12T12:00:00Z", parsed) && parsed == noon);
+    CHECK(!ParseCheckTime("", parsed) && !ParseCheckTime("2026-12-12 12:00:00", parsed) &&
+          !ParseCheckTime("2026-02-30T12:00:00Z", parsed) && !ParseCheckTime("2026-12-12T12:00:00+01:00", parsed) &&
+          !ParseCheckTime("1969-12-31T23:59:59Z", parsed) && !ParseCheckTime("2026-1a-12T12:00:00Z", parsed));
+    CHECK(CheckDue("", noon) && CheckDue("yesterday", noon));
+    CHECK(!CheckDue("2026-12-12T12:00:00Z", noon) && !CheckDue("2026-12-11T12:00:01Z", noon) &&
+          CheckDue("2026-12-11T12:00:00Z", noon) && CheckDue("2026-11-01T00:00:00Z", noon));
+    // A clock set back: a check "tomorrow" is soon enough, one weeks ahead isn't believed.
+    CHECK(!CheckDue("2026-12-13T11:00:00Z", noon) && CheckDue("2027-01-20T00:00:00Z", noon));
+    tn::Settings parsedSettings = tn::ParseSettings([] {
+        tn::Json root;
+        tn::Json::Parse(R"({"checkForUpdates": false, "lastUpdateCheck": "2026-12-12T12:00:00Z"})", root);
+        return root;
+    }());
+    CHECK(!parsedSettings.checkForUpdates && parsedSettings.lastUpdateCheck == "2026-12-12T12:00:00Z");
+    CHECK(tn::Settings{}.checkForUpdates && tn::Settings{}.lastUpdateCheck.empty());
+
     // The SHA-256 of a file, and where downloads go. This test program wasn't installed by the installer.
     const std::wstring folder = DownloadFolder();
     CHECK(GetFileAttributesW(folder.c_str()) & FILE_ATTRIBUTE_DIRECTORY);

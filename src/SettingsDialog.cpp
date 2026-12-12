@@ -31,6 +31,7 @@ namespace {
 enum : WORD {
     kIdTabs = 90,
     kIdList = 100, kIdUp, kIdDown, kIdAutoHide, kIdFocused, kIdPointer, kIdTerminal, kIdStartAtLogin, kIdExplorerMenu,
+    kIdCheckUpdates = 120, kIdLastCheck,
     kIdShortcuts = 200, kIdShortcutFilter, kIdShortcutFilterClear, kIdCapture, kIdClear, kIdDefault, kIdResetAll,
     kIdPlugins = 210, kIdPluginSettings, kIdPluginFolder, kIdPluginAbout,
     kIdPlugIcon = 219, kIdPlugTitle = 220, kIdPlugSubtitle, kIdPlugList, kIdPlugDetails,
@@ -538,11 +539,14 @@ void SettingsDialog::OnInit() {
                 WS_TABSTOP | BS_AUTOCHECKBOX, 8, 154, 308, 11);
     general.Add(kButton, L"Add \"Open in Termi-nous\" to &Explorer's menu for folders", kIdExplorerMenu,
                 WS_TABSTOP | BS_AUTOCHECKBOX, 8, 168, 308, 11);
-    general.Add(kButton, L"Show on", kNoId, BS_GROUPBOX, 8, 186, 310, 58);
+    general.Add(kButton, L"&Check for updates when Termi-nous starts (at most once a day)", kIdCheckUpdates,
+                WS_TABSTOP | BS_AUTOCHECKBOX, 8, 182, 308, 11);
+    general.Add(kButton, L"Show on", kNoId, BS_GROUPBOX, 8, 200, 310, 58);
     general.Add(kButton, L"The monitor with the &focused window", kIdFocused,
-                WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON, 16, 198, 288, 11);
-    general.Add(kButton, L"The monitor with the mouse &pointer", kIdPointer, BS_AUTORADIOBUTTON, 16, 212, 288, 11);
-    general.Add(kButton, L"&The monitor Termi-nous is on now", kIdTerminal, BS_AUTORADIOBUTTON, 16, 226, 288, 11);
+                WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON, 16, 212, 288, 11);
+    general.Add(kButton, L"The monitor with the mouse &pointer", kIdPointer, BS_AUTORADIOBUTTON, 16, 226, 288, 11);
+    general.Add(kButton, L"&The monitor Termi-nous is on now", kIdTerminal, BS_AUTORADIOBUTTON, 16, 240, 288, 11);
+    general.Add(kStatic, L"", kIdLastCheck, SS_LEFT | SS_NOPREFIX, 8, 264, 310, 9);
 
     TemplateBuilder plugins(L"", pageStyle, 144, 7, 326, 288, WS_EX_CONTROLPARENT);
     plugins.Add(kStatic, L"P&lugins (ticked ones are loaded; each loaded plugin appears as a tab on the left):",
@@ -688,6 +692,8 @@ void SettingsDialog::OnInit() {
     CheckDlgButton(pages_[kGeneral], kIdAutoHide, values_.autoHide ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(pages_[kGeneral], kIdStartAtLogin, values_.startAtLogin ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(pages_[kGeneral], kIdExplorerMenu, values_.explorerMenu ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(pages_[kGeneral], kIdCheckUpdates, values_.updateAtStart ? BST_CHECKED : BST_UNCHECKED);
+    SetText(pages_[kGeneral], kIdLastCheck, values_.lastUpdateCheck);
     WORD radio = values_.monitor == BarMonitor::Pointer    ? kIdPointer
                  : values_.monitor == BarMonitor::Terminal ? kIdTerminal
                                                            : kIdFocused;
@@ -792,6 +798,7 @@ void SettingsDialog::OnCommand(WORD id, WORD code) {
             values_.autoHide = IsDlgButtonChecked(pages_[kGeneral], kIdAutoHide) == BST_CHECKED;
             values_.startAtLogin = IsDlgButtonChecked(pages_[kGeneral], kIdStartAtLogin) == BST_CHECKED;
             values_.explorerMenu = IsDlgButtonChecked(pages_[kGeneral], kIdExplorerMenu) == BST_CHECKED;
+            values_.updateAtStart = IsDlgButtonChecked(pages_[kGeneral], kIdCheckUpdates) == BST_CHECKED;
             values_.monitor = IsDlgButtonChecked(pages_[kGeneral], kIdPointer)    ? BarMonitor::Pointer
                               : IsDlgButtonChecked(pages_[kGeneral], kIdTerminal) ? BarMonitor::Terminal
                                                                                   : BarMonitor::Focused;

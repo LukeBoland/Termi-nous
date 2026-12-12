@@ -5,9 +5,12 @@
 #include <commctrl.h>
 #include <shellapi.h>
 
+#include <ctime>
 #include <filesystem>
 #include <memory>
 #include <thread>
+
+#include "Json.h"
 
 #include "Updater.h"
 #include "Utf.h"
@@ -19,6 +22,8 @@ namespace {
 constexpr WPARAM kUpdateChecked = 1;
 constexpr WPARAM kUpdateProgress = 2;  // lParam: the percentage
 constexpr WPARAM kUpdateDownloaded = 3;
+
+constexpr UINT kUpdateBannerMs = 5 * 60 * 1000;  // the check at start: long enough to be seen when the panel comes down
 
 constexpr int kButtonInstall = 100;
 constexpr int kButtonPage = 101;
@@ -123,10 +128,11 @@ void AppWindow::OnUpdateMessage(WPARAM what, LPARAM payload) {
         return;
     }
     if (what != kUpdateChecked) return;
-    if (!result->ok) {
+    if (!result->ok) {  // not recorded: the next start tries again
         if (result->asked) ShowStatusBanner("Couldn't check for updates: " + result->error, 8000);
         return;
     }
+    RecordUpdateCheck();
     const std::string current = CurrentVersion();
     const update::Release& release = result->release;
     if (update::CompareVersions(release.version, current) <= 0) {
@@ -134,15 +140,28 @@ void AppWindow::OnUpdateMessage(WPARAM what, LPARAM payload) {
         return;
     }
     if (!result->asked) {
-        // Told of once a run, whether or not the panel is down to show it.
+        // Told of once a run, in a banner that stays a while and, as the panel may be up, a notification; a click on
+        // either offers it.
         if (updateAnnounced_ == release.version) return;
         updateAnnounced_ = release.version;
-        const std::string how = "Choose Check for Updates... in the command palette to install it.";
-        ShowStatusBanner("Termi-nous " + release.version + " is available. " + how, 10000);
-        if (settings_.notifications) ShowToastNotification("Termi-nous " + release.version + " is available", how);
+        updateFound_ = release;
+        const auto offer = [this] {
+            if (!updateFound_.version.empty()) OfferUpdate(updateFound_);
+        };
+        ShowStatusBanner("Termi-nous " + release.version + " is available. Click here to update.", kUpdateBannerMs, offer);
+        if (settings_.notifications)
+            ShowToastNotification("Termi-nous " + release.version + " is available", "Click here to update.", offer);
         return;
     }
     OfferUpdate(release);
+}
+
+void AppWindow::RecordUpdateCheck() {
+    settings_.lastUpdateCheck = update::FormatCheckTime(std::time(nullptr));
+    std::string error;
+    // Only the one key is written; the rest of the file, its comments too, stays as it is.
+    if (!UpdateSettingsFile({{"lastUpdateCheck", Json(settings_.lastUpdateCheck)}}, &error))
+        ShowStatusBanner("When updates were last looked for couldn't be saved: " + error, 6000);
 }
 
 void AppWindow::OfferUpdate(const update::Release& release) {

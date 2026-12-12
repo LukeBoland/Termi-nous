@@ -110,6 +110,52 @@ bool IsSha256Hex(const std::string& text) {
     return text.size() == 64 && std::all_of(text.begin(), text.end(), IsHex);
 }
 
+std::string FormatCheckTime(std::time_t when) {
+    std::tm utc{};
+#ifdef _WIN32
+    if (gmtime_s(&utc, &when) != 0) return {};
+#else
+    if (!gmtime_r(&when, &utc)) return {};
+#endif
+    char text[32] = {};
+    std::strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%SZ", &utc);
+    return text;
+}
+
+bool ParseCheckTime(const std::string& text, std::time_t& when) {
+    // Exactly YYYY-MM-DDTHH:MM:SSZ.
+    if (text.size() != 20 || text[4] != '-' || text[7] != '-' || text[10] != 'T' || text[13] != ':' ||
+        text[16] != ':' || text[19] != 'Z')
+        return false;
+    for (size_t i : {0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18})
+        if (!std::isdigit(static_cast<unsigned char>(text[i]))) return false;
+    const auto num = [&](size_t at, size_t n) { return std::stoi(text.substr(at, n)); };
+    std::tm utc{};
+    utc.tm_year = num(0, 4) - 1900;
+    utc.tm_mon = num(5, 2) - 1;
+    utc.tm_mday = num(8, 2);
+    utc.tm_hour = num(11, 2);
+    utc.tm_min = num(14, 2);
+    utc.tm_sec = num(17, 2);
+    if (utc.tm_year < 70 || utc.tm_mon > 11 || utc.tm_mday < 1 || utc.tm_mday > 31 || utc.tm_hour > 23 ||
+        utc.tm_min > 59 || utc.tm_sec > 60)
+        return false;
+#ifdef _WIN32
+    when = _mkgmtime(&utc);
+#else
+    when = timegm(&utc);
+#endif
+    // A date that doesn't exist (February 30th) comes back as another.
+    return when != static_cast<std::time_t>(-1) && FormatCheckTime(when) == text;
+}
+
+bool CheckDue(const std::string& lastCheck, std::time_t now) {
+    std::time_t last = 0;
+    if (!ParseCheckTime(lastCheck, last)) return true;
+    const long long since = static_cast<long long>(now) - static_cast<long long>(last);
+    return since >= kCheckIntervalSeconds || since < -kCheckIntervalSeconds;
+}
+
 bool TrustedDownloadUrl(const std::string& url) {
     const std::string prefix = std::string("https://github.com/") + kOwner + "/" + kRepo + "/releases/download/";
     if (url.compare(0, prefix.size(), prefix) != 0 || url.size() == prefix.size()) return false;

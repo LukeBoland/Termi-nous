@@ -162,7 +162,8 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const La
 
     SetTimer(hwnd_, kTimerTabBar, 16, nullptr);
     SetTimer(hwnd_, kTimerCursorBlink, 530, nullptr);
-    // Whether a newer version is out: a little after starting, then once a day (if "checkForUpdates" allows).
+    // Whether a newer version is out: just after starting, if "checkForUpdates" allows and the last check was a day or
+    // more ago ("lastUpdateCheck").
     SetTimer(hwnd_, kTimerUpdateCheck, kFirstUpdateCheckMs, nullptr);
 
     // Plugins, from the folder next to the program, before the sessions that may need their profiles come back.
@@ -285,6 +286,13 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_APP_TRAY:
             if (LOWORD(lParam) == WM_LBUTTONUP) TogglePanelFromTray();
             else if (LOWORD(lParam) == WM_RBUTTONUP) ShowTrayMenu();
+            else if (LOWORD(lParam) == NIN_BALLOONUSERCLICK && toastAction_) {
+                std::function<void()> action = std::move(toastAction_);
+                toastAction_ = nullptr;
+                action();
+            } else if (LOWORD(lParam) == NIN_BALLOONTIMEOUT) {
+                toastAction_ = nullptr;
+            }
             return 0;
 
         case WM_SETFOCUS:
@@ -373,10 +381,12 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             } else if (wParam == kTimerStatus) {
                 KillTimer(hwnd_, kTimerStatus);
                 renderState_.statusBanner.clear();
+                bannerAction_ = nullptr;
                 InvalidateRect(hwnd_, nullptr, FALSE);
             } else if (wParam == kTimerUpdateCheck) {
-                SetTimer(hwnd_, kTimerUpdateCheck, kUpdateCheckIntervalMs, nullptr);
-                if (settings_.checkForUpdates) CheckForUpdates(false);
+                KillTimer(hwnd_, kTimerUpdateCheck);  // once, at start
+                if (settings_.checkForUpdates && update::CheckDue(settings_.lastUpdateCheck, std::time(nullptr)))
+                    CheckForUpdates(false);
             }
             return 0;
         }
@@ -455,9 +465,12 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             SetFocus(hwnd_);
             const float x = static_cast<float>(GET_X_LPARAM(lParam)) / renderer_.dpiScale();
             const float y = static_cast<float>(GET_Y_LPARAM(lParam)) / renderer_.dpiScale();
-            // A click on the status message closes it, and goes no further.
+            // A click on the status message closes it, and goes no further, but for doing what it offers ("Click
+            // here to update").
             if (!renderState_.statusBanner.empty() && renderer_.bannerRect().contains(x, y)) {
+                std::function<void()> action = std::move(bannerAction_);
                 DismissStatusBanner();
+                if (action) action();
                 return 0;
             }
             OnMouseDown(x, y, false);
@@ -2975,7 +2988,8 @@ void AppWindow::CycleTab(int direction) {
     SwitchToTab(order[(pos + (direction > 0 ? 1 : order.size() - 1)) % order.size()]);
 }
 
-void AppWindow::ShowStatusBanner(const std::string& msg, UINT durationMs) {
+void AppWindow::ShowStatusBanner(const std::string& msg, UINT durationMs, std::function<void()> onClick) {
+    bannerAction_ = std::move(onClick);  // a message without one replaces one with it
     renderState_.statusBanner = msg;
     // Long enough to read, however long the caller asked for.
     SetTimer(hwnd_, kTimerStatus, BannerDuration(Utf8ToWide(msg).size(), durationMs), nullptr);
@@ -3001,6 +3015,7 @@ AccessibleSnapshot AppWindow::BuildAccessibilitySnapshot() {
 void AppWindow::DismissStatusBanner() {
     KillTimer(hwnd_, kTimerStatus);
     renderState_.statusBanner.clear();
+    bannerAction_ = nullptr;
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -3062,7 +3077,8 @@ void AppWindow::ShowTrayMenu() {
     else if (chosen == kExit) ExecuteAction("exit");
 }
 
-void AppWindow::ShowToastNotification(const std::string& title, const std::string& body) {
+void AppWindow::ShowToastNotification(const std::string& title, const std::string& body, std::function<void()> onClick) {
+    toastAction_ = std::move(onClick);
     EnsureTrayIcon();
     nid_.uFlags = NIF_INFO;
     nid_.dwInfoFlags = NIIF_INFO;
