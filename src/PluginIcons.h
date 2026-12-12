@@ -26,7 +26,7 @@ inline constexpr unsigned kIconIdPluginDosBox = 114;
 inline constexpr unsigned kIconIdPluginEverything = 115;
 inline constexpr unsigned kIconIdPluginFtp = 116;
 inline constexpr unsigned kIconIdPluginGitBash = 117;
-inline constexpr unsigned kIconIdPluginHomeAssistant = 118;
+inline constexpr unsigned kIconIdPluginWebConsoles = 118;
 inline constexpr unsigned kIconIdPluginInspector = 119;
 inline constexpr unsigned kIconIdPluginRcon = 120;
 inline constexpr unsigned kIconIdPluginRdp = 121;
@@ -46,7 +46,7 @@ inline unsigned PluginIconResourceId(const std::string& pluginId) {
     if (pluginId == "everything") return kIconIdPluginEverything;
     if (pluginId == "ftp") return kIconIdPluginFtp;
     if (pluginId == "gitbash") return kIconIdPluginGitBash;
-    if (pluginId == "homeassistant") return kIconIdPluginHomeAssistant;
+    if (pluginId == "webconsoles") return kIconIdPluginWebConsoles;
     if (pluginId == "inspector") return kIconIdPluginInspector;
     if (pluginId == "rcon") return kIconIdPluginRcon;
     if (pluginId == "rdp") return kIconIdPluginRdp;
@@ -74,7 +74,7 @@ inline unsigned SectionIconResourceId(const std::string& sectionName) {
     if (lower == "everything") return kIconIdPluginEverything;
     if (lower == "ftp" || lower == "sftp") return kIconIdPluginFtp;
     if (lower == "git bash" || lower == "git") return kIconIdPluginGitBash;
-    if (lower == "home assistant" || lower == "homeassistant") return kIconIdPluginHomeAssistant;
+    if (lower == "web consoles" || lower == "webconsoles") return kIconIdPluginWebConsoles;
     if (lower == "inspector") return kIconIdPluginInspector;
     if (lower == "rcon") return kIconIdPluginRcon;
     if (lower == "rdp") return kIconIdPluginRdp;

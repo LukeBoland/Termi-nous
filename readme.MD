@@ -1,6 +1,6 @@
 # Termi-nous
 
-A drop-down terminal for Windows. A bar of tabs and a terminal slide down from the top of the screen when you need them and back up when you don't. Each tab holds one kind of session: PowerShell, Command Prompt and WSL are built in, and 18 plugins add Git Bash, SSH, SFTP, FTP, TFTP, Telnet, Serial, RDP, VNC, Cloud & VMs, Containers, AI Agents, AI Assistant, DOSBox, RCON, Home Assistant, Output Inspector, Everything Search and Password Managers — all loadable and unloadable while Termi-nous runs.
+A drop-down terminal for Windows. A bar of tabs and a terminal slide down from the top of the screen when you need them and back up when you don't. Each tab holds one kind of session: PowerShell, Command Prompt and WSL are built in, and 18 plugins add Git Bash, SSH, SFTP, FTP, TFTP, Telnet, Serial, RDP, VNC, Cloud & VMs, Containers, AI Agents, AI Assistant, DOSBox, RCON, Web Consoles, Output Inspector, Everything Search and Password Managers — all loadable and unloadable while Termi-nous runs.
 
 Termi-nous is a native C++20 program built on ConPTY, Direct2D and DirectWrite. It uses no third-party libraries; next to the program it ships Microsoft's own build of ConPTY (`conpty.dll` and `OpenConsole.exe`, MIT-licensed, as Windows Terminal uses it; see [third_party/conpty](third_party/conpty/README.md)), and uses the older one built into Windows if they are missing.
 
@@ -17,7 +17,7 @@ Termi-nous is a native C++20 program built on ConPTY, Direct2D and DirectWrite. 
 - [Remote Desktop](#remote-desktop)
 - [VNC](#vnc)
 - [RCON (Game Servers)](#rcon-game-servers)
-- [Home Assistant](#home-assistant)
+- [Web Consoles](#web-consoles)
 - [AI Assistant](#ai-assistant)
 - [File transfers over serial and telnet](#file-transfers-over-serial-and-telnet)
 - [Output Inspector](#output-inspector)
@@ -49,7 +49,7 @@ Termi-nous is a native C++20 program built on ConPTY, Direct2D and DirectWrite. 
 - **Remote Desktop** (plugin): RDP sessions in an RDP tab, through Windows' own Remote Desktop control, in their panes, with production warnings and per-host timezones. See [Remote Desktop](#remote-desktop).
 - **VNC** (plugin): VNC sessions in a VNC tab, with a client of its own, in their panes, with production warnings and per-host timezones. See [VNC](#vnc).
 - **RCON (Game Servers)** (plugin): Source/Minecraft/Factorio/CS2/Ark RCON consoles in an RCON tab with saved servers, credentials, production warnings and per-server timezones. See [RCON (Game Servers)](#rcon-game-servers).
-- **Home Assistant** (plugin): embedded Lovelace dashboards (via WebView2) and quick entity controls in a Home Assistant tab, supporting saved credentials or directly stored Long-Lived Access Tokens. See [Home Assistant](#home-assistant).
+- **Web Consoles** (plugin): saved web pages for managing things (routers, NAS, hypervisors, iLO/iDRAC, Home Assistant), each opened in a pane with WebView2. See [Web Consoles](#web-consoles).
 - **Production warnings & per-server remote timezones:** mark any remote host/profile as Production to display a persistent high-contrast red **⚠ PRODUCTION** banner and header/border, and configure a per-server remote timezone (`UTC`, `America/New_York`, `Europe/London`, `Asia/Tokyo`, `UTC+9`, etc.) to show the host's local time as a large clock at the top right of its terminal area (and over Remote Desktop and VNC screens), hidden while the mouse is near it. See [Production warnings and remote timezones](#production-warnings-and-remote-timezones).
 - **Unified Settings & About screen:** scrollable vertical navigation rail with 24×24 icons uniting General, searchable Shortcuts, Plugins, About (GNU GPLv3 link, copyright and third-party licenses), and every loaded plugin's own settings tab.
 - **Updates** from the GitHub releases: *Check for Updates...* shows what changed, then downloads the installer, checks its SHA-256 and installs it, Termi-nous closing while it runs and starting again afterwards. It also looks when it starts, at most once a day, and says *Click here to update* when there is one. See [Updates](#updates).
@@ -173,7 +173,7 @@ WSL sessions are named after their distribution, PowerShell sessions after their
 - Drag to select. Hold `Alt` while dragging to select a block.
 - Right-click copies the selection, or pastes if there is none.
 - `Ctrl+Shift+V` pastes. One line copied with a line break after it, as password managers often copy a password, is pasted without the line break, so you press Enter yourself and no box asks first. Pasting several lines, or anything with escape sequences, asks first (`pasteWarnings`).
-- The cursor is a solid, blinking block only while typing goes to that session. When the keyboard is elsewhere (another program, a box of Termi-nous's own, or a Home Assistant dashboard or remote screen) it's an outline that doesn't blink.
+- The cursor is a solid, blinking block only while typing goes to that session. When the keyboard is elsewhere (another program, a box of Termi-nous's own, or a web console or remote screen) it's an outline that doesn't blink.
 - `Ctrl`+click opens a web address, or a file and line number in your editor.
 
 ## Command line
@@ -248,7 +248,7 @@ Termi-nous exposes a Windows UI Automation provider (`IRawElementProviderSimple`
 
 ## Production warnings and remote timezones
 
-Any remote host or profile (SSH, FTP, RDP, VNC, Telnet, Cloud & VMs, RCON, Home Assistant, or custom profiles in `settings.json`) can be configured with two safety and operational markers:
+Any remote host or profile (SSH, FTP, RDP, VNC, Telnet, Cloud & VMs, RCON, Web Consoles, or custom profiles in `settings.json`) can be configured with two safety and operational markers:
 
 - **Production warning (`"production": true`):** displays a persistent, high-contrast red **⚠ PRODUCTION** warning banner and header/border on the session (and a **PROD** pill in section submenus and the session launcher) so you never mistake a production system for dev or staging.
 - **Per-server remote timezone (`"timezone": "America/New_York"`):** accepts IANA names (`UTC`, `America/New_York`, `Europe/London`, `Australia/Darwin`, `Asia/Tokyo`, etc.: the hosts' Timezone lists offer the main city of every Windows time zone and others often picked, over 200 in all), Windows timezone names, or fixed UTC offsets (`UTC+9`, `UTC-05:30`), and displays the live remote local time, in large text, at the top right of the session's terminal area. That clock hides while the mouse is within 100 pixels of it (at 100% display scaling), so the text under it can be read, and comes back when the mouse moves away.
@@ -333,7 +333,7 @@ Plugins also open focused editor dialogs from their settings tabs, the command p
 - **Telnet Hosts:** telnet hosts, ports, production warnings and remote timezones.
 - **Serial Ports:** named serial configurations, with a fixed port or *Ask each time*.
 - **Cloud & VMs:** named cloud scopes (AWS profiles/regions, Azure subscriptions/resource groups/bastions, GCP projects/zones) and saved Cloud hosts.
-- **RCON Servers & Home Assistant Dashboards:** see [RCON (Game Servers)](#rcon-game-servers) and [Home Assistant](#home-assistant).
+- **RCON Servers & Web Consoles:** see [RCON (Game Servers)](#rcon-game-servers) and [Web Consoles](#web-consoles).
 - **TFTP Server:** see [TFTP server](#tftp-server).
 
 Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain comments and trailing commas. The dialog changes only the settings you change. Use *Reload settings.json* in the command palette after editing the file by hand. The open tabs are kept in `workspace.json` next to it.
@@ -374,7 +374,7 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `auditLogging` | `false` | Append timestamped session lifecycle and redacted command events to `audit.jsonl` (also per-profile) |
 | `connectionBooks` | `[]` | Shared JSONC connection book files synced on startup and via *Sync Shared Connection Books* |
 | `cloud` | `{}` | Settings for the Cloud & VMs plugin (`hyperv`, `awsSsm`, `azure`, `gcp`, `hypervMode`, `awsProfile`, `awsRegion`, `azureBastion`, `azureBastionResourceGroup`, `azureAuthType`, `azureUser`, `gcpProject`, `scopes`, `hosts`) |
-| `hosts`, `tunnels`, `telnetHosts`, `serialPorts`, `rdpHosts`, `vncHosts`, `ftpSites`, `rconHosts`, `homeAssistant`, `tftp` | | Written by the plugins' windows |
+| `hosts`, `tunnels`, `telnetHosts`, `serialPorts`, `rdpHosts`, `vncHosts`, `ftpSites`, `rconHosts`, `webConsoles`, `tftp` | | Written by the plugins' windows |
 | `disabledPlugins` | | Plugins not to load, by id, written by the Plugins page |
 | `profiles`, `defaults` | | Your own profiles, and settings they all share |
 | `schemes` | | Your own colour schemes. *Campbell*, *One Half Light*, *High Contrast* and *Dracula* are built in |
@@ -512,12 +512,22 @@ The *RCON* tab connects to Source RCON game servers (Minecraft, Counter-Strike 2
 - Save servers under *RCON Servers...* (or *Add a server...* in the RCON submenu) with host, port (default `25575` / `27015`), optional saved password reference (`vault:`, `cred:`, or password manager entry), production warning, and per-server remote timezone.
 - Supports multi-packet responses, command history, and masked password prompts if no credential reference is configured.
 
-## Home Assistant
+## Web Consoles
 
-The *Home Assistant* tab embeds your Home Assistant Lovelace dashboards directly inside Termi-nous panes using the Windows Edge WebView2 runtime (`homeassistant.dll`) alongside quick entity state inspection and service controls:
+The *Web Consoles* tab keeps the web pages you manage things with (a router, a NAS, Proxmox or ESXi, iLO or iDRAC, a printer, Home Assistant) one click away. Each opens in a Termi-nous pane with Windows' Edge WebView2 Runtime (`webconsoles.dll`), under a toolbar with *Back*, *Reload*, *Home* and *Open in Browser*. Sign-ins are remembered between sessions.
 
-- Configure dashboards in *Home Assistant Dashboards...* with the instance URL, dashboard path (e.g. `/lovelace/0`), optional production warning and remote timezone.
-- **Authentication:** authenticate using either a credential manager reference (`vault:`, `cred:`, 1Password, Bitwarden, KeePassXC, Keeper) **or** a directly saved Long-Lived Access Token (masked in the dialog with a *Show* toggle; automatically stripped when exporting a shared Connection Book).
+- Save pages in *Web Consoles...* (or *Add a web console...* in the tab's menu) with a name and the page's address (`http://` or `https://`, with any path). Each can be marked as a production system and given a timezone, like other hosts. *Web Page* in the menu opens an address once, without saving it.
+- **Self-signed certificates:** management pages often have a certificate Windows doesn't trust, which WebView2 refuses. Tick *Accept this server's certificate even if Windows doesn't trust it* on that page to open it anyway. Only the page's own host and port are excused, not other servers the page loads from, and the toolbar shows **⚠ Untrusted certificate accepted** for as long as the pane is open. Off by default. While Termi-nous runs, WebView2 remembers the accepted certificate for that host and port, so another page on the same server opened in the meantime gets it too.
+- Pages are saved under `webConsoles` in `settings.json`:
+
+  ```json
+  "webConsoles": [
+    { "name": "Proxmox", "url": "https://pve.lan:8006/", "acceptUntrustedCertificate": true, "production": true },
+    { "name": "Router", "url": "http://192.168.1.1/" }
+  ]
+  ```
+
+- **From the Home Assistant plugin:** Web Consoles replaced it. On its first start, its dashboards (`homeAssistantDashboards`) are copied to `webConsoles`, with the dashboard path and kiosk option made part of the address, and open tabs, hidden or reordered sections and a disabled plugin carry over. Quick Control and access tokens are gone; Home Assistant's own pages do the same. The old `homeAssistantDashboards` entry is left in `settings.json` (delete it if it holds a token).
 
 ## AI Assistant
 
@@ -615,7 +625,7 @@ Press `Ctrl+Shift+U` at a password prompt, find the entry, and choose *Type pass
 - **Dashlane,** through its CLI, `dcli`, logged in once in a terminal (`dcli sync`), with the master password kept by it as it offers to.
 - **Keeper,** through Keeper Commander's CLI (`keeper`), with persistent login turned on (`keeper shell`, then `this-device persistent_login on`). Set `"passwordManagers": { "keeperConfig": "C:\\path\\to\\config.json" }` if your Keeper config file isn't in the default location. Supports both v2 and v3 typed Keeper login/server/database/PAM records.
 
-A saved SSH, RDP, VNC, RCON or Home Assistant host or FTP site can also sign in with a password manager's entry (*Password from*, `keepass:...`, `bw:...` and so on; see [Remote Desktop](#remote-desktop)); for SSH, its tunnels' and files sidebar's password box offers to fill from it. You can also save new credentials directly into Windows Credential Manager (`cred:`), the built-in Secret Vault (`vault:`), or configured external password managers (1Password, Bitwarden, KeePassXC, Keeper) via **Save new...** in any credential chooser or **Save Credential...** in **Settings > Password Managers**.
+A saved SSH, RDP, VNC or RCON host or FTP site can also sign in with a password manager's entry (*Password from*, `keepass:...`, `bw:...` and so on; see [Remote Desktop](#remote-desktop)); for SSH, its tunnels' and files sidebar's password box offers to fill from it. You can also save new credentials directly into Windows Credential Manager (`cred:`), the built-in Secret Vault (`vault:`), or configured external password managers (1Password, Bitwarden, KeePassXC, Keeper) via **Save new...** in any credential chooser or **Save Credential...** in **Settings > Password Managers**.
 
 Choosing an entry is the approval for that one use. The password is typed into that session alone: not into other panes (it refuses while typing goes to all of them), not into the command history, not onto the clipboard, and never shown or saved. Buffers that held it are wiped. A program that shows what you type, such as a serial session with local echo, shows it as it would show your typing.
 
@@ -672,7 +682,7 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 | Remote Desktop | `rdp.dll` | The RDP tab: Remote Desktop sessions through Windows' own Remote Desktop control, in their panes, and the Remote Desktop Hosts window |
 | Password Managers | `vault.dll` | Typing and saving passwords across Windows Credential Manager, Secret Vault, 1Password, Bitwarden, KeePassXC, Dashlane and Keeper |
 | RCON | `rcon.dll` | The RCON tab: Source/Minecraft/Factorio/CS2/Ark game server RCON consoles and saved server manager |
-| Home Assistant | `homeassistant.dll` | The Home Assistant tab: embedded Lovelace dashboards (WebView2) and quick entity controls |
+| Web Consoles | `webconsoles.dll` | The Web Consoles tab: saved web pages for managing things, each in a WebView2 pane |
 | Serial | `serial.dll` | The Serial tab, saved serial configurations, the Serial Ports window, file transfers and the hex view |
 | SSH | `ssh.dll` | The SSH tab, saved hosts and those in `~/.ssh/config`, tunnels, remote files sidebar and PR diff SFTP sync |
 | Telnet | `telnet.dll` | The Telnet tab, its client, the Telnet Hosts window, file transfers and the hex view |
@@ -741,7 +751,7 @@ Before relying on this, know that:
 | `tests/xfer_peer.cpp` | A telnet server on loopback that sends and receives files, for testing transfers without a device |
 | `plugins/everything` | Searching with Everything (its IPC), answering Find Files through `SearchFiles` |
 | `plugins/gitbash` | Git Bash |
-| `plugins/homeassistant` | Home Assistant: embedded WebView2 Lovelace dashboards, quick entity controls, and long-lived token support |
+| `plugins/webconsoles` | Web Consoles: saved web pages in WebView2 panes, the self-signed certificate opt-in, and moving over Home Assistant dashboards |
 | `plugins/rcon` | RCON: Source/Minecraft/Factorio/CS2/Ark game server RCON protocol, sessions, and server manager |
 | `plugins/vault` | Password managers: reading and saving across Credential Manager, 1Password, Bitwarden, KeePassXC, Dashlane and Keeper |
 | `plugins/serial` | Serial ports: finding them, configurations, sessions and their window |
@@ -776,4 +786,4 @@ Copyright © 2026 Luke Boland. Termi-nous is licensed under the [GNU General Pub
 
 - **Microsoft Windows Console ConPTY** (`conpty.dll`, `OpenConsole.exe`): from [microsoft/terminal](https://github.com/microsoft/terminal), MIT-licensed ([third_party/conpty/LICENSE](third_party/conpty/LICENSE)).
 - **Microsoft Visual C++ Redistributable Runtime**: bundled in the Windows MSI installer under the Microsoft Visual Studio Software License Terms.
-- **Icons & Brand Marks**: Git, Home Assistant, and Docker icons are adapted from [Simple Icons](https://simpleicons.org) (CC0 1.0 Universal); the Git Logo by Jason Long is licensed under CC BY 3.0; original generic shell, protocol, and utility icons are Copyright © 2026 Luke Boland (`GPL-3.0-or-later`). All third-party product names and trademarks belong to their respective owners.
+- **Icons & Brand Marks**: Git and Docker icons are adapted from [Simple Icons](https://simpleicons.org) (CC0 1.0 Universal); the Git Logo by Jason Long is licensed under CC BY 3.0; original generic shell, protocol, and utility icons are Copyright © 2026 Luke Boland (`GPL-3.0-or-later`). All third-party product names and trademarks belong to their respective owners.

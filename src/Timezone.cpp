@@ -358,7 +358,7 @@ bool IsPlausibleIanaName(const std::string& s) {
 bool IsRemoteKind(const std::string& kind) {
     const std::string k = Lower(Trim(kind));
     return k == "ssh" || k == "rdp" || k == "vnc" || k == "telnet" || k == "ftp" || k == "cloud" ||
-           k == "vm" || k == "remote" || k == "rcon" || k == "homeassistant";
+           k == "vm" || k == "remote" || k == "rcon" || k == "web";
 }
 
 bool ParseFixedOffsetMinutes(const std::string& tz, int& offsetMinutesOut) {

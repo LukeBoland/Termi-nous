@@ -129,7 +129,7 @@ bool KeyboardInside(HWND window) {
 }  // namespace
 
 // Hides an embedded window. If it had the keyboard, the keyboard goes back to the terminal: Windows leaves it with a
-// hidden window, where typing would go unseen (into a Home Assistant dashboard or a remote computer). While another
+// hidden window, where typing would go unseen (into a web console or a remote computer). While another
 // program is in front, the keyboard isn't moved; Termi-nous just doesn't give it back to the hidden window later.
 void AppWindow::HideEmbedded(HWND window) {
     const bool hadKeyboard = KeyboardInside(window);

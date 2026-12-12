@@ -234,7 +234,7 @@ typedef struct TnSettingsAction {
 } TnSettingsAction;
 
 typedef struct TnSettingsTab {
-    const char* title;               /* vertical tab caption, e.g. "SSH", "Home Assistant", "RCON" */
+    const char* title;               /* vertical tab caption, e.g. "SSH", "Web Consoles", "RCON" */
     const char* subtitle;            /* heading / summary sentence shown above the settings list */
     const char* details;             /* optional multi-line notes or hints shown below the list (or NULL) */
     const TnSettingsItem* items;     /* live settings / status rows (or NULL) */

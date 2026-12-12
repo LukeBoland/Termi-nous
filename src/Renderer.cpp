@@ -46,7 +46,7 @@ uint32_t KindBadgeColor(const std::string& kind) {
     if (kind == "serial") return 0x8E44AD;
     if (kind == "remote") return 0x16A085;
     if (kind == "rcon") return 0x10B981;
-    if (kind == "homeassistant") return 0x18BCF2;
+    if (kind == "web") return 0x18BCF2;
     return 0x2D7DD2;
 }
 

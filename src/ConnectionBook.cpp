@@ -73,7 +73,7 @@ bool ReadFileUtf8(const std::wstring& path, std::string& textOut, std::string& e
 const std::vector<std::string>& ConnectionBookKeys() {
     static const std::vector<std::string> kKeys = {
         "hosts", "tunnels", "rdpHosts", "vncHosts", "telnetHosts", "serialPorts", "ftpSites",
-        "rconServers", "homeAssistantDashboards", "commands",
+        "rconServers", "webConsoles", "homeAssistantDashboards", "commands",
     };
     return kKeys;
 }

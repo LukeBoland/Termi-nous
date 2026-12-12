@@ -28,7 +28,7 @@
 #include "../plugins/dosbox/DosBox.h"
 #include "../plugins/everything/EverythingIpc.h"
 #include "../plugins/ftp/FtpCore.h"
-#include "../plugins/homeassistant/HaCore.h"
+#include "../plugins/webconsoles/WcCore.h"
 #include "../plugins/inspector/Structured.h"
 #include "../plugins/rcon/RconCore.h"
 #include "../plugins/rdp/RdpHosts.h"
@@ -549,16 +549,17 @@ inline void Rcon(const uint8_t* data, size_t size) {
     }
 }
 
-inline void HomeAssistant(const uint8_t* data, size_t size) {
+inline void WebConsoles(const uint8_t* data, size_t size) {
     const std::string text = Str(data, size);
-    tn::ha::HaUrlParts parts;
-    (void)tn::ha::ParseUrlComponents(text, parts);
-    std::string err;
-    (void)tn::ha::ParseHaStates(text, &err);
+    tn::wc::UrlParts parts;
+    (void)tn::wc::ParseUrl(text, parts);
+    const tn::wc::WebConsole page{"Page", "https://pve.lan:8006/", false, "", true};
+    (void)tn::wc::MayAcceptUntrustedCertificate(page, text);
     tn::Json root;
     if (tn::Json::Parse(text, root)) {
         std::vector<std::string> w;
-        (void)tn::ha::LoadHaDashboards(root, &w);
+        (void)tn::wc::LoadWebConsoles(root, &w);
+        (void)tn::wc::MigrateHomeAssistantDashboards(root, &w);
     }
 }
 
@@ -711,9 +712,9 @@ inline const std::vector<Target>& Targets() {
          {tn::rcon::EncodePacket(1, tn::rcon::kAuthResponse, "") +
               tn::rcon::EncodePacket(2, tn::rcon::kResponseValue, "\xC2\xA7" "aPlayers: \xC2\xA7l3\xC2\xA7r"),
           R"([{"name":"SMP","host":"mc.example.com","port":25575,"production":true,"timezone":"UTC"}])"}},
-        {"homeassistant", HomeAssistant,
-         {"https://ha.example.com:8123/lovelace/0",
-          R"([{"entity_id":"light.desk","state":"on","attributes":{"friendly_name":"Desk"}}])",
+        {"webconsoles", WebConsoles,
+         {"https://pve.lan:8006/api2/json",
+          R"([{"name":"NAS","url":"https://nas.local:5001/","acceptUntrustedCertificate":true,"production":true}])",
           R"([{"name":"Home","url":"http://homeassistant.local:8123","dashboardPath":"/lovelace/0","kioskMode":true}])"}},
         {"pr-sync", PrSync,
          {R"({"files":[{"path":"src/main.cpp","status":"modified"},{"path":"../bad","status":"added"}]})",

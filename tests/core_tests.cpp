@@ -55,7 +55,7 @@
 #include "../plugins/assistant/AiCore.h"
 #include "../plugins/assistant/Markdown.h"
 #include "../plugins/rcon/RconCore.h"
-#include "../plugins/homeassistant/HaCore.h"
+#include "../plugins/webconsoles/WcCore.h"
 #include "../plugins/ssh/PrSync.h"
 #include "../src/BannerLayout.h"
 #include "../src/Autostart.h"
@@ -7303,84 +7303,108 @@ static void TestRcon() {
     CHECK(warnings.empty() && loaded.size() == 1 && loaded[0] == srv);
 }
 
-static void TestHomeAssistant() {
-    using namespace tn::ha;
+static void TestWebConsoles() {
+    using namespace tn::wc;
 
-    CHECK(IsRemoteKind("homeassistant"));
+    CHECK(IsRemoteKind("web"));
 
-    HaUrlParts parts;
-    CHECK(ParseUrlComponents("http://homeassistant.local:8123", parts));
-    CHECK(!parts.https && parts.host == "homeassistant.local" && parts.port == 8123 && parts.basePath.empty());
-    CHECK(ParseUrlComponents("https://ha.example.com/sub/", parts));
-    CHECK(parts.https && parts.host == "ha.example.com" && parts.port == 443 && parts.basePath == "/sub");
-    CHECK(ParseUrlComponents("http://[::1]:8123", parts));
-    CHECK(parts.host == "::1" && parts.port == 8123);
-
-    for (const char* badUrl : {"", "javascript:alert(1)", "file:///C:/Windows", "ftp://ha.local",
-                               "http://user:pass@ha.local:8123", "http://ha.local:99999", "http://ha local:8123"}) {
-        CHECK(!ParseUrlComponents(badUrl, parts));
+    UrlParts parts;
+    CHECK(ParseUrl("http://homeassistant.local:8123", parts));
+    CHECK(!parts.https && parts.host == "homeassistant.local" && parts.port == 8123);
+    CHECK(ParseUrl("https://NAS.Example.com/webman/index.cgi?x=1#top", parts));
+    CHECK(parts.https && parts.host == "nas.example.com" && parts.port == 443);
+    CHECK(ParseUrl("https://[fe80::1]:8006/", parts));
+    CHECK(parts.https && parts.host == "fe80::1" && parts.port == 8006);
+    CHECK(ParseUrl("https://192.168.1.1?page=status", parts) && parts.host == "192.168.1.1");
+    for (const char* badUrl : {"", "javascript:alert(1)", "file:///C:/Windows", "ftp://nas.local",
+                               "https://admin:secret@router.lan/", "http://nas.local:99999", "http://nas local/"}) {
+        CHECK(!ParseUrl(badUrl, parts));
     }
 
-    HaDashboard d;
-    d.name = "Home Prod";
-    d.url = "https://ha.example.com/";
-    d.dashboardPath = "/dashboard-energy/0";
-    d.token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.test_token";
-    d.tokenFrom = "vault:ha_token";
-    d.kioskMode = true;
-    d.production = true;
-    d.timezone = "Europe/London";
-    CHECK(ValidateHaDashboard(d).empty());
-    CHECK(BuildDashboardUrl(d) == "https://ha.example.com/dashboard-energy/0?kiosk");
-    d.dashboardPath = "/lovelace/0?edit=0#top";
-    CHECK(BuildDashboardUrl(d) == "https://ha.example.com/lovelace/0?edit=0&kiosk#top");
-    d.dashboardPath = "/dashboard-energy/0";
+    WebConsole page;
+    page.name = "Proxmox";
+    page.url = "  https://pve.lan:8006/#v1:0:18:4  ";
+    page.acceptUntrustedCertificate = true;
+    page.production = true;
+    page.timezone = "Europe/London";
+    CHECK(ValidateWebConsole(page).empty());
+    CHECK(NormalizeUrl(page.url) == "https://pve.lan:8006/#v1:0:18:4");
 
-    HaDashboard badDash = d;
-    badDash.dashboardPath = "/../secret";
-    CHECK(!ValidateHaDashboard(badDash).empty());
-    badDash = d;
-    badDash.token = "has space";
-    CHECK(!ValidateHaDashboard(badDash).empty());
+    WebConsole bad = page;
+    bad.name.clear();
+    CHECK(!ValidateWebConsole(bad).empty());
+    bad = page;
+    bad.url = "http://pve.lan:8006/";  // no certificate to accept over http
+    CHECK(!ValidateWebConsole(bad).empty());
+    bad.acceptUntrustedCertificate = false;
+    CHECK(ValidateWebConsole(bad).empty());
+    bad = page;
+    bad.timezone = "UTC+15:00";
+    CHECK(!ValidateWebConsole(bad).empty());
 
+    // Saved and loaded unchanged; a second page with the same name, or a bad one, is skipped with a warning.
     Json arr = Json::MakeArray();
-    arr.push(HaDashboardToJson(d));
+    arr.push(WebConsoleToJson(page));
+    arr.push(WebConsoleToJson(page));
+    Json broken = Json::MakeObject();
+    broken.set("name", Json("Broken"));
+    broken.set("url", Json("ftp://x"));
+    arr.push(broken);
     std::vector<std::string> warnings;
-    const auto loaded = LoadHaDashboards(arr, &warnings);
-    CHECK(warnings.empty() && loaded.size() == 1 && loaded[0].name == d.name &&
-          loaded[0].url == "https://ha.example.com" && loaded[0].dashboardPath == d.dashboardPath &&
-          loaded[0].token == d.token && loaded[0].tokenFrom == d.tokenFrom && loaded[0].kioskMode &&
-          loaded[0].production && loaded[0].timezone == "Europe/London");
+    auto loaded = LoadWebConsoles(arr, &warnings);
+    page.url = NormalizeUrl(page.url);
+    CHECK(loaded.size() == 1 && loaded[0] == page);
+    CHECK(warnings.size() == 2);
+    CHECK(!WebConsoleToJson(WebConsole{"Router", "https://192.168.1.1"}).has("acceptUntrustedCertificate"));
 
-    // Exporting a shared connection book strips direct "token" values automatically.
-    Json settingsRoot = Json::MakeObject();
-    settingsRoot.set("homeAssistantDashboards", arr);
-    const Json book = BuildConnectionBook(settingsRoot, "Share");
-    CHECK(book["homeAssistantDashboards"].isArray() && book["homeAssistantDashboards"].size() == 1);
-    CHECK(!book["homeAssistantDashboards"].at(0).has("token"));
+    // The certificate exception covers the page's own https host and port, nothing else.
+    CHECK(MayAcceptUntrustedCertificate(page, "https://pve.lan:8006/api2/json/version"));
+    CHECK(MayAcceptUntrustedCertificate(page, "https://PVE.LAN:8006/"));
+    CHECK(!MayAcceptUntrustedCertificate(page, "https://pve.lan/"));           // another port
+    CHECK(!MayAcceptUntrustedCertificate(page, "https://pve.lan.evil.com:8006/"));
+    CHECK(!MayAcceptUntrustedCertificate(page, "https://cdn.example.com/lib.js"));
+    CHECK(!MayAcceptUntrustedCertificate(page, "not an address"));
+    WebConsole strict = page;
+    strict.acceptUntrustedCertificate = false;
+    CHECK(!MayAcceptUntrustedCertificate(strict, "https://pve.lan:8006/"));
+    WebConsole defaultPort{"Router", "https://192.168.1.1/", false, "", true};
+    CHECK(MayAcceptUntrustedCertificate(defaultPort, "https://192.168.1.1:443/cgi-bin/luci"));
+    CHECK(!MayAcceptUntrustedCertificate(defaultPort, "https://192.168.1.10/"));
 
-    // REST API entity parsing & service helpers.
-    CHECK(ValidateHaEntityId("light.living_room"));
-    CHECK(!ValidateHaEntityId("light.Living Room"));
-    CHECK(!ValidateHaEntityId("../etc/passwd"));
-    CHECK(ServiceForAction("light", "toggle") == "toggle");
-    CHECK(ServiceForAction("lock", "on") == "lock");
-    CHECK(ServiceForAction("lock", "off") == "unlock");
-    CHECK(ServiceForAction("cover", "on") == "open_cover");
-    CHECK(ServiceForAction("sensor", "toggle").empty());
-    CHECK(BuildHaServicePayload("light.desk").find("\"entity_id\":\"light.desk\"") != std::string::npos);
+    // The Home Assistant plugin's dashboards become pages: base address, path and kiosk in one address, no token.
+    Json old;
+    CHECK(Json::Parse(R"([
+        {"name":"Home","url":"https://ha.example.com/","dashboardPath":"/dashboard-energy/0","kioskMode":true,
+         "token":"eyJ.secret","production":true,"timezone":"Europe/London"},
+        {"name":"Default","url":"http://homeassistant.local:8123"},
+        {"name":"Hash","url":"http://ha.lan:8123","dashboardPath":"lovelace/0?edit=0#top","kioskMode":true},
+        {"name":"Bad","url":"ftp://ha.lan"}
+    ])", old));
+    warnings.clear();
+    const auto migrated = MigrateHomeAssistantDashboards(old, &warnings);
+    CHECK(migrated.size() == 3 && warnings.size() == 1);
+    CHECK(migrated[0].name == "Home" && migrated[0].url == "https://ha.example.com/dashboard-energy/0?kiosk" &&
+          migrated[0].production && migrated[0].timezone == "Europe/London" && !migrated[0].acceptUntrustedCertificate);
+    CHECK(migrated[1].url == "http://homeassistant.local:8123/lovelace/0");
+    CHECK(migrated[2].url == "http://ha.lan:8123/lovelace/0?edit=0&kiosk#top");
+    CHECK(MigrateHomeAssistantDashboards(Json()).empty());
 
-    const std::string statesJson = R"([
-        {"entity_id":"sensor.temp","state":"22.4","attributes":{"friendly_name":"Office Temp","unit_of_measurement":"C"}},
-        {"entity_id":"light.desk","state":"on","attributes":{"friendly_name":"Desk Lamp"}},
-        {"entity_id":"INVALID ID","state":"bad"}
-    ])";
-    std::string err;
-    const auto entities = ParseHaStates(statesJson, &err);
-    CHECK(err.empty() && entities.size() == 2);
-    // Controllable domains are sorted first.
-    CHECK(entities[0].entityId == "light.desk" && entities[0].friendlyName == "Desk Lamp");
-    CHECK(entities[1].entityId == "sensor.temp" && entities[1].unit == "C");
+    // Settings written for the Home Assistant plugin carry over to Web Consoles.
+    Json root;
+    CHECK(Json::Parse(R"({"disabledPlugins":["homeassistant","vnc"],"hiddenSections":["Home Assistant"],
+                          "sectionOrder":["SSH","Home Assistant"]})", root));
+    const Settings s = ParseSettings(root);
+    CHECK(s.disabledPlugins == std::vector<std::string>({"webconsoles", "vnc"}));
+    CHECK(s.hiddenSections == std::vector<std::string>({"Web Consoles"}));
+    CHECK(s.sectionOrder == std::vector<std::string>({"SSH", "Web Consoles"}));
+    Settings withPage;
+    Profile p;
+    p.name = "Home";
+    p.plugin = "webconsoles";
+    p.guid = "plugin:webconsoles:page:Home";
+    withPage.profiles.push_back(p);
+    const Profile* found = withPage.FindProfile("plugin:homeassistant:dashboard:Home");
+    CHECK(found && found->guid == "plugin:webconsoles:page:Home");
 }
 
 static void TestPrSshSync() {
@@ -7540,7 +7564,7 @@ int main() {
     TestProductionAndRemoteTimezones();
     TestCloudProfilesAndProduction();
     TestRcon();
-    TestHomeAssistant();
+    TestWebConsoles();
     TestPrSshSync();
     TestShellPaths();
     TestFallbackSearch();

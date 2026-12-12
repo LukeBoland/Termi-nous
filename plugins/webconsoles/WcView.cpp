@@ -1,4 +1,4 @@
-#include "HaView.h"
+#include "WcView.h"
 
 #include <objbase.h>
 #include <shellapi.h>
@@ -11,25 +11,25 @@
 
 #include "Utf.h"
 
-namespace tn::ha {
+namespace tn::wc {
 
 namespace {
 
-constexpr wchar_t kClass[] = L"TermiNousHaView";
-constexpr wchar_t kHostClass[] = L"TermiNousHaHost";
+constexpr wchar_t kClass[] = L"TermiNousWebConsoleView";
+constexpr wchar_t kHostClass[] = L"TermiNousWebConsoleHost";
 
 enum : int {
     kIdBack = 1001,
     kIdReload = 1002,
     kIdHome = 1003,
-    kIdEntities = 1004,
-    kIdBrowser = 1005,
+    kIdBrowser = 1004,
 };
 
 constexpr COLORREF kToolbarBg = RGB(24, 28, 36);
 constexpr COLORREF kCanvasBg = RGB(16, 19, 25);
 constexpr COLORREF kTextColor = RGB(224, 232, 240);
 constexpr COLORREF kMutedColor = RGB(148, 163, 184);
+constexpr COLORREF kWarningColor = RGB(251, 191, 36);
 
 // --- Minimal frozen COM ABI definitions for Microsoft Edge WebView2 (v1.0) ---
 // Avoids bundling any third-party SDK/NuGet packages while talking directly to the system WebView2 Runtime.
@@ -135,6 +135,80 @@ struct ICoreWebView2Settings : IUnknown {
     virtual HRESULT STDMETHODCALLTYPE put_IsStatusBarEnabled(BOOL) = 0;
     virtual HRESULT STDMETHODCALLTYPE get_AreDevToolsEnabled(BOOL*) = 0;
     virtual HRESULT STDMETHODCALLTYPE put_AreDevToolsEnabled(BOOL) = 0;
+};
+
+// The certificate-error event, added in ICoreWebView2_14 (WebView2 Runtime 1.0.1245 and later). Only that
+// interface's three methods are used, so they're called through their slots in its table rather than declaring the
+// 103 methods ICoreWebView2 to _13 add before them: 3 from IUnknown, 58 from ICoreWebView2, 45 from _2 to _13.
+constexpr GUID kIidCoreWebView2_14 = {
+    0x6daa4f10, 0x4a90, 0x4753, {0x88, 0x98, 0x77, 0xc5, 0xdf, 0x53, 0x41, 0x65}};
+constexpr size_t kSlotAddServerCertificateErrorDetected = 3 + 58 + 45;
+constexpr size_t kSlotRemoveServerCertificateErrorDetected = kSlotAddServerCertificateErrorDetected + 1;
+
+struct ICoreWebView2ServerCertificateErrorDetectedEventArgs : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE get_ErrorStatus(int* status) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_RequestUri(LPWSTR* uri) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_ServerCertificate(IUnknown** certificate) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_Action(int* action) = 0;
+    virtual HRESULT STDMETHODCALLTYPE put_Action(int action) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetDeferral(IUnknown** deferral) = 0;
+};
+
+struct ICoreWebView2ServerCertificateErrorDetectedEventHandler : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2* sender,
+                                             ICoreWebView2ServerCertificateErrorDetectedEventArgs* args) = 0;
+};
+
+constexpr GUID kIidCertificateErrorHandler = {
+    0x969b3a26, 0xd85e, 0x4795, {0x81, 0x99, 0xfe, 0xf5, 0x73, 0x44, 0xda, 0x22}};
+constexpr int kCertificateActionAlwaysAllow = 0;  // COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW
+
+using AddCertificateHandlerFn = HRESULT(STDMETHODCALLTYPE*)(IUnknown* self,
+                                                             ICoreWebView2ServerCertificateErrorDetectedEventHandler*,
+                                                             int64_t* token);
+using RemoveCertificateHandlerFn = HRESULT(STDMETHODCALLTYPE*)(IUnknown* self, int64_t token);
+
+template <typename Fn>
+Fn Slot(IUnknown* object, size_t slot) {
+    return reinterpret_cast<Fn>((*reinterpret_cast<void***>(object))[slot]);
+}
+
+class CertificateErrorHandler final : public ICoreWebView2ServerCertificateErrorDetectedEventHandler {
+public:
+    CertificateErrorHandler(std::shared_ptr<std::atomic<bool>> alive, std::function<bool(const std::string&)> accept)
+        : alive_(std::move(alive)), accept_(std::move(accept)) {}
+
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == IID_IUnknown || riid == kIidCertificateErrorHandler) {
+            *ppv = static_cast<ICoreWebView2ServerCertificateErrorDetectedEventHandler*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return ++refs_; }
+    STDMETHODIMP_(ULONG) Release() override {
+        const ULONG n = --refs_;
+        if (n == 0) delete this;
+        return n;
+    }
+    // Leaves the action alone (the WebView2 default: refuse the page) unless `accept_` excuses the address.
+    STDMETHODIMP Invoke(ICoreWebView2*, ICoreWebView2ServerCertificateErrorDetectedEventArgs* args) override {
+        if (!args || !alive_ || !alive_->load() || !accept_) return S_OK;
+        LPWSTR uri = nullptr;
+        if (FAILED(args->get_RequestUri(&uri)) || !uri) return S_OK;
+        const std::string address = WideToUtf8(uri);
+        CoTaskMemFree(uri);
+        if (accept_(address)) args->put_Action(kCertificateActionAlwaysAllow);
+        return S_OK;
+    }
+
+private:
+    std::atomic<ULONG> refs_{1};
+    std::shared_ptr<std::atomic<bool>> alive_;
+    std::function<bool(const std::string&)> accept_;
 };
 
 constexpr GUID kIidEnvHandler = {
@@ -278,7 +352,12 @@ std::wstring FindEmbeddedWebViewDll() {
 std::wstring WebViewUserDataDir() {
     wchar_t localApp[MAX_PATH] = {};
     if (GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH) > 0) {
-        std::wstring dir = std::wstring(localApp) + L"\\Termi-nous\\WebView2\\HomeAssistant";
+        std::wstring dir = std::wstring(localApp) + L"\\Termi-nous\\WebView2\\WebConsoles";
+        // Pages opened by the Home Assistant plugin before it became Web Consoles kept their sign-ins here.
+        const std::wstring old = std::wstring(localApp) + L"\\Termi-nous\\WebView2\\HomeAssistant";
+        if (GetFileAttributesW(dir.c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW(old.c_str()) != INVALID_FILE_ATTRIBUTES)
+            MoveFileExW(old.c_str(), dir.c_str(), 0);
         SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
         return dir;
     }
@@ -299,16 +378,24 @@ int ToolbarHeight(HWND hwnd) {
 
 }  // namespace
 
-struct HaView::WebViewState {
+struct WebConsoleView::WebViewState {
     bool comOwned = false;
     HMODULE dll = nullptr;
     ICoreWebView2Environment* env = nullptr;
     ICoreWebView2Controller* controller = nullptr;
     ICoreWebView2* webview = nullptr;
+    IUnknown* webview14 = nullptr;  // ICoreWebView2_14, while the certificate-error handler is registered
+    int64_t certificateToken = 0;
 
     ~WebViewState() { ReleaseAll(); }
 
     void ReleaseAll() {
+        if (webview14) {
+            Slot<RemoveCertificateHandlerFn>(webview14, kSlotRemoveServerCertificateErrorDetected)(webview14,
+                                                                                                certificateToken);
+            webview14->Release();
+            webview14 = nullptr;
+        }
         if (webview) {
             webview->Release();
             webview = nullptr;
@@ -333,23 +420,22 @@ struct HaView::WebViewState {
     }
 };
 
-HaView::HaView(HaDashboard dashboard, OnStatus onStatus, OnQuickControl onQuickControl)
-    : dashboard_(std::move(dashboard)),
-      homeUrl_(BuildDashboardUrl(dashboard_)),
+WebConsoleView::WebConsoleView(WebConsole page, OnStatus onStatus)
+    : page_(std::move(page)),
+      homeUrl_(NormalizeUrl(page_.url)),
       onStatus_(std::move(onStatus)),
-      onQuickControl_(std::move(onQuickControl)),
       alive_(std::make_shared<std::atomic<bool>>(true)),
       wv_(std::make_unique<WebViewState>()) {}
 
-HaView::~HaView() { Close(); }
+WebConsoleView::~WebConsoleView() { Close(); }
 
-void HaView::UnregisterWindowClass() {
+void WebConsoleView::UnregisterWindowClass() {
     HINSTANCE mod = ThisModule();
     UnregisterClassW(kClass, mod);
     UnregisterClassW(kHostClass, mod);
 }
 
-bool HaView::Start(HWND owner, std::string& error) {
+bool WebConsoleView::Start(HWND owner, std::string& error) {
     HINSTANCE mod = ThisModule();
     WNDCLASSEXW wc{sizeof(wc)};
     if (!GetClassInfoExW(mod, kClass, &wc)) {
@@ -361,7 +447,7 @@ bool HaView::Start(HWND owner, std::string& error) {
         wc.hbrBackground = nullptr;
         wc.lpszClassName = kClass;
         if (!RegisterClassExW(&wc)) {
-            error = "Could not register the Home Assistant view window class.";
+            error = "Could not register the web console window class.";
             return false;
         }
     }
@@ -377,13 +463,13 @@ bool HaView::Start(HWND owner, std::string& error) {
     }
 
     bgBrush_ = CreateSolidBrush(kCanvasBg);
-    const std::wstring title = Utf8ToWide("Home Assistant - " + dashboard_.name);
+    const std::wstring title = Utf8ToWide("Web Console - " + page_.name);
     RECT around{100, 100, 960, 720};
     if (owner) GetWindowRect(owner, &around);
     hwnd_ = CreateWindowExW(0, kClass, title.c_str(), WS_OVERLAPPEDWINDOW, around.left + 40, around.top + 40, 860, 620,
                             owner, nullptr, mod, this);
     if (!hwnd_) {
-        error = "Could not create the Home Assistant dashboard window.";
+        error = "Could not create the web console window.";
         return false;
     }
 
@@ -391,7 +477,7 @@ bool HaView::Start(HWND owner, std::string& error) {
     return true;
 }
 
-void HaView::Close() {
+void WebConsoleView::Close() {
     if (alive_) alive_->store(false);
     if (wv_) wv_->ReleaseAll();
     if (hwnd_) {
@@ -409,14 +495,14 @@ void HaView::Close() {
     }
 }
 
-void HaView::GoBack() {
+void WebConsoleView::GoBack() {
     if (wv_ && wv_->webview) {
         BOOL can = FALSE;
         if (SUCCEEDED(wv_->webview->get_CanGoBack(&can)) && can) wv_->webview->GoBack();
     }
 }
 
-void HaView::Reload() {
+void WebConsoleView::Reload() {
     if (wv_ && wv_->webview) {
         wv_->webview->Reload();
     } else if (webViewFailed_) {
@@ -425,23 +511,50 @@ void HaView::Reload() {
     }
 }
 
-void HaView::GoHome() {
+void WebConsoleView::GoHome() {
     if (wv_ && wv_->webview) wv_->webview->Navigate(Utf8ToWide(homeUrl_).c_str());
 }
 
-void HaView::OpenInBrowser() {
+void WebConsoleView::OpenInBrowser() {
     if (!homeUrl_.empty())
         ShellExecuteW(hwnd_, L"open", Utf8ToWide(homeUrl_).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
-void HaView::SetStatusText(const std::string& text) {
+void WebConsoleView::WatchCertificateErrors() {
+    void* v14 = nullptr;
+    if (FAILED(wv_->webview->QueryInterface(kIidCoreWebView2_14, &v14)) || !v14) {
+        SetStatusText("This WebView2 Runtime is too old to accept an untrusted certificate; update it from "
+                      "https://go.microsoft.com/fwlink/p/?LinkId=2124703.");
+        return;
+    }
+    auto* webview14 = static_cast<IUnknown*>(v14);
+    auto* handler = new CertificateErrorHandler(alive_, [this](const std::string& address) {
+        if (!MayAcceptUntrustedCertificate(page_, address)) return false;
+        if (!certificateAccepted_) {
+            certificateAccepted_ = true;
+            SetStatusText("Accepted the untrusted certificate of " + address);
+        }
+        return true;
+    });
+    const HRESULT hr = Slot<AddCertificateHandlerFn>(webview14, kSlotAddServerCertificateErrorDetected)(
+        webview14, handler, &wv_->certificateToken);
+    handler->Release();
+    if (FAILED(hr)) {
+        webview14->Release();
+        SetStatusText("Couldn't watch for certificate errors, so an untrusted certificate will be refused.");
+        return;
+    }
+    wv_->webview14 = webview14;
+}
+
+void WebConsoleView::SetStatusText(const std::string& text) {
     statusText_ = text;
     if (onStatus_) onStatus_(text);
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-void HaView::StartWebView() {
-    SetStatusText("Loading Home Assistant (" + homeUrl_ + ")...");
+void WebConsoleView::StartWebView() {
+    SetStatusText("Loading " + homeUrl_ + "...");
     const HRESULT coHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (coHr == S_OK || coHr == S_FALSE) wv_->comOwned = true;
 
@@ -455,7 +568,7 @@ void HaView::StartWebView() {
     wv_->dll = LoadLibraryW(dllPath.c_str());
     if (!wv_->dll) {
         webViewFailed_ = true;
-        SetStatusText("Could not load Edge WebView2 Runtime. Click 'Open in Browser' to view the dashboard.");
+        SetStatusText("Could not load Edge WebView2 Runtime. Click 'Open in Browser' to view the page.");
         return;
     }
 
@@ -485,12 +598,13 @@ void HaView::StartWebView() {
             wv_->controller = ctrl;
             wv_->controller->AddRef();
             if (SUCCEEDED(ctrl->get_CoreWebView2(&wv_->webview)) && wv_->webview) {
-                // The dashboard is not a browser: keep Ctrl+Shift+J/I/C, F12 and "Inspect" from opening DevTools.
+                // The pane is not a browser: keep Ctrl+Shift+J/I/C, F12 and "Inspect" from opening DevTools.
                 IUnknown* settings = nullptr;
                 if (SUCCEEDED(wv_->webview->get_Settings(&settings)) && settings) {
                     static_cast<ICoreWebView2Settings*>(settings)->put_AreDevToolsEnabled(FALSE);
                     settings->Release();
                 }
+                if (page_.acceptUntrustedCertificate) WatchCertificateErrors();
                 webViewReady_ = true;
                 ShowWindow(hostPanel_, SW_SHOW);
                 Layout();
@@ -518,19 +632,19 @@ void HaView::StartWebView() {
     }
 }
 
-LRESULT CALLBACK HaView::Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+LRESULT CALLBACK WebConsoleView::Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (msg == WM_NCCREATE) {
         auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
-        auto* self = static_cast<HaView*>(cs->lpCreateParams);
+        auto* self = static_cast<WebConsoleView*>(cs->lpCreateParams);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
         self->hwnd_ = hwnd;
         return TRUE;
     }
-    auto* self = reinterpret_cast<HaView*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    auto* self = reinterpret_cast<WebConsoleView*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     return self ? self->Handle(msg, wParam, lParam) : DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-LRESULT HaView::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
+LRESULT WebConsoleView::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CREATE: {
             const UINT dpi = GetDpiForWindow(hwnd_);
@@ -550,7 +664,6 @@ LRESULT HaView::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
             btnBack_ = makeBtn(L"Back", kIdBack);
             btnReload_ = makeBtn(L"Reload", kIdReload);
             btnHome_ = makeBtn(L"Home", kIdHome);
-            btnEntities_ = makeBtn(L"Quick Control", kIdEntities);
             btnBrowser_ = makeBtn(L"Open in Browser", kIdBrowser);
 
             hostPanel_ = CreateWindowExW(0, kHostClass, L"", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 100,
@@ -572,9 +685,6 @@ LRESULT HaView::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
                 case kIdBack: GoBack(); return 0;
                 case kIdReload: Reload(); return 0;
                 case kIdHome: GoHome(); return 0;
-                case kIdEntities:
-                    if (onQuickControl_) onQuickControl_();
-                    return 0;
                 case kIdBrowser: OpenInBrowser(); return 0;
             }
             break;
@@ -597,7 +707,7 @@ LRESULT HaView::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcW(hwnd_, msg, wParam, lParam);
 }
 
-void HaView::Layout() {
+void WebConsoleView::Layout() {
     if (!hwnd_) return;
     RECT rc{};
     GetClientRect(hwnd_, &rc);
@@ -616,7 +726,6 @@ void HaView::Layout() {
     place(btnBack_, 48);
     place(btnReload_, 58);
     place(btnHome_, 52);
-    place(btnEntities_, 92);
     place(btnBrowser_, 106);
 
     const int contentW = std::max(0, static_cast<int>(rc.right - rc.left));
@@ -631,7 +740,7 @@ void HaView::Layout() {
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-void HaView::Paint(HDC hdc) {
+void WebConsoleView::Paint(HDC hdc) {
     RECT rc{};
     GetClientRect(hwnd_, &rc);
     const int barH = ToolbarHeight(hwnd_);
@@ -643,11 +752,20 @@ void HaView::Paint(HDC hdc) {
 
     // Draw URL / status text on the right side of the toolbar.
     const UINT dpi = GetDpiForWindow(hwnd_);
-    const int textLeft = MulDiv(380, static_cast<int>(dpi), 96);
+    const int textLeft = MulDiv(290, static_cast<int>(dpi), 96);
     if (rc.right > textLeft + 40) {
         RECT txtRc{textLeft, barRc.top, rc.right - 8, barRc.bottom};
         HGDIOBJ oldFont = font_ ? SelectObject(hdc, font_) : nullptr;
         SetBkMode(hdc, TRANSPARENT);
+        if (certificateAccepted_) {
+            // Said for as long as the pane is open: the page is no longer protected by a trusted certificate.
+            const wchar_t warning[] = L"\u26A0 Untrusted certificate accepted";
+            SetTextColor(hdc, kWarningColor);
+            RECT measure = txtRc;
+            DrawTextW(hdc, warning, -1, &measure, DT_SINGLELINE | DT_CALCRECT | DT_NOPREFIX);
+            DrawTextW(hdc, warning, -1, &txtRc, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+            txtRc.left = std::min(txtRc.right, measure.right + MulDiv(12, static_cast<int>(dpi), 96));
+        }
         SetTextColor(hdc, kMutedColor);
         const std::wstring urlText = Utf8ToWide(homeUrl_);
         DrawTextW(hdc, urlText.c_str(), -1, &txtRc, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
@@ -668,4 +786,4 @@ void HaView::Paint(HDC hdc) {
     }
 }
 
-}  // namespace tn::ha
+}  // namespace tn::wc

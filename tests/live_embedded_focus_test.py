@@ -1,9 +1,9 @@
-# Live test of where the keyboard goes when a tab with an embedded window (here a Home Assistant dashboard, a web
+# Live test of where the keyboard goes when a tab with an embedded window (here a web console, a web
 # view) is left for a new tab, and of pasting one line copied with a line break after it. In the running program (see
 # live_harness.py), with real keys, only while the PC is idle and only while Termi-nous is in front:
-#   - the dashboard (a page served from this test, not a real Home Assistant) opened from its section's menu has the
+#   - the web console (a page served from this test) opened from its section's menu has the
 #     keyboard; an SSH tab opened from the SSH menu then has it, in Termi-nous's own window, which can be seen. Before
-#     the fix it stayed in the dashboard's web view, hidden, so what was typed (a password) went there unseen.
+#     the fix it stayed in the web console's web view, hidden, so what was typed (a password) went there unseen.
 #   - pasting "command + line break" into Command Prompt: no Confirm Paste box takes the keyboard, the command isn't
 #     run by the paste, and Enter runs it.
 #
@@ -57,8 +57,9 @@ def idle_seconds():
 def section_key(name):
     """The F key of a section in the bar, from the order and hidden sections in settings.json."""
     settings = json.load(open(os.path.join(os.environ['APPDATA'], 'Termi-nous', 'settings.json'), encoding='utf-8'))
-    order = settings.get('sectionOrder') or []
-    hidden = set(settings.get('hiddenSections') or [])
+    renamed = {'Home Assistant': 'Web Consoles'}  # as Termi-nous reads settings saved by the Home Assistant plugin's versions
+    order = [renamed.get(s, s) for s in settings.get('sectionOrder') or []]
+    hidden = set(renamed.get(s, s) for s in settings.get('hiddenSections') or [])
     shown = [s for s in order if s not in hidden]
     return shown.index(name) + 1 if name in shown else None
 
@@ -82,15 +83,15 @@ def main():
     if idle_seconds() < 10:
         print('The PC is in use: this test needs real keys, so it waits for the PC to be idle (try again).')
         return 1
-    ha_key, ssh_key, cmd_key = section_key('Home Assistant'), section_key('SSH'), section_key('Command Prompt')
-    if not (ha_key and ssh_key and cmd_key) or max(ha_key, ssh_key, cmd_key) > 12:
-        print('The Home Assistant, SSH and Command Prompt sections must be shown in the bar (F1-F12).')
+    wc_key, ssh_key, cmd_key = section_key('Web Consoles'), section_key('SSH'), section_key('Command Prompt')
+    if not (wc_key and ssh_key and cmd_key) or max(wc_key, ssh_key, cmd_key) > 12:
+        print('The Web Consoles, SSH and Command Prompt sections must be shown in the bar (F1-F12).')
         return 1
     server, folder = serve_page()
     port = server.server_address[1]
     saved_clipboard = get_clipboard()
     settings = {
-        'homeAssistantDashboards': [{'name': 'Focus test', 'url': 'http://127.0.0.1:%d' % port, 'dashboardPath': '/'}],
+        'webConsoles': [{'name': 'Focus test', 'url': 'http://127.0.0.1:%d/' % port}],
         'hosts': [{'name': 'Focus target', 'host': '127.0.0.1', 'port': 9}],  # nothing listens there: it just ends
     }
     if os.path.exists(MARKER):
@@ -115,18 +116,18 @@ def main():
                 time.sleep(1.0)
                 press(0x30 + row)  # the digit key opens that row
 
-            # The dashboard, then an SSH tab.
-            menu_row(ha_key, 1)
+            # The web console, then an SSH tab.
+            menu_row(wc_key, 1)
             time.sleep(6.0)
             focus = keyboard_window()
             t.check(bool(focus) and class_of(user32.GetAncestor(focus, 2)) == 'TermiNousWindowClass' and
                     class_of(focus) != 'TermiNousWindowClass',
-                    'the dashboard has the keyboard (its web view, inside Termi-nous)', class_of(focus))
+                    'the web console has the keyboard (its web view, inside Termi-nous)', class_of(focus))
             menu_row(ssh_key, 1)
             time.sleep(1.5)
             focus = keyboard_window()
             t.check(class_of(focus) == 'TermiNousWindowClass' and bool(user32.IsWindowVisible(focus)),
-                    'after opening an SSH tab, the terminal has the keyboard, not the hidden dashboard',
+                    'after opening an SSH tab, the terminal has the keyboard, not the hidden web console',
                     '%s, visible %s' % (class_of(focus), bool(focus and user32.IsWindowVisible(focus))))
             t.shot('embedded-focus-ssh')
 

@@ -1,5 +1,5 @@
-// Embedded Home Assistant Lovelace dashboard pane using Windows Edge WebView2 (dynamically loaded from the
-// system WebView2 Runtime with zero NuGet/SDK dependencies) and a compact navigation toolbar.
+// A web console pane: the saved page in Windows' Edge WebView2 (loaded from the installed WebView2 Runtime, no
+// SDK needed) under a small toolbar with Back, Reload, Home and Open in Browser.
 #pragma once
 
 #include <windows.h>
@@ -9,20 +9,19 @@
 #include <memory>
 #include <string>
 
-#include "HaCore.h"
+#include "WcCore.h"
 
-namespace tn::ha {
+namespace tn::wc {
 
-class HaView {
+class WebConsoleView {
 public:
     using OnStatus = std::function<void(const std::string&)>;
-    using OnQuickControl = std::function<void()>;
 
-    HaView(HaDashboard dashboard, OnStatus onStatus, OnQuickControl onQuickControl);
-    ~HaView();
+    WebConsoleView(WebConsole page, OnStatus onStatus);
+    ~WebConsoleView();
 
-    HaView(const HaView&) = delete;
-    HaView& operator=(const HaView&) = delete;
+    WebConsoleView(const WebConsoleView&) = delete;
+    WebConsoleView& operator=(const WebConsoleView&) = delete;
 
     bool Start(HWND owner, std::string& error);
     void Close();
@@ -33,7 +32,9 @@ public:
     void OpenInBrowser();
 
     HWND window() const { return hwnd_; }
-    const HaDashboard& dashboard() const { return dashboard_; }
+    const WebConsole& page() const { return page_; }
+    // True once the page's untrusted certificate has been accepted; the toolbar says so from then on.
+    bool acceptedUntrustedCertificate() const { return certificateAccepted_; }
 
     static void UnregisterWindowClass();
 
@@ -45,29 +46,29 @@ private:
     void Layout();
     void Paint(HDC hdc);
     void StartWebView();
+    void WatchCertificateErrors();
     void SetStatusText(const std::string& text);
 
-    HaDashboard dashboard_;
+    WebConsole page_;
     std::string homeUrl_;
     OnStatus onStatus_;
-    OnQuickControl onQuickControl_;
 
     HWND hwnd_ = nullptr;
     HWND hostPanel_ = nullptr;
     HWND btnBack_ = nullptr;
     HWND btnReload_ = nullptr;
     HWND btnHome_ = nullptr;
-    HWND btnEntities_ = nullptr;
     HWND btnBrowser_ = nullptr;
     HFONT font_ = nullptr;
     HBRUSH bgBrush_ = nullptr;
 
     bool webViewReady_ = false;
     bool webViewFailed_ = false;
+    bool certificateAccepted_ = false;
     std::string statusText_;
 
     std::shared_ptr<std::atomic<bool>> alive_;
     std::unique_ptr<WebViewState> wv_;
 };
 
-}  // namespace tn::ha
+}  // namespace tn::wc
