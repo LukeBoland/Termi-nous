@@ -1,0 +1,146 @@
+# Live test of installing an update, on the copy the installer put in Program Files (see live_harness.py). It
+# reinstalls the newest release over itself: TN_UPDATE_AS_VERSION=0.1.0 makes that copy think it is older.
+#   - Check for Updates...: the offer, now with Download and install (this is the installed copy);
+#   - the download (progress in the banner), then Install now? answered Later;
+#   - Check for Updates... again: the kept download is used, so Install now? comes straight away;
+#   - Install now: Termi-nous closes, the installer runs (msiexec /passive, logged next to the download) and
+#     Termi-nous starts again from Program Files, with its tabs back.
+# Run from an elevated terminal the installer doesn't ask for permission; from an ordinary one, Windows asks and the
+# prompt must be answered by hand.
+#
+#   python tests\live_update_install_test.py --yes
+import glob
+import os
+import subprocess
+import sys
+import time
+
+from live_harness import Live, VK_CONTROL, VK_RETURN, VK_SHIFT, pane, user32 as hu32
+from live_dialogs import (children, class_of, click_button, close_dialog, dialogs_of, open_settings, show_page,
+                          shot_window, text_of, wait_until, user32)
+
+VK_P = 0x50
+TITLE = 'Termi-nous Update'
+INSTALLED = r'C:\Program Files\Termi-nous\Termi-nous.exe'
+WM_CLOSE = 0x0010
+
+
+def update_dialog(pid):
+    found = [d for d in dialogs_of(pid) if d[1] == TITLE]
+    return found[0] if found else None
+
+
+def check_from_about(t):
+    """Check for Updates... on the About page of Settings (opened with its hotkey: no keys typed)."""
+    dialog = open_settings(t)
+    t.check(bool(dialog), 'Settings opened')
+    if not dialog or not show_page(dialog, 'About'):
+        t.check(False, 'the About page shown')
+        return
+    for page in children(dialog):
+        if class_of(page) == '#32770' and user32.IsWindowVisible(page) and click_button(page, 'Check for Updates...'):
+            t.check(True, 'About: Check for Updates... pressed')
+            return
+    t.check(False, 'About: Check for Updates... pressed')
+
+
+def press(t, label, where, seconds=60):
+    dialog = wait_until(lambda: update_dialog(t.proc.pid), seconds)
+    t.check(bool(dialog), 'the dialog for "%s" opened (%s)' % (label, where))
+    if not dialog:
+        return False
+    hwnd, _, buttons = dialog
+    shot_window('update-install-' + where, hwnd)
+    ok = any(b.startswith(label) for b in buttons)
+    t.check(ok, 'it has "%s"' % label, ' | '.join(buttons))
+    if not ok:
+        click_button(hwnd, 'Close')
+        return False
+    # Command links are Buttons whose text starts with the label (the note follows on another line).
+    for b in buttons:
+        if b.startswith(label):
+            t.check(click_button(hwnd, b), 'pressed "%s"' % label)
+    t.check(wait_until(lambda: not user32.IsWindow(hwnd), 6), 'the dialog closed')
+    return True
+
+
+def running_copies():
+    out = subprocess.run(['powershell', '-NoProfile', '-Command',
+                          "Get-Process Termi-nous -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.Id)|$($_.Path)\" }"],
+                         capture_output=True, text=True).stdout
+    return [line.strip().split('|', 1) for line in out.splitlines() if '|' in line]
+
+
+def main():
+    if '--yes' not in sys.argv:
+        raise SystemExit('This reinstalls Termi-nous in Program Files. Run it with --yes.')
+    if not os.path.exists(INSTALLED):
+        raise SystemExit('Termi-nous is not installed in Program Files.')
+    folder = os.path.join(os.environ['TEMP'], 'Termi-nous Update')
+    for old in glob.glob(os.path.join(folder, 'Termi-nous-*-win64.msi*')):
+        os.remove(old)
+    os.environ['TN_UPDATE_AS_VERSION'] = '0.1.0'
+    settings = {'checkForUpdates': False, 'notifications': False}
+    relaunched = None
+    try:
+        with Live(tabs=[pane('Command Prompt'), pane('Command Prompt')], exe=INSTALLED, start_wait=4,
+                  settings=settings) as t:
+            # 1. The offer, then the download, then Later.
+            check_from_about(t)
+            if not press(t, 'Download and install', 'offer', 20):
+                return 1
+            time.sleep(1.5)
+            t.shot('update-install-downloading')  # the banner's progress, if still downloading
+            if not press(t, 'Later', 'install-later', 120):
+                return 1
+            msis = glob.glob(os.path.join(folder, 'Termi-nous-*-win64.msi'))
+            t.check(len(msis) == 1 and not glob.glob(os.path.join(folder, '*.part')), 'the download is kept',
+                    ', '.join(msis))
+            # 2. Again: the kept download, so Install now? straight away (no download).
+            check_from_about(t)
+            if not press(t, 'Download and install', 'offer-again', 20):
+                return 1
+            started = time.time()
+            dialog = wait_until(lambda: update_dialog(t.proc.pid), 10)
+            t.check(bool(dialog) and time.time() - started < 8, 'Install now? came without downloading again')
+            # 3. Install now: Termi-nous closes, the installer runs, Termi-nous starts again.
+            old_pid = t.proc.pid
+            if not press(t, 'Install now', 'install-now', 10):
+                return 1
+            try:
+                t.proc.wait(20)
+                t.check(True, 'Termi-nous closed')
+            except subprocess.TimeoutExpired:
+                t.check(False, 'Termi-nous closed')
+            started = time.time()
+            window = wait_until(lambda: hu32.FindWindowW('TermiNousWindowClass', None), 180, 0.5)
+            t.check(bool(window), 'Termi-nous started again (%.0f s after closing)' % (time.time() - started))
+            copies = running_copies()
+            t.check(any(int(pid) != old_pid and path.lower() == INSTALLED.lower() for pid, path in copies),
+                    'the new copy runs from Program Files', repr(copies))
+            logs = glob.glob(os.path.join(folder, 'Termi-nous-*-win64.msi.log'))
+            text = ''
+            if logs:
+                raw = open(logs[0], 'rb').read()
+                text = raw.decode('utf-16', 'replace') if raw[:2] == b'\xff\xfe' else raw.decode('utf-8', 'replace')
+            ok_line = [l for l in text.splitlines() if 'success or error status' in l or 'completed successfully' in l]
+            t.check(bool(ok_line), "the installer's log says how it went", ok_line[-1] if ok_line else 'no log')
+            if ok_line:
+                print('log    ' + ok_line[-1].strip(), flush=True)
+            time.sleep(4)
+            relaunched = window
+            if window:
+                t.hwnd = window  # for the screenshot
+                t.shot('update-install-relaunched')  # its two Command Prompt tabs back
+                user32.PostMessageW(window, WM_CLOSE, 0, 0)
+                t.check(wait_until(lambda: not running_copies(), 10), 'the new copy closed')
+            t.hwnd = None
+        return 1 if t.failures else 0
+    finally:
+        os.environ.pop('TN_UPDATE_AS_VERSION', None)
+        if relaunched and running_copies():
+            user32.PostMessageW(relaunched, WM_CLOSE, 0, 0)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
