@@ -54,6 +54,9 @@ user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintyp
 user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
 user32.GetKeyboardState.argtypes = [ctypes.c_void_p]
 user32.SetKeyboardState.argtypes = [ctypes.c_void_p]
+user32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+user32.SendMessageTimeoutW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM, wintypes.UINT,
+                                       wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
 user32.MapVirtualKeyW.restype = wintypes.UINT
 user32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
 user32.MonitorFromWindow.restype = wintypes.HMONITOR
@@ -359,6 +362,14 @@ class Live:
         if not user32.SetKeyboardState(state):
             raise RuntimeError('SetKeyboardState failed (%d)' % ctypes.get_last_error())
 
+    @staticmethod
+    def _wait_answering(hwnd, seconds=30):
+        """Until the window's thread answers a WM_NULL: it is taking messages from its queue again."""
+        result = ctypes.c_size_t()
+        if not user32.SendMessageTimeoutW(hwnd, 0, 0, 0, 0, int(seconds * 1000),
+                                          ctypes.byref(result)):
+            raise RuntimeError("Termi-nous didn't answer for %d s (%d)" % (seconds, ctypes.get_last_error()))
+
     def send_text(self, text):
         for ch in text:
             if self.keyboard:
@@ -385,12 +396,24 @@ class Live:
             _send(seq)
         else:
             self.assert_not_in_front()
+            target = to or self.hwnd
+            # Termi-nous reads the modifiers with GetKeyState as it takes the key from its queue: if its thread is busy
+            # (a first start, with the plugins' DLLs scanned, takes seconds), modifiers let go after a fixed time
+            # were up again by then and Ctrl+Shift+P arrived as a plain "p". So: wait until it answers before holding
+            # them, and hold them until it has taken the keys.
+            if mods:
+                self._wait_answering(target)
             self._set_mods(mods, True)
             try:
                 # Through Termi-nous's message loop, as typed keys are (TranslateMessage makes the WM_CHAR, if any).
                 for _ in range(times):
-                    user32.PostMessageW(to or self.hwnd, WM_KEYDOWN, vk, _key_lparam(vk, False))
-                    user32.PostMessageW(to or self.hwnd, WM_KEYUP, vk, _key_lparam(vk, True))
+                    user32.PostMessageW(target, WM_KEYDOWN, vk, _key_lparam(vk, False))
+                    user32.PostMessageW(target, WM_KEYUP, vk, _key_lparam(vk, True))
+                if mods:
+                    # A sent message is answered the next time the thread looks at its queue: twice per key, so the
+                    # last key down has been handled by the second answer.
+                    for _ in range(2 * times):
+                        self._wait_answering(target)
                 time.sleep(MOD_HOLD)  # read while the modifiers are still down
             finally:
                 self._set_mods(mods, False)
