@@ -73,6 +73,7 @@ add_library(terminous_core STATIC
     src/FileSearch.cpp
     src/ShellPaths.cpp
     src/Timezone.cpp
+    src/Paste.cpp
 )
 target_include_directories(terminous_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 terminous_warnings(terminous_core)

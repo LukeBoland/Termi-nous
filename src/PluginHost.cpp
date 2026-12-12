@@ -115,6 +115,30 @@ void AppWindow::Release(HWND window, Embedded& e) {
     e.shown = false;
 }
 
+namespace {
+
+// Whether the keyboard is in `window` or one of its children, which may be another process's (a web view's).
+bool KeyboardInside(HWND window) {
+    GUITHREADINFO gti{};
+    gti.cbSize = sizeof(gti);
+    HWND focus = GetGUIThreadInfo(GetWindowThreadProcessId(window, nullptr), &gti) ? gti.hwndFocus : nullptr;
+    if (!focus) focus = GetFocus();
+    return focus && (focus == window || IsChild(window, focus));
+}
+
+}  // namespace
+
+// Hides an embedded window. If it had the keyboard, the keyboard goes back to the terminal: Windows leaves it with a
+// hidden window, where typing would go unseen (into a Home Assistant dashboard or a remote computer). While another
+// program is in front, the keyboard isn't moved; Termi-nous just doesn't give it back to the hidden window later.
+void AppWindow::HideEmbedded(HWND window) {
+    const bool hadKeyboard = KeyboardInside(window);
+    ShowWindow(window, SW_HIDE);
+    if (focusOnDeactivate_ && (focusOnDeactivate_ == window || IsChild(window, focusOnDeactivate_)))
+        focusOnDeactivate_ = nullptr;
+    if (hadKeyboard && GetForegroundWindow() == hwnd_) SetFocus(hwnd_);
+}
+
 // Keeps each embedded window over its pane's terminal area while its tab is in view, and hidden otherwise.
 void AppWindow::LayoutEmbedded() {
     for (auto it = embedded_.begin(); it != embedded_.end();) {
@@ -168,7 +192,7 @@ void AppWindow::LayoutEmbedded() {
             if (e.shown) {
                 DebugLog("hide " + Hex(window) + " inView=" + std::to_string(inView) + " slide=" + std::to_string(slide_) +
                          " tuck=" + std::to_string(tuck_) + " overlay=" + std::to_string(static_cast<int>(renderState_.overlay)));
-                ShowWindow(window, SW_HIDE);
+                HideEmbedded(window);
             }
             e.shown = false;
             continue;
@@ -203,12 +227,9 @@ void AppWindow::LayoutEmbedded() {
         if (std::any_of(all.begin(), all.end(), [&](PaneSession* p) { return p->embeddedWindow() == window; })) continue;
         if (!e.shown && !e.poppedOut) continue;
         DebugLog("no longer embedded " + Hex(window));
-        const HWND focus = GetFocus();
-        const bool hadFocus = focus && (focus == window || IsChild(window, focus));
-        ShowWindow(window, SW_HIDE);
+        HideEmbedded(window);
         e.shown = false;
         e.poppedOut = false;
-        if (hadFocus) SetFocus(hwnd_);
     }
 }
 

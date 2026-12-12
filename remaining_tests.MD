@@ -32,6 +32,7 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **Remote Desktop with a Windows computer:** Windows' sign-in before connecting (NLA: the password box, and the password saved), the administrative session, a Remote Desktop Gateway, full screen from the popped-out window, zooming a pane, and a computer that can't be reached. Tested with xrdp only, as Windows Home can't be connected to.
 
 ## Can be done here
+- [ ] **Keyboard back from Remote Desktop and VNC tabs, and the cursor and paste in detached windows, live:** the fix that gives the keyboard back to the terminal when an embedded window is hidden is tested live with a Home Assistant dashboard (tests/live_embedded_focus_test.py); RDP and VNC go through the same code but their servers are in Docker (stopped). Detached windows have the same outline cursor and paste trimming, unit-tested only for the trimming.
 - [ ] **SSH options in tunnels and the files sidebar, live:** a host's options on a running tunnel and on the files sidebar's sftp (for example a RemoteCommand on the host, which both must leave out). Unit-tested (core_tests: the order that makes their RemoteCommand=none win, and the sidebar's command line); the session, the dialog and a refused option are tested live: see progress.MD.
 
 - [ ] **Memory-safety tests, the rest:**

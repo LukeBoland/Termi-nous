@@ -29,6 +29,7 @@
 #include "Secrets.h"
 #include "Elevated.h"
 #include "Utf.h"
+#include "Paste.h"
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
@@ -282,6 +283,13 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (LOWORD(lParam) == WM_LBUTTONUP) TogglePanelFromTray();
             else if (LOWORD(lParam) == WM_RBUTTONUP) ShowTrayMenu();
             return 0;
+
+        case WM_SETFOCUS:
+        case WM_KILLFOCUS:
+            // The cursor shows whether typing goes to the terminal.
+            renderState_.keyboardFocus = msg == WM_SETFOCUS;
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            break;  // and on to Windows' own handling
 
         case WM_ACTIVATE:
             // Back in use, the keyboard goes where it was, such as the AI Assistant's box, rather than to the window
@@ -2118,6 +2126,7 @@ void AppWindow::PasteFromClipboard() {
         }
     }
     CloseClipboard();
+    text = TrimPastedLine(text);  // one line copied with a line break after it: without it
     if (text.empty() || !CheckPasteSafety(text)) return;
 
     std::string utf8 = WideToUtf8(text);

@@ -169,6 +169,8 @@ WSL sessions are named after their distribution, PowerShell sessions after their
 
 - Drag to select. Hold `Alt` while dragging to select a block.
 - Right-click copies the selection, or pastes if there is none.
+- `Ctrl+Shift+V` pastes. One line copied with a line break after it, as password managers often copy a password, is pasted without the line break, so you press Enter yourself and no box asks first. Pasting several lines, or anything with escape sequences, asks first (`pasteWarnings`).
+- The cursor is a solid, blinking block only while typing goes to that session. When the keyboard is elsewhere (another program, a box of Termi-nous's own, or a Home Assistant dashboard or remote screen) it's an outline that doesn't blink.
 - `Ctrl`+click opens a web address, or a file and line number in your editor.
 
 ## Command line

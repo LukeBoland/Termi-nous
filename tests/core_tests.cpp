@@ -69,6 +69,7 @@
 #include "../plugins/assistant/AiHttp.h"
 #endif
 #include "../src/Utf.h"
+#include "../src/Paste.h"
 #include "../src/Workspace.h"
 
 #ifdef _WIN32
@@ -3024,6 +3025,34 @@ static void TestSshKeys() {
     fs::remove_all(dir, ec);
     fs::remove_all(dir2, ec);
 #endif
+}
+
+// What's pasted: one line copied with a line break after it loses the line break; anything else is pasted as it is.
+static void TestTrimPastedLine() {
+    CHECK(TrimPastedLine(L"hunter2\n") == L"hunter2");
+    CHECK(TrimPastedLine(L"hunter2\r\n") == L"hunter2");
+    CHECK(TrimPastedLine(L"hunter2\r") == L"hunter2");
+    CHECK(TrimPastedLine(L"hunter2") == L"hunter2");
+    CHECK(TrimPastedLine(L" pass with spaces \n") == L" pass with spaces ");  // spaces are part of it
+    CHECK(TrimPastedLine(L"päss\U0001F511\n") == L"päss\U0001F511");
+    // Several lines, or a blank line after it: as they are, so the paste warning still sees them.
+    CHECK(TrimPastedLine(L"ls\nrm -rf /\n") == L"ls\nrm -rf /\n");
+    CHECK(TrimPastedLine(L"a\r\nb") == L"a\r\nb");
+    CHECK(TrimPastedLine(L"a\n\n") == L"a\n\n");
+    CHECK(TrimPastedLine(L"a\r\n\r\n") == L"a\r\n\r\n");
+    CHECK(TrimPastedLine(L"a\n\r") == L"a\n\r");
+    CHECK(TrimPastedLine(L"a\rb\n") == L"a\rb\n");
+    // Nothing but line breaks, or nothing.
+    CHECK(TrimPastedLine(L"").empty());
+    CHECK(TrimPastedLine(L"\n") == L"\n");
+    CHECK(TrimPastedLine(L"\r\n") == L"\r\n");
+    // A line break at the start isn't the one at the end.
+    CHECK(TrimPastedLine(L"\npass\n") == L"\npass\n");
+    // Long: only the end is looked at for what's cut.
+    const std::wstring longLine(100000, L'x');
+    CHECK(TrimPastedLine(longLine + L"\r\n") == longLine);
+    // An escape in it is left for the paste warning.
+    CHECK(TrimPastedLine(L"a\x1b[31mb\n") == L"a\x1b[31mb");
 }
 
 // A host's extra SSH options (-o): what's allowed, how they're typed, saved and read, and where they go.
@@ -7272,6 +7301,7 @@ int main() {
     TestScrolledViewStays();
     TestTabNumbers();
     TestHosts();
+    TestTrimPastedLine();
     TestSshKeys();
     TestAuditLog();
     TestSecretVault();

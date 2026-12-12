@@ -1203,11 +1203,13 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
     }
 
     // Cursor (drawn when at bottom of scrollback and cursor is visible), on the row its line is shown on.
-    if (pane->scrollOffset() == 0 && cursorRow >= 0 && term.cursorVisible() && (!isActive || state.cursorBlinkOn)) {
+    // A solid, blinking block only where typing goes: the active pane while the terminal has the keyboard.
+    const bool typingHere = isActive && state.keyboardFocus;
+    if (pane->scrollOffset() == 0 && cursorRow >= 0 && term.cursorVisible() && (!typingHere || state.cursorBlinkOn)) {
         float cx = content.left + term.cursorX() * cellWidth_;
         float cy = content.top + cursorRow * cellHeight_;
         brush_->SetColor(RgbToD2D(scheme.cursor, isActive ? 0.75f : 0.35f));
-        if (isActive) {
+        if (typingHere) {
             rt_->FillRectangle(D2D1::RectF(cx, cy, cx + cellWidth_, cy + cellHeight_), brush_.Get());
         } else {
             rt_->DrawRectangle(D2D1::RectF(cx, cy, cx + cellWidth_, cy + cellHeight_), brush_.Get(), 1.5f);

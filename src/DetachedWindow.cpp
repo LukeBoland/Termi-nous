@@ -7,6 +7,7 @@
 #include <dwmapi.h>
 
 #include "BannerLayout.h"
+#include "Paste.h"
 #include "KittyKeys.h"
 #include "PaneGrid.h"
 #include "Utf.h"
@@ -277,6 +278,12 @@ LRESULT CALLBACK DetachedWindow::StaticWndProc(HWND hwnd, UINT msg, WPARAM wPara
 
 LRESULT DetachedWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+        case WM_SETFOCUS:
+        case WM_KILLFOCUS:
+            // The cursor shows whether typing goes to the terminal.
+            renderState_.keyboardFocus = msg == WM_SETFOCUS;
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            break;  // and on to Windows' own handling
         case WM_GETMINMAXINFO: {
             auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
             info->ptMinTrackSize = POINT{360, 200};
@@ -566,6 +573,7 @@ void DetachedWindow::PasteFromClipboard() {
         }
     }
     CloseClipboard();
+    text = TrimPastedLine(text);  // one line copied with a line break after it: without it
     if (text.empty()) return;
     if (host_.checkPasteSafety && !host_.checkPasteSafety(text)) return;
     std::string utf8 = WideToUtf8(text);

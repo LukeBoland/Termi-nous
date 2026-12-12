@@ -78,6 +78,9 @@ struct RenderState {
     bool focusMode = false;
     bool privacyMode = false;
     bool cursorBlinkOn = true;
+    // Whether the terminal itself has the keyboard: if not (another program, a box of Termi-nous's own, or a remote
+    // screen has it), the active pane's cursor is an outline that doesn't blink, so it doesn't look ready to type into.
+    bool keyboardFocus = false;
     double fontZoomDelta = 0.0;
 
     OverlayMode overlay = OverlayMode::None;
