@@ -1,23 +1,22 @@
-# Live test of an update check that fails (see live_harness.py): TN_UPDATE_URL points the check somewhere invalid.
+# Live test of an update check that can't reach GitHub (see live_harness.py). The address it asks is fixed in the
+# program, so the test blocks the build's Termi-nous.exe instead: a Windows Firewall rule for that program only, its
+# connections out refused, removed afterwards (needs an elevated terminal, and the firewall on).
 #   - asked for (Check for Updates... in the palette): a banner says why, no dialog, and the check isn't recorded
-#     (lastUpdateCheck unchanged), for a host that doesn't exist, a project with no releases and an address that
-#     isn't HTTPS;
+#     (lastUpdateCheck unchanged);
 #   - the check at start: nothing shown, and not recorded either, so the next start tries again.
+# The other failures (a project with no releases, an address that isn't HTTPS) are unit-tested (core_tests).
 #
 #   python tests\live_update_check_fail_test.py
 import json
 import os
+import subprocess
 import sys
 import time
 
-from live_harness import Live, pane
+from live_harness import DEFAULT_EXE, Live, pane
 from live_update_test import palette, update_dialog
 
-INVALID = [
-    ('no-host', 'https://update.invalid/releases/latest'),            # "GitHub wasn't found (is the computer online?)"
-    ('no-release', 'https://api.github.com/repos/LukeBoland/no-such-project/releases/latest'),  # "...no release..."
-    ('not-https', 'http://update.invalid/releases/latest'),           # "Not an HTTPS address: ..."
-]
+RULE = 'Termi-nous live test: no network'
 
 
 def last_check(t):
@@ -25,33 +24,42 @@ def last_check(t):
         return json.load(f).get('lastUpdateCheck', '')
 
 
+def netsh(*args):
+    return subprocess.run(['netsh', 'advfirewall', 'firewall'] + list(args), capture_output=True, text=True)
+
+
 def main():
+    exe = os.path.abspath(DEFAULT_EXE)
+    netsh('delete', 'rule', 'name=' + RULE)  # one left by a stopped run
+    added = netsh('add', 'rule', 'name=' + RULE, 'dir=out', 'action=block', 'program=' + exe, 'enable=yes')
+    if added.returncode != 0:
+        raise SystemExit('The firewall rule couldn\'t be added (run elevated): ' + added.stdout + added.stderr)
+    print('blocked: %s' % exe, flush=True)
     failures = 0
     try:
         # Asked for: a banner, no dialog, not recorded.
-        for name, url in INVALID:
-            os.environ['TN_UPDATE_URL'] = url
-            settings = {'checkForUpdates': False, 'notifications': False, 'lastUpdateCheck': ''}
-            with Live(tabs=[pane('Command Prompt')], start_wait=4, settings=settings) as t:
-                palette(t, 'Check for Updates')
-                time.sleep(2.0 if name != 'no-host' else 3.0)
-                t.shot('update-check-fail-' + name)  # "Couldn't check for updates: ..."
-                t.check(update_dialog(t.proc.pid) is None, '%s: no dialog' % name)
-                time.sleep(2)
-                t.check(last_check(t) == '', '%s: the check isn\'t recorded' % name, last_check(t))
-            failures += t.failures
+        settings = {'checkForUpdates': False, 'notifications': False, 'lastUpdateCheck': ''}
+        with Live(tabs=[pane('Command Prompt')], start_wait=4, settings=settings) as t:
+            palette(t, 'Check for Updates')
+            time.sleep(3.0)
+            t.shot('update-check-fail-blocked')  # "Couldn't check for updates: GitHub couldn't be reached."
+            t.check(update_dialog(t.proc.pid) is None, 'asked for: no dialog')
+            time.sleep(2)
+            t.check(last_check(t) == '', 'asked for: the check isn\'t recorded', last_check(t))
+        failures += t.failures
 
         # At start, never checked: nothing shown, not recorded (the next start tries again).
-        os.environ['TN_UPDATE_URL'] = INVALID[0][1]
         settings = {'checkForUpdates': True, 'notifications': False, 'lastUpdateCheck': ''}
         with Live(tabs=[pane('Command Prompt')], start_wait=4, settings=settings) as t:
-            time.sleep(13)  # the check runs 10 s after starting
+            time.sleep(14)  # the check runs 10 s after starting
             t.shot('update-check-fail-start')  # no banner
             t.check(update_dialog(t.proc.pid) is None, 'at start: no dialog')
             t.check(last_check(t) == '', 'at start: the failed check isn\'t recorded', last_check(t))
         failures += t.failures
     finally:
-        os.environ.pop('TN_UPDATE_URL', None)
+        removed = netsh('delete', 'rule', 'name=' + RULE)
+        print('firewall rule removed' if removed.returncode == 0 else 'the firewall rule was NOT removed: ' +
+              removed.stdout, flush=True)
     return 1 if failures else 0
 
 

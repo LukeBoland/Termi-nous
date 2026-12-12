@@ -424,12 +424,19 @@ bool SameFolder(const std::wstring& a, const std::wstring& b) {
 
 }  // namespace
 
+namespace {
+std::string& TestReleaseCheckUrl() {
+    static std::string url;
+    return url;
+}
+}  // namespace
+
 std::string ReleaseCheckUrl() {
-    wchar_t buf[2048] = {};
-    const DWORD n = GetEnvironmentVariableW(L"TN_UPDATE_URL", buf, 2048);
-    if (n > 0 && n < 2048) return WideToUtf8(buf);
+    if (!TestReleaseCheckUrl().empty()) return TestReleaseCheckUrl();
     return std::string("https://api.github.com/repos/") + kOwner + "/" + kRepo + "/releases/latest";
 }
+
+void SetReleaseCheckUrlForTests(const std::string& url) { TestReleaseCheckUrl() = url; }
 
 bool FetchLatestRelease(Release& out, std::string& error) {
     const std::string url = ReleaseCheckUrl();
