@@ -10,6 +10,7 @@
 #include "Accessibility.h"
 #include "Config.h"
 #include "DetachedWindow.h"
+#include "HostClockWindow.h"
 #include "KeyHook.h"
 #include "Renderer.h"
 #include "Plugins.h"
@@ -232,6 +233,8 @@ private:
     SettingsDialog settingsDialog_;
     std::unique_ptr<PluginManager> plugins_;
     std::map<HWND, Embedded> embedded_;
+    // The hosts' clocks over embedded windows (which cover what the renderer draws), by pane id.
+    std::map<uint64_t, std::unique_ptr<HostClockWindow>> embeddedClocks_;
     std::vector<Profile> baseProfiles_;  // from settings and discovery, before plugins add theirs
     bool applyingPlugins_ = false;
     std::vector<std::string> workspaceNames_;  // for the command palette, read as it opens

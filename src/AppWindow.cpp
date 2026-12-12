@@ -541,8 +541,16 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             CloseFindFiles();  // ends its search thread
             if (bar_) DestroyWindow(bar_);
             for (auto& win : detached_) win->DestroySilently();
-            detached_.clear();
-            tabs_.clear();
+            {
+                // Out of the lists before they go: closing a session can send this window messages (the Remote
+                // Desktop control does), and those walk tabs_ and detached_.
+                auto closingWindows = std::move(detached_);
+                auto closingTabs = std::move(tabs_);
+                detached_.clear();
+                tabs_.clear();
+                closingWindows.clear();
+                closingTabs.clear();
+            }
             // After the sessions, some of which are plugins' own.
             plugins_.reset();
             SetPluginSessionFactory(nullptr);
@@ -654,7 +662,10 @@ void AppWindow::CreateElevatedTab(ElevatedShell shell, const std::string& target
 void AppWindow::CloseTab(size_t index) {
     if (index >= tabs_.size()) return;
     const std::string section = tabs_[index]->section;
+    // Out of the list before it goes, as closing it can send this window messages that walk tabs_.
+    std::unique_ptr<Tab> closingTab = std::move(tabs_[index]);
     tabs_.erase(tabs_.begin() + static_cast<ptrdiff_t>(index));
+    closingTab.reset();
     if (tabs_.empty()) {
         if (detached_.empty()) {
             if (settings_.restoreSession) SaveWorkspaceState();
@@ -693,10 +704,12 @@ void AppWindow::CloseActivePane() {
     }
     PaneSession* closing = tab->activePane;
     if (tab->zoomedPane == closing) tab->zoomedPane = nullptr;
-    if (ClosePaneNode(tab->root, closing)) {
+    // Out of the tree, and no longer the active pane, before it goes: closing it can send this window messages.
+    if (std::shared_ptr<PaneSession> gone = ExtractPaneNode(tab->root, closing)) {
         std::vector<PaneSession*> remaining;
         CollectPanes(tab->root.get(), remaining);
         tab->activePane = remaining.empty() ? nullptr : remaining.front();
+        gone.reset();
         ResizeAllPanesToLayout();
         InvalidateRect(hwnd_, nullptr, FALSE);
     }
@@ -882,7 +895,10 @@ void AppWindow::OnDetachedWindowClosed(DetachedWindow* win) {
                            [win](const std::unique_ptr<DetachedWindow>& w) { return w.get() == win; });
     if (it != detached_.end()) {
         (*it)->DestroySilently();
+        // Out of the list before it goes, as closing its sessions can send this window messages that walk it.
+        std::unique_ptr<DetachedWindow> closingWindow = std::move(*it);
         detached_.erase(it);
+        closingWindow.reset();
     }
     if (tabs_.empty() && detached_.empty()) {
         if (settings_.restoreSession) SaveWorkspaceState();

@@ -191,6 +191,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         src/DetachedWindow.cpp
         src/KeyHook.cpp
         src/PluginHost.cpp
+        src/HostClockWindow.cpp
         src/Plugins.cpp
         src/FindFiles.cpp
         src/SecretVaultDialog.cpp

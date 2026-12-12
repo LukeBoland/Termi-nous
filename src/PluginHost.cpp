@@ -6,6 +6,7 @@
 
 #include "AppWindow.h"
 #include "FindFiles.h"
+#include "Theme.h"
 #include "Timezone.h"
 #include "Utf.h"
 
@@ -126,6 +127,13 @@ void AppWindow::LayoutEmbedded() {
     }
     std::vector<PaneSession*> all;
     for (const auto& tab : tabs_) CollectPanes(tab->root.get(), all);
+    // Clocks of panes that have gone, or no longer have a window over them.
+    for (auto it = embeddedClocks_.begin(); it != embeddedClocks_.end();) {
+        const bool kept = std::any_of(all.begin(), all.end(), [&](PaneSession* p) {
+            return p->id() == it->first && p->embeddedWindow() && !EffectiveTimezone(p->profile().timezone, {}).empty();
+        });
+        it = kept ? std::next(it) : embeddedClocks_.erase(it);
+    }
     if (embedded_.empty() && std::none_of(all.begin(), all.end(), [](PaneSession* p) { return p->embeddedWindow(); })) return;
 
     // Only when the terminal is all the way down and nothing of this window's own is drawn over the panes.
@@ -154,7 +162,9 @@ void AppWindow::LayoutEmbedded() {
         if (e.poppedOut) continue;
         if (!e.adopted) Adopt(window, e);
         const auto it = where.find(pane);
+        const std::string tz = EffectiveTimezone(pane->profile().timezone, {});
         if (it == where.end()) {
+            if (const auto clock = embeddedClocks_.find(pane->id()); clock != embeddedClocks_.end()) clock->second->Hide();
             if (e.shown) {
                 DebugLog("hide " + Hex(window) + " inView=" + std::to_string(inView) + " slide=" + std::to_string(slide_) +
                          " tuck=" + std::to_string(tuck_) + " overlay=" + std::to_string(static_cast<int>(renderState_.overlay)));
@@ -178,6 +188,12 @@ void AppWindow::LayoutEmbedded() {
         }
         e.placed = r;
         e.shown = true;
+        // The host's clock over it (the renderer's is under it).
+        if (!tz.empty()) {
+            auto& clock = embeddedClocks_[pane->id()];
+            if (!clock) clock = std::make_unique<HostClockWindow>();
+            clock->Show(hwnd_, r, tz, pane->profile().production, UiPaletteFor(settings_.theme), renderer_.dpiScale());
+        }
         // The terminal behind it can't use the keyboard, so the window in front gets it.
         if (pane == ActivePane() && GetForegroundWindow() == hwnd_ && GetFocus() == hwnd_) SetFocus(window);
     }

@@ -599,10 +599,12 @@ void DetachedWindow::CloseActivePane() {
     }
     PaneSession* closing = t->activePane;
     if (t->zoomedPane == closing) t->zoomedPane = nullptr;
-    if (ClosePaneNode(t->root, closing)) {
+    // Out of the tree, and no longer the active pane, before it goes: closing it can send messages that walk them.
+    if (std::shared_ptr<PaneSession> gone = ExtractPaneNode(t->root, closing)) {
         std::vector<PaneSession*> remaining;
         CollectPanes(t->root.get(), remaining);
         t->activePane = remaining.empty() ? nullptr : remaining.front();
+        gone.reset();
         ResizePanesToLayout();
         UpdateTitle();
         Repaint();
