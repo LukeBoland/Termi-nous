@@ -169,6 +169,10 @@ public:
     int OverlayHit(const RenderState& state, float x, float y) const;
     // Where the floating status message was last drawn (window DIPs); empty when none is shown.
     const RectF& bannerRect() const { return bannerRect_; }
+    // Where the hosts' clocks were last drawn or would have been (window DIPs, shown or hidden), one for each pane
+    // whose host has a timezone; and the minute they showed (Unix minutes), to know when to draw them again.
+    const std::vector<RectF>& hostClocks() const { return hostClocks_; }
+    int64_t hostClockMinute() const { return hostClockMinute_; }
 
     // Background pictures are read again when next drawn (a file put right, or changed, under the same name).
     void ForgetBackgroundImages() { backgroundCache_.clear(); }
@@ -210,6 +214,11 @@ private:
     // The status message in `area` (the terminals' part of the window), out of the way of the active cursor's line.
     void DrawStatusBanner(const RenderState& state, const RectF& area);
     RectF bannerRect_{};
+    // The host's local time at the top right of a pane's terminal area, for a host with a timezone; hidden while the
+    // mouse is near it.
+    void DrawHostClock(const RenderState& state, const Profile& prof, const RectF& content, bool production);
+    std::vector<RectF> hostClocks_;
+    int64_t hostClockMinute_ = -1;
     RectF cursorLine_{};  // the active pane's cursor line and the one after it, in window DIPs, this frame
     bool haveCursorLine_ = false;
 

@@ -336,6 +336,9 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
             } else if (wParam == kTimerCursorBlink) {
                 InvalidateBar();  // Also keeps the bar's session counts and activity dots current.
+                // The hosts' clocks (and the clocks in the pane headers) when the minute changes.
+                if (!renderer_.hostClocks().empty() && std::time(nullptr) / 60 != renderer_.hostClockMinute())
+                    InvalidateRect(hwnd_, nullptr, FALSE);
                 bool late = false;
                 for (auto& tab : tabs_) {
                     std::vector<PaneSession*> panes;
@@ -344,6 +347,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
                 if (late) InvalidateRect(hwnd_, nullptr, FALSE);
                 for (auto& win : detached_) {
+                    win->TickClocks();
                     bool winLate = false;
                     std::vector<PaneSession*> panes;
                     win->CollectAllPanes(panes);
@@ -2967,8 +2971,14 @@ void AppWindow::DismissStatusBanner() {
 void AppWindow::TrackBannerHover(float x, float y) {
     const RectF& r = renderer_.bannerRect();
     const bool was = r.contains(renderState_.mouseX, renderState_.mouseY);
+    // A host's clock hides while the mouse is near it: redrawn when the mouse comes near one or goes away.
+    bool clockChanged = false;
+    for (const RectF& clock : renderer_.hostClocks())
+        clockChanged = clockChanged || HostClockHidden(clock, renderState_.mouseX, renderState_.mouseY) !=
+                                           HostClockHidden(clock, x, y);
     renderState_.mouseX = x;
     renderState_.mouseY = y;
+    if (clockChanged) InvalidateRect(hwnd_, nullptr, FALSE);
     if (x >= 0.0f && !mouseTracked_) {
         TRACKMOUSEEVENT t{sizeof(t), TME_LEAVE, hwnd_, 0};
         mouseTracked_ = TrackMouseEvent(&t) != FALSE;

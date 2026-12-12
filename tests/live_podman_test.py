@@ -3,8 +3,9 @@
 # (through CONTAINER_HOST), with two throwaway containers in it: tnpod-run (running) and tnpod-idle (created, never
 # started).
 #
-#   docker run -d --name tnlive-podman --privileged -p 127.0.0.1:8888:8888 quay.io/podman/stable \
-#       podman system service --time=0 tcp://0.0.0.0:8888
+#   docker run -d --name tnlive-podman --privileged -p 127.0.0.1:8888:8888 quay.io/podman/stable sh -c \
+#       'rm -rf /run/containers/storage /run/libpod; exec podman system service --time=0 tcp://0.0.0.0:8888'
+#   (the rm: after Docker itself restarts, Podman won't start on the last boot's state)
 #   set TN_PODMAN=<folder of podman.exe>   (default: out\tools\podman\podman-6.2.1\usr\bin)
 #
 # Parts:

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <iterator>
 #include <regex>
 
@@ -378,6 +379,7 @@ void Renderer::Render(RenderState& state) {
 
     RectF workArea{0.0f, 0.0f, width - state.reservedRight, height};
     haveCursorLine_ = false;
+    hostClocks_.clear();
     state.paneLayouts.clear();
     state.dividerHits.clear();
 
@@ -906,6 +908,32 @@ void Renderer::DrawSectionMenu(const RenderState& state) {
     }
 }
 
+void Renderer::DrawHostClock(const RenderState& state, const Profile& prof, const RectF& content, bool production) {
+    if (!uiFormat_) return;
+    const std::string tz = EffectiveTimezone(prof.timezone, std::string());
+    if (tz.empty()) return;  // no timezone given for this host
+    const int64_t now = static_cast<int64_t>(std::time(nullptr));
+    const std::string text = FormatTimezoneClockBadge(now, tz);
+    if (text.empty()) return;
+    const std::wstring wtext = Utf8ToWide(text);
+    const RectF box = PlaceHostClock(content, MeasureText(wtext, uiFormat_.Get()) + 16.0f, 24.0f);
+    if (box.width() <= 0.0f) return;  // the pane is too small for it
+    hostClockMinute_ = now / 60;
+    // Where it is in the window (the panes may be drawn shifted), for the mouse to be measured against.
+    hostClocks_.push_back({box.left, box.top - state.paneShift, box.right, box.bottom - state.paneShift});
+    if (HostClockHidden(hostClocks_.back(), state.mouseX, state.mouseY)) return;  // out of the way of the mouse
+    const UiPalette ui = UiPaletteFor(state.settings->theme);
+    const D2D1_ROUNDED_RECT pill = D2D1::RoundedRect(D2D1::RectF(box.left, box.top, box.right, box.bottom), 4.0f, 4.0f);
+    brush_->SetColor(RgbToD2D(production ? 0x7F1D1D : ui.paneHeaderInactiveBg, ui.isHighContrast ? 1.0f : 0.88f));
+    rt_->FillRoundedRectangle(pill, brush_.Get());
+    brush_->SetColor(RgbToD2D(production ? kProductionAccent : ui.divider, 0.9f));
+    rt_->DrawRoundedRectangle(pill, brush_.Get(), 1.0f);
+    brush_->SetColor(RgbToD2D(production ? 0xFFFFFF : ui.paneHeaderActiveText));
+    rt_->DrawText(wtext.c_str(), static_cast<UINT32>(wtext.size()), uiFormat_.Get(),
+                  D2D1::RectF(box.left + 8.0f, box.top + 3.0f, box.right, box.bottom), brush_.Get(),
+                  D2D1_DRAW_TEXT_OPTIONS_CLIP);
+}
+
 void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& bounds, bool isActive, bool isZoomed,
                         bool isBroadcast) {
     if (!pane) return;
@@ -1219,6 +1247,8 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
                               2.0f),
             brush_.Get());
     }
+
+    DrawHostClock(state, prof, content, production);
 
     // Active pane border highlight (always high-contrast red for production sessions).
     if (production) {

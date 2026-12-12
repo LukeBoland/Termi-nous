@@ -19,4 +19,15 @@ unsigned BannerDuration(size_t chars, unsigned asked);
 // Whether two boxes overlap.
 bool Overlaps(const RectF& a, const RectF& b);
 
+// The host's clock, `width` by `height`, at the top right of a pane's terminal area `content`, `margin` in from its
+// edges. An empty box (all zero) if it doesn't fit, or `content` is too small to have room for it beside the text.
+RectF PlaceHostClock(const RectF& content, float width, float height, float margin = 6.0f);
+
+// How far the point is from the box: 0 inside it or on its edge.
+float DistanceToRect(const RectF& r, float x, float y);
+
+// Whether the host's clock at `clock` is hidden: the mouse (`mouseX`, `mouseY`; negative when it isn't over the
+// window) is within `within` of it, so that the text under it can be read.
+bool HostClockHidden(const RectF& clock, float mouseX, float mouseY, float within = 100.0f);
+
 }  // namespace tn

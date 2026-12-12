@@ -10,6 +10,8 @@
 #include <set>
 #include <map>
 #include <memory>
+#include <cmath>
+#include <limits>
 #include <string>
 #include <thread>
 
@@ -3573,6 +3575,31 @@ static void TestContainers() {
     CHECK(EngineCommandLine("podman", "C:\\P\\podman.exe", true) == "\"C:\\P\\podman.exe\" machine start");
     CHECK(EngineCommandLine("podman", "C:\\P\\podman.exe", false) == "\"C:\\P\\podman.exe\" machine stop");
     CHECK(EngineCommandLine("other", "x", true).empty());
+
+    // Why starting or stopping an engine failed: its last line, as Podman's remote client and Docker's CLI write them.
+    CHECK(EngineFailure("Error: podman-machine-default: VM does not exist\n", 125) ==
+          "podman-machine-default: VM does not exist (code 125)");
+    CHECK(EngineFailure("Starting machine \"podman-machine-default\"\r\nError: unable to start: wsl not found\r\n\r\n", 125) ==
+          "unable to start: wsl not found (code 125)");
+    CHECK(EngineFailure("", 1) == "it ended with code 1");
+    CHECK(EngineFailure("\r\n \n\t\n", 3) == "it ended with code 3");
+    CHECK(EngineFailure("Error: ", 125) == "it ended with code 125");
+    CHECK(EngineFailure("Error:   spaced", 125) == "spaced (code 125)");
+    CHECK(EngineFailure("Error: \x1b[31mfailed\x1b[0m to stop", 4294967295UL) == "failed to stop (code 4294967295)");
+    CHECK(EngineFailure("a\x1b", 2) == "a (code 2)");             // ESC at the very end
+    CHECK(EngineFailure("a\x1b[", 2) == "a (code 2)");            // a sequence cut off
+    CHECK(EngineFailure("a\x1b]0;title\x07" "b", 2) == "a0;titleb (code 2)");  // OSC: ESC and ] dropped, BEL dropped
+    CHECK(EngineFailure(std::string("bad\0byte", 8), 1) == "badbyte (code 1)");
+    CHECK(EngineFailure("no newline at the end", 9) == "no newline at the end (code 9)");
+    const std::string longLine(500, 'x');
+    CHECK(EngineFailure(longLine, 1) == std::string(197, 'x') + "... (code 1)");
+    // Cut where a UTF-8 character would be split: before it.
+    const std::string accents = std::string(196, 'a') + "\xC3\xA9" + std::string(100, 'b');
+    CHECK(EngineFailure(accents, 1) == std::string(196, 'a') + "... (code 1)");
+    // A huge output, all junk: no crash, and short.
+    std::string junk;
+    for (int i = 0; i < 100000; ++i) junk += static_cast<char>(i * 37);
+    CHECK(EngineFailure(junk, 1).size() <= 200 + std::string(" (code 1)").size());
 }
 
 static void TestVaultParsing() {
@@ -5308,6 +5335,53 @@ static void TestAssistantCore() {
 
 // The floating status message: kept in the terminals' part of the window, off the line being typed on, and up long
 // enough to read.
+static void TestHostClockLayout() {
+    using tn::DistanceToRect;
+    using tn::HostClockHidden;
+    using tn::PlaceHostClock;
+    const RectF content{100.0f, 50.0f, 900.0f, 650.0f};
+    // Top right of the terminal area, the margin in from its edges.
+    RectF c = PlaceHostClock(content, 120.0f, 24.0f);
+    CHECK(c.right == 894.0f && c.left == 774.0f && c.top == 56.0f && c.bottom == 80.0f);
+    c = PlaceHostClock(content, 120.0f, 24.0f, 0.0f);
+    CHECK(c.right == 900.0f && c.top == 50.0f);
+    // No room: wider than half the area, taller than half, nothing to show, or a broken size.
+    CHECK(PlaceHostClock(content, 400.0f, 24.0f).width() == 0.0f);
+    CHECK(PlaceHostClock(content, 388.0f, 24.0f).width() == 388.0f);  // exactly half with the margins
+    CHECK(PlaceHostClock(RectF{0, 0, 800, 40}, 120.0f, 24.0f).width() == 0.0f);
+    CHECK(PlaceHostClock(RectF{}, 120.0f, 24.0f).width() == 0.0f);
+    CHECK(PlaceHostClock(RectF{0, 0, -50, -50}, 10.0f, 10.0f).width() == 0.0f);
+    CHECK(PlaceHostClock(content, 0.0f, 24.0f).width() == 0.0f);
+    CHECK(PlaceHostClock(content, -5.0f, 24.0f).width() == 0.0f);
+    CHECK(PlaceHostClock(content, std::nanf(""), 24.0f).width() == 0.0f);
+    CHECK(PlaceHostClock(content, 120.0f, std::nanf("")).width() == 0.0f);
+    CHECK(PlaceHostClock(content, std::numeric_limits<float>::infinity(), 24.0f).width() == 0.0f);
+    CHECK(PlaceHostClock(content, 120.0f, 24.0f, std::nanf("")).width() == 0.0f);
+    CHECK(PlaceHostClock(content, 120.0f, 24.0f, -3.0f).width() == 0.0f);
+
+    // Distance from a box: 0 inside and on the edge, straight out from a side, and to a corner.
+    const RectF box{100.0f, 100.0f, 200.0f, 130.0f};
+    CHECK(DistanceToRect(box, 150.0f, 115.0f) == 0.0f);
+    CHECK(DistanceToRect(box, 100.0f, 100.0f) == 0.0f);
+    CHECK(DistanceToRect(box, 200.0f, 130.0f) == 0.0f);
+    CHECK(DistanceToRect(box, 150.0f, 20.0f) == 80.0f);
+    CHECK(DistanceToRect(box, 300.0f, 115.0f) == 100.0f);
+    CHECK(DistanceToRect(box, 260.0f, 210.0f) == 100.0f);  // 60 right, 80 down: the 3-4-5 corner
+
+    // Hidden within 100 of it (inside, on the line, the corner), shown just past it and when the mouse is away.
+    CHECK(HostClockHidden(box, 150.0f, 115.0f));
+    CHECK(HostClockHidden(box, 300.0f, 115.0f));
+    CHECK(!HostClockHidden(box, 300.5f, 115.0f));
+    CHECK(HostClockHidden(box, 260.0f, 210.0f));
+    CHECK(!HostClockHidden(box, 261.0f, 211.0f));
+    CHECK(HostClockHidden(box, 150.0f, 0.0f));               // the top of the window, 100 above it
+    CHECK(!HostClockHidden(box, -1.0f, -1.0f));              // the mouse has left the window
+    CHECK(!HostClockHidden(box, -1.0f, 115.0f));
+    CHECK(!HostClockHidden(RectF{}, 0.0f, 0.0f));            // no clock
+    CHECK(HostClockHidden(box, 250.0f, 115.0f, 50.0f) && !HostClockHidden(box, 251.0f, 115.0f, 50.0f));
+    CHECK(!HostClockHidden(box, std::nanf(""), 115.0f));    // NaN: never "near"
+}
+
 static void TestBannerLayout() {
     using tn::BannerDuration;
     using tn::Overlaps;
@@ -7128,6 +7202,7 @@ int main() {
     TestInflateAndZrle();
     TestAssistantCore();
     TestBannerLayout();
+    TestHostClockLayout();
 #ifdef _WIN32
     TestLocalModelServer();
     TestEverythingLive();

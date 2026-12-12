@@ -237,7 +237,7 @@ Termi-nous exposes a Windows UI Automation provider (`IRawElementProviderSimple`
 Any remote host or profile (SSH, FTP, RDP, VNC, Telnet, Cloud & VMs, RCON, Home Assistant, or custom profiles in `settings.json`) can be configured with two safety and operational markers:
 
 - **Production warning (`"production": true`):** displays a persistent, high-contrast red **⚠ PRODUCTION** warning banner and header/border on the session (and a **PROD** pill in section submenus and the session launcher) so you never mistake a production system for dev or staging.
-- **Per-server remote timezone (`"timezone": "America/New_York"`):** accepts IANA names (`UTC`, `America/New_York`, `Europe/London`, `Australia/Sydney`, `Asia/Tokyo`, etc.), Windows timezone names, or fixed UTC offsets (`UTC+9`, `UTC-05:30`), and displays the live remote local time beside the session title.
+- **Per-server remote timezone (`"timezone": "America/New_York"`):** accepts IANA names (`UTC`, `America/New_York`, `Europe/London`, `Australia/Sydney`, `Asia/Tokyo`, etc.), Windows timezone names, or fixed UTC offsets (`UTC+9`, `UTC-05:30`), and displays the live remote local time beside the session title and at the top right of the session's terminal area. That clock hides while the mouse is within 100 pixels of it (at 100% display scaling), so the text under it can be read, and comes back when the mouse moves away.
 
 Serial port presets intentionally omit production warnings and remote timezones.
 

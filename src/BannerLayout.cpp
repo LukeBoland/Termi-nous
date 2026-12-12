@@ -1,6 +1,7 @@
 #include "BannerLayout.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace tn {
 
@@ -30,6 +31,27 @@ RectF PlaceBanner(const RectF& area, float width, float height, const RectF* avo
 unsigned BannerDuration(size_t chars, unsigned asked) {
     const size_t readable = 2000 + 60 * std::min<size_t>(chars, 1000);
     return static_cast<unsigned>(std::min<size_t>(15000, std::max<size_t>(asked, readable)));
+}
+
+RectF PlaceHostClock(const RectF& content, float width, float height, float margin) {
+    // Not when it would take more than half the width, or there is no room for it and a line under it.
+    if (!(width > 0.0f) || !(height > 0.0f) || !(margin >= 0.0f) || width + 2.0f * margin > content.width() * 0.5f ||
+        height + 2.0f * margin > content.height() * 0.5f)
+        return {};
+    const float right = content.right - margin, top = content.top + margin;
+    return {right - width, top, right, top + height};
+}
+
+float DistanceToRect(const RectF& r, float x, float y) {
+    const float dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0.0f;
+    const float dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0.0f;
+    return std::sqrt(dx * dx + dy * dy);
+}
+
+bool HostClockHidden(const RectF& clock, float mouseX, float mouseY, float within) {
+    // Not when the mouse isn't over the window (negative, or not a number), or there is no clock.
+    if (!(mouseX >= 0.0f) || !(mouseY >= 0.0f) || !(clock.width() > 0.0f)) return false;
+    return DistanceToRect(clock, mouseX, mouseY) <= within;
 }
 
 }  // namespace tn

@@ -54,4 +54,50 @@ std::string EngineCommandLine(const std::string& engineId, const std::string& en
     return {};
 }
 
+std::string EngineFailure(const std::string& output, unsigned long code) {
+    const std::string codeText = std::to_string(code);
+    // The last line with something on it, its ANSI escape sequences (colours) and other control characters taken out.
+    std::string last;
+    size_t start = 0;
+    while (start < output.size()) {
+        size_t end = output.find('\n', start);
+        if (end == std::string::npos) end = output.size();
+        std::string line;
+        for (size_t i = start; i < end; ++i) {
+            const unsigned char c = static_cast<unsigned char>(output[i]);
+            if (c == 0x1B) {  // ESC [ ... final byte (0x40-0x7E), or ESC and one more character
+                if (i + 1 < end && output[i + 1] == '[') {
+                    i += 2;
+                    while (i < end && !(output[i] >= 0x40 && output[i] <= 0x7E)) ++i;
+                } else {
+                    ++i;
+                }
+                continue;
+            }
+            if (c < 0x20 || c == 0x7F) {
+                if (c == '\t') line += ' ';
+                continue;
+            }
+            line += static_cast<char>(c);
+        }
+        const size_t first = line.find_first_not_of(' ');
+        const size_t lastChar = line.find_last_not_of(' ');
+        if (first != std::string::npos) last = line.substr(first, lastChar - first + 1);
+        start = end + 1;
+    }
+    for (const char* prefix : {"Error:", "error:", "ERROR:"})
+        if (last.rfind(prefix, 0) == 0) {
+            const size_t text = last.find_first_not_of(' ', std::char_traits<char>::length(prefix));
+            last = text == std::string::npos ? std::string() : last.substr(text);
+            break;
+        }
+    if (last.empty()) return "it ended with code " + codeText;
+    if (last.size() > 200) {
+        size_t cut = 197;
+        while (cut > 0 && (static_cast<unsigned char>(last[cut]) & 0xC0) == 0x80) --cut;  // not inside a UTF-8 character
+        last = last.substr(0, cut) + "...";
+    }
+    return last + " (code " + codeText + ")";
+}
+
 }  // namespace tn::containers

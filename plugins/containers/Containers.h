@@ -34,4 +34,9 @@ std::string ContainerCommandLine(const std::string& engineExe, bool start, const
 // started, for up to three minutes), Podman's machine through `podman machine start`. Empty for an unknown engine.
 std::string EngineCommandLine(const std::string& engineId, const std::string& engineExe, bool start);
 
+// Why starting or stopping an engine failed, from what its command wrote and its exit code: the last line it wrote
+// (without Go's "Error: " in front, ANSI colours and control characters taken out, at most 200 characters) and the
+// code, as in "podman-machine-default: VM does not exist (code 125)"; "it ended with code 125" if it wrote nothing.
+std::string EngineFailure(const std::string& output, unsigned long code);
+
 }  // namespace tn::containers

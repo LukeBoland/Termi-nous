@@ -382,6 +382,7 @@ inline void CloudAndContainers(const uint8_t* data, size_t size) {
     (void)tn::cloud::ParseGcpInstances(text, true);
     (void)tn::TimezoneForCloudRegion(text);
     (void)tn::containers::ParsePs(text);
+    (void)tn::containers::EngineFailure(text, static_cast<unsigned long>(size));
     (void)tn::agents::ParseProbe(text);
 }
 

@@ -167,14 +167,73 @@ void Looked() {
     plugin::Host()->ContributionsChanged(plugin::Host()->host, "containers");
 }
 
-// Runs a command that may start a long-lived program (Docker Desktop): no handles of ours inherited, so that program
-// holds nothing open, and only its exit code waited for. False if it didn't finish in time.
-bool RunDetached(const std::wstring& commandLine, unsigned long timeoutMs, unsigned long& code) {
-    STARTUPINFOW si{sizeof(si)};
+// A temporary file for a detached command's output, inheritable, deleted once the last handle on it closes. A file
+// rather than a pipe: a program the command starts (Docker Desktop, Podman's helpers) may keep the handle open for
+// days, which would leave a pipe's reader waiting, but not a file's.
+HANDLE MakeOutputFile() {
+    wchar_t dir[MAX_PATH + 1], path[MAX_PATH + 1];
+    if (!GetTempPathW(MAX_PATH + 1, dir) || !GetTempFileNameW(dir, L"tnc", 0, path)) return INVALID_HANDLE_VALUE;
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    const HANDLE file = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (file == INVALID_HANDLE_VALUE) DeleteFileW(path);
+    return file;
+}
+
+// The last 4 KB of what was written to `file`.
+std::string ReadOutputTail(HANDLE file) {
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file, &size) || size.QuadPart <= 0) return {};
+    const LONGLONG from = size.QuadPart > 4096 ? size.QuadPart - 4096 : 0;
+    std::string out(static_cast<size_t>(size.QuadPart - from), '\0');
+    OVERLAPPED at{};  // read at `from` without moving the position the program writes at
+    at.Offset = static_cast<DWORD>(from);
+    at.OffsetHigh = static_cast<DWORD>(from >> 32);
+    DWORD got = 0;
+    if (!ReadFile(file, out.data(), static_cast<DWORD>(out.size()), &got, &at)) return {};
+    out.resize(got);
+    return out;
+}
+
+// Runs a command that may start a long-lived program (Docker Desktop): of our handles, only a temporary file for its
+// output (`output`) is inherited, and only its exit code is waited for. False if it didn't finish in time.
+bool RunDetached(const std::wstring& commandLine, unsigned long timeoutMs, unsigned long& code, std::string* output = nullptr) {
+    STARTUPINFOEXW si{};
+    si.StartupInfo.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
     std::wstring cmd = commandLine;
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+    const HANDLE file = output ? MakeOutputFile() : INVALID_HANDLE_VALUE;
+    // Only the file inherited (not whatever else of Termi-nous's happens to be inheritable).
+    std::vector<char> attributes;
+    HANDLE inherit[1] = {file};
+    bool listed = false;
+    if (file != INVALID_HANDLE_VALUE) {
+        SIZE_T bytes = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+        attributes.resize(bytes);
+        si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
+        listed = InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &bytes) &&
+                 UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit, sizeof(inherit),
+                                           nullptr, nullptr);
+        if (listed) {
+            si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            si.StartupInfo.hStdInput = nullptr;
+            si.StartupInfo.hStdOutput = file;
+            si.StartupInfo.hStdError = file;
+        } else {
+            if (si.lpAttributeList) DeleteProcThreadAttributeList(si.lpAttributeList);
+            si.lpAttributeList = nullptr;
+        }
+    }
+    const BOOL started =
+        CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, listed ? TRUE : FALSE,
+                       CREATE_NO_WINDOW | (listed ? EXTENDED_STARTUPINFO_PRESENT : 0), nullptr, nullptr,
+                       &si.StartupInfo, &pi);
+    if (listed) DeleteProcThreadAttributeList(si.lpAttributeList);
+    if (!started) {
+        if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
         return false;
+    }
     CloseHandle(pi.hThread);
     // In short waits, so that unloading (Termi-nous closing) doesn't wait for Docker Desktop to finish starting.
     bool finished = false;
@@ -184,6 +243,10 @@ bool RunDetached(const std::wstring& commandLine, unsigned long timeoutMs, unsig
     if (finished) GetExitCodeProcess(pi.hProcess, &exit);
     code = exit;
     CloseHandle(pi.hProcess);
+    if (file != INVALID_HANDLE_VALUE) {
+        if (finished && listed) *output = ReadOutputTail(file);
+        CloseHandle(file);  // the file goes once whatever it started has let go of it too
+    }
     return finished;
 }
 
@@ -204,9 +267,11 @@ void Act(const std::string& label, const std::string& done, const std::string& c
     g_actor = std::thread([cmd = Utf8ToWide(commandLine), engine = !engine.empty()] {
         std::string output;
         unsigned long code = 1;
-        const bool ran = engine ? RunDetached(cmd, 240000, code) : plugin::RunAndRead(cmd, 240000, output, g_actJob, &code);
+        const bool ran =
+            engine ? RunDetached(cmd, 240000, code, &output) : plugin::RunAndRead(cmd, 240000, output, g_actJob, &code);
         g_actOk = ran && code == 0;
-        g_actOutput = engine && !g_actOk ? (ran ? "it ended with code " + std::to_string(code) : "it took too long") : output;
+        // The engine's own reason, such as Podman's "podman-machine-default: VM does not exist (code 125)".
+        g_actOutput = engine && !g_actOk ? (ran ? EngineFailure(output, code) : "it took too long") : output;
         g_mailbox.Post(kActed);
     });
 }

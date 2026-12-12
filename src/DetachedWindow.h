@@ -58,6 +58,8 @@ public:
     void UpdateTitle();
     void ApplySettings();
     void SetCursorBlink(bool on);
+    // Redraws the hosts' clocks when the minute has changed since they were drawn.
+    void TickClocks();
     void ResizePanesToLayout();
 
 private:
@@ -80,6 +82,9 @@ private:
 
     void OnMouseDown(float x, float y, bool rightButton);
     void OnMouseMove(float x, float y);
+    // The mouse's place for the hosts' clocks to hide near it (negative x when it has left the window).
+    void TrackClockHover(float x, float y);
+    bool mouseTracked_ = false;
     void OnMouseUp(float x, float y);
     bool ScreenToCell(PaneSession* pane, const RectF& paneBounds, float x, float y, int64_t& absLineOut,
                       int& colOut) const;

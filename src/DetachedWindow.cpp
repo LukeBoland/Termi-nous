@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <ctime>
 #include <dwmapi.h>
 
+#include "BannerLayout.h"
 #include "KittyKeys.h"
 #include "PaneGrid.h"
 #include "Utf.h"
@@ -191,6 +193,23 @@ void DetachedWindow::SetCursorBlink(bool on) {
     Repaint();
 }
 
+void DetachedWindow::TickClocks() {
+    if (!renderer_.hostClocks().empty() && std::time(nullptr) / 60 != renderer_.hostClockMinute()) Repaint();
+}
+
+void DetachedWindow::TrackClockHover(float x, float y) {
+    bool changed = false;
+    for (const RectF& clock : renderer_.hostClocks())
+        changed = changed || HostClockHidden(clock, renderState_.mouseX, renderState_.mouseY) != HostClockHidden(clock, x, y);
+    renderState_.mouseX = x;
+    renderState_.mouseY = y;
+    if (x >= 0.0f && !mouseTracked_ && hwnd_) {
+        TRACKMOUSEEVENT t{sizeof(t), TME_LEAVE, hwnd_, 0};
+        mouseTracked_ = TrackMouseEvent(&t) != FALSE;
+    }
+    if (changed) Repaint();
+}
+
 void DetachedWindow::ResizePanesToLayout() {
     if (!hwnd_ || !tab() || !host_.settings) return;
     RECT rc{};
@@ -336,9 +355,14 @@ LRESULT DetachedWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_MOUSEMOVE: {
             const float x = static_cast<float>(GET_X_LPARAM(lParam)) / renderer_.dpiScale();
             const float y = static_cast<float>(GET_Y_LPARAM(lParam)) / renderer_.dpiScale();
+            TrackClockHover(x, y);
             OnMouseMove(x, y);
             return 0;
         }
+        case WM_MOUSELEAVE:
+            mouseTracked_ = false;
+            TrackClockHover(-1.0f, -1.0f);
+            return 0;
         case WM_LBUTTONUP: {
             const float x = static_cast<float>(GET_X_LPARAM(lParam)) / renderer_.dpiScale();
             const float y = static_cast<float>(GET_Y_LPARAM(lParam)) / renderer_.dpiScale();
