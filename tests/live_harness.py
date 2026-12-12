@@ -131,6 +131,14 @@ def _key_lparam(vk, up):
 _first_foreground = user32.GetForegroundWindow()  # the terminal the test was started from, as a rule
 
 
+def _window_title(hwnd):
+    if not hwnd or not user32.IsWindow(hwnd):
+        return '(no window)'
+    buf = ctypes.create_unicode_buffer(256)
+    user32.GetWindowTextW(hwnd, buf, 256)
+    return buf.value
+
+
 def termi_nous_running():
     out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq Termi-nous.exe', '/NH'], capture_output=True, text=True).stdout
     return 'Termi-nous.exe' in out
@@ -263,14 +271,41 @@ class Live:
             if not user32.AttachThreadInput(kernel32.GetCurrentThreadId(), thread, True):
                 raise RuntimeError('AttachThreadInput failed (%d)' % ctypes.get_last_error())
             self.attached_to = thread
-            if user32.GetForegroundWindow() == self.hwnd and previous:
+            if user32.GetForegroundWindow() == self.hwnd:
                 # Back to where the user was; the panel stays open. Only once attached: Windows lets a program that
                 # isn't in front move the foreground no other way, and a Termi-nous started straight after another
-                # one closed comes up in front.
-                user32.SetForegroundWindow(previous)
-                time.sleep(0.5)
+                # one closed comes up in front. The window in front when this run began may be gone, or be the last
+                # run's Termi-nous, so the one in front when the test began is tried as well.
+                tried = []
+                for target in (previous, _first_foreground):
+                    if not target or target == self.hwnd or target in tried or not user32.IsWindow(target):
+                        continue
+                    tried.append(target)
+                    for attempt in range(3):
+                        if attempt == 0:
+                            user32.SetForegroundWindow(target)
+                        else:
+                            # Some windows (Windows Terminal, for one) refuse that; attached to their thread as well,
+                            # and then by SwitchToThisWindow, they take it.
+                            other = user32.GetWindowThreadProcessId(target, None)
+                            joined = user32.AttachThreadInput(kernel32.GetCurrentThreadId(), other, True)
+                            try:
+                                user32.BringWindowToTop(target)
+                                user32.SetForegroundWindow(target)
+                                if attempt == 2:
+                                    user32.SwitchToThisWindow(target, True)
+                            finally:
+                                if joined:
+                                    user32.AttachThreadInput(kernel32.GetCurrentThreadId(), other, False)
+                        time.sleep(0.5)
+                        if user32.GetForegroundWindow() != self.hwnd:
+                            break
+                    if user32.GetForegroundWindow() != self.hwnd:
+                        break
                 if user32.GetForegroundWindow() == self.hwnd:
-                    raise RuntimeError('Termi-nous started in front, and the focus could not be given back.')
+                    names = ['%#x %r' % (w, _window_title(w)) for w in (previous, _first_foreground)]
+                    raise RuntimeError('Termi-nous started in front, and the focus could not be given back (to %s).'
+                                       % ', '.join(names))
         print('panel on %s, %s' % (self.monitor, 'real keyboard' if self.keyboard else 'keys posted to it'), flush=True)
 
     def _stop(self):
