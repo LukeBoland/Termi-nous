@@ -61,6 +61,9 @@ bool CheckDue(const std::string& lastCheck, std::time_t now);
 
 // --- Windows only
 
+// Where the newest release is asked for: GitHub's API for this project, or TN_UPDATE_URL when set (for testing the
+// check's failures; the installer is still only downloaded from this project's releases on github.com).
+std::string ReleaseCheckUrl();
 // Asks GitHub for the newest release (no prereleases or drafts).
 bool FetchLatestRelease(Release& out, std::string& error);
 // Downloads the installer to `path`, telling `progress` (done, total) as it goes; false from it, or `cancel` set,

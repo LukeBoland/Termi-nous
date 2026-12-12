@@ -1177,9 +1177,35 @@ static void TestUpdates() {
     CHECK(!StartInstaller(L"C:\\a%PATH%.msi", L"C:\\T\\Termi-nous.exe", error) &&
           !StartInstaller(L"C:\\a.msi", L"C:\\\"T\\Termi-nous.exe", error));
 
+    // Where the release is asked for: GitHub's API, or TN_UPDATE_URL. An address that isn't HTTPS is refused before
+    // anything is sent.
+    SetEnvironmentVariableW(L"TN_UPDATE_URL", nullptr);
+    CHECK(ReleaseCheckUrl() == "https://api.github.com/repos/LukeBoland/Termi-nous/releases/latest");
+    SetEnvironmentVariableW(L"TN_UPDATE_URL", L"http://update.invalid/releases/latest");
+    CHECK(ReleaseCheckUrl() == "http://update.invalid/releases/latest");
+    {
+        Release none;
+        error.clear();
+        CHECK(!FetchLatestRelease(none, error) && error.rfind("Not an HTTPS address", 0) == 0);
+    }
+    SetEnvironmentVariableW(L"TN_UPDATE_URL", nullptr);
+
     // Against GitHub itself, only when asked (TN_NETWORK_TEST=1): the newest release read, its installer downloaded
     // and checked, a stopped download leaving nothing, and a SHA-256 that doesn't match refused.
     if (GetEnvironmentVariableW(L"TN_NETWORK_TEST", nullptr, 0) == 0) return;
+    {
+        // Somewhere that doesn't answer, and a project with no releases: both fail, saying why.
+        Release none;
+        SetEnvironmentVariableW(L"TN_UPDATE_URL", L"https://update.invalid/releases/latest");
+        error.clear();
+        CHECK(!FetchLatestRelease(none, error) && !error.empty());
+        std::printf("  update.invalid: %s\n", error.c_str());
+        SetEnvironmentVariableW(L"TN_UPDATE_URL", L"https://api.github.com/repos/LukeBoland/no-such-project/releases/latest");
+        error.clear();
+        CHECK(!FetchLatestRelease(none, error) && error == "GitHub has no release to offer.");
+        SetEnvironmentVariableW(L"TN_UPDATE_URL", nullptr);
+        error.clear();
+    }
     Release latest;
     CHECK(FetchLatestRelease(latest, error));
     std::printf("  newest release: %s, %s, %llu bytes, sha256 %s%s%s\n", latest.tag.c_str(), latest.assetName.c_str(),
