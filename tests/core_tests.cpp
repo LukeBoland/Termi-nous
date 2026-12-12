@@ -591,6 +591,12 @@ static void TestRedactedSessionText() {
     CHECK(RedactSecrets("nothing to see\r\nhere\r\n", &none) == "nothing to see\r\nhere\r\n" && none == 0);
     // The same function the AI assistant masks with.
     CHECK(ai::RedactSecrets("x --token abc") == RedactSecrets("x --token abc"));
+    // A session's folder and profile name, which go in the assistant's instructions, are masked the same way: a token
+    // in a folder's name, a password in a URL a remote shell reports as its folder.
+    const std::string folder = RedactSecrets("C:\\work-ghp_9876543210ZYXWVUTSRQzyxwvutsrq9876\\src");
+    CHECK(folder.find("ghp_9876") == std::string::npos && folder.find("C:\\work-") == 0 && folder.find("\\src") != std::string::npos);
+    CHECK(RedactSecrets("sftp://me:pa55word@example.com/home").find("pa55word") == std::string::npos);
+    CHECK(RedactSecrets("C:\\Users\\me\\Documents") == "C:\\Users\\me\\Documents");
 }
 
 // The name a saved session is offered: <tab name>_<section>_<YYYY-MM-DD>_<HH-MM-SS>.txt.

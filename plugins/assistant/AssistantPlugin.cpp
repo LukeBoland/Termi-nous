@@ -846,6 +846,10 @@ void ClosePanel() {
 
 // --- Talking to the provider
 
+// What the host says about a session that goes to the provider (a profile's name, the folder a shell reports, which a
+// remote shell can set to anything): secrets masked, as the session's text is.
+std::string MaskedField(const char* text) { return text ? RedactSecrets(text) : std::string(); }
+
 struct SessionInfo {
     bool any = false;
     std::string kind, profile, folder;
@@ -858,8 +862,8 @@ SessionInfo ActiveSession() {
         auto* i = static_cast<SessionInfo*>(c);
         i->any = true;
         i->kind = s->kind ? s->kind : "";
-        i->profile = s->profileName ? s->profileName : "";
-        i->folder = s->workingDirectory ? s->workingDirectory : "";
+        i->profile = MaskedField(s->profileName);
+        i->folder = MaskedField(s->workingDirectory);
         i->id = s->sessionId;
     });
     return info;
@@ -884,9 +888,9 @@ StateOf SessionStateOf(uint64_t id) {
         o->alive = s->alive != 0;
         o->integration = s->shellIntegration != 0;
         o->broadcast = s->broadcast != 0;
-        o->profile = s->profileName ? s->profileName : "";
+        o->profile = MaskedField(s->profileName);
         o->kind = s->kind ? s->kind : "";
-        o->folder = s->workingDirectory ? s->workingDirectory : "";
+        o->folder = MaskedField(s->workingDirectory);
         o->prompts = s->prompts;
         o->exitCode = s->lastExitCode;
         o->atPrompt = s->atPrompt;
