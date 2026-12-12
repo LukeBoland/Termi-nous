@@ -1,5 +1,6 @@
 // Portable unit tests for Terminal, Json, Config, PaneSession, and Workspace.
 // Build on any platform:  cmake -B build -DTERMINOUS_TESTS_ONLY=ON && cmake --build build && ctest --test-dir build
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -6777,6 +6778,39 @@ static void TestTimezones() {
     CHECK(FormatTimezoneClockBadge(winterUtc, "UTC") == "00:00 UTC");
     CHECK(FormatTimezoneClockBadge(winterUtc, "UTC+9:30") == "09:30 UTC+09:30");
     CHECK(FormatTimezoneClockBadge(winterUtc, "America/New_York") == "19:00 America/New_York");
+
+    // The hosts' lists: UTC first, then every Windows time zone's IANA names in order, each one that resolves.
+    const std::vector<std::string>& listed = CommonTimezones();
+    CHECK(listed.size() > 200 && listed.front() == "UTC");
+    CHECK(std::is_sorted(listed.begin() + 1, listed.end()));
+    CHECK(std::adjacent_find(listed.begin(), listed.end()) == listed.end());
+    for (const char* wanted : {"Australia/Darwin", "Australia/Adelaide", "Australia/Eucla", "Australia/Lord_Howe",
+                               "Asia/Kathmandu", "Asia/Tehran", "Pacific/Chatham", "America/St_Johns", "Europe/Kyiv"})
+        CHECK(std::find(listed.begin(), listed.end(), wanted) != listed.end());
+    // Older names are read but not offered beside the new ones.
+    for (const char* old : {"Europe/Kiev", "Asia/Calcutta", "Europe/Frankfurt", "Asia/Mumbai", "Etc/UTC"}) {
+        CHECK(std::find(listed.begin(), listed.end(), old) == listed.end());
+        CHECK(ValidateTimezone(old));
+    }
+    for (const std::string& tz : listed) {
+        std::string at;
+        CHECK(ValidateTimezone(tz) && FormatUnixTimeInTimezone(winterUtc, tz, at, false) && at.size() == 5);
+    }
+    // Zones at a quarter or half hour, and the far ends of the day.
+    CHECK(FormatTimezoneClockBadge(winterUtc, "Australia/Darwin") == "09:30 Australia/Darwin");
+    CHECK(FormatTimezoneClockBadge(winterUtc, "Australia/Eucla") == "08:45 Australia/Eucla");
+    CHECK(FormatTimezoneClockBadge(winterUtc, "Asia/Kathmandu") == "05:45 Asia/Kathmandu");
+    CHECK(FormatTimezoneClockBadge(winterUtc, "Pacific/Kiritimati") == "14:00 Pacific/Kiritimati");
+    CHECK(FormatUnixTimeInTimezone(winterUtc, "Pacific/Pago_Pago", formatted, true) && formatted == "2024-01-01 13:00");
+#ifdef _WIN32
+    // Darwin keeps no daylight saving; Adelaide, Lord Howe (half an hour) and the Chatham Islands do, in January.
+    CHECK(FormatUnixTimeInTimezone(summerUtc, "Australia/Darwin", formatted, false) && formatted == "09:30");
+    CHECK(FormatUnixTimeInTimezone(winterUtc, "Australia/Adelaide", formatted, false) && formatted == "10:30");
+    CHECK(FormatUnixTimeInTimezone(summerUtc, "Australia/Adelaide", formatted, false) && formatted == "09:30");
+    CHECK(FormatUnixTimeInTimezone(winterUtc, "Australia/Lord_Howe", formatted, false) && formatted == "11:00");
+    CHECK(FormatUnixTimeInTimezone(summerUtc, "Australia/Lord_Howe", formatted, false) && formatted == "10:30");
+    CHECK(FormatUnixTimeInTimezone(winterUtc, "Pacific/Chatham", formatted, false) && formatted == "13:45");
+#endif
 
     // POSIX TZ sign inversion & safety.
     CHECK(PosixTzValue("UTC") == "UTC0");
