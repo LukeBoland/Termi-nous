@@ -647,8 +647,11 @@ Settings ParseSettings(const Json& root) {
 }
 
 const Profile* Settings::FindProfile(const std::string& nameOrGuid) const {
+    // A guid first: names can repeat across plugins (an RDP and a VNC host for one computer), guids can't.
     for (const auto& p : profiles)
-        if (p.guid == nameOrGuid || p.name == nameOrGuid) return &p;
+        if (p.guid == nameOrGuid) return &p;
+    for (const auto& p : profiles)
+        if (p.name == nameOrGuid) return &p;
     return nullptr;
 }
 

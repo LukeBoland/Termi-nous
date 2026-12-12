@@ -1003,6 +1003,19 @@ static void TestJumpList() {
     const auto tasks = JumpListTasks(profiles);
     CHECK(tasks.size() == 2 && tasks[0].profile == "Windows PowerShell" && tasks[1].title == "Ubuntu (WSL)");
     CHECK(JumpListTasks(profiles, 1).size() == 1);
+    {
+        // Two plugins' hosts by one name (RDP and VNC to one computer): each task by its guid, and each guid found.
+        std::vector<Profile> shared(2);
+        shared[0].name = shared[1].name = "Backups";
+        shared[0].guid = "plugin:rdp:host:Backups";
+        shared[1].guid = "plugin:vnc:host:Backups";
+        const auto both = JumpListTasks(shared);
+        CHECK(both.size() == 2 && both[0].profile == shared[0].guid && both[1].profile == shared[1].guid &&
+              both[1].title == "Backups");
+        Settings s;
+        s.profiles = shared;
+        CHECK(s.FindProfile("plugin:vnc:host:Backups") == &s.profiles[1] && s.FindProfile("Backups") == &s.profiles[0]);
+    }
     // Workspaces after the profiles, at most five, with names a command line can carry.
     const auto withWs = JumpListTasks(profiles, 10, {"Dev", "Bad \"one\"", "B", "C", "D", "E", "F"});
     CHECK(withWs.size() == 7 && withWs[2].workspace == "Dev" && withWs[2].title == "Workspace: Dev" &&

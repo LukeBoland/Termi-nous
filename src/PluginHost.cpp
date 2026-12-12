@@ -336,10 +336,14 @@ void AppWindow::ApplyPluginContributions() {
             if (!self->applyingPlugins_) self->RefreshJumpList();
         }
     } jumpList{this};
-    // Profiles: the settings' and discovered ones, then the plugins', unless one by that name is there already.
+    // Profiles: the settings' and discovered ones, then the plugins', unless the settings have one by that name. Two
+    // plugins may each have one by the same name (an RDP and a VNC host for one computer): both are kept, told apart
+    // by their guids.
     settings_.profiles = baseProfiles_;
     for (Profile& p : plugins_->Profiles()) {
-        if (settings_.FindProfile(p.name)) continue;
+        const bool overridden = std::any_of(baseProfiles_.begin(), baseProfiles_.end(),
+                                            [&](const Profile& b) { return b.name == p.name || b.guid == p.guid; });
+        if (overridden) continue;
         settings_.profiles.push_back(std::move(p));
     }
     // Shortcuts: the plugins' defaults, unless settings.json says otherwise for that command, even "none".

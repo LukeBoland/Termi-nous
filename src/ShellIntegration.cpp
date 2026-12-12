@@ -5,6 +5,7 @@
 #include <shobjidl.h>
 #include <propkey.h>
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 
@@ -151,7 +152,11 @@ std::vector<JumpTask> JumpListTasks(const std::vector<Profile>& profiles, size_t
     std::vector<JumpTask> tasks;
     for (const Profile& p : profiles) {
         if (tasks.size() >= limit) break;
-        if (LaunchableProfile(p)) tasks.push_back({p.name, p.name});
+        if (!LaunchableProfile(p)) continue;
+        // By guid when another profile has the same name (an RDP and a VNC host for one computer).
+        const bool shared = std::count_if(profiles.begin(), profiles.end(),
+                                          [&](const Profile& o) { return o.name == p.name; }) > 1;
+        tasks.push_back({p.name, shared && LaunchableName(p.guid) ? p.guid : p.name});
     }
     size_t added = 0;
     for (const std::string& w : workspaces) {

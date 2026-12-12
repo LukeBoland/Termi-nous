@@ -309,7 +309,9 @@ Json SerializeNode(const SplitNode* node) {
     if (!node->isLeaf() && IsCompareLeaf(node->second.get())) return SerializeNode(node->first.get());
     if (node->isLeaf()) {
         j.set("type", "pane");
-        j.set("profile", node->pane->profile().name);
+        // A plugin's profile by its guid: another plugin may have one by the same name.
+        const Profile& prof = node->pane->profile();
+        j.set("profile", !prof.plugin.empty() && !prof.guid.empty() ? prof.guid : prof.name);
         j.set("cwd", node->pane->terminal().workingDirectory());
         if (!node->pane->profile().variant.empty()) j.set("variant", node->pane->profile().variant);
         return j;
