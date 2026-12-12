@@ -25,11 +25,15 @@ struct Host {
     std::string passwordFrom;
     bool production = false;
     std::string timezone;
+    // optional: more of ssh's settings, as -o takes them ("Key=Value", such as "MACs=hmac-sha2-256-etm@openssh.com"),
+    // for the session, its tunnels and its files sidebar. Those that run a program here are refused.
+    std::vector<std::string> options;
 
     bool operator==(const Host& o) const {
         return name == o.name && host == o.host && port == o.port && user == o.user &&
                identityFile == o.identityFile && jumpHost == o.jumpHost && forwardAgent == o.forwardAgent &&
-               passwordFrom == o.passwordFrom && production == o.production && timezone == o.timezone;
+               passwordFrom == o.passwordFrom && production == o.production && timezone == o.timezone &&
+               options == o.options;
     }
 };
 
@@ -59,6 +63,15 @@ struct Tunnel {
 
 // Why a host can't be used, or nothing if it can. What it allows is what is safe to put on ssh's command line.
 std::string ValidateHost(const Host& host);
+// Why one of a host's SSH options can't be used, or nothing if it can: "Key=Value", the key letters and digits, the
+// value without spaces, quotes or control characters, and not one of the options that run a program or load code on
+// this computer (ProxyCommand, LocalCommand, KnownHostsCommand and the like), which a shared host file could
+// otherwise use.
+std::string ValidateSshOption(const std::string& option);
+// The options typed in the host's box: separated by spaces or new lines, a "-o" before one ignored.
+std::vector<std::string> ParseSshOptions(const std::string& text);
+// The options for the box: separated by spaces.
+std::string JoinSshOptions(const std::vector<std::string>& options);
 Json HostToJson(const Host& host);
 // The "hosts" list for settings.json, keeping the telnet hosts of `before` (the list as it was) that the telnet plugin
 // hasn't moved to its own list yet.

@@ -753,8 +753,11 @@ std::string SftpCommandLine(const std::string& sshCommandLine) {
     }
     if (host == 0 || host >= words.size() || host + 1 != words.size()) return {};
 
+    // Before the session's own options, as ssh keeps the first value it's given: a RemoteCommand or RequestTTY meant
+    // for the terminal doesn't get in SFTP's way.
     std::string cmd = words[0] +
-                      " -s -T -o ClearAllForwardings=yes -o ConnectTimeout=20 -o ServerAliveInterval=15";
+                      " -s -T -o ClearAllForwardings=yes -o ConnectTimeout=20 -o ServerAliveInterval=15"
+                      " -o RemoteCommand=none -o RequestTTY=no";
     for (size_t i = 1; i < words.size(); ++i) cmd += " " + words[i];
     return cmd + " sftp";
 }

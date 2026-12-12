@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -91,11 +92,17 @@ inline void Terminal(const uint8_t* data, size_t size) {
 inline void Json(const uint8_t* data, size_t size) {
     tn::Json out;
     std::string error;
+    // SSH options as typed in a host's box.
+    for (const std::string& option : tn::ParseSshOptions(Str(data, size))) (void)tn::ValidateSshOption(option);
     if (tn::Json::Parse(Str(data, size), out, &error)) {
         (void)out.Dump(2);
         (void)tn::ParseSettings(out);  // settings.json that parses, whatever it holds
         std::vector<std::string> warnings;
-        (void)tn::LoadSshSettings(out["hosts"], out["tunnels"], &warnings);
+        const tn::SshSettings ssh = tn::LoadSshSettings(out["hosts"], out["tunnels"], &warnings);
+        // Whatever a host it accepts holds (options included), its command line splits back into ssh's words with the
+        // host last: nothing in it can add a word or end a quote early.
+        for (const tn::Host& h : ssh.hosts)
+            if (tn::SftpCommandLine(tn::HostCommandLine(h)).empty()) abort();
         (void)tn::LoadRdpHosts(out["rdpHosts"], &warnings);
         (void)tn::LoadVncHosts(out["vncHosts"], &warnings);
     }
@@ -573,7 +580,13 @@ inline const std::vector<Target>& Targets() {
              "rdpHosts": [{"name": "r", "host": "b"}], "vncHosts": [{"name": "v", "host": "c"}],
              "keybindings": [{"keys": "ctrl+shift+t", "command": "newTab"}]} // comment
             )",
-          "[1, 2.5e300, -0, \"\\u0041\\ud83d\\ude00\", true, false, null, {\"a\": [[[]]]}]"}},
+          "[1, 2.5e300, -0, \"\\u0041\\ud83d\\ude00\", true, false, null, {\"a\": [[[]]]}]",
+          // SSH options: allowed, typed as one string, and refused (a program run here, a space, a quote)
+          R"({"hosts": [{"name": "o", "host": "o.example", "user": "me", "jumpHost": "j:22",
+             "options": ["MACs=hmac-sha2-256-etm@openssh.com", "ServerAliveInterval=30", "RemoteCommand=tmux"]},
+             {"name": "s", "host": "s.example", "options": "-o Ciphers=aes256-gcm@openssh.com -oSetEnv=A=B"},
+             {"name": "x", "host": "x.example", "options": ["ProxyCommand=calc", "MACs=a b", "MACs=a\"b"]}],
+             "tunnels": [{"name": "t", "host": "o", "listenPort": 8080, "targetPort": 80}]})"}},
         {"sixel", Sixel, {"\"1;1;8;8#0;2;0;0;0#1;2;100;100;0#1~~~~~~~~$#0!8@-#1??~~??~~", "!999999~#300;2;1;1;1~"}},
         {"iterm-file", ITermFile,
          {"File=name=dGVzdA==;size=8;inline=1:iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAA=",

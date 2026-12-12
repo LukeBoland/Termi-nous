@@ -1771,7 +1771,8 @@ static void TestSftp() {
     CHECK(SftpParent("/home/me/a") == "/home/me" && SftpParent("/home") == "/" && SftpParent("/") == "/" &&
           SftpParent("/home/me/") == "/home");
 
-    const std::string opts = " -s -T -o ClearAllForwardings=yes -o ConnectTimeout=20 -o ServerAliveInterval=15";
+    const std::string opts = " -s -T -o ClearAllForwardings=yes -o ConnectTimeout=20 -o ServerAliveInterval=15"
+                             " -o RemoteCommand=none -o RequestTTY=no";
     CHECK(SftpCommandLine("ssh.exe -p 2222 -l me -- web") == "ssh.exe" + opts + " -p 2222 -l me -- web sftp");
     CHECK(SftpCommandLine("ssh.exe box") == "ssh.exe" + opts + " box sftp");
     CHECK(SftpCommandLine("\"C:\\Program Files\\OpenSSH\\ssh.exe\" -i \"C:\\my keys\\id\" me@box") ==
@@ -2340,7 +2341,7 @@ static void TestTunnels() {
     CHECK(ValidateTunnel(t, hosts).empty());
     const std::string common =
         "ssh.exe -N -T -v -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 "
-        "-o ServerAliveCountMax=3 -o ConnectTimeout=20 -p 2222 -l me ";
+        "-o ServerAliveCountMax=3 -o ConnectTimeout=20 -p 2222 -l me -o RemoteCommand=none ";
     CHECK(TunnelCommandLine(t, web) == common + "-L 15432:db:5432 -- web.example.com");
     CHECK(DescribeTunnel(t) == "localhost:15432 \xE2\x86\x92 db:5432");
     Tunnel r = t;
@@ -3025,6 +3026,116 @@ static void TestSshKeys() {
 #endif
 }
 
+// A host's extra SSH options (-o): what's allowed, how they're typed, saved and read, and where they go.
+static void TestHostSshOptions(const Host& base) {
+    // Allowed: Key=Value with a value of anything but spaces, quotes and control characters.
+    for (const char* v : {"MACs=hmac-sha2-256-etm@openssh.com", "ServerAliveInterval=30", "MACs=-umac-64@openssh.com",
+                          "Ciphers=aes256-gcm@openssh.com,aes128-ctr", "UserKnownHostsFile=C:/Users/me/.ssh/kh",
+                          "IdentityFile=C:\\keys\\id", "SetEnv=LANG=C", "RemoteCommand=tmux", "ProxyJump=me@b:22",
+                          "StrictHostKeyChecking=accept-new", "ControlPath=%h-%p", "x1=y"})
+        CHECK(ValidateSshOption(v).empty());
+    // Refused: what isn't Key=Value, a value that could split or quote the command line, and the options that run a
+    // program, load code or read settings from elsewhere, in any case.
+    for (const char* v : {"", "=", "MACs", "MACs=", "=x", "1MACs=x", "-oMACs=x", "MA Cs=x", "M-ACs=x", "MACs=a b",
+                          "MACs=a\"b", "MACs=a\tb", "MACs=a\nb", "MACs=a\rb", "MACs=a\x7F", "MACs=\"",
+                          "ProxyCommand=calc", "proxycommand=calc", "PROXYCOMMAND=nc %h %p", "LocalCommand=calc",
+                          "PermitLocalCommand=yes", "KnownHostsCommand=calc", "PKCS11Provider=C:/x.dll",
+                          "SecurityKeyProvider=C:/x.dll", "Include=C:/evil", "Match=exec", "Host=x"})
+        CHECK(!ValidateSshOption(v).empty());
+    CHECK(ValidateSshOption("ProxyCommand=calc").find("~/.ssh/config") != std::string::npos);
+    CHECK(!ValidateSshOption("Ciphers=" + std::string(600, 'a')).empty());  // too long
+    // Shown in the message without its control characters, and cut short.
+    const std::string shown = ValidateSshOption(std::string("bad\x1b[2Joption"));
+    CHECK(shown.find('\x1b') == std::string::npos && !shown.empty());
+    CHECK(ValidateSshOption(std::string(200, 'z')).size() < 160);
+    // A NUL inside one: refused, and nothing after it is lost from the check.
+    CHECK(!ValidateSshOption(std::string("MACs=a\0b", 9)).empty());
+    // Non-ASCII values (a path with é) pass: they're UTF-8, not spaces or quotes.
+    CHECK(ValidateSshOption("UserKnownHostsFile=C:/Users/Ren\xC3\xA9/kh").empty());
+
+    // Typed in the box: spaces, tabs and new lines between them, and a pasted "-o" before one dropped.
+    CHECK(ParseSshOptions("").empty() && ParseSshOptions("  \r\n\t ").empty());
+    CHECK((ParseSshOptions("MACs=a  ServerAliveInterval=30") == std::vector<std::string>{"MACs=a", "ServerAliveInterval=30"}));
+    CHECK((ParseSshOptions("-o MACs=a\r\n-oCiphers=b -o") == std::vector<std::string>{"MACs=a", "Ciphers=b"}));
+    CHECK((ParseSshOptions("-x") == std::vector<std::string>{"-x"}));  // kept, so it's refused rather than dropped
+    CHECK(JoinSshOptions({"MACs=a", "Ciphers=b"}) == "MACs=a Ciphers=b");
+    CHECK(ParseSshOptions(JoinSshOptions({"MACs=a", "Ciphers=b"})) == (std::vector<std::string>{"MACs=a", "Ciphers=b"}));
+
+    // On the host: checked with it, up to 32.
+    Host o = base;
+    o.options = {"MACs=hmac-sha2-256-etm@openssh.com", "ServerAliveInterval=30"};
+    CHECK(ValidateHost(o).empty());
+    Host refused = o;
+    refused.options.push_back("ProxyCommand=calc.exe");
+    CHECK(ValidateHost(refused).find("ProxyCommand") != std::string::npos);
+    Host many = base;
+    many.options.assign(32, "ServerAliveInterval=30");
+    CHECK(ValidateHost(many).empty());
+    many.options.push_back("ServerAliveInterval=30");
+    CHECK(!ValidateHost(many).empty());
+    CHECK(!(o == base));
+
+    // On each command line, each as one -o word, before "--" and the host.
+    const std::string session = HostCommandLine(o);
+    CHECK(session.find(" -o MACs=hmac-sha2-256-etm@openssh.com -o ServerAliveInterval=30 -- " + o.host) !=
+          std::string::npos);
+    Tunnel t;
+    t.host = o.name;
+    t.listenPort = 8080;
+    t.targetPort = 80;
+    const std::string tunnel = TunnelCommandLine(t, o);
+    // The tunnel's RemoteCommand=none comes first, so it's the one ssh keeps.
+    const size_t none = tunnel.find(" -o RemoteCommand=none");
+    const size_t mine = tunnel.find(" -o MACs=hmac-sha2-256-etm@openssh.com");
+    CHECK(none != std::string::npos && mine != std::string::npos && none < mine);
+    CHECK(tunnel.find(" -o ServerAliveInterval=30") != std::string::npos);
+    // The files sidebar keeps them, after its own RemoteCommand=none and RequestTTY=no.
+    Host rc = o;
+    rc.options.push_back("RemoteCommand=tmux");
+    rc.options.push_back("RequestTTY=yes");
+    const std::string sftp = SftpCommandLine(HostCommandLine(rc));
+    CHECK(!sftp.empty());
+    CHECK(sftp.find(" -o RemoteCommand=none") < sftp.find(" -o RemoteCommand=tmux"));
+    CHECK(sftp.find(" -o RequestTTY=no") < sftp.find(" -o RequestTTY=yes"));
+    CHECK(sftp.size() > 5 && sftp.compare(sftp.size() - 5, 5, " sftp") == 0);
+
+    // Saved as a list, only when there are some, and read back the same.
+    CHECK(!HostToJson(base).has("options"));
+    Json saved = HostToJson(o);
+    CHECK(saved["options"].isArray() && saved["options"].size() == 2);
+    Json list = Json::MakeArray();
+    list.push(saved);
+    std::vector<std::string> warnings;
+    SshSettings loaded = LoadSshSettings(list, Json(), &warnings);
+    CHECK(loaded.hosts.size() == 1 && loaded.hosts.at(0) == o && warnings.empty());
+
+    // From settings.json by hand: a string is read as typed in the box; anything else, or a refused option, skips the
+    // host with a warning rather than running ssh with it.
+    auto load = [](const std::string& json, std::vector<std::string>& w) {
+        Json parsed;
+        CHECK(Json::Parse(json, parsed));
+        w.clear();
+        return LoadSshSettings(parsed, Json(), &w).hosts;
+    };
+    std::vector<std::string> w;
+    auto hs = load(R"([{"name":"a","host":"a.example","options":"-o MACs=x ServerAliveInterval=5"}])", w);
+    CHECK(hs.size() == 1 && hs.at(0).options == (std::vector<std::string>{"MACs=x", "ServerAliveInterval=5"}));
+    for (const char* json : {R"([{"name":"a","host":"a.example","options":["ProxyCommand=calc"]}])",
+                             R"([{"name":"a","host":"a.example","options":["LocalCommand=calc","MACs=x"]}])",
+                             R"([{"name":"a","host":"a.example","options":[1]}])",
+                             R"([{"name":"a","host":"a.example","options":[null]}])",
+                             R"([{"name":"a","host":"a.example","options":{"MACs":"x"}}])",
+                             R"([{"name":"a","host":"a.example","options":7}])",
+                             R"([{"name":"a","host":"a.example","options":["MACs=a b"]}])",
+                             R"([{"name":"a","host":"a.example","options":"ProxyCommand=calc"}])"}) {
+        CHECK(load(json, w).empty() && w.size() == 1);
+    }
+    // A shared host file goes through the same check: a refused option there skips that host only.
+    hs = load(R"([{"name":"ok","host":"ok.example","options":["MACs=x"]},)"
+              R"({"name":"evil","host":"e.example","options":["KnownHostsCommand=calc"]}])", w);
+    CHECK(hs.size() == 1 && hs.at(0).name == "ok" && w.size() == 1 && w.at(0).find("evil") != std::string::npos);
+}
+
 static void TestHosts() {
     Host h;
     h.name = "Web server";
@@ -3069,6 +3180,7 @@ static void TestHosts() {
     // The files sidebar's sftp, from the tab's command line, keeps them.
     CHECK(SftpCommandLine(HostCommandLine(j)).find("-J me@bastion:2200,inner -A -- web.example.com sftp") !=
           std::string::npos);
+    TestHostSshOptions(h);
     Json saved = HostToJson(j);
     Json savedList = Json::MakeArray();
     savedList.push(saved);

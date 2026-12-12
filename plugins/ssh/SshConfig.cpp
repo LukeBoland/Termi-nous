@@ -41,7 +41,67 @@ std::string ValidateHost(const Host& h) {
         return "The jump hosts must be [user@]host[:port], separated by commas, without spaces.";
     if (std::string bad = ValidateCredentialRef(h.passwordFrom); !bad.empty()) return bad;
     if (!ValidateTimezone(h.timezone)) return "The timezone must be an IANA name (such as America/New_York or UTC) or a UTC offset.";
+    if (h.options.size() > 32) return "A host can have up to 32 SSH options.";
+    for (const std::string& option : h.options)
+        if (std::string bad = ValidateSshOption(option); !bad.empty()) return bad;
     return {};
+}
+
+std::string ValidateSshOption(const std::string& option) {
+    const size_t eq = option.find('=');
+    std::string shown = option.size() > 60 ? option.substr(0, 57) + "..." : option;
+    for (char& c : shown)
+        if (static_cast<unsigned char>(c) < 0x20 || c == 0x7F) c = '?';
+    if (eq == std::string::npos || eq == 0 || eq + 1 == option.size())
+        return "The SSH option \"" + shown + "\" must be Key=Value, such as ServerAliveInterval=30.";
+    const std::string key = option.substr(0, eq);
+    if (!std::isalpha(static_cast<unsigned char>(key[0])) ||
+        !std::all_of(key.begin(), key.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; }))
+        return "The SSH option \"" + shown + "\" must start with a setting's name, in letters and digits.";
+    if (option.size() > 500) return "The SSH option " + key + " is too long.";
+    for (size_t i = eq + 1; i < option.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(option[i]);
+        if (c <= 0x20 || c == 0x7F || c == '"')
+            return "The SSH option " + key + "'s value can't have spaces, quotes or control characters.";
+    }
+    std::string lower = key;
+    for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    // Settings that run a program or load a library on this computer, or read more settings from elsewhere.
+    static const char* const kRefused[] = {"proxycommand",   "localcommand",       "permitlocalcommand",
+                                           "knownhostscommand", "pkcs11provider",  "securitykeyprovider",
+                                           "include",        "match",              "host"};
+    for (const char* refused : kRefused)
+        if (lower == refused)
+            return "The SSH option " + key + " can't be used here: it runs a program on this computer, or reads settings "
+                   "from elsewhere. Put it in ~/.ssh/config if you need it.";
+    return {};
+}
+
+std::vector<std::string> ParseSshOptions(const std::string& text) {
+    std::vector<std::string> options;
+    size_t i = 0;
+    while (i < text.size()) {
+        while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i]))) ++i;
+        size_t end = i;
+        while (end < text.size() && !std::isspace(static_cast<unsigned char>(text[end]))) ++end;
+        if (end > i) {
+            std::string word = text.substr(i, end - i);
+            if (word == "-o") {
+            } else if (word.rfind("-o", 0) == 0 && word.size() > 2 && word.find('=') != std::string::npos) {
+                options.push_back(word.substr(2));  // "-oKey=Value", as ssh takes it too
+            } else {
+                options.push_back(word);
+            }
+        }
+        i = end;
+    }
+    return options;
+}
+
+std::string JoinSshOptions(const std::vector<std::string>& options) {
+    std::string text;
+    for (const std::string& option : options) text += (text.empty() ? "" : " ") + option;
+    return text;
 }
 
 Json HostsToJson(const std::vector<Host>& hosts, const Json& before) {
@@ -64,6 +124,11 @@ Json HostToJson(const Host& h) {
     if (!h.passwordFrom.empty()) j.set("passwordFrom", h.passwordFrom);
     if (h.production) j.set("production", true);
     if (!h.timezone.empty()) j.set("timezone", h.timezone);
+    if (!h.options.empty()) {
+        Json options = Json::MakeArray();
+        for (const std::string& option : h.options) options.push(Json(option));
+        j.set("options", options);
+    }
     return j;
 }
 
@@ -74,6 +139,7 @@ std::string HostCommandLine(const Host& h) {
     if (!h.jumpHost.empty()) cmd += " -J " + h.jumpHost;
     if (h.forwardAgent) cmd += " -A";
     if (!h.timezone.empty()) cmd += " -o SendEnv=TZ";
+    for (const std::string& option : h.options) cmd += " -o " + option;
     return cmd + " -- " + h.host;  // Nothing after this can be taken for an option.
 }
 
@@ -97,7 +163,19 @@ SshSettings LoadSshSettings(const Json& hosts, const Json& tunnels, std::vector<
         h.passwordFrom = j["passwordFrom"].asString();
         h.production = j["production"].asBool(false);
         h.timezone = j["timezone"].asString();
-        std::string error = protocol == "ssh" ? ValidateHost(h) : "Unknown protocol: " + protocol;
+        std::string error;
+        const Json& options = j["options"];
+        if (options.isString()) {
+            h.options = ParseSshOptions(options.asString());  // typed in by hand as one string
+        } else if (options.isArray()) {
+            for (size_t k = 0; k < options.size(); ++k) {
+                if (!options.at(k).isString()) error = "Its SSH options must be text, such as \"MACs=hmac-sha2-256\".";
+                else h.options.push_back(options.at(k).asString());
+            }
+        } else if (!options.isNull()) {
+            error = "Its SSH options must be a list, such as [\"ServerAliveInterval=30\"].";
+        }
+        if (error.empty()) error = protocol == "ssh" ? ValidateHost(h) : "Unknown protocol: " + protocol;
         if (error.empty() && std::any_of(s.hosts.begin(), s.hosts.end(), [&](const Host& o) { return o.name == h.name; }))
             error = "The name is used more than once.";
         if (!error.empty()) {
@@ -240,6 +318,10 @@ std::string TunnelCommandLine(const Tunnel& t, const Host& h) {
     if (!h.user.empty()) cmd += " -l " + h.user;
     if (!h.identityFile.empty()) cmd += " -i \"" + h.identityFile + "\"";
     if (!h.jumpHost.empty()) cmd += " -J " + h.jumpHost;  // not -A: a tunnel runs nothing there to use it
+    // The host's own options after the tunnel's, which ssh keeps over later ones: a RemoteCommand meant for the
+    // terminal is not run by the tunnel.
+    cmd += " -o RemoteCommand=none";
+    for (const std::string& option : h.options) cmd += " -o " + option;
     std::string spec = t.bindAddress.empty() ? "" : ForwardAddress(t.bindAddress) + ":";
     spec += std::to_string(t.listenPort);
     if (t.type != TunnelType::Dynamic) spec += ":" + ForwardAddress(t.targetHost) + ":" + std::to_string(t.targetPort);
