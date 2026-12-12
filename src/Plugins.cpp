@@ -283,7 +283,8 @@ PluginManager::PluginManager(PluginHost& host) : host_(host) { api_ = MakeApi(th
 
 PluginManager::~PluginManager() { UnloadAll(); }
 
-void PluginManager::LoadFolder(const std::filesystem::path& folder, const std::set<std::string>& disabled) {
+void PluginManager::LoadFolder(const std::filesystem::path& folder, const std::set<std::string>& disabled,
+                               const LoadProgress& progress) {
     std::error_code ec;
     std::vector<std::filesystem::path> dlls;
     for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
@@ -292,7 +293,10 @@ void PluginManager::LoadFolder(const std::filesystem::path& folder, const std::s
         if (it->is_regular_file(ec) && ext == L".dll") dlls.push_back(it->path());
     }
     std::sort(dlls.begin(), dlls.end());
+    // Each file is read, then each one wanted is loaded: until they have been read, as if all were wanted.
+    size_t step = 0, steps = dlls.size() * 2;
     for (const auto& path : dlls) {
+        if (progress) progress(WideToUtf8(path.stem().wstring()), step++, steps);
         // Read what it is; keep it loaded only if it is wanted.
         HMODULE library = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
         if (!library) continue;
@@ -313,11 +317,16 @@ void PluginManager::LoadFolder(const std::filesystem::path& folder, const std::s
         FreeLibrary(library);
         entries_.push_back(e);
     }
-    for (const Entry& e : std::vector<Entry>(entries_)) {
-        if (disabled.count(e.id) || !e.problem.empty()) continue;
+    std::vector<Entry> wanted;
+    for (const Entry& e : entries_)
+        if (!disabled.count(e.id) && e.problem.empty()) wanted.push_back(e);
+    steps = step + wanted.size();
+    for (const Entry& e : wanted) {
+        if (progress) progress(e.name, step++, steps);
         std::string error;
         Load(e.id, error);
     }
+    if (progress) progress(std::string(), steps, steps);
 }
 
 const PluginManager::Entry* PluginManager::Find(const std::string& id) const {

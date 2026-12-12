@@ -107,6 +107,8 @@ private:
     AccessibleSnapshot BuildAccessibilitySnapshot();
     void SaveWorkspaceState() const;
     bool RestoreWorkspaceState();
+    // The monitor the saved workspace was on ("monitor" in workspace.json), or empty.
+    static std::string SavedWorkspaceMonitor();
     // Adds the tabs of a layout from SerializeWorkspace, after those open, and switches to the layout's active one;
     // how many.
     size_t AddTabsFromLayout(const Json& layout);

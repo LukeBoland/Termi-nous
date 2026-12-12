@@ -192,10 +192,11 @@ class Live:
     """
 
     def __init__(self, tabs=None, exe=DEFAULT_EXE, monitor=r'\\.\DISPLAY1', keyboard=False, start_wait=3.0,
-                 settings=None, keep=(), args=()):
+                 settings=None, keep=(), args=(), ready=True):
         """settings: values put into settings.json for the run (a dict, or a function of the user's settings giving
         one; it may change the defaults below). keep: more files to put back afterwards, as a test may change them (such as
-        ~/.ssh/known_hosts). args: Termi-nous's command line."""
+        ~/.ssh/known_hosts). args: Termi-nous's command line. ready=False: don't wait for it to be ready on entering
+        (to look at the loading screen); the test calls ready() itself."""
         self.exe = os.path.abspath(exe)
         self.monitor = monitor
         self.keyboard = keyboard
@@ -204,6 +205,9 @@ class Live:
         self.extra_settings = settings
         self.keep = list(keep)
         self.args = list(args)
+        self.wait_ready = ready
+        self._is_ready = False
+        self._previous = None
         self.hwnd = None
         self.proc = None
         self.attached_to = 0
@@ -263,6 +267,23 @@ class Live:
         if not self.hwnd:
             raise RuntimeError("Termi-nous's window did not appear.")
         time.sleep(self.start_wait)  # the panel slides in and the shell starts
+        self._previous = previous
+        if self.wait_ready:
+            self.ready()
+
+    def ready(self):
+        """Waits for Termi-nous to be ready (its plugins loaded, behind the loading screen, and its message loop
+        running), checks the panel's monitor and gives the focus back. On entering, unless ready=False was given: then
+        the test calls it, after looking at the loading screen."""
+        if self._is_ready:
+            return
+        self._is_ready = True
+        previous = self._previous
+        self._wait_answering(self.hwnd, 120)
+        # The panel goes to its monitor on its first ticks.
+        deadline = time.time() + 5
+        while self.monitor_of(self.hwnd) != self.monitor and time.time() < deadline:
+            time.sleep(0.1)
         if self.monitor_of(self.hwnd) != self.monitor:
             raise RuntimeError('the panel is on %s, not %s' % (self.monitor_of(self.hwnd), self.monitor))
         if self.keyboard:
@@ -309,6 +330,11 @@ class Live:
                     names = ['%#x %r' % (w, _window_title(w)) for w in (previous, _first_foreground)]
                     raise RuntimeError('Termi-nous started in front, and the focus could not be given back (to %s).'
                                        % ', '.join(names))
+                # Moving the focus away from Termi-nous's thread leaves the key state no longer shared with it, so
+                # posted Ctrl+Shift+P arrived as "p": attached to it afresh.
+                user32.AttachThreadInput(kernel32.GetCurrentThreadId(), thread, False)
+                if not user32.AttachThreadInput(kernel32.GetCurrentThreadId(), thread, True):
+                    raise RuntimeError('AttachThreadInput failed again (%d)' % ctypes.get_last_error())
         print('panel on %s, %s' % (self.monitor, 'real keyboard' if self.keyboard else 'keys posted to it'), flush=True)
 
     def _stop(self):

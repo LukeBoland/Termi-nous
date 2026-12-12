@@ -196,6 +196,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         src/PluginHost.cpp
         src/AppUpdate.cpp
         src/HostClockWindow.cpp
+        src/LoadingScreen.cpp
         src/Plugins.cpp
         src/FindFiles.cpp
         src/SecretVaultDialog.cpp

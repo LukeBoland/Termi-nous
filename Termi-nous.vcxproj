@@ -82,6 +82,7 @@
     <ClCompile Include="src\Plugins.cpp" />
     <ClCompile Include="src\PluginHost.cpp" />
     <ClCompile Include="src\AppUpdate.cpp" />
+    <ClCompile Include="src\LoadingScreen.cpp" />
     <ClCompile Include="src\Updater.cpp" />
     <ClCompile Include="src\KeyHook.cpp" />
     <ClCompile Include="src\SettingsDialog.cpp" />
@@ -136,6 +137,7 @@
     <ClInclude Include="src\SecretVaultDialog.h" />
     <ClInclude Include="src\AuditLog.h" />
     <ClInclude Include="src\Updater.h" />
+    <ClInclude Include="src\LoadingScreen.h" />
     <ClInclude Include="src\ConnectionBook.h" />
     <ClInclude Include="src\Json.h" />
     <ClInclude Include="src\Renderer.h" />

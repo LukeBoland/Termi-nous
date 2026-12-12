@@ -30,6 +30,7 @@
 #include "Elevated.h"
 #include "Utf.h"
 #include "Paste.h"
+#include "LoadingScreen.h"
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
@@ -41,6 +42,9 @@
 namespace tn {
 
 namespace {
+
+// How long loading may take before the loading screen shows: a quick start shows none.
+constexpr ULONGLONG kLoadingScreenAfterMs = 300;
 
 std::string LowerStr(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -174,12 +178,38 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const La
                                    std::function<void(int)> onExit) {
         return plugins_->CreateSession(profile, std::move(onData), std::move(onExit));
     });
+    // The loading screen, while the plugins load and the tabs come back: the panel and the tab bar stay hidden until
+    // everything is ready, so nothing can be typed or clicked into Termi-nous before. Only once loading has taken a
+    // moment (no flash on a quick start), and not when starting hidden at sign-in.
+    LoadingScreen loading;
+    const bool quietStart = atLogin && request.empty();
+    // On the monitor the panel will open on: the restored workspace's, when it comes back.
+    if (settings_.restoreSession) RestorePanelMonitor(SavedWorkspaceMonitor());
+    const ULONGLONG loadingBegan = GetTickCount64();
+    DWORD testDelayMs = 0;  // TN_TEST_PLUGIN_DELAY_MS: each step made slower, for the live test of this screen
+    if (wchar_t buf[16]{}; GetEnvironmentVariableW(L"TN_TEST_PLUGIN_DELAY_MS", buf, 16) > 0)
+        testDelayMs = std::min<DWORD>(static_cast<DWORD>(_wtoi(buf)), 5000);
+    auto showLoading = [&](const std::wstring& text, size_t step, size_t steps) {
+        if (quietStart) return;
+        if (!loading.shown()) {
+            if (GetTickCount64() - loadingBegan < kLoadingScreenAfterMs) return;
+            loading.Show(barMonitor_ ? barMonitor_ : MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST),
+                         UiPaletteFor(settings_.theme));
+        }
+        loading.Update(text, step, steps);
+    };
     {
         std::wstring self(32768, L'\0');
         self.resize(GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size())));
         const std::set<std::string> disabled(settings_.disabledPlugins.begin(), settings_.disabledPlugins.end());
         applyingPlugins_ = true;  // once, after they have all loaded
-        plugins_->LoadFolder(std::filesystem::path(self).parent_path() / L"plugins", disabled);
+        plugins_->LoadFolder(std::filesystem::path(self).parent_path() / L"plugins", disabled,
+                             [&](const std::string& plugin, size_t step, size_t steps) {
+                                 if (testDelayMs && step < steps) Sleep(testDelayMs);
+                                 showLoading(plugin.empty() ? std::wstring(L"Opening your tabs...")
+                                                            : L"Loading plugins: " + Utf8ToWide(plugin) + L"...",
+                                             step, steps);
+                             });
         applyingPlugins_ = false;
         ApplyPluginContributions();
     }
@@ -189,6 +219,7 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const La
     }
     if (!request.empty()) OpenLaunchRequest(request);
     if (tabs_.empty()) CreateNewTab(settings_.DefaultProfile());  // the workspace asked for wasn't there
+    loading.Close();
 
     if (!settings_.warnings.empty()) {
         ShowStatusBanner(settings_.warnings.front(), 6000);
@@ -2647,6 +2678,15 @@ std::unique_ptr<SplitNode> AppWindow::DeserializeNode(const Json& j, PaneSession
     leaf->pane = pane;
     if (firstPaneOut && !*firstPaneOut) *firstPaneOut = pane.get();
     return leaf;
+}
+
+std::string AppWindow::SavedWorkspaceMonitor() {
+    std::ifstream in(WorkspaceStatePath(), std::ios::binary);
+    if (!in) return {};
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    Json root;
+    return Json::Parse(ss.str(), root) ? root["monitor"].asString() : std::string();
 }
 
 bool AppWindow::RestoreWorkspaceState() {

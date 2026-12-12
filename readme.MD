@@ -137,6 +137,8 @@ cpack --config out/build/windows-x64-release/CPackConfig.cmake -G WIX -B out/pac
 
 Start `Termi-nous.exe` and the panel slides down. Only one copy runs at a time: starting it again shows the one that is running.
 
+If loading the plugins takes more than a moment, as it can on the first start after installing or updating, a small loading screen shows which plugin is loading and how far along it is. The panel slides down once every plugin has loaded and your tabs are back, so nothing can be typed into Termi-nous before it is ready. The loading screen doesn't take the focus, and none shows when Termi-nous starts hidden at sign-in.
+
 | To | Do this |
 |---|---|
 | Show or hide the panel | `Ctrl+Alt+~` (the key left of `1`; no Shift) |

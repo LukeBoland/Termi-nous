@@ -98,8 +98,12 @@ public:
     explicit PluginManager(PluginHost& host);
     ~PluginManager();  // unloads them all
 
+    // Called before each step of LoadFolder, for a loading screen: the plugin it is about to read (its file name, while
+    // finding them) or load (its name), the step (from 0) and how many steps there are.
+    using LoadProgress = std::function<void(const std::string& plugin, size_t step, size_t steps)>;
     // Finds the plugins in `folder` and loads those that aren't in `disabled`.
-    void LoadFolder(const std::filesystem::path& folder, const std::set<std::string>& disabled);
+    void LoadFolder(const std::filesystem::path& folder, const std::set<std::string>& disabled,
+                    const LoadProgress& progress = {});
     bool Load(const std::string& id, std::string& error);
     // Whether it may be unloaded now; `why` says why not.
     bool CanUnload(const std::string& id, std::string& why) const;
