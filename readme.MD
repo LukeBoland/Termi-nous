@@ -517,7 +517,7 @@ The *RCON* tab connects to Source RCON game servers (Minecraft, Counter-Strike 2
 The *Web Consoles* tab keeps the web pages you manage things with (a router, a NAS, Proxmox or ESXi, iLO or iDRAC, a printer, Home Assistant) one click away. Each opens in a Termi-nous pane with Windows' Edge WebView2 Runtime (`webconsoles.dll`), under a toolbar with *Back*, *Reload*, *Home* and *Open in Browser*. Sign-ins are remembered between sessions.
 
 - Save pages in *Web Consoles...* (or *Add a web console...* in the tab's menu) with a name and the page's address (`http://` or `https://`, with any path). Each can be marked as a production system and given a timezone, like other hosts. *Web Page* in the menu opens an address once, without saving it.
-- **Self-signed certificates:** management pages often have a certificate Windows doesn't trust, which WebView2 refuses. Tick *Accept this server's certificate even if Windows doesn't trust it* on that page to open it anyway. Only the page's own host and port are excused, not other servers the page loads from, and the toolbar shows **⚠ Untrusted certificate accepted** for as long as the pane is open. Off by default. While Termi-nous runs, WebView2 remembers the accepted certificate for that host and port, so another page on the same server opened in the meantime gets it too.
+- **Self-signed certificates:** management pages often have a certificate Windows doesn't trust, which WebView2 refuses. A server on the local network has its certificate accepted without a word: an address that is loopback, private (`10.x`, `172.16`–`172.31.x`, `192.168.x`), link-local (`169.254.x`, `fe80::`) or unique local IPv6 (`fc00::/7`), or a name that only a local network has (one label such as `nas`, `localhost`, or ending in `.local`, `.lan`, `.home.arpa`, `.internal` or `.localdomain`). It is judged by the name or address in the address bar; nothing is looked up. For a server elsewhere (a name in a public domain, or over a VPN), tick *Accept this server's certificate even if Windows doesn't trust it* on that page: only the page's own host and port are excused, and the toolbar shows **⚠ Untrusted certificate accepted** for as long as the pane is open. While Termi-nous runs, WebView2 remembers an accepted certificate for that host and port, so another page on the same server opened in the meantime gets it too.
 - Pages are saved under `webConsoles` in `settings.json`:
 
   ```json
@@ -527,7 +527,6 @@ The *Web Consoles* tab keeps the web pages you manage things with (a router, a N
   ]
   ```
 
-- **From the Home Assistant plugin:** Web Consoles replaced it. On its first start, its dashboards (`homeAssistantDashboards`) are copied to `webConsoles`, with the dashboard path and kiosk option made part of the address, and open tabs, hidden or reordered sections and a disabled plugin carry over. Quick Control and access tokens are gone; Home Assistant's own pages do the same. The old `homeAssistantDashboards` entry is left in `settings.json` (delete it if it holds a token).
 
 ## AI Assistant
 
@@ -751,7 +750,7 @@ Before relying on this, know that:
 | `tests/xfer_peer.cpp` | A telnet server on loopback that sends and receives files, for testing transfers without a device |
 | `plugins/everything` | Searching with Everything (its IPC), answering Find Files through `SearchFiles` |
 | `plugins/gitbash` | Git Bash |
-| `plugins/webconsoles` | Web Consoles: saved web pages in WebView2 panes, the self-signed certificate opt-in, and moving over Home Assistant dashboards |
+| `plugins/webconsoles` | Web Consoles: saved web pages in WebView2 panes, and which untrusted certificates are accepted (local network, or a page's opt-in) |
 | `plugins/rcon` | RCON: Source/Minecraft/Factorio/CS2/Ark game server RCON protocol, sessions, and server manager |
 | `plugins/vault` | Password managers: reading and saving across Credential Manager, 1Password, Bitwarden, KeePassXC, Dashlane and Keeper |
 | `plugins/serial` | Serial ports: finding them, configurations, sessions and their window |

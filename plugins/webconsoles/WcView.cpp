@@ -353,11 +353,6 @@ std::wstring WebViewUserDataDir() {
     wchar_t localApp[MAX_PATH] = {};
     if (GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH) > 0) {
         std::wstring dir = std::wstring(localApp) + L"\\Termi-nous\\WebView2\\WebConsoles";
-        // Pages opened by the Home Assistant plugin before it became Web Consoles kept their sign-ins here.
-        const std::wstring old = std::wstring(localApp) + L"\\Termi-nous\\WebView2\\HomeAssistant";
-        if (GetFileAttributesW(dir.c_str()) == INVALID_FILE_ATTRIBUTES &&
-            GetFileAttributesW(old.c_str()) != INVALID_FILE_ATTRIBUTES)
-            MoveFileExW(old.c_str(), dir.c_str(), 0);
         SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
         return dir;
     }
@@ -523,18 +518,18 @@ void WebConsoleView::OpenInBrowser() {
 void WebConsoleView::WatchCertificateErrors() {
     void* v14 = nullptr;
     if (FAILED(wv_->webview->QueryInterface(kIidCoreWebView2_14, &v14)) || !v14) {
-        SetStatusText("This WebView2 Runtime is too old to accept an untrusted certificate; update it from "
-                      "https://go.microsoft.com/fwlink/p/?LinkId=2124703.");
+        SetStatusText("This WebView2 Runtime is too old to accept an untrusted certificate, even on the local "
+                      "network; update it from https://go.microsoft.com/fwlink/p/?LinkId=2124703.");
         return;
     }
     auto* webview14 = static_cast<IUnknown*>(v14);
     auto* handler = new CertificateErrorHandler(alive_, [this](const std::string& address) {
-        if (!MayAcceptUntrustedCertificate(page_, address)) return false;
-        if (!certificateAccepted_) {
+        const CertificateDecision decision = DecideUntrustedCertificate(page_, address);
+        if (decision == CertificateDecision::AllowedByPage && !certificateAccepted_) {
             certificateAccepted_ = true;
             SetStatusText("Accepted the untrusted certificate of " + address);
         }
-        return true;
+        return decision != CertificateDecision::Refuse;
     });
     const HRESULT hr = Slot<AddCertificateHandlerFn>(webview14, kSlotAddServerCertificateErrorDetected)(
         webview14, handler, &wv_->certificateToken);
@@ -604,7 +599,7 @@ void WebConsoleView::StartWebView() {
                     static_cast<ICoreWebView2Settings*>(settings)->put_AreDevToolsEnabled(FALSE);
                     settings->Release();
                 }
-                if (page_.acceptUntrustedCertificate) WatchCertificateErrors();
+                WatchCertificateErrors();
                 webViewReady_ = true;
                 ShowWindow(hostPanel_, SW_SHOW);
                 Layout();

@@ -33,7 +33,8 @@ public:
 
     HWND window() const { return hwnd_; }
     const WebConsole& page() const { return page_; }
-    // True once the page's untrusted certificate has been accepted; the toolbar says so from then on.
+    // True once the page's own untrusted certificate has been accepted because the page allows it (not one on the
+    // local network, which is accepted without a word); the toolbar says so from then on.
     bool acceptedUntrustedCertificate() const { return certificateAccepted_; }
 
     static void UnregisterWindowClass();

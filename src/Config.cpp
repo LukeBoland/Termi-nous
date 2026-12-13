@@ -11,7 +11,6 @@
 #include <winioctl.h>
 #include <fstream>
 #include <sstream>
-#include <string_view>
 #include "Utf.h"
 #endif
 
@@ -534,14 +533,10 @@ Settings ParseSettings(const Json& root) {
     if (monitor == "pointer") s.tabBarMonitor = BarMonitor::Pointer;
     else if (monitor == "terminal") s.tabBarMonitor = BarMonitor::Terminal;
     else if (monitor != "focused") s.warnings.push_back("Invalid tabBarMonitor: " + monitor);
-    // The Home Assistant plugin became Web Consoles; its section keeps its place and whether it's hidden.
-    auto renamedSection = [](std::string name) { return name == "Home Assistant" ? std::string("Web Consoles") : name; };
     const Json& order = root["sectionOrder"];
-    for (size_t i = 0; order.isArray() && i < order.size(); ++i)
-        s.sectionOrder.push_back(renamedSection(order.at(i).asString()));
+    for (size_t i = 0; order.isArray() && i < order.size(); ++i) s.sectionOrder.push_back(order.at(i).asString());
     const Json& hidden = root["hiddenSections"];
-    for (size_t i = 0; hidden.isArray() && i < hidden.size(); ++i)
-        s.hiddenSections.push_back(renamedSection(hidden.at(i).asString()));
+    for (size_t i = 0; hidden.isArray() && i < hidden.size(); ++i) s.hiddenSections.push_back(hidden.at(i).asString());
     s.tabSwitchFKeys = root["tabSwitchFKeys"].asBool(s.tabSwitchFKeys);
     s.tabSwitchMods = ParseMods(root["tabSwitchModifier"].asString("ctrl+alt"));
     s.panelWidthPercent = std::clamp(root["panelWidthPercent"].asNumber(s.panelWidthPercent), 20.0, 100.0);
@@ -637,9 +632,7 @@ Settings ParseSettings(const Json& root) {
     }
     const Json& disabled = root["disabledPlugins"];
     for (size_t i = 0; disabled.isArray() && i < disabled.size(); ++i)
-        if (disabled.at(i).isString())
-            s.disabledPlugins.push_back(disabled.at(i).asString() == "homeassistant" ? std::string("webconsoles")
-                                                                                     : disabled.at(i).asString());
+        if (disabled.at(i).isString()) s.disabledPlugins.push_back(disabled.at(i).asString());
     std::map<KeyChord, std::string> seen;
     for (const auto& [action, chord] : s.keybindings) {
         auto it = seen.find(chord);
@@ -659,13 +652,6 @@ const Profile* Settings::FindProfile(const std::string& nameOrGuid) const {
     // A guid first: names can repeat across plugins (an RDP and a VNC host for one computer), guids can't.
     for (const auto& p : profiles)
         if (p.guid == nameOrGuid) return &p;
-    // Tabs saved before the Home Assistant plugin became Web Consoles name its dashboards this way.
-    constexpr std::string_view kOldDashboard = "plugin:homeassistant:dashboard:";
-    if (nameOrGuid.rfind(kOldDashboard, 0) == 0) {
-        const std::string guid = "plugin:webconsoles:page:" + nameOrGuid.substr(kOldDashboard.size());
-        for (const auto& p : profiles)
-            if (p.guid == guid) return &p;
-    }
     for (const auto& p : profiles)
         if (p.name == nameOrGuid) return &p;
     return nullptr;

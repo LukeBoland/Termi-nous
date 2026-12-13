@@ -57,9 +57,8 @@ def idle_seconds():
 def section_key(name):
     """The F key of a section in the bar, from the order and hidden sections in settings.json."""
     settings = json.load(open(os.path.join(os.environ['APPDATA'], 'Termi-nous', 'settings.json'), encoding='utf-8'))
-    renamed = {'Home Assistant': 'Web Consoles'}  # as Termi-nous reads settings saved by the Home Assistant plugin's versions
-    order = [renamed.get(s, s) for s in settings.get('sectionOrder') or []]
-    hidden = set(renamed.get(s, s) for s in settings.get('hiddenSections') or [])
+    order = settings.get('sectionOrder') or []
+    hidden = set(settings.get('hiddenSections') or [])
     shown = [s for s in order if s not in hidden]
     return shown.index(name) + 1 if name in shown else None
 

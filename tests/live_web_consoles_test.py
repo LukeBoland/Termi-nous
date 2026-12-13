@@ -1,19 +1,20 @@
-# Live test of the Web Consoles plugin in the running program (see live_harness.py). No keys are typed: each part
-# starts Termi-nous with saved tabs, and the test's own web servers say which requests got through.
-#   1. Moving over from Home Assistant: with only the old "homeAssistantDashboards" in settings.json and a tab saved
-#      under the old plugin's name, the dashboard becomes a web console (written to "webConsoles", address built from
-#      base + path), the "Web Consoles" section shows, and the saved tab opens the page.
-#   2. A page on an https server whose certificate Windows doesn't trust (self-signed, made by this test) is refused
-#      when the page doesn't allow it: the server never gets the request.
-#   3. With "acceptUntrustedCertificate", the page loads and the toolbar says the certificate was accepted, but an
-#      image the page loads from another host name on the same server is still refused.
+# Live test of untrusted certificates in Web Consoles, in the running program (see live_harness.py). No keys are
+# typed: each part starts Termi-nous with a saved tab, and the test's own https server, whose certificate Windows
+# doesn't trust (self-signed for "localhost", made by this test), says which requests got through. For a host off the
+# local network that still reaches it, the test uses console.localtest.me and other.localtest.me: public DNS names that
+# resolve to 127.0.0.1 (so this test needs DNS to work).
+#   1. A page on a server off the local network, not allowing its certificate: refused (no request reaches it).
+#   2. A page on the local network (localhost): accepted without a warning in the toolbar; its image from 127.0.0.1
+#      too, but not one from other.localtest.me.
+#   3. A page off the local network that allows its own certificate: accepted, with "Untrusted certificate accepted"
+#      in the toolbar; other.localtest.me still refused.
 #
 #   python tests\live_web_consoles_test.py
 import datetime
 import http.server
-import json
 import os
 import shutil
+import socket
 import socketserver
 import ssl
 import tempfile
@@ -28,7 +29,9 @@ from cryptography.x509.oid import NameOID
 from live_harness import Live, pane
 
 PAGE = ('<!doctype html><title>Web console test</title><body style="background:#123;color:#eee;font:20px Segoe UI">'
-        '<h1>Web console test page</h1><p>%s</p><img src="https://127.0.0.1:%d/other.png" alt="other host"></body>')
+        '<h1>Web console test page</h1><p>%s</p><img src="https://127.0.0.1:{port}/lan.png" alt="local network">'
+        '<img src="https://other.localtest.me:{port}/other.png" alt="other host"></body>')
+AMBER = (251, 191, 36)  # the toolbar's warning colour
 
 
 def make_certificate(folder):
@@ -60,7 +63,7 @@ class Server:
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 owner.requests.append((self.headers.get('Host', ''), self.path))
-                body = (PAGE % (self.path, owner.port)).encode() if not self.path.endswith('.png') else b''
+                body = (PAGE.format(port=owner.port) % self.path).encode() if not self.path.endswith('.png') else b''
                 self.send_response(200 if body else 404)
                 self.send_header('Content-Type', 'text/html; charset=utf-8')
                 self.send_header('Content-Length', str(len(body)))
@@ -100,61 +103,69 @@ class Server:
         self.server.server_close()
 
 
-def settings_now(t):
-    with open(t.settings_path, encoding='utf-8') as f:
-        return json.load(f)
+def toolbar_has_warning(t):
+    """Whether the toolbar (the top of the panel) has text in the warning colour."""
+    w, h, data = t.screenshot()
+    for y in range(min(h, 90)):
+        for x in range(w):
+            i = (y * w + x) * 4
+            b, g, r = data[i], data[i + 1], data[i + 2]
+            if abs(r - AMBER[0]) < 30 and abs(g - AMBER[1]) < 30 and abs(b - AMBER[2]) < 40:
+                return True
+    return False
 
 
 def main():
     folder = tempfile.mkdtemp(prefix='tn-webconsoles-')
-    http_server = Server()
-    https_server = Server(make_certificate(folder))
+    server = Server(make_certificate(folder))
+    port = server.port
+    for name in ('console.localtest.me', 'other.localtest.me'):
+        if socket.gethostbyname(name) != '127.0.0.1':
+            print('%s must resolve to 127.0.0.1 for this test.' % name)
+            return 1
     failures = 0
     try:
-        # 1. Moving over from Home Assistant.
-        old = [{'name': 'Old dashboard', 'url': 'http://127.0.0.1:%d/' % http_server.port,
-                'dashboardPath': '/lovelace/0', 'kioskMode': True}]
-        settings = {'homeAssistantDashboards': old, 'webConsoles': None}
-        with Live(tabs=[pane('plugin:homeassistant:dashboard:Old dashboard')], settings=settings, start_wait=4) as t:
-            got = http_server.wait_for('/lovelace/0?kiosk', 15)
-            t.check(got, 'the tab saved under the Home Assistant plugin opened the dashboard as a web console',
-                    'requests: %s' % http_server.paths())
-            pages = settings_now(t).get('webConsoles')
-            t.check(pages == [{'name': 'Old dashboard', 'url': 'http://127.0.0.1:%d/lovelace/0?kiosk' %
-                               http_server.port}],
-                    'settings.json has the dashboard under "webConsoles", with path and kiosk in its address',
-                    json.dumps(pages))
-            t.shot('webconsoles-migrated')
-            failures += t.failures
-
-        page = 'https://localhost:%d/index.html' % https_server.port
-
-        # 2. An untrusted certificate, not allowed: refused.
-        settings = {'webConsoles': [{'name': 'Strict', 'url': page + '?strict'}]}
+        # 1. Off the local network, not allowed: refused.
+        settings = {'webConsoles': [{'name': 'Strict', 'url': 'https://console.localtest.me:%d/index.html?strict' % port}]}
         with Live(tabs=[pane('plugin:webconsoles:page:Strict')], settings=settings, start_wait=4) as t:
-            got = https_server.wait_for('/index.html?strict', 12)
-            t.check(not got, 'a page whose certificate Windows does not trust is refused (no request reached it)',
-                    'requests: %s' % https_server.paths())
+            got = server.wait_for('/index.html?strict', 12)
+            t.check(not got, 'a page off the local network whose certificate Windows does not trust is refused',
+                    'requests: %s' % server.requests)
             t.shot('webconsoles-strict')
             failures += t.failures
 
-        # 3. Allowed: the page loads, the toolbar says so, another host name is still refused.
-        settings = {'webConsoles': [{'name': 'Trusting', 'url': page + '?trusting',
-                                     'acceptUntrustedCertificate': True}]}
+        # 2. On the local network: accepted, no warning.
+        settings = {'webConsoles': [{'name': 'NAS', 'url': 'https://localhost:%d/index.html?lan' % port}]}
+        with Live(tabs=[pane('plugin:webconsoles:page:NAS')], settings=settings, start_wait=4) as t:
+            got = server.wait_for('/index.html?lan', 15)
+            t.check(got, "a page on the local network (localhost) loads despite its untrusted certificate",
+                    'requests: %s' % server.requests)
+            t.check(server.wait_for('/lan.png', 5), 'its image from 127.0.0.1 (local network) loads too',
+                    'requests: %s' % server.requests)
+            t.check('/other.png' not in server.paths(), 'its image from other.localtest.me is refused',
+                    'requests: %s' % server.requests)
+            t.check(not toolbar_has_warning(t), 'no certificate warning in the toolbar for the local network')
+            t.shot('webconsoles-lan')
+            failures += t.failures
+
+        # 3. Off the local network, allowed by the page: accepted with a warning; other hosts still refused.
+        before = len(server.requests)
+        settings = {'webConsoles': [{'name': 'Trusting', 'url': 'https://console.localtest.me:%d/index.html?trusting'
+                                     % port, 'acceptUntrustedCertificate': True}]}
         with Live(tabs=[pane('plugin:webconsoles:page:Trusting')], settings=settings, start_wait=4) as t:
-            got = https_server.wait_for('/index.html?trusting', 15)
+            got = server.wait_for('/index.html?trusting', 15)
             t.check(got, "with acceptUntrustedCertificate, the page's own server's certificate is accepted",
-                    'requests: %s' % https_server.paths())
-            time.sleep(3)  # time for the page's image from 127.0.0.1
-            t.check('/other.png' not in https_server.paths(),
-                    'an image from another host name (127.0.0.1) on the same server is still refused',
-                    'requests: %s' % https_server.requests)
+                    'requests: %s' % server.requests)
+            time.sleep(3)  # time for the page's images
+            later = [p for _, p in server.requests[before:]]
+            t.check('/other.png' not in later, 'an image from another host off the local network is still refused',
+                    'requests: %s' % server.requests[before:])
+            t.check(toolbar_has_warning(t), 'the toolbar says the untrusted certificate was accepted')
             t.shot('webconsoles-trusting')
             failures += t.failures
         return failures
     finally:
-        http_server.close()
-        https_server.close()
+        server.close()
         shutil.rmtree(folder, ignore_errors=True)
 
 

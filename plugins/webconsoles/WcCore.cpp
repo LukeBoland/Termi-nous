@@ -224,41 +224,76 @@ std::vector<WebConsole> LoadWebConsoles(const Json& list, std::vector<std::strin
     return out;
 }
 
-std::vector<WebConsole> MigrateHomeAssistantDashboards(const Json& list, std::vector<std::string>* warnings) {
-    std::vector<WebConsole> out;
-    if (!list.isArray()) return out;
-    for (size_t i = 0; i < list.size(); ++i) {
-        const Json& item = list.at(i);
-        if (!item.isObject()) continue;
-        std::string base = Trim(item["url"].asString());
-        while (base.size() > 8 && base.back() == '/') base.pop_back();
-        std::string path = Trim(item["dashboardPath"].asString());
-        if (path.empty()) path = "/lovelace/0";
-        if (path.front() != '/') path = "/" + path;
-        std::string url = base + path;
-        if (item["kioskMode"].asBool(false)) {
-            const size_t hashPos = url.find('#');
-            const std::string beforeHash = hashPos == std::string::npos ? url : url.substr(0, hashPos);
-            const std::string hashPart = hashPos == std::string::npos ? std::string() : url.substr(hashPos);
-            if (beforeHash.find("kiosk") == std::string::npos)
-                url = beforeHash + (beforeHash.find('?') == std::string::npos ? "?" : "&") + "kiosk" + hashPart;
-        }
-        WebConsole page;
-        page.name = item["name"].asString();
-        page.url = url;
-        page.production = item["production"].asBool(false);
-        page.timezone = item["timezone"].asString();
-        AddChecked(std::move(page), out, warnings);
-    }
-    return out;
+namespace {
+
+bool EndsWith(const std::string& s, const std::string& suffix) {
+    return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
-bool MayAcceptUntrustedCertificate(const WebConsole& page, const std::string& requestUri) {
-    if (!page.acceptUntrustedCertificate) return false;
-    UrlParts own, request;
-    if (!ParseUrl(page.url, own) || !own.https) return false;
-    if (!ParseUrl(requestUri, request) || !request.https) return false;
-    return own.host == request.host && own.port == request.port;
+// "a.b.c.d" with each part 0-255, as four numbers.
+bool ParseIpv4(const std::string& s, int out[4]) {
+    size_t pos = 0;
+    for (int i = 0; i < 4; ++i) {
+        size_t end = i < 3 ? s.find('.', pos) : s.size();
+        if (end == std::string::npos || end == pos || end - pos > 3) return false;
+        int value = 0;
+        for (size_t k = pos; k < end; ++k) {
+            if (s[k] < '0' || s[k] > '9') return false;
+            value = value * 10 + (s[k] - '0');
+        }
+        if (value > 255) return false;
+        out[i] = value;
+        pos = end + 1;
+    }
+    return true;
+}
+
+bool IsLocalIpv4(const int a[4]) {
+    return a[0] == 127 || a[0] == 10 || (a[0] == 172 && a[1] >= 16 && a[1] <= 31) || (a[0] == 192 && a[1] == 168) ||
+           (a[0] == 169 && a[1] == 254);
+}
+
+}  // namespace
+
+bool IsLocalNetworkHost(const std::string& rawHost) {
+    const std::string host = ToLowerAscii(rawHost);
+    if (host.empty()) return false;
+    int v4[4];
+    if (ParseIpv4(host, v4)) return IsLocalIpv4(v4);
+    if (host.find(':') != std::string::npos) {  // IPv6
+        if (host == "::1") return true;
+        const std::string mapped = "::ffff:";
+        if (host.rfind(mapped, 0) == 0) return ParseIpv4(host.substr(mapped.size()), v4) && IsLocalIpv4(v4);
+        const size_t colon = host.find(':');
+        if (colon == 0 || colon > 4) return false;
+        unsigned first = 0;
+        for (size_t i = 0; i < colon; ++i) {
+            const char c = host[i];
+            if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
+            first = first * 16 + static_cast<unsigned>(std::isdigit(static_cast<unsigned char>(c)) ? c - '0' : c - 'a' + 10);
+        }
+        return (first & 0xFE00) == 0xFC00 || (first & 0xFFC0) == 0xFE80;
+    }
+    // A name made only of digits and dots that isn't an address (such as 1.2.3) is refused, as browsers read it oddly.
+    if (host.find_first_not_of("0123456789.") == std::string::npos) return false;
+    std::string name = host;
+    if (!name.empty() && name.back() == '.') name.pop_back();
+    if (name.empty() || name.front() == '.') return false;
+    if (name.find('.') == std::string::npos) return true;  // "nas", "localhost": only an intranet can resolve these
+    for (const char* suffix : {".localhost", ".local", ".lan", ".home.arpa", ".internal", ".localdomain"})
+        if (EndsWith(name, suffix)) return true;
+    return false;
+}
+
+CertificateDecision DecideUntrustedCertificate(const WebConsole& page, const std::string& requestUri) {
+    UrlParts request;
+    if (!ParseUrl(requestUri, request) || !request.https) return CertificateDecision::Refuse;
+    if (IsLocalNetworkHost(request.host)) return CertificateDecision::LocalNetwork;
+    if (!page.acceptUntrustedCertificate) return CertificateDecision::Refuse;
+    UrlParts own;
+    if (!ParseUrl(page.url, own) || !own.https) return CertificateDecision::Refuse;
+    return own.host == request.host && own.port == request.port ? CertificateDecision::AllowedByPage
+                                                                 : CertificateDecision::Refuse;
 }
 
 }  // namespace tn::wc

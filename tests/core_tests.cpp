@@ -7357,54 +7357,36 @@ static void TestWebConsoles() {
     CHECK(warnings.size() == 2);
     CHECK(!WebConsoleToJson(WebConsole{"Router", "https://192.168.1.1"}).has("acceptUntrustedCertificate"));
 
-    // The certificate exception covers the page's own https host and port, nothing else.
-    CHECK(MayAcceptUntrustedCertificate(page, "https://pve.lan:8006/api2/json/version"));
-    CHECK(MayAcceptUntrustedCertificate(page, "https://PVE.LAN:8006/"));
-    CHECK(!MayAcceptUntrustedCertificate(page, "https://pve.lan/"));           // another port
-    CHECK(!MayAcceptUntrustedCertificate(page, "https://pve.lan.evil.com:8006/"));
-    CHECK(!MayAcceptUntrustedCertificate(page, "https://cdn.example.com/lib.js"));
-    CHECK(!MayAcceptUntrustedCertificate(page, "not an address"));
-    WebConsole strict = page;
-    strict.acceptUntrustedCertificate = false;
-    CHECK(!MayAcceptUntrustedCertificate(strict, "https://pve.lan:8006/"));
-    WebConsole defaultPort{"Router", "https://192.168.1.1/", false, "", true};
-    CHECK(MayAcceptUntrustedCertificate(defaultPort, "https://192.168.1.1:443/cgi-bin/luci"));
-    CHECK(!MayAcceptUntrustedCertificate(defaultPort, "https://192.168.1.10/"));
+    // Local network hosts, by name or address.
+    for (const char* lan : {"127.0.0.1", "10.0.0.5", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.10.20",
+                            "::1", "fd12:3456::1", "fc00::1", "fe80::1", "::ffff:192.168.0.10", "localhost", "nas",
+                            "pve.lan", "printer.local", "router.home.arpa", "idrac.internal", "box.localdomain",
+                            "app.localhost", "NAS.LAN", "nas.local."}) {
+        CHECK(IsLocalNetworkHost(lan));
+    }
+    for (const char* wan : {"", "8.8.8.8", "172.32.0.1", "172.15.0.1", "192.169.1.1", "11.0.0.1", "2001:db8::1",
+                            "fd::1", "::ffff:8.8.8.8", "example.com", "pve.lan.example.com", ".lan", "1.2.3",
+                            "256.1.1.1", "lan.evil.com"}) {
+        CHECK(!IsLocalNetworkHost(wan));
+    }
 
-    // The Home Assistant plugin's dashboards become pages: base address, path and kiosk in one address, no token.
-    Json old;
-    CHECK(Json::Parse(R"([
-        {"name":"Home","url":"https://ha.example.com/","dashboardPath":"/dashboard-energy/0","kioskMode":true,
-         "token":"eyJ.secret","production":true,"timezone":"Europe/London"},
-        {"name":"Default","url":"http://homeassistant.local:8123"},
-        {"name":"Hash","url":"http://ha.lan:8123","dashboardPath":"lovelace/0?edit=0#top","kioskMode":true},
-        {"name":"Bad","url":"ftp://ha.lan"}
-    ])", old));
-    warnings.clear();
-    const auto migrated = MigrateHomeAssistantDashboards(old, &warnings);
-    CHECK(migrated.size() == 3 && warnings.size() == 1);
-    CHECK(migrated[0].name == "Home" && migrated[0].url == "https://ha.example.com/dashboard-energy/0?kiosk" &&
-          migrated[0].production && migrated[0].timezone == "Europe/London" && !migrated[0].acceptUntrustedCertificate);
-    CHECK(migrated[1].url == "http://homeassistant.local:8123/lovelace/0");
-    CHECK(migrated[2].url == "http://ha.lan:8123/lovelace/0?edit=0&kiosk#top");
-    CHECK(MigrateHomeAssistantDashboards(Json()).empty());
-
-    // Settings written for the Home Assistant plugin carry over to Web Consoles.
-    Json root;
-    CHECK(Json::Parse(R"({"disabledPlugins":["homeassistant","vnc"],"hiddenSections":["Home Assistant"],
-                          "sectionOrder":["SSH","Home Assistant"]})", root));
-    const Settings s = ParseSettings(root);
-    CHECK(s.disabledPlugins == std::vector<std::string>({"webconsoles", "vnc"}));
-    CHECK(s.hiddenSections == std::vector<std::string>({"Web Consoles"}));
-    CHECK(s.sectionOrder == std::vector<std::string>({"SSH", "Web Consoles"}));
-    Settings withPage;
-    Profile p;
-    p.name = "Home";
-    p.plugin = "webconsoles";
-    p.guid = "plugin:webconsoles:page:Home";
-    withPage.profiles.push_back(p);
-    const Profile* found = withPage.FindProfile("plugin:homeassistant:dashboard:Home");
-    CHECK(found && found->guid == "plugin:webconsoles:page:Home");
+    // Untrusted certificates: accepted for any https address on the local network, and on a page's own host and port
+    // when the page allows it, refused otherwise.
+    using CD = CertificateDecision;
+    WebConsole plain{"Router", "https://router.example.com/", false, "", false};
+    CHECK(DecideUntrustedCertificate(plain, "https://192.168.1.1/cgi-bin/luci") == CD::LocalNetwork);
+    CHECK(DecideUntrustedCertificate(plain, "https://nas.lan:5001/") == CD::LocalNetwork);
+    CHECK(DecideUntrustedCertificate(plain, "https://router.example.com/") == CD::Refuse);
+    CHECK(DecideUntrustedCertificate(plain, "http://192.168.1.1/") == CD::Refuse);  // no certificate over http
+    CHECK(DecideUntrustedCertificate(plain, "not an address") == CD::Refuse);
+    WebConsole allowing{"Remote", "https://console.example.com:8443/ui", false, "", true};
+    CHECK(DecideUntrustedCertificate(allowing, "https://console.example.com:8443/api") == CD::AllowedByPage);
+    CHECK(DecideUntrustedCertificate(allowing, "https://CONSOLE.example.com:8443/") == CD::AllowedByPage);
+    CHECK(DecideUntrustedCertificate(allowing, "https://console.example.com/") == CD::Refuse);  // another port
+    CHECK(DecideUntrustedCertificate(allowing, "https://console.example.com.evil.com:8443/") == CD::Refuse);
+    CHECK(DecideUntrustedCertificate(allowing, "https://cdn.example.com/lib.js") == CD::Refuse);
+    CHECK(DecideUntrustedCertificate(allowing, "https://10.1.2.3/") == CD::LocalNetwork);
+    CHECK(DecideUntrustedCertificate(page, "https://pve.lan:8006/") == CD::LocalNetwork);  // local wins: no warning
 }
 
 static void TestPrSshSync() {

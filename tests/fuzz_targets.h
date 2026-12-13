@@ -554,12 +554,12 @@ inline void WebConsoles(const uint8_t* data, size_t size) {
     tn::wc::UrlParts parts;
     (void)tn::wc::ParseUrl(text, parts);
     const tn::wc::WebConsole page{"Page", "https://pve.lan:8006/", false, "", true};
-    (void)tn::wc::MayAcceptUntrustedCertificate(page, text);
+    (void)tn::wc::DecideUntrustedCertificate(page, text);
+    (void)tn::wc::IsLocalNetworkHost(text);
     tn::Json root;
     if (tn::Json::Parse(text, root)) {
         std::vector<std::string> w;
         (void)tn::wc::LoadWebConsoles(root, &w);
-        (void)tn::wc::MigrateHomeAssistantDashboards(root, &w);
     }
 }
 
@@ -715,7 +715,7 @@ inline const std::vector<Target>& Targets() {
         {"webconsoles", WebConsoles,
          {"https://pve.lan:8006/api2/json",
           R"([{"name":"NAS","url":"https://nas.local:5001/","acceptUntrustedCertificate":true,"production":true}])",
-          R"([{"name":"Home","url":"http://homeassistant.local:8123","dashboardPath":"/lovelace/0","kioskMode":true}])"}},
+          "fd12:3456::1"}},
         {"pr-sync", PrSync,
          {R"({"files":[{"path":"src/main.cpp","status":"modified"},{"path":"../bad","status":"added"}]})",
           "M\tsrc/a.cpp\nR100\told.cpp\tsrc/new.cpp\nD\tdel.txt\n",

@@ -1,7 +1,7 @@
 // The Web Consoles plugin: saved web pages, for quick access to the management pages of routers, NAS boxes,
 // hypervisors, iLO/iDRAC, Home Assistant and the like, each opened in a Termi-nous pane with Edge WebView2 (sign-ins
 // remembered, Back/Reload/Home toolbar). Pages can be marked Production, have a timezone, and accept their own
-// server's untrusted certificate. Replaces the Home Assistant plugin, whose dashboards it takes over.
+// server's untrusted certificate; a server on the local network has its untrusted certificate accepted anyway.
 #include <memory>
 #include <set>
 #include <string>
@@ -34,22 +34,7 @@ bool SavePages(const std::vector<WebConsole>& pages, std::string* error) {
 
 void Reload(bool tell) {
     std::vector<std::string> warnings;
-    const Json saved = plugin::Setting(kSettingsKey);
-    if (saved.isNull()) {
-        // First start since the Home Assistant plugin became Web Consoles: take its dashboards over, once.
-        const Json old = plugin::Setting(kLegacySettingsKey);
-        g_pages = MigrateHomeAssistantDashboards(old, &warnings);
-        if (!g_pages.empty()) {
-            std::string error;
-            if (SavePages(g_pages, &error))
-                warnings.insert(warnings.begin(), "Your Home Assistant dashboards are now listed under Web Consoles.");
-            else
-                warnings.insert(warnings.begin(), "The Home Assistant dashboards couldn't be saved as web consoles: " +
-                                                      error);
-        }
-    } else {
-        g_pages = LoadWebConsoles(saved, &warnings);
-    }
+    g_pages = LoadWebConsoles(plugin::Setting(kSettingsKey), &warnings);
     if (tell && !warnings.empty()) plugin::Banner(warnings.front(), 6000);
 }
 
