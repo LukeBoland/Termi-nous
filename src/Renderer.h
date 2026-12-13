@@ -39,6 +39,7 @@ struct OverlayItem {
     bool elevated = false;    // marked as running as administrator
     bool production = false;  // marked as a production system
     std::string iconFile;     // an image drawn before the label (a plugin profile's, such as a web page's favicon)
+    bool current = false;     // the session in use: marked with the section's colour
 };
 
 // One section's tab, as laid out by Renderer::LayoutBar.

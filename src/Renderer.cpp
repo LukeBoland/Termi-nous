@@ -749,9 +749,18 @@ void Renderer::DrawTabBar(const RenderState& state) {
             rt_->DrawRoundedRectangle(tabRect, brush_.Get(), lit && ui.isHighContrast ? 2.0f : ui.tabBorderWidth);
         }
 
-        // Accent strip, dimmed while the section has no open sessions.
-        brush_->SetColor(RgbToD2D(ui.isHighContrast && lit ? 0xFFFF00 : it.color, it.open || ui.isHighContrast ? 1.0f : 0.35f));
-        rt_->FillRectangle(D2D1::RectF(tr.left + 4.0f, tr.top, tr.right - 4.0f, tr.top + 3.0f), brush_.Get());
+        // Accent strip, dimmed while the section has no open sessions. The section holding the session in use is
+        // outlined in its colour, with a taller strip, so it can be told apart at a glance.
+        const uint32_t accentCol = ui.isHighContrast && lit ? 0xFFFF00 : it.color;
+        if (it.active) {
+            brush_->SetColor(RgbToD2D(accentCol));
+            rt_->DrawRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(tr.left + 1.0f, tr.top + 1.0f, tr.right - 1.0f, tr.bottom - 1.0f), 4.5f, 4.5f),
+                brush_.Get(), 2.0f);
+        }
+        brush_->SetColor(RgbToD2D(accentCol, it.open || ui.isHighContrast ? 1.0f : 0.35f));
+        rt_->FillRectangle(D2D1::RectF(tr.left + 4.0f, tr.top, tr.right - 4.0f, tr.top + (it.active ? 5.0f : 3.0f)),
+                           brush_.Get());
 
         rt_->PushAxisAlignedClip(D2D1::RectF(tr.left, tr.top, tr.right, tr.bottom), D2D1_ANTIALIAS_MODE_ALIASED);
         float labelLeft = tr.left + 8.0f;
@@ -899,6 +908,13 @@ void Renderer::DrawSectionMenu(const RenderState& state) {
             rt_->FillRoundedRectangle(
                 D2D1::RoundedRect(D2D1::RectF(r.left, r.top, r.right, r.bottom), 4.0f, 4.0f), brush_.Get());
         }
+        const uint32_t menuAccent = ui.isHighContrast ? 0xFFFF00 : accent;
+        if (item.current) {
+            brush_->SetColor(RgbToD2D(menuAccent));
+            rt_->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(r.left + 1.0f, r.top + 3.0f, r.left + 5.0f, r.bottom - 3.0f), 2.0f, 2.0f),
+                brush_.Get());
+        }
         const uint32_t mutedCol = selected ? ui.menuSelectedMutedText : ui.menuMutedText;
         if (index < 9 && !hint) {
             std::wstring number = std::to_wstring(index + 1);
@@ -911,7 +927,7 @@ void Renderer::DrawSectionMenu(const RenderState& state) {
         std::wstring badge = Utf8ToWide(item.badge);
         if (!badge.empty()) {
             badgeW = MeasureText(badge, uiSmallFormat_.Get()) + 10.0f;
-            brush_->SetColor(RgbToD2D(mutedCol));
+            brush_->SetColor(RgbToD2D(item.current && !selected ? menuAccent : mutedCol));
             rt_->DrawText(badge.c_str(), static_cast<UINT32>(badge.size()), uiSmallFormat_.Get(),
                           D2D1::RectF(contentRight - badgeW, r.top + 5.0f, contentRight, r.bottom), brush_.Get());
         }

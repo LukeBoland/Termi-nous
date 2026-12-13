@@ -1540,7 +1540,10 @@ void AppWindow::RebuildOverlayItems() {
                 if (item.iconFile.empty() && !p->profile().guid.empty())
                     if (const Profile* now = settings_.FindProfile(p->profile().guid)) item.iconFile = now->iconFile;
             }
-            if (ti == activeTab_) item.badge = "Current";
+            if (ti == activeTab_) {
+                item.badge = "Current";
+                item.current = true;
+            }
             else if (t.activePane && t.activePane->hasExited()) item.badge = "Exited";
             else if (t.HasBell()) item.badge = "Bell";
             else if (t.HasUnreadActivity()) item.badge = "New output";
