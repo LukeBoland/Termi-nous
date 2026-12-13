@@ -38,6 +38,7 @@ struct OverlayItem {
     int indexPayload = -1;
     bool elevated = false;    // marked as running as administrator
     bool production = false;  // marked as a production system
+    std::string iconFile;     // an image drawn before the label (a plugin profile's, such as a web page's favicon)
 };
 
 // One section's tab, as laid out by Renderer::LayoutBar.
@@ -211,6 +212,14 @@ private:
     // Embedded Win32 icon resources decoded to Direct2D bitmaps for the main tab bar.
     ID2D1Bitmap* ResourceIconBitmap(unsigned resId);
     std::unordered_map<unsigned, CachedImage> iconBitmapCache_;
+    // An image file drawn as a menu row's icon, loaded again when the file is written.
+    struct FileIcon {
+        ComPtr<ID2D1Bitmap> bitmap;
+        uint64_t written = 0;
+        bool failed = false;
+    };
+    ID2D1Bitmap* FileIconBitmap(const std::string& path);
+    std::unordered_map<std::string, FileIcon> fileIconCache_;
     ComPtr<IWICImagingFactory> wic_;
     uint64_t frame_ = 0;
     void DrawOverlay(const RenderState& state, float width, float height);

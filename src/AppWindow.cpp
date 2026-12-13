@@ -1536,6 +1536,9 @@ void AppWindow::RebuildOverlayItems() {
             for (PaneSession* p : panes) {
                 item.elevated = item.elevated || p->isElevated();
                 item.production = item.production || p->profile().production;
+                // The profile as it is now, as its icon may have been saved since the session began.
+                if (item.iconFile.empty() && !p->profile().guid.empty())
+                    if (const Profile* now = settings_.FindProfile(p->profile().guid)) item.iconFile = now->iconFile;
             }
             if (ti == activeTab_) item.badge = "Current";
             else if (t.activePane && t.activePane->hasExited()) item.badge = "Exited";
@@ -1550,6 +1553,7 @@ void AppWindow::RebuildOverlayItems() {
             item.label = "+ New " + settings_.profiles[pi].name +
                          (settings_.profiles[pi].chooseVariant ? "..." : "");
             item.production = settings_.profiles[pi].production;
+            item.iconFile = settings_.profiles[pi].iconFile;
             item.actionId = "newProfileTab";
             item.indexPayload = static_cast<int>(pi);
             renderState_.overlayItems.push_back(std::move(item));

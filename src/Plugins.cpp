@@ -460,6 +460,7 @@ std::vector<Profile> PluginManager::Profiles() const {
             p.production = (t->flags & TN_PROFILE_PRODUCTION) != 0;
             p.startingDirectory = Str(t->startingDirectory);
             p.timezone = Str(t->timezone);
+            p.iconFile = Str(t->iconFile);
             if (t->flags & TN_PROFILE_PLUGIN_SESSION) p.type = ProfileType::Plugin;
             p.elevatable = static_cast<ElevatedShell>(t->elevated);
             p.dynamic = true;

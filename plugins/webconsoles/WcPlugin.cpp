@@ -1,7 +1,13 @@
 // The Web Consoles plugin: saved web pages, for quick access to the management pages of routers, NAS boxes,
 // hypervisors, iLO/iDRAC, Home Assistant and the like, each opened in a Termi-nous pane with Edge WebView2 (sign-ins
 // remembered, Back/Reload/Home toolbar). Pages can be marked Production, have a timezone, and accept their own
-// server's untrusted certificate; a server on the local network has its untrusted certificate accepted anyway.
+// server's untrusted certificate; a server on the local network has its untrusted certificate accepted anyway (unless
+// that is turned off). Each page's favicon is saved when it loads and shown beside it in the section's menu.
+#include <windows.h>
+#include <shlobj.h>
+
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <set>
 #include <string>
@@ -11,6 +17,7 @@
 #include "WcCore.h"
 #include "WcDialog.h"
 #include "WcView.h"
+#include "Utf.h"
 
 namespace {
 
@@ -24,7 +31,45 @@ constexpr char kAsk[] = "?ask";
 constexpr char kPagePrefix[] = "page:";
 
 std::vector<WebConsole> g_pages;
-std::vector<std::string> g_ids, g_names;  // kept alive for Profiles
+bool g_acceptLocalNetwork = true;
+std::vector<std::string> g_ids, g_names, g_icons;  // kept alive for Profiles
+
+// %LOCALAPPDATA%\Termi-nous\WebConsoles\Favicons, made when first needed; empty if there's no such folder.
+std::wstring FaviconFolder() {
+    wchar_t local[MAX_PATH] = {};
+    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH)) return {};
+    std::wstring dir = std::wstring(local) + L"\\Termi-nous\\WebConsoles\\Favicons";
+    SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
+    return dir;
+}
+
+std::wstring FaviconPath(const WebConsole& page) {
+    const std::wstring dir = FaviconFolder();
+    return dir.empty() ? std::wstring() : dir + L"\\" + Utf8ToWide(FaviconFileName(page));
+}
+
+// Saves a page's favicon unless it's already the one saved, then has the menus show it.
+void SaveFavicon(const WebConsole& page, const std::string& png) {
+    const std::wstring path = FaviconPath(page);
+    if (path.empty()) return;
+    {
+        std::ifstream in(path, std::ios::binary);
+        const std::string saved((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (in.good() || in.eof())
+            if (saved == png) return;
+    }
+    const std::wstring temp = path + L".part";
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        out.write(png.data(), static_cast<std::streamsize>(png.size()));
+        if (!out) return;
+    }
+    if (!MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileW(temp.c_str());
+        return;
+    }
+    if (plugin::Host()) plugin::Host()->ContributionsChanged(plugin::Host()->host, kPluginId);
+}
 
 bool SavePages(const std::vector<WebConsole>& pages, std::string* error) {
     Json arr = Json::MakeArray();
@@ -35,17 +80,25 @@ bool SavePages(const std::vector<WebConsole>& pages, std::string* error) {
 void Reload(bool tell) {
     std::vector<std::string> warnings;
     g_pages = LoadWebConsoles(plugin::Setting(kSettingsKey), &warnings);
+    g_acceptLocalNetwork = plugin::Setting(kAcceptLocalNetworkKey).asBool(true);
     if (tell && !warnings.empty()) plugin::Banner(warnings.front(), 6000);
 }
 
 void EditPages(bool addOne) {
     std::vector<WebConsole> list = g_pages;
-    if (!EditWebConsoles(plugin::MainWindow(), list, addOne)) return;
+    bool acceptLocalNetwork = g_acceptLocalNetwork;
+    if (!EditWebConsoles(plugin::MainWindow(), list, acceptLocalNetwork, addOne)) return;
     std::string error;
     if (!SavePages(list, &error)) {
         plugin::Banner("The web consoles couldn't be saved: " + error, 6000);
         return;
     }
+    if (acceptLocalNetwork != g_acceptLocalNetwork &&
+        !plugin::SaveSetting(kAcceptLocalNetworkKey, Json(acceptLocalNetwork), &error)) {
+        plugin::Banner("The web consoles' certificate setting couldn't be saved: " + error, 6000);
+        return;
+    }
+    g_acceptLocalNetwork = acceptLocalNetwork;
     g_pages = std::move(list);
     plugin::Host()->ContributionsChanged(plugin::Host()->host, kPluginId);
 }
@@ -66,15 +119,22 @@ Running* ActiveRunning() {
     return nullptr;
 }
 
-int StartPage(const WebConsole& page, const TnSessionIo* io, TnSession* out, char* error, size_t errorSize) {
+// `saved`: one of the saved pages, whose favicon is kept for its menu entry (not an address opened once).
+int StartPage(const WebConsole& page, bool saved, const TnSessionIo* io, TnSession* out, char* error,
+              size_t errorSize) {
     auto* r = new Running;
     r->io = *io;
-    r->view = std::make_unique<WebConsoleView>(page, [r](const std::string& text) {
-        if (r->io.Output) {
-            const std::string line = "\x1b[90m" + text + "\x1b[0m\r\n";
-            r->io.Output(r->io.context, line.data(), line.size());
-        }
-    });
+    WebConsoleView::OnFavicon onFavicon;
+    if (saved) onFavicon = [page](const std::string& png) { SaveFavicon(page, png); };
+    r->view = std::make_unique<WebConsoleView>(
+        page,
+        [r](const std::string& text) {
+            if (r->io.Output) {
+                const std::string line = "\x1b[90m" + text + "\x1b[0m\r\n";
+                r->io.Output(r->io.context, line.data(), line.size());
+            }
+        },
+        [] { return g_acceptLocalNetwork; }, std::move(onFavicon));
 
     std::string problem;
     if (!r->view->Start(plugin::MainWindow(), problem)) {
@@ -115,6 +175,7 @@ void Unload() {
     g_pages.clear();
     g_ids.clear();
     g_names.clear();
+    g_icons.clear();
     WebConsoleView::UnregisterWindowClass();
     plugin::Host() = nullptr;
 }
@@ -129,9 +190,14 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
     if (!add) return;
     g_ids.clear();
     g_names.clear();
+    g_icons.clear();
     for (const WebConsole& p : g_pages) {
         g_ids.push_back(kPagePrefix + p.name);
         g_names.push_back(p.name);
+        const std::wstring icon = FaviconPath(p);
+        g_icons.push_back(!icon.empty() && GetFileAttributesW(icon.c_str()) != INVALID_FILE_ATTRIBUTES
+                              ? WideToUtf8(icon)
+                              : std::string());
     }
     g_ids.push_back("open");
     g_names.push_back("Web Page");
@@ -150,6 +216,7 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
         p.flags = TN_PROFILE_PLUGIN_SESSION | (isQuick ? TN_PROFILE_CHOOSE_VARIANT : 0) |
                   (page && page->production ? TN_PROFILE_PRODUCTION : 0);
         p.timezone = page && !page->timezone.empty() ? page->timezone.c_str() : nullptr;
+        p.iconFile = page && !g_icons[i].empty() ? g_icons[i].c_str() : nullptr;
         add(context, &p);
     }
 }
@@ -198,10 +265,10 @@ int OpenSession(const char* profileId, const char* variant, int, int, const TnSe
             plugin::CopyOut(err, error, errorSize);
             return 0;
         }
-        return StartPage(page, io, out, error, errorSize);
+        return StartPage(page, false, io, out, error, errorSize);
     }
     for (const WebConsole& page : g_pages) {
-        if (id == kPagePrefix + page.name) return StartPage(page, io, out, error, errorSize);
+        if (id == kPagePrefix + page.name) return StartPage(page, true, io, out, error, errorSize);
     }
     plugin::CopyOut("That web console is no longer saved.", error, errorSize);
     return 0;
@@ -234,6 +301,8 @@ void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*))
     if (!provide) return;
     std::vector<std::pair<std::string, std::string>> items;
     items.push_back({"Saved pages", std::to_string(g_pages.size())});
+    items.push_back({"Local network certificates",
+                     g_acceptLocalNetwork ? "accepted without a warning" : "refused unless the page allows its own"});
     for (const WebConsole& p : g_pages) {
         std::string v = p.url;
         if (p.acceptUntrustedCertificate) v += "  [untrusted certificate allowed]";
@@ -249,7 +318,10 @@ void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*))
         context, provide, "Web Consoles",
         "Web pages for managing things (routers, NAS, hypervisors, iLO/iDRAC, Home Assistant), each opened in a pane "
         "with Edge WebView2, with Production flags, timezones and an opt-in for self-signed certificates.",
-        "Stored under \"webConsoles\" in settings.json.", items, actions);
+        "Stored under \"webConsoles\" in settings.json; \"webConsolesAcceptLocalNetworkCertificates\": false stops "
+        "accepting local network servers' untrusted certificates. Favicons are kept in "
+        "%LOCALAPPDATA%\\Termi-nous\\WebConsoles\\Favicons.",
+        items, actions);
 }
 
 int RunSettingsAction(const char* actionId, void*) {

@@ -27,6 +27,7 @@ enum : WORD {
     kIdAdd,
     kIdEdit,
     kIdRemove,
+    kIdAcceptLocalNetwork,
 };
 
 struct PageEditor {
@@ -110,6 +111,7 @@ struct PageEditor {
 
 struct ListDialog {
     std::vector<WebConsole> pages;
+    bool acceptLocalNetwork = true;
     HWND hwnd = nullptr;
     int startEditing = -2;
     static constexpr UINT kMsgStart = WM_APP + 1;
@@ -144,7 +146,10 @@ struct ListDialog {
                 if (self->Selected() >= 0) self->Edit(self->Selected());
                 return TRUE;
             case kIdRemove: self->Remove(); return TRUE;
-            case IDOK: EndDialog(hwnd, IDOK); return TRUE;
+            case IDOK:
+                self->acceptLocalNetwork = IsDlgButtonChecked(hwnd, kIdAcceptLocalNetwork) == BST_CHECKED;
+                EndDialog(hwnd, IDOK);
+                return TRUE;
             case IDCANCEL: EndDialog(hwnd, IDCANCEL); return TRUE;
         }
         return FALSE;
@@ -156,6 +161,7 @@ struct ListDialog {
     }
 
     void OnInit() {
+        CheckDlgButton(hwnd, kIdAcceptLocalNetwork, acceptLocalNetwork ? BST_CHECKED : BST_UNCHECKED);
         CenterOnOwner(hwnd);
         SetColumns(List(), {{L"Name", 30}, {L"Address", 58}, {L"Env", 12}});
         Fill(0);
@@ -241,26 +247,30 @@ struct UrlBox {
 
 }  // namespace
 
-bool EditWebConsoles(HWND owner, std::vector<WebConsole>& pages, bool addOne) {
+bool EditWebConsoles(HWND owner, std::vector<WebConsole>& pages, bool& acceptLocalNetwork, bool addOne) {
     INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES};
     InitCommonControlsEx(&icc);
     ListDialog d;
     d.pages = pages;
+    d.acceptLocalNetwork = acceptLocalNetwork;
     d.startEditing = addOne ? -1 : -2;
     TemplateBuilder t(L"Web Consoles", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0,
-                      0, 330, 196);
+                      0, 330, 214);
     t.Add(kStatic, L"Saved web &consoles:", kNoId, SS_LEFT, 8, 8, 220, 9);
     t.Add(WC_LISTVIEWW, L"", kIdList,
           WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 19, 250, 150);
     t.Add(kButton, L"&Add...", kIdAdd, WS_TABSTOP | BS_PUSHBUTTON, 266, 19, 56, 15);
     t.Add(kButton, L"&Edit...", kIdEdit, WS_TABSTOP | BS_PUSHBUTTON, 266, 38, 56, 15);
     t.Add(kButton, L"&Remove", kIdRemove, WS_TABSTOP | BS_PUSHBUTTON, 266, 57, 56, 15);
-    t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 210, 176, 54, 15);
-    t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 268, 176, 54, 15);
+    t.Add(kButton, L"Accept untrusted certificates from servers on the &local network without a warning",
+          kIdAcceptLocalNetwork, WS_TABSTOP | BS_AUTOCHECKBOX | BS_MULTILINE, 8, 173, 314, 11);
+    t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 210, 194, 54, 15);
+    t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 268, 194, 54, 15);
     if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, ListDialog::Proc,
                                 reinterpret_cast<LPARAM>(&d)) != IDOK)
         return false;
     pages = std::move(d.pages);
+    acceptLocalNetwork = d.acceptLocalNetwork;
     return true;
 }
 

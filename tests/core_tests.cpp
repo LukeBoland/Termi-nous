@@ -7387,6 +7387,23 @@ static void TestWebConsoles() {
     CHECK(DecideUntrustedCertificate(allowing, "https://cdn.example.com/lib.js") == CD::Refuse);
     CHECK(DecideUntrustedCertificate(allowing, "https://10.1.2.3/") == CD::LocalNetwork);
     CHECK(DecideUntrustedCertificate(page, "https://pve.lan:8006/") == CD::LocalNetwork);  // local wins: no warning
+
+    // With local network acceptance turned off, only a page's own opt-in is left.
+    CHECK(DecideUntrustedCertificate(plain, "https://192.168.1.1/", false) == CD::Refuse);
+    CHECK(DecideUntrustedCertificate(plain, "https://nas.lan:5001/", false) == CD::Refuse);
+    CHECK(DecideUntrustedCertificate(page, "https://pve.lan:8006/x", false) == CD::AllowedByPage);
+    CHECK(DecideUntrustedCertificate(page, "https://other.lan:8006/", false) == CD::Refuse);
+
+    // Favicons are cached by address: 16 hex digits, the same for the same address, another for another.
+    const std::string icon = FaviconFileName(page);
+    CHECK(icon.size() == 20 && icon.substr(16) == ".png" &&
+          icon.find_first_not_of("0123456789abcdef") == 16);
+    WebConsole renamed = page;
+    renamed.name = "Renamed";
+    renamed.url = "  " + page.url + " ";
+    CHECK(FaviconFileName(renamed) == icon);
+    renamed.url = "https://pve.lan:8007/";
+    CHECK(FaviconFileName(renamed) != icon);
 }
 
 static void TestPrSshSync() {

@@ -285,15 +285,28 @@ bool IsLocalNetworkHost(const std::string& rawHost) {
     return false;
 }
 
-CertificateDecision DecideUntrustedCertificate(const WebConsole& page, const std::string& requestUri) {
+CertificateDecision DecideUntrustedCertificate(const WebConsole& page, const std::string& requestUri,
+                                               bool acceptLocalNetwork) {
     UrlParts request;
     if (!ParseUrl(requestUri, request) || !request.https) return CertificateDecision::Refuse;
-    if (IsLocalNetworkHost(request.host)) return CertificateDecision::LocalNetwork;
+    if (acceptLocalNetwork && IsLocalNetworkHost(request.host)) return CertificateDecision::LocalNetwork;
     if (!page.acceptUntrustedCertificate) return CertificateDecision::Refuse;
     UrlParts own;
     if (!ParseUrl(page.url, own) || !own.https) return CertificateDecision::Refuse;
     return own.host == request.host && own.port == request.port ? CertificateDecision::AllowedByPage
                                                                  : CertificateDecision::Refuse;
+}
+
+std::string FaviconFileName(const WebConsole& page) {
+    uint64_t hash = 14695981039346656037ull;  // FNV-1a
+    for (unsigned char c : NormalizeUrl(page.url)) {
+        hash ^= c;
+        hash *= 1099511628211ull;
+    }
+    static const char kHex[] = "0123456789abcdef";
+    std::string name(16, '0');
+    for (int i = 15; i >= 0; --i, hash >>= 4) name[static_cast<size_t>(i)] = kHex[hash & 0xF];
+    return name + ".png";
 }
 
 }  // namespace tn::wc

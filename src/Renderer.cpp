@@ -201,6 +201,7 @@ void Renderer::DiscardDeviceResources() {
     imageCache_.clear();  // bitmaps belong to the render target
     backgroundCache_.clear();
     iconBitmapCache_.clear();
+    fileIconCache_.clear();
     brush_.Reset();
     rt_.Reset();
 }
@@ -268,6 +269,41 @@ ID2D1Bitmap* Renderer::BackgroundBitmap(const std::string& path) {
                                                decoder.GetAddressOf())) ||
         FAILED(decoder->GetFrame(0, frame.GetAddressOf())) || FAILED(wic_->CreateFormatConverter(converter.GetAddressOf())) ||
         FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0,
+                                     WICBitmapPaletteTypeCustom)) ||
+        FAILED(rt_->CreateBitmapFromWicBitmap(converter.Get(), nullptr, c.bitmap.GetAddressOf())))
+        return nullptr;
+    c.failed = false;
+    return c.bitmap.Get();
+}
+
+ID2D1Bitmap* Renderer::FileIconBitmap(const std::string& path) {
+    if (path.empty() || !rt_) return nullptr;
+    const std::wstring wide = Utf8ToWide(path);
+    WIN32_FILE_ATTRIBUTE_DATA info{};
+    if (!GetFileAttributesExW(wide.c_str(), GetFileExInfoStandard, &info)) return nullptr;
+    const uint64_t written = (static_cast<uint64_t>(info.ftLastWriteTime.dwHighDateTime) << 32) |
+                             info.ftLastWriteTime.dwLowDateTime;
+    FileIcon& c = fileIconCache_[path];
+    if (c.written == written && (c.bitmap || c.failed)) return c.bitmap.Get();
+    c = FileIcon{};
+    c.written = written;
+    c.failed = true;  // until it works
+    if (!wic_ && FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                         IID_PPV_ARGS(wic_.GetAddressOf()))))
+        return nullptr;
+    // Scaled once to 32 x 32 with a good filter (a favicon can be 16 or 512 pixels), then drawn at 16 DIPs.
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    ComPtr<IWICBitmapScaler> scaler;
+    ComPtr<IWICFormatConverter> converter;
+    UINT w = 0, h = 0;
+    if (FAILED(wic_->CreateDecoderFromFilename(wide.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand,
+                                               decoder.GetAddressOf())) ||
+        FAILED(decoder->GetFrame(0, frame.GetAddressOf())) || FAILED(frame->GetSize(&w, &h)) || !w || !h ||
+        w > 4096 || h > 4096 || FAILED(wic_->CreateBitmapScaler(scaler.GetAddressOf())) ||
+        FAILED(scaler->Initialize(frame.Get(), 32, 32, WICBitmapInterpolationModeFant)) ||
+        FAILED(wic_->CreateFormatConverter(converter.GetAddressOf())) ||
+        FAILED(converter->Initialize(scaler.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0,
                                      WICBitmapPaletteTypeCustom)) ||
         FAILED(rt_->CreateBitmapFromWicBitmap(converter.Get(), nullptr, c.bitmap.GetAddressOf())))
         return nullptr;
@@ -903,6 +939,15 @@ void Renderer::DrawSectionMenu(const RenderState& state) {
             rt_->DrawText(tag.c_str(), static_cast<UINT32>(tag.size()), uiSmallFormat_.Get(),
                           D2D1::RectF(labelLeft + 5.0f, r.top + 5.0f, labelLeft + tagW, r.bottom), brush_.Get());
             labelLeft += tagW + 6.0f;
+        }
+        if (!item.iconFile.empty()) {
+            constexpr float kIconSize = 16.0f;
+            if (ID2D1Bitmap* icon = FileIconBitmap(item.iconFile)) {
+                const float top = (r.top + r.bottom - kIconSize) * 0.5f;
+                rt_->DrawBitmap(icon, D2D1::RectF(labelLeft, top, labelLeft + kIconSize, top + kIconSize), 1.0f,
+                                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                labelLeft += kIconSize + 6.0f;
+            }
         }
         std::wstring label = Utf8ToWide(item.label);
         brush_->SetColor(RgbToD2D(hint ? ui.menuMutedText : (selected ? ui.menuSelectedText : ui.menuText)));

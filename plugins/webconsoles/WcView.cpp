@@ -211,6 +211,67 @@ private:
     std::function<bool(const std::string&)> accept_;
 };
 
+// Favicons, added in ICoreWebView2_15 (WebView2 Runtime 1.0.1185 and later), called through their slots for the
+// same reason: 3 from IUnknown and 106 from ICoreWebView2 to _14, then _15's four.
+constexpr GUID kIidCoreWebView2_15 = {
+    0x517b2d1d, 0x7dae, 0x4a66, {0xa4, 0xf4, 0x10, 0x35, 0x2f, 0xfb, 0x95, 0x18}};
+constexpr size_t kSlotAddFaviconChanged = 3 + 58 + 45 + 3;
+constexpr size_t kSlotRemoveFaviconChanged = kSlotAddFaviconChanged + 1;
+constexpr size_t kSlotGetFavicon = kSlotAddFaviconChanged + 3;
+constexpr int kFaviconFormatPng = 0;  // COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG
+constexpr ULONGLONG kMaxFaviconBytes = 1024 * 1024;
+
+struct ICoreWebView2FaviconChangedEventHandler : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2* sender, IUnknown* args) = 0;
+};
+struct ICoreWebView2GetFaviconCompletedHandler : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE Invoke(HRESULT errorCode, IStream* result) = 0;
+};
+constexpr GUID kIidFaviconChangedHandler = {
+    0x2913da94, 0x833d, 0x4de0, {0x8d, 0xca, 0x90, 0x0f, 0xc5, 0x24, 0xa1, 0xa4}};
+constexpr GUID kIidGetFaviconHandler = {
+    0xa2508329, 0x7da8, 0x49d7, {0x8c, 0x05, 0xfa, 0x12, 0x5e, 0x4a, 0xee, 0x8d}};
+
+using AddFaviconHandlerFn = HRESULT(STDMETHODCALLTYPE*)(IUnknown* self, ICoreWebView2FaviconChangedEventHandler*,
+                                                         int64_t* token);
+using RemoveFaviconHandlerFn = HRESULT(STDMETHODCALLTYPE*)(IUnknown* self, int64_t token);
+using GetFaviconFn = HRESULT(STDMETHODCALLTYPE*)(IUnknown* self, int format, ICoreWebView2GetFaviconCompletedHandler*);
+
+// A COM handler around a callback; `Interface` declares Invoke(Args...).
+template <typename Interface, typename... Args>
+class Callback final : public Interface {
+public:
+    Callback(const GUID& iid, std::shared_ptr<std::atomic<bool>> alive, std::function<void(Args...)> cb)
+        : iid_(iid), alive_(std::move(alive)), cb_(std::move(cb)) {}
+
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == IID_IUnknown || riid == iid_) {
+            *ppv = static_cast<Interface*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return ++refs_; }
+    STDMETHODIMP_(ULONG) Release() override {
+        const ULONG n = --refs_;
+        if (n == 0) delete this;
+        return n;
+    }
+    STDMETHODIMP Invoke(Args... args) override {
+        if (alive_ && alive_->load() && cb_) cb_(args...);
+        return S_OK;
+    }
+
+private:
+    std::atomic<ULONG> refs_{1};
+    GUID iid_;
+    std::shared_ptr<std::atomic<bool>> alive_;
+    std::function<void(Args...)> cb_;
+};
+
 constexpr GUID kIidEnvHandler = {
     0x4e8a3389, 0xc9d8, 0x4bd2, {0xb6, 0xb5, 0x12, 0x4f, 0xee, 0x6c, 0xc1, 0x4d}};
 constexpr GUID kIidCtrlHandler = {
@@ -381,10 +442,17 @@ struct WebConsoleView::WebViewState {
     ICoreWebView2* webview = nullptr;
     IUnknown* webview14 = nullptr;  // ICoreWebView2_14, while the certificate-error handler is registered
     int64_t certificateToken = 0;
+    IUnknown* webview15 = nullptr;  // ICoreWebView2_15, while the favicon handler is registered
+    int64_t faviconToken = 0;
 
     ~WebViewState() { ReleaseAll(); }
 
     void ReleaseAll() {
+        if (webview15) {
+            Slot<RemoveFaviconHandlerFn>(webview15, kSlotRemoveFaviconChanged)(webview15, faviconToken);
+            webview15->Release();
+            webview15 = nullptr;
+        }
         if (webview14) {
             Slot<RemoveCertificateHandlerFn>(webview14, kSlotRemoveServerCertificateErrorDetected)(webview14,
                                                                                                 certificateToken);
@@ -415,10 +483,13 @@ struct WebConsoleView::WebViewState {
     }
 };
 
-WebConsoleView::WebConsoleView(WebConsole page, OnStatus onStatus)
+WebConsoleView::WebConsoleView(WebConsole page, OnStatus onStatus, AcceptLocalNetwork acceptLocalNetwork,
+                               OnFavicon onFavicon)
     : page_(std::move(page)),
       homeUrl_(NormalizeUrl(page_.url)),
       onStatus_(std::move(onStatus)),
+      acceptLocalNetwork_(std::move(acceptLocalNetwork)),
+      onFavicon_(std::move(onFavicon)),
       alive_(std::make_shared<std::atomic<bool>>(true)),
       wv_(std::make_unique<WebViewState>()) {}
 
@@ -524,7 +595,8 @@ void WebConsoleView::WatchCertificateErrors() {
     }
     auto* webview14 = static_cast<IUnknown*>(v14);
     auto* handler = new CertificateErrorHandler(alive_, [this](const std::string& address) {
-        const CertificateDecision decision = DecideUntrustedCertificate(page_, address);
+        const CertificateDecision decision =
+            DecideUntrustedCertificate(page_, address, !acceptLocalNetwork_ || acceptLocalNetwork_());
         if (decision == CertificateDecision::AllowedByPage && !certificateAccepted_) {
             certificateAccepted_ = true;
             SetStatusText("Accepted the untrusted certificate of " + address);
@@ -540,6 +612,46 @@ void WebConsoleView::WatchCertificateErrors() {
         return;
     }
     wv_->webview14 = webview14;
+}
+
+void WebConsoleView::WatchFavicon() {
+    if (!onFavicon_) return;
+    void* v15 = nullptr;
+    if (FAILED(wv_->webview->QueryInterface(kIidCoreWebView2_15, &v15)) || !v15) return;  // too old: no favicons
+    auto* webview15 = static_cast<IUnknown*>(v15);
+    auto* handler = new Callback<ICoreWebView2FaviconChangedEventHandler, ICoreWebView2*, IUnknown*>(
+        kIidFaviconChangedHandler, alive_, [this](ICoreWebView2*, IUnknown*) { FetchFavicon(); });
+    const HRESULT hr =
+        Slot<AddFaviconHandlerFn>(webview15, kSlotAddFaviconChanged)(webview15, handler, &wv_->faviconToken);
+    handler->Release();
+    if (FAILED(hr)) {
+        webview15->Release();
+        return;
+    }
+    wv_->webview15 = webview15;
+}
+
+void WebConsoleView::FetchFavicon() {
+    if (!wv_ || !wv_->webview15) return;
+    auto* done = new Callback<ICoreWebView2GetFaviconCompletedHandler, HRESULT, IStream*>(
+        kIidGetFaviconHandler, alive_, [this](HRESULT hr, IStream* stream) {
+            if (FAILED(hr) || !stream || !onFavicon_) return;
+            // Read to the end in pieces: the stream's size isn't always given.
+            std::string png;
+            char buffer[16384];
+            for (;;) {
+                ULONG read = 0;
+                const HRESULT r = stream->Read(buffer, sizeof(buffer), &read);
+                if (FAILED(r)) return;
+                png.append(buffer, read);
+                if (png.size() > kMaxFaviconBytes) return;  // far too big for an icon
+                if (r == S_FALSE || read == 0) break;
+            }
+            if (png.size() < 8 || png.compare(0, 8, "\x89PNG\r\n\x1a\n", 8) != 0) return;  // none, or not a PNG
+            onFavicon_(png);
+        });
+    Slot<GetFaviconFn>(wv_->webview15, kSlotGetFavicon)(wv_->webview15, kFaviconFormatPng, done);
+    done->Release();
 }
 
 void WebConsoleView::SetStatusText(const std::string& text) {
@@ -600,6 +712,7 @@ void WebConsoleView::StartWebView() {
                     settings->Release();
                 }
                 WatchCertificateErrors();
+                WatchFavicon();
                 webViewReady_ = true;
                 ShowWindow(hostPanel_, SW_SHOW);
                 Layout();

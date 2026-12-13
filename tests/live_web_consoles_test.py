@@ -8,8 +8,12 @@
 #      too, but not one from other.localtest.me.
 #   3. A page off the local network that allows its own certificate: accepted, with "Untrusted certificate accepted"
 #      in the toolbar; other.localtest.me still refused.
+#   4. With "webConsolesAcceptLocalNetworkCertificates": false, the local network page is refused.
+#   The pages have a favicon (solid magenta): part 2's is saved in %LOCALAPPDATA%\Termi-nous\WebConsoles\Favicons
+#   (those the test makes are deleted afterwards) and shown beside the page in the Web Consoles menu, opened by a click posted to the tab bar.
 #
 #   python tests\live_web_consoles_test.py
+import ctypes
 import datetime
 import http.server
 import os
@@ -17,19 +21,27 @@ import shutil
 import socket
 import socketserver
 import ssl
+import sys
 import tempfile
 import threading
 import time
+from ctypes import wintypes
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from live_harness import Live, pane
+from live_harness import Live, pane, user32
 
-PAGE = ('<!doctype html><title>Web console test</title><body style="background:#123;color:#eee;font:20px Segoe UI">'
-        '<h1>Web console test page</h1><p>%s</p><img src="https://127.0.0.1:{port}/lan.png" alt="local network">'
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools'))
+from make_icon import encode_png  # noqa: E402
+
+MAGENTA = (255, 0, 255)
+FAVICON = encode_png(32, 32, [MAGENTA + (255,)] * (32 * 32))
+
+PAGE = ('<!doctype html><head><title>Web console test</title><link rel="icon" type="image/png" href="/favicon.png">'
+        '</head><body style="background:#123;color:#eee;font:20px Segoe UI"><h1>Web console test page</h1><p>%s</p><img src="https://127.0.0.1:{port}/lan.png" alt="local network">'
         '<img src="https://other.localtest.me:{port}/other.png" alt="other host"></body>')
 AMBER = (251, 191, 36)  # the toolbar's warning colour
 
@@ -63,9 +75,14 @@ class Server:
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 owner.requests.append((self.headers.get('Host', ''), self.path))
-                body = (PAGE.format(port=owner.port) % self.path).encode() if not self.path.endswith('.png') else b''
+                if self.path in ('/favicon.png', '/favicon.ico'):
+                    body, kind = FAVICON, 'image/png'
+                elif self.path.endswith('.png'):
+                    body, kind = b'', 'text/plain'
+                else:
+                    body, kind = (PAGE.format(port=owner.port) % self.path).encode(), 'text/html; charset=utf-8'
                 self.send_response(200 if body else 404)
-                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.send_header('Content-Type', kind)
                 self.send_header('Content-Length', str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -103,6 +120,38 @@ class Server:
         self.server.server_close()
 
 
+def favicon_path(url):
+    """Where Termi-nous caches a page's favicon: FNV-1a of its address (as WcCore's FaviconFileName)."""
+    h = 14695981039346656037
+    for c in url.strip().encode():
+        h = ((h ^ c) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+    return os.path.join(os.environ['LOCALAPPDATA'], 'Termi-nous', 'WebConsoles', 'Favicons', '%016x.png' % h)
+
+
+def tab_bar():
+    found = []
+
+    def each(h, _):
+        buf = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(h, buf, 64)
+        if buf.value == 'TermiNousTabBar' and user32.IsWindowVisible(h):
+            found.append(h)
+        return True
+
+    user32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(each), 0)
+    return found[0] if found else None
+
+
+def has_colour(data, w, h, colour, top=0, bottom=None):
+    for y in range(top, bottom if bottom is not None else h):
+        row = y * w * 4
+        for x in range(w):
+            i = row + x * 4
+            if abs(data[i + 2] - colour[0]) < 12 and abs(data[i + 1] - colour[1]) < 12 and abs(data[i] - colour[2]) < 12:
+                return True
+    return False
+
+
 def toolbar_has_warning(t):
     """Whether the toolbar (the top of the panel) has text in the warning colour."""
     w, h, data = t.screenshot()
@@ -123,6 +172,8 @@ def main():
         if socket.gethostbyname(name) != '127.0.0.1':
             print('%s must resolve to 127.0.0.1 for this test.' % name)
             return 1
+    icons = os.path.dirname(favicon_path(''))
+    icons_before = set(os.listdir(icons)) if os.path.isdir(icons) else set()
     failures = 0
     try:
         # 1. Off the local network, not allowed: refused.
@@ -134,8 +185,11 @@ def main():
             t.shot('webconsoles-strict')
             failures += t.failures
 
-        # 2. On the local network: accepted, no warning.
-        settings = {'webConsoles': [{'name': 'NAS', 'url': 'https://localhost:%d/index.html?lan' % port}]}
+        # 2. On the local network: accepted, no warning; its favicon saved and shown in the menu.
+        lan_url = 'https://localhost:%d/index.html?lan' % port
+        icon = favicon_path(lan_url)
+        settings = {'webConsoles': [{'name': 'NAS', 'url': lan_url}],
+                    'sectionOrder': ['Web Consoles', 'PowerShell', 'Command Prompt']}
         with Live(tabs=[pane('plugin:webconsoles:page:NAS')], settings=settings, start_wait=4) as t:
             got = server.wait_for('/index.html?lan', 15)
             t.check(got, "a page on the local network (localhost) loads despite its untrusted certificate",
@@ -146,6 +200,24 @@ def main():
                     'requests: %s' % server.requests)
             t.check(not toolbar_has_warning(t), 'no certificate warning in the toolbar for the local network')
             t.shot('webconsoles-lan')
+            end = time.time() + 10
+            while time.time() < end and not os.path.exists(icon):
+                time.sleep(0.25)
+            saved = open(icon, 'rb').read() if os.path.exists(icon) else b''
+            t.check(saved.startswith(b'\x89PNG'), "the page's favicon is saved as a PNG",
+                    '%s; favicon asked for: %s' % (icon, '/favicon.png' in server.paths()))
+            bar = tab_bar()
+            t.check(bool(bar), 'the tab bar is there')
+            if bar:
+                scale = (user32.GetDpiForWindow(bar) or 96) / 96.0
+                xy = (int(18 * scale) << 16) | int(110 * scale)  # within the first tab, past its shortcut badge
+                user32.PostMessageW(bar, 0x0201, 1, xy)  # WM_LBUTTONDOWN on the first tab, Web Consoles
+                user32.PostMessageW(bar, 0x0202, 0, xy)
+                time.sleep(1.5)
+                w, h, data = t.screenshot(whole_monitor=True)
+                t.check(has_colour(data, w, h, MAGENTA), 'the favicon is shown in the Web Consoles menu')
+                t.shot('webconsoles-menu', whole_monitor=True)
+                user32.PostMessageW(t.hwnd, 0x0100, 0x1B, 0)  # Escape closes the menu
             failures += t.failures
 
         # 3. Off the local network, allowed by the page: accepted with a warning; other hosts still refused.
@@ -163,8 +235,19 @@ def main():
             t.check(toolbar_has_warning(t), 'the toolbar says the untrusted certificate was accepted')
             t.shot('webconsoles-trusting')
             failures += t.failures
+        # 4. Local network acceptance turned off: refused.
+        settings = {'webConsoles': [{'name': 'Off', 'url': 'https://localhost:%d/index.html?off' % port}],
+                    'webConsolesAcceptLocalNetworkCertificates': False}
+        with Live(tabs=[pane('plugin:webconsoles:page:Off')], settings=settings, start_wait=4) as t:
+            got = server.wait_for('/index.html?off', 12)
+            t.check(not got, 'with local network acceptance turned off, the local page is refused',
+                    'requests: %s' % server.requests)
+            t.shot('webconsoles-off')
+            failures += t.failures
         return failures
     finally:
+        for name in (set(os.listdir(icons)) if os.path.isdir(icons) else set()) - icons_before:
+            os.remove(os.path.join(icons, name))
         server.close()
         shutil.rmtree(folder, ignore_errors=True)
 

@@ -11,8 +11,10 @@
 
 namespace tn::wc {
 
-// The settings.json key the pages are saved under.
+// The settings.json key the pages are saved under, and the one that turns off accepting untrusted certificates from
+// servers on the local network (true, the default, accepts them).
 inline constexpr char kSettingsKey[] = "webConsoles";
+inline constexpr char kAcceptLocalNetworkKey[] = "webConsolesAcceptLocalNetworkCertificates";
 
 struct WebConsole {
     std::string name;
@@ -53,12 +55,18 @@ bool IsLocalNetworkHost(const std::string& host);
 
 enum class CertificateDecision {
     Refuse,           // the browser's usual refusal
-    LocalNetwork,     // accepted without a word: the server is on the local network
+    LocalNetwork,     // accepted without a word: the server is on the local network (unless that is turned off)
     AllowedByPage,    // accepted because the page allows its own server's certificate; the toolbar says so
 };
 
 // What to do about a certificate Windows doesn't trust for a request to `requestUri` from `page`'s pane: accept it
-// for an https address on the local network, or on the page's own host and port when the page allows it.
-CertificateDecision DecideUntrustedCertificate(const WebConsole& page, const std::string& requestUri);
+// for an https address on the local network (when `acceptLocalNetwork`), or on the page's own host and port when the
+// page allows it.
+CertificateDecision DecideUntrustedCertificate(const WebConsole& page, const std::string& requestUri,
+                                               bool acceptLocalNetwork = true);
+
+// The file name a page's favicon is cached under: from its address, so renaming the page keeps it, and two pages
+// with one address share it. 16 hex digits and ".png".
+std::string FaviconFileName(const WebConsole& page);
 
 }  // namespace tn::wc

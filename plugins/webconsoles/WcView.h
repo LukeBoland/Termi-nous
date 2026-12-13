@@ -16,8 +16,10 @@ namespace tn::wc {
 class WebConsoleView {
 public:
     using OnStatus = std::function<void(const std::string&)>;
+    using AcceptLocalNetwork = std::function<bool()>;      // asked at each certificate error
+    using OnFavicon = std::function<void(const std::string& png)>;  // the page's favicon, as PNG bytes
 
-    WebConsoleView(WebConsole page, OnStatus onStatus);
+    WebConsoleView(WebConsole page, OnStatus onStatus, AcceptLocalNetwork acceptLocalNetwork, OnFavicon onFavicon);
     ~WebConsoleView();
 
     WebConsoleView(const WebConsoleView&) = delete;
@@ -48,11 +50,15 @@ private:
     void Paint(HDC hdc);
     void StartWebView();
     void WatchCertificateErrors();
+    void WatchFavicon();
+    void FetchFavicon();
     void SetStatusText(const std::string& text);
 
     WebConsole page_;
     std::string homeUrl_;
     OnStatus onStatus_;
+    AcceptLocalNetwork acceptLocalNetwork_;
+    OnFavicon onFavicon_;
 
     HWND hwnd_ = nullptr;
     HWND hostPanel_ = nullptr;

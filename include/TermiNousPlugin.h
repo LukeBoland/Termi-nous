@@ -30,7 +30,7 @@
 extern "C" {
 #endif
 
-#define TN_PLUGIN_API_VERSION 9
+#define TN_PLUGIN_API_VERSION 10
 
 #ifdef _WIN32
 #define TN_PLUGIN_EXPORT __declspec(dllexport)
@@ -69,6 +69,8 @@ typedef struct TnProfile {
     int elevated;             /* TN_ELEVATED_*: also offered as administrator */
     const char* startingDirectory;  /* the folder it starts in, or NULL for the usual one */
     const char* timezone;     /* API 8: IANA/UTC timezone override for this session, or NULL for default */
+    const char* iconFile;     /* API 10: an image file (PNG, ICO, JPEG) shown as its icon in its section's menu, beside
+                                 it and its open sessions, or NULL. Read again when the file changes. */
 } TnProfile;
 
 /* A row in a section's menu, or a variant to choose. */

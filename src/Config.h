@@ -51,6 +51,7 @@ struct Profile {
     bool auditLogging = false;         // record session lifecycle & redacted commands to audit.jsonl
     bool production = false;           // production system: show a constantly visible warning on the session
     std::string timezone;              // IANA/UTC timezone override for this session (empty = global remoteTimezone)
+    std::string iconFile;              // an image drawn as its icon in its section's menu (a plugin's, such as a favicon)
     // Run as administrator instead of commandLine; only ever set by the user's command, never by settings.
     ElevatedShell elevated = ElevatedShell::None;
     // Which PowerShell, for ElevatedShell::PwshOther (see ParseElevatedTarget), in `elevated` or `elevatable`.
