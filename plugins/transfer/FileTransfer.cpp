@@ -304,8 +304,8 @@ private:
         last_ = now;
     }
 
-    bool OpenFile(const std::string& name, uint64_t size) {
-        path_ = FreePath(options_.folder, SafeFileName(name));
+    bool OpenFile(const std::string& name, uint64_t size, bool replace = false) {
+        path_ = replace ? options_.folder / PathOf(SafeFileName(name)) : FreePath(options_.folder, SafeFileName(name));
         file_.open(path_, std::ios::binary | std::ios::trunc);
         if (!file_) {
             Cancel("Couldn't create " + NameOf(path_) + ".");
@@ -374,7 +374,7 @@ private:
             return;
         }
         if (number == expect_) {
-            if (!file_.is_open() && !OpenFile(options_.xmodemName, 0)) return;
+            if (!file_.is_open() && !OpenFile(options_.xmodemName, 0, options_.replaceXmodem)) return;
             if (proto_ == Protocol::YModem) {
                 Write(data);
             } else {
@@ -396,7 +396,7 @@ private:
         if (proto_ != Protocol::YModem) {
             out_ += ACK;
             while (!pending_.empty() && pending_.back() == SUB) pending_.pop_back();
-            if (!file_.is_open() && !OpenFile(options_.xmodemName, 0)) return;
+            if (!file_.is_open() && !OpenFile(options_.xmodemName, 0, options_.replaceXmodem)) return;
             Write(pending_);
             pending_.clear();
             CloseFile();

@@ -61,7 +61,7 @@ The protocols:
 
 **ZMODEM downloads start by themselves.** When the other side starts a ZMODEM send (such as `sz file` on Linux), receiving starts at once, into the folder for received files, without a command. Turn this off with `"autoZmodem": false` (see [Settings](#settings)).
 
-**Where files go:** your Downloads folder, or the folder set in `fileTransfers.folder`. Only the name the other side gives is used, never a folder in it. Characters Windows doesn't allow are left out, and an existing file is never replaced: the new one becomes *name (2).ext*, *name (3).ext* and so on.
+**Where files go:** your Downloads folder, or the folder set in `fileTransfers.folder`. Only the name the other side gives is used, never a folder in it. Characters Windows doesn't allow are left out, and an existing file is never replaced: the new one becomes *name (2).ext*, *name (3).ext* and so on. The exception is XMODEM, which sends no name: its file is saved under the name chosen in the save box, which asks before replacing a file.
 
 **While a file goes:**
 
@@ -281,11 +281,11 @@ Transfer endings (in red at the end of the transfer):
 - **No transfers with other programs yet:** only Termi-nous's own protocols against each other have been tested, not `sz`/`rz`, Tera Term or a boot loader.
 - **Untested in the running program:** sending several files at once from the picker, *Receive a File with XMODEM...*, `autoZmodem` off and `folder` set, unloading or closing the tab during a transfer, a large file, closing serial sessions under load (their reader thread is stopped before the port is closed, untried on a port), Sixel images from a serial session, and a serial session's text reflowed when the pane is resized. *Ports in Device Manager...* opened Device Manager in one run but couldn't be checked again.
 - **No BREAK, and no manual DTR or RTS:** there is no command to send a serial break or to raise and lower the control lines.
-- **Local echo shows the keys as typed:** `Enter` is echoed as a carriage return, without a new line, whatever *Enter sends* is. Local echo also goes through the hex view when it is on.
+- **Local echo shows the keys as typed,** except that `Enter` is shown as a new line (CR LF) whatever *Enter sends* is. Local echo also goes through the hex view when it is on.
 - **The hex view** shows each batch of bytes as it arrived, so a line may hold fewer than 16 bytes.
 - **No ZMODEM resume or overwrite:** a file received again is saved under a new name, never continued or replaced. File dates and modes aren't sent or kept.
 - **Files over 4 GB** can't go by ZMODEM, whose positions are 32-bit.
-- **XMODEM** can't tell `Ctrl+Z` bytes at the very end of a file from padding, so those are taken off. A file that is chosen to replace an existing one in the save box is saved as *name (2)* instead.
+- **XMODEM** can't tell `Ctrl+Z` bytes at the very end of a file from padding, so those are taken off. Choosing an existing file in its save box, and agreeing to replace it, replaces it.
 - **Automatic ZMODEM** starts only when the start of the sender's first header arrives in one piece, which it normally does.
 - **Kermit isn't supported.**
 

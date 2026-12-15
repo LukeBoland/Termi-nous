@@ -56,6 +56,7 @@ protected:
 struct ReceiveOptions {
     std::filesystem::path folder;           // where files go
     std::string xmodemName = "xmodem.bin";  // XMODEM sends no name
+    bool replaceXmodem = false;             // the name was chosen in a box that asked before replacing: replace it
     bool crc32 = true;                      // ZMODEM: offer CRC-32
 };
 

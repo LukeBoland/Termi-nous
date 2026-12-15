@@ -78,7 +78,16 @@ void SerialSession::Write(const std::string& typed) {
     std::string data = typed;
     if (typed == "\r") data = cfg_.newline == "crlf" ? "\r\n" : cfg_.newline == "lf" ? "\n" : "\r";
     writer_.Write(data);
-    if (cfg_.localEcho && onData_) onData_(typed.data(), typed.size());
+    if (cfg_.localEcho && onData_) {
+        // Enter types a bare CR, which on the screen would only go back to the start of the line: shown as a new line.
+        std::string shown;
+        shown.reserve(typed.size() + 8);
+        for (size_t i = 0; i < typed.size(); ++i) {
+            shown.push_back(typed[i]);
+            if (typed[i] == '\r' && (i + 1 >= typed.size() || typed[i + 1] != '\n')) shown.push_back('\n');
+        }
+        onData_(shown.data(), shown.size());
+    }
 }
 
 void SerialSession::WriteRaw(const std::string& bytes) {

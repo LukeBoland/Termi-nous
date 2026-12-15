@@ -4666,6 +4666,13 @@ static void TestFileTransfer() {
         auto tx2 = xfer::MakeSender(xfer::Protocol::XModem1K, {big});
         auto rx2 = xfer::MakeReceiver(xfer::Protocol::XModem, options);
         CHECK(RunTransfer(*tx2, *rx2, 5000) && same(big, to / "x (2).bin"));
+        // A name chosen in the save box, which asked before replacing: the file itself is replaced.
+        xfer::ReceiveOptions chosen = options;
+        chosen.replaceXmodem = true;
+        auto tx3 = xfer::MakeSender(xfer::Protocol::XModem, {a});
+        auto rx3 = xfer::MakeReceiver(xfer::Protocol::XModem, chosen);
+        CHECK(RunTransfer(*tx3, *rx3) && same(a, to / "x.bin") && !fs::exists(to / "x (3).bin"));
+        options.xmodemName = "xmodem.bin";
     }
     // A checksum receiver (NAK rather than 'C'): 128 bytes, number, inverse and a one-byte sum.
     {

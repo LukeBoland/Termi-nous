@@ -186,7 +186,7 @@ Sites are kept as a list under `ftpSites` in `%APPDATA%\Termi-nous\settings.json
 | `production` | boolean | `false` | Shows the production banner |
 | `timezone` | string | empty | The server's time zone (IANA name, Windows time zone name, `local`, or a UTC offset such as `UTC+9`). Dropped if it isn't one |
 
-Termi-nous always writes `name`, `host` and `security`, and the rest only when they aren't empty or the default. A site that is left out when the list is read isn't shown, and is gone from `settings.json` the next time the plugin saves the list (after *Save*, *Remove Site* or trusting a certificate).
+Termi-nous always writes `name`, `host` and `security`, and the rest only when they aren't empty or the default. A site that is left out when the list is read isn't shown, but stays in `settings.json` as it was when the plugin saves the list (after *Save*, *Remove Site* or trusting a certificate), so it can be fixed by hand.
 
 ```json
 "ftpSites": [
@@ -288,7 +288,7 @@ Messages show in the window's status line unless said otherwise.
 | *The server said: &lt;code&gt; &lt;text&gt;* | The server refused what was asked, such as a folder that isn't there, or no permission. Its own words follow. |
 | *The server won't open a data connection: ...* | The server refused both `EPSV` and `PASV`. Only passive mode is supported. |
 | *The data connection's certificate isn't the server's* | The data connection reached something other than the server. Check for a proxy or gateway in between. |
-| *The data connection's ...*, followed by a TLS error | TLS on a data connection failed. Some servers require the TLS session to be reused on the data connection; see [Limitations](#limitations). |
+| *On the data connection: ...*, followed by a TLS error | TLS on a data connection failed. Some servers require the TLS session to be reused on the data connection; see [Limitations](#limitations). |
 | *The server closed the connection: ...*, *The connection to the server was lost* | The connection ended. The next thing you do connects again. |
 | *The listing was cut off*, *The download was cut off*, *The upload was cut off* | The data connection ended early. Try again. |
 | *The listing is too long*, *The server's reply was too long* | Over 64 MB of listing, or 64 KB in one reply. |

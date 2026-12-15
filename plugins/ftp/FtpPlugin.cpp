@@ -50,6 +50,7 @@ enum : WORD {
 HWND g_window = nullptr;
 plugin::Mailbox g_mailbox;
 std::vector<Site> g_sites;
+std::vector<Json> g_unreadSites;  // entries of ftpSites that couldn't be read: written back as they were, not dropped
 int g_site = -1;              // the site connected to, or being connected to
 std::string g_password;       // its password, while connected, to connect again after the server drops an idle one
 bool g_connected = false;
@@ -273,11 +274,22 @@ void FillSites() {
     UpdateButtons();
 }
 
-void LoadSites() { g_sites = SitesFromJson(plugin::Setting("ftpSites")); }
+void LoadSites() {
+    g_sites.clear();
+    g_unreadSites.clear();
+    const Json list = plugin::Setting("ftpSites");
+    for (size_t i = 0; list.isArray() && i < list.size(); ++i) {
+        Site s;
+        if (SiteFromJson(list.at(i), s)) g_sites.push_back(std::move(s));
+        else g_unreadSites.push_back(list.at(i));
+    }
+}
 
 bool SaveSites() {
     std::string error;
-    if (plugin::SaveSetting("ftpSites", SitesToJson(g_sites), &error)) return true;
+    Json list = SitesToJson(g_sites);
+    for (const Json& unread : g_unreadSites) list.push(unread);
+    if (plugin::SaveSetting("ftpSites", list, &error)) return true;
     SetStatus("The sites couldn't be saved: " + error);
     return false;
 }

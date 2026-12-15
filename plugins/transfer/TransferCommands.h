@@ -138,6 +138,7 @@ inline bool RunTransferCommand(const std::string& id, Runner& runner, std::atomi
         if (!PickSaveName(owner, options.folder, chosen)) return true;
         options.folder = chosen.parent_path();
         options.xmodemName = WideToUtf8(chosen.filename().wstring());
+        options.replaceXmodem = true;  // the save box asked before replacing a file of that name
     }
     runner.Start(MakeReceiver(p, options), name + ": receiving");
     return true;

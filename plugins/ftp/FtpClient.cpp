@@ -597,7 +597,7 @@ bool Client::StartTransfer(const std::string& command, std::unique_ptr<Channel>&
         std::string tlsError;
         if (!data->Secure(static_cast<CredHandle*>(credentials_), Utf8ToWide(site_.host), tlsError)) {
             FinishTransfer(data, true, error);
-            return Fail("The data connection's " + tlsError, error);
+            return Fail("On the data connection: " + tlsError, error);
         }
         // The data connection must reach the same server as the control connection.
         std::string problem, fingerprint;
