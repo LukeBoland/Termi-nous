@@ -35,7 +35,7 @@ struct Window {
         return own.empty() ? DefaultLine(e) : own;
     }
 
-    // The list's command lines as they now are, and the hint in the box for one's own.
+    // The list's command lines as they now are.
     void Refresh() {
         for (size_t i = 0; i < entries.size(); ++i) {
             const std::wstring text = Utf8ToWide(Line(entries[i]));
@@ -44,9 +44,15 @@ struct Window {
             item.pszText = const_cast<wchar_t*>(text.c_str());
             SendMessageW(List(), LVM_SETITEMTEXTW, i, reinterpret_cast<LPARAM>(&item));
         }
-        if (row >= 0)
-            SendDlgItemMessageW(hwnd, kIdOwn, EM_SETCUEBANNER, TRUE,
-                                reinterpret_cast<LPARAM>(Utf8ToWide(DefaultLine(entries[static_cast<size_t>(row)])).c_str()));
+    }
+
+    // The command line box holds the line the entry runs, as text to select and scroll through: its own if it
+    // has one, else the default with its kind's flags.
+    void ShowLine() {
+        if (row < 0) return;
+        loading = true;
+        SetText(hwnd, kIdOwn, Line(entries[static_cast<size_t>(row)]));
+        loading = false;
     }
 
     void Load(int r) {
@@ -56,9 +62,9 @@ struct Window {
         loading = true;
         SetText(hwnd, kIdFlagsLabel, "&Flags for every one of " + e.groupName + ", added to each command line:");
         SetText(hwnd, kIdFlags, Find(flags, e.group));
-        SetText(hwnd, kIdOwnLabel, "&Command line for " + e.name + " only (empty: the default above, with those flags):");
-        SetText(hwnd, kIdOwn, Find(lines, e.profileId));
+        SetText(hwnd, kIdOwnLabel, "&Command line for " + e.name + " (change it to give this one its own):");
         loading = false;
+        ShowLine();
         Refresh();
     }
 
@@ -83,8 +89,11 @@ struct Window {
         std::map<std::string, std::string>& map = id == kIdFlags ? flags : lines;
         const std::string& key = id == kIdFlags ? e.group : e.profileId;
         const std::string text = GetText(hwnd, id);
-        if (CleanFlags(text).empty()) map.erase(key);
+        // A command line that is the default, or none, is no line of its own: the default follows the flags.
+        const bool none = CleanFlags(text).empty() || (id == kIdOwn && CleanFlags(text) == DefaultLine(e));
+        if (none) map.erase(key);
         else map[key] = text;
+        if (id == kIdFlags && Find(lines, e.profileId).empty()) ShowLine();
         Refresh();
     }
 
@@ -113,7 +122,9 @@ struct Window {
             return TRUE;
         }
         if (id == kIdDefault) {
-            SetDlgItemTextW(hwnd, kIdOwn, L"");  // EN_CHANGE forgets it
+            if (self->row >= 0) self->lines.erase(self->entries[static_cast<size_t>(self->row)].profileId);
+            self->ShowLine();
+            self->Refresh();
             return TRUE;
         }
         if (id == IDOK || id == IDCANCEL) {
@@ -130,7 +141,7 @@ bool EditCommandLines(HWND owner, const std::vector<CommandLineEntry>& entries, 
                       std::map<std::string, std::string>& lines) {
     Window w{entries, flags, lines};
     TemplateBuilder t(L"AI Agents: Command Lines", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0,
-                      440, 262);
+                      440, 284);
     t.Add(kStatic, L"What each agent and model runs. Choose one to change its flags or its command line.", kNoId,
           SS_LEFT, 10, 8, 420, 9);
     t.Add(WC_LISTVIEWW, L"", kIdList, WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS, 10, 20,
@@ -138,13 +149,16 @@ bool EditCommandLines(HWND owner, const std::vector<CommandLineEntry>& entries, 
     t.Add(kStatic, L"", kIdFlagsLabel, SS_LEFT | SS_ENDELLIPSIS, 10, 152, 420, 9);
     t.Add(kEditBox, L"", kIdFlags, WS_TABSTOP | ES_AUTOHSCROLL, 10, 163, 420, 13, WS_EX_CLIENTEDGE);
     t.Add(kStatic, L"", kIdOwnLabel, SS_LEFT | SS_ENDELLIPSIS, 10, 184, 420, 9);
-    t.Add(kEditBox, L"", kIdOwn, WS_TABSTOP | ES_AUTOHSCROLL, 10, 195, 360, 13, WS_EX_CLIENTEDGE);
-    t.Add(kButton, L"Use &default", kIdDefault, WS_TABSTOP | BS_PUSHBUTTON, 376, 194, 54, 15);
+    // Several lines, wrapped, with a scroll bar: a long command line can be read to its end and any part selected.
+    // (Enter still presses OK; line breaks pasted in become spaces.)
+    t.Add(kEditBox, L"", kIdOwn, WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL, 10, 195, 360, 34,
+          WS_EX_CLIENTEDGE);
+    t.Add(kButton, L"Use &default", kIdDefault, WS_TABSTOP | BS_PUSHBUTTON, 376, 195, 54, 15);
     t.Add(kStatic, L"Changes apply to sessions opened from now on. A llama.cpp server on another port than 8080 needs its "
                    L"address in the AI Assistant's settings.",
-          kNoId, SS_LEFT, 10, 216, 420, 18);
-    t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 318, 240, 54, 15);
-    t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 376, 240, 54, 15);
+          kNoId, SS_LEFT, 10, 238, 420, 18);
+    t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 318, 262, 54, 15);
+    t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 376, 262, 54, 15);
     HMODULE module = nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                        reinterpret_cast<LPCWSTR>(&EditCommandLines), &module);

@@ -189,6 +189,34 @@ def test_ollama():
     return failures
 
 
+EM_REPLACESEL = 0x00C2
+EM_GETSEL, EM_SETSEL, EM_GETLINECOUNT, EM_GETFIRSTVISIBLELINE, EM_LINESCROLL = 0x00B0, 0x00B1, 0x00BA, 0x00CE, 0x00B6
+WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON = 0x0201, 0x0202, 0x0001
+GWL_STYLE, WS_VSCROLL, ES_MULTILINE = -16, 0x00200000, 0x0004
+
+
+def own_box_test(t, dialog, box, line):
+    """The command line box: the line itself, as text that stays when clicked, can be selected in part and scrolled."""
+    t.check(text_of(box) == line, 'the command line box holds the command line itself, not a hint', text_of(box))
+    # A click in it (posted to the box: it takes the focus and puts the caret there, as a real click does).
+    user32.PostMessageW(box, WM_LBUTTONDOWN, MK_LBUTTON, (8 << 16) | 20)
+    user32.PostMessageW(box, WM_LBUTTONUP, 0, (8 << 16) | 20)
+    time.sleep(0.4)
+    t.check(text_of(box) == line, 'clicking in it leaves the command line there', text_of(box))
+    user32.SendMessageW(box, EM_SETSEL, 5, 17)
+    sel = user32.SendMessageW(box, EM_GETSEL, 0, 0)
+    t.check((sel & 0xFFFF, sel >> 16) == (5, 17), 'part of it can be selected', '%d..%d' % (sel & 0xFFFF, sel >> 16))
+    style = user32.GetWindowLongW(box, GWL_STYLE)
+    lines = user32.SendMessageW(box, EM_GETLINECOUNT, 0, 0)
+    t.check(bool(style & ES_MULTILINE) and bool(style & WS_VSCROLL) and (lines > 1 or len(line) < 120),
+            'it wraps (%d characters on %d lines), with a scroll bar' % (len(line), lines))
+    user32.SendMessageW(box, EM_LINESCROLL, 0, 1000)
+    t.check(user32.SendMessageW(box, EM_GETFIRSTVISIBLELINE, 0, 0) > 0 or lines <= 3,
+            'and scrolls to its end', 'first visible line %d of %d' % (user32.SendMessageW(box, EM_GETFIRSTVISIBLELINE, 0, 0), lines))
+    user32.SendMessageW(box, EM_LINESCROLL, 0, -1000)
+    t.check(text_of(box) == line, 'none of that changed it')
+
+
 def command_lines_test(t):
     """The Command Lines and Flags window, opened from the command palette."""
     t.press(VK_P, [VK_CONTROL, VK_SHIFT], 0.5)
@@ -208,7 +236,9 @@ def command_lines_test(t):
         return rows.get(name, '')
 
     def edit(i, text):
-        user32.SendMessageW(item(i), WM_SETTEXT, 0, ctypes.create_unicode_buffer(text))
+        # As pasting does: everything selected and replaced. (A multi-line box doesn't tell of WM_SETTEXT.)
+        user32.SendMessageW(item(i), EM_SETSEL, 0, -1)
+        user32.SendMessageW(item(i), EM_REPLACESEL, 1, ctypes.create_unicode_buffer(text))
         time.sleep(0.3)
 
     t.check(all('%s (Ollama)' % n in names for n in EXPECTED), 'it lists Ollama\'s models', ' | '.join(names))
@@ -217,11 +247,21 @@ def command_lines_test(t):
     time.sleep(0.4)
     t.check('Ollama models' in text_of(item(ID_CL_FLAGS_LABEL)), 'choosing one shows the flags for Ollama\'s models',
             text_of(item(ID_CL_FLAGS_LABEL)))
+    own_box_test(t, dialog, item(ID_CL_OWN), line_of('qwen2.5:0.5b (Ollama)'))
+    llama = [i for i, n in enumerate(names) if n.endswith('(llama.cpp server)')]
+    if llama:  # the longest command lines there are: a model's whole path
+        listview_select(lv, t.proc.pid, llama[0])
+        time.sleep(0.4)
+        own_box_test(t, dialog, item(ID_CL_OWN), line_of(names[llama[0]]))
+        listview_select(lv, t.proc.pid, qwen)
+        time.sleep(0.4)
     edit(ID_CL_FLAGS, '  --verbose --nowordwrap ')  # (spaces inside are kept as typed: they may be quoted)
     t.check(line_of('qwen2.5:0.5b (Ollama)').endswith('run qwen2.5:0.5b --verbose --nowordwrap') and
             line_of('someone/coder:7b (Ollama)').endswith('run someone/coder:7b --verbose --nowordwrap'),
             'flags typed go on each of Ollama\'s models\' command lines, tidied',
             line_of('qwen2.5:0.5b (Ollama)'))
+    t.check(text_of(item(ID_CL_OWN)) == line_of('qwen2.5:0.5b (Ollama)'),
+            'the command line box follows the flags', text_of(item(ID_CL_OWN)))
     t.check(not any(line_of(n).endswith('--nowordwrap') for n in names if not n.endswith('(Ollama)')),
             'and on no other entry\'s')
     listview_select(lv, t.proc.pid, coder)

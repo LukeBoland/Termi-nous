@@ -622,7 +622,7 @@ The AI Agents page in Settings shows how many models each has.
 **Command lines and flags:** *Command lines and flags...* in the tab's menu (also in the command palette, and a button on the AI Agents page in Settings) shows what each agent and model runs, and changes it:
 
 - **Flags for every one of a kind:** for an agent (such as `--model opus` for Claude Code), for all of Ollama's models, all of llama.cpp's chats, or all of its servers (such as `-c 16384 --jinja`). They go at the end of each one's command line, inside the quotes of the `cmd` or `bash` that starts an agent from npm or in WSL. llama.cpp takes the last of an option given twice, so `--port 9000` there overrides the server's `--port 8080` (the AI Assistant then needs `http://127.0.0.1:9000` as its server's address).
-- **A command line of its own** for any one entry, instead of its default and those flags. *Use default* puts the default back.
+- **A command line of its own** for any one entry, instead of its default and those flags. The box shows the command line the entry runs, wrapped and scrolled so a long one can be read to its end and any part of it copied; change it to give that entry its own. *Use default* puts the default back.
 
 They are saved under `aiAgents` in `settings.json`, as `flags` (by agent id, `ollama`, `llamacpp` or `llamacpp-server`) and `commandLines` (by entry), and used for sessions opened from then on.
 
