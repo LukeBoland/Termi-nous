@@ -426,7 +426,7 @@ Ticking it again loads the settings again, and starts the tunnels marked *Start 
 | *The remote files sidebar is still connecting to X. Send them again once it shows a folder.* | *Upload to SFTP* before the sidebar was ready. | Wait for the folder to show, and send again. |
 | *The active session isn't an SSH session. Switch to one, then send the files again.* | *Upload to SFTP* from a non-SSH session. | Switch to the SSH session. |
 | *Cannot derive an SFTP command for the selected SSH host.* | The PR window couldn't make an SFTP command from the host. | Check the host in *SSH Hosts and Tunnels*. |
-| *Remote dir* gives *no such file or folder* | The folder doesn't exist; or it was filled from the terminal's title as `~/...`, which the SFTP server takes literally. | Type the full path. |
+| *Remote dir* gives *no such file or folder* | The folder doesn't exist on the host. (`~` and `~/...` are taken from the login's own folder; `~user/...` isn't expanded.) | Type the full path. |
 | All PR files show *Changed* by size or time, never *Identical (SHA-256 match)* | The hash check needs a login without questions (a key or the agent) and `sha256sum` on the host; otherwise it falls back to size and time. | Load your key into the agent, or accept the size/time comparison. |
 | *Its window couldn't be made.* | The plugin failed to load. | Restart Termi-nous. |
 

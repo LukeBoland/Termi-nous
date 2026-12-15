@@ -532,6 +532,10 @@ struct PrSyncDialogState {
             std::string error;
             std::vector<PrFileEntry> prFiles;
             std::string resolvedBase = remoteDir.empty() ? "." : remoteDir;
+            // SFTP doesn't expand ~ (the folder is often filled in from a prompt's "~/src"): a path that isn't absolute
+            // is taken from the login's own folder, so ~ is the same as "." there.
+            if (resolvedBase == "~") resolvedBase = ".";
+            else if (resolvedBase.rfind("~/", 0) == 0) resolvedBase = resolvedBase.size() > 2 ? resolvedBase.substr(2) : ".";
 
             if (mode == 0) {
                 PostStatus("Fetching PR file list via gh pr view " + sourceInput + "...");
@@ -855,7 +859,7 @@ void ShowPrSyncDialog(HWND owner, const std::vector<Host>& savedHosts, const std
     t.Add(kEditBox, L"", kIdPrInput, WS_TABSTOP | ES_AUTOHSCROLL, 218, 44, 154, 13, WS_EX_CLIENTEDGE);
     t.Add(kButton, L"&File...", kIdBrowseList, WS_TABSTOP | BS_PUSHBUTTON, 376, 43, 56, 15);
 
-    t.Add(kButton, L"Compare exact &SHA-256 on remote (via SSH, falls back to size/mtime)", kIdUseSha256,
+    t.Add(kButton, L"Compare exact SH&A-256 on remote (via SSH, falls back to size/mtime)", kIdUseSha256,
           WS_TABSTOP | BS_AUTOCHECKBOX, 68, 63, 272, 11);
     t.Add(kButton, L"&Compare PR with SSH", kIdCompare, WS_TABSTOP | BS_DEFPUSHBUTTON, 344, 61, 88, 15);
 
@@ -865,9 +869,9 @@ void ShowPrSyncDialog(HWND owner, const std::vector<Host>& savedHosts, const std
           WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 92, 424, 168);
 
     t.Add(kStatic, L"", kIdStatus, SS_LEFT | SS_ENDELLIPSIS, 8, 266, 424, 10);
-    t.Add(kButton, L"Select &Changed Only", kIdSelectChanged, WS_TABSTOP | BS_PUSHBUTTON, 8, 282, 86, 15);
+    t.Add(kButton, L"Select Chan&ged Only", kIdSelectChanged, WS_TABSTOP | BS_PUSHBUTTON, 8, 282, 86, 15);
     t.Add(kButton, L"&Upload Selected Changed", kIdUpload, WS_TABSTOP | BS_PUSHBUTTON, 98, 282, 104, 15);
-    t.Add(kButton, L"&Stop", kIdCancelOp, WS_TABSTOP | BS_PUSHBUTTON, 206, 282, 44, 15);
+    t.Add(kButton, L"S&top", kIdCancelOp, WS_TABSTOP | BS_PUSHBUTTON, 206, 282, 44, 15);
     t.Add(kButton, L"Close", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 378, 282, 54, 15);
 
     DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, PrSyncDialogState::Proc,
