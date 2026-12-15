@@ -175,6 +175,62 @@ static void TestFindDrawnCursor() {
     CHECK(FindDrawnCursor(*wide, line, col) && col == 2);
 }
 
+// Where the empty box goes for a program's own cursor: also where its cursor was, once the program takes it away on
+// losing the keyboard (Gemini CLI, told through focus reports).
+static void TestPlaceDrawnCursor() {
+    int64_t line = -1;
+    int col = -1;
+    Terminal t(40, 6);
+    DrawnCursorMemory memory;
+    // Gemini's input box as it draws it while it has the keyboard: focus reports asked for, its caret an inverse
+    // space, and the real cursor shown on it. Remembered; nothing drawn (the real cursor is).
+    t.Feed("\x1b[?1004h\r\n> \x1b[7m \x1b[27m Type your message\x1b[2;3H");
+    CHECK(!PlaceDrawnCursor(t, true, memory, line, col));
+    CHECK(memory.line == t.screenTop() + 1 && memory.col == 2 && !memory.altScreen);
+    // Elsewhere, before it is told: the real cursor is still shown, drawn as it is (an empty box), and the place kept.
+    CHECK(!PlaceDrawnCursor(t, false, memory, line, col) && memory.col == 2);
+    // Told of the focus going, it hides the cursor and draws the line again without its caret: the box where it was.
+    t.Feed("\x1b[?25l\r\x1b[2K>   Type your message");
+    line = -1;
+    col = -1;
+    CHECK(PlaceDrawnCursor(t, false, memory, line, col) && line == t.screenTop() + 1 && col == 2);
+    // Never remembered (the program started while typing went elsewhere): nothing.
+    DrawnCursorMemory none;
+    CHECK(!PlaceDrawnCursor(t, false, none, line, col));
+    // The caret drawn with the real cursor hidden (Claude Code's way): remembered and placed there.
+    t.Feed("\r\x1b[2K> ab\x1b[7m \x1b[27m");
+    CHECK(!PlaceDrawnCursor(t, true, memory, line, col) && memory.col == 4);
+    CHECK(PlaceDrawnCursor(t, false, memory, line, col) && col == 4);
+    // A program not told of the focus: a cursor it hides (while busy, say) gets no box where it was.
+    t.Feed("\x1b[?1004l");
+    t.Feed("\r\x1b[2Kbusy");
+    CHECK(!PlaceDrawnCursor(t, false, memory, line, col));
+    // The program ended (focus reports off, the cursor shown) and the next one hides the cursor: no box where the old
+    // one's was.
+    t.Feed("\x1b[?25h");
+    CHECK(!PlaceDrawnCursor(t, false, memory, line, col));
+    t.Feed("\x1b[?25l");
+    CHECK(!PlaceDrawnCursor(t, false, memory, line, col));
+    t.Feed("\x1b[?1004h");
+    // Remembered on the alternate screen, not drawn on the main one after the program leaves it.
+    t.Feed("\x1b[?1049h\x1b[?25l> \x1b[7m \x1b[27m");
+    CHECK(!PlaceDrawnCursor(t, true, memory, line, col) && memory.altScreen);
+    t.Feed("\x1b[?1049l\x1b[?25l");
+    CHECK(!PlaceDrawnCursor(t, false, memory, line, col));
+    // Nor once the remembered line has scrolled off the screen.
+    Terminal s(40, 3);
+    DrawnCursorMemory gone;
+    s.Feed("\x1b[?1004h\x1b[?25l> \x1b[7m \x1b[27m");
+    CHECK(!PlaceDrawnCursor(s, true, gone, line, col) && gone.line == s.screenTop());
+    s.Feed("\r\x1b[2K\r\n1\r\n2\r\n3\r\n4");
+    CHECK(!PlaceDrawnCursor(s, false, gone, line, col));
+    // Never typed into (another pane's program that hides the cursor): nothing.
+    Terminal quiet(40, 3);
+    DrawnCursorMemory never;
+    quiet.Feed("\x1b[?1004h\x1b[?25lworking...");
+    CHECK(!PlaceDrawnCursor(quiet, false, never, line, col));
+}
+
 // ----------------------------------------------------------------------------------------------------------------
 // Splits
 
@@ -759,6 +815,7 @@ static void TestConPtyAgentThroughTextSizes() {
 int main() {
     TestDrawnRows();
     TestFindDrawnCursor();
+    TestPlaceDrawnCursor();
     TestGridFitsEveryPane();
     TestSplitPanesKeepThePrompt();
     TestPanesMeasuredInTheirOwnFont();

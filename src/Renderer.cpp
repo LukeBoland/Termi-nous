@@ -1124,10 +1124,12 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
     // A solid, blinking cursor only where typing goes: the active pane while the terminal has the keyboard.
     const bool typingHere = isActive && state.keyboardFocus;
     // Elsewhere, a cursor the program draws itself (as one character in inverse video, having hidden the real one)
-    // becomes an empty box too: that character drawn plainly, and the box around it below.
+    // becomes an empty box too: that character drawn plainly, and the box around it below; or, if the program stopped
+    // drawing it on losing the keyboard, the box where it was.
     int64_t drawnCursorLine = -1;
     int drawnCursorCol = -1;
-    if (!typingHere && pane->scrollOffset() == 0 && !FindDrawnCursor(term, drawnCursorLine, drawnCursorCol))
+    if (!PlaceDrawnCursor(term, typingHere, pane->drawnCursor, drawnCursorLine, drawnCursorCol) ||
+        pane->scrollOffset() != 0)
         drawnCursorLine = -1;
     auto isDrawnCursor = [&](int64_t abs, int col) { return abs == drawnCursorLine && col == drawnCursorCol; };
 

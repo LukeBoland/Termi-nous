@@ -40,6 +40,12 @@ int DrawnRows(const RectF& content, float cellHeight, int rows);
 // an empty box where typing doesn't go.
 bool FindDrawnCursor(const Terminal& term, int64_t& line, int& col);
 
+// The cell to draw a program's own cursor at as an empty box, where typing doesn't go (typingHere false): the one it
+// draws (FindDrawnCursor), or else where its cursor (its own or the real one) was while typing went there, if the
+// program is told of the focus (mode 1004) and that is still on the same screen. While typing goes there, only
+// remembers it. Nothing while the real cursor is shown (it is drawn as it is).
+bool PlaceDrawnCursor(const Terminal& term, bool typingHere, DrawnCursorMemory& memory, int64_t& line, int& col);
+
 // The font a pane is drawn in: its profile's face and size (or else the settings'), the size plus the text size zoom
 // (Ctrl + and -).
 struct PaneFont {

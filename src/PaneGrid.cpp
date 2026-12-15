@@ -65,4 +65,33 @@ void FitPanesToLayout(const std::vector<PaneLayout>& layouts, const Settings& cf
     }
 }
 
+bool PlaceDrawnCursor(const Terminal& term, bool typingHere, DrawnCursorMemory& memory, int64_t& line, int& col) {
+    int64_t foundLine = -1;
+    int foundCol = -1;
+    const bool found = FindDrawnCursor(term, foundLine, foundCol);
+    if (typingHere) {
+        if (term.cursorVisible())
+            memory = DrawnCursorMemory{term.screenTop() + term.cursorY(), term.cursorX(), term.altScreen()};
+        else
+            memory = found ? DrawnCursorMemory{foundLine, foundCol, term.altScreen()} : DrawnCursorMemory{};
+        return false;
+    }
+    // The real cursor is drawn as it is. What was remembered is kept: a program told the focus has gone takes its
+    // cursor away only after the pane has been drawn without the keyboard.
+    if (term.cursorVisible()) return false;
+    if (found) {
+        line = foundLine;
+        col = foundCol;
+        return true;
+    }
+    const bool onScreen = memory.line >= term.screenTop() && memory.line < term.screenTop() + term.rows() &&
+                          memory.col >= 0 && memory.col < term.cols();
+    // Only for a program that is told of the focus (mode 1004), so the only one that takes its cursor away for that:
+    // one that hides it while busy is left alone.
+    if (memory.line < 0 || memory.altScreen != term.altScreen() || !onScreen || !term.focusReporting()) return false;
+    line = memory.line;
+    col = memory.col;
+    return true;
+}
+
 }  // namespace tn

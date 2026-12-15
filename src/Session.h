@@ -77,6 +77,15 @@ struct TriggerHighlight {
 
 // A single terminal pane combining the VT emulator, session transport, scroll/selection state,
 // command history, regex triggers, and optional asciicast session recording.
+// Where a program's own cursor was last seen while typing went to its pane (see PlaceDrawnCursor in PaneGrid.h). Some
+// (Gemini CLI) stop drawing it when told the pane has lost the keyboard (focus reports, mode 1004), so the empty box
+// goes where it was.
+struct DrawnCursorMemory {
+    int64_t line = -1;
+    int col = -1;
+    bool altScreen = false;
+};
+
 class PaneSession {
 public:
     PaneSession(uint64_t id, const Profile& profile, int cols, int rows, int scrollback,
@@ -128,6 +137,9 @@ public:
     void* pluginContext() const { return session_ ? session_->PluginContext() : nullptr; }
     bool hasExited() const { return exited_; }
     int exitCode() const { return exitCode_; }
+
+    // Where the program's own cursor was while typing went here, kept by the renderer.
+    DrawnCursorMemory drawnCursor;
 
     // Scrollback viewport offset (0 = pinned to bottom, >0 = rows scrolled up).
     int scrollOffset() const { return scrollOffset_; }
