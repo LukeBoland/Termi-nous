@@ -70,14 +70,13 @@ struct EditWindow {
 
     void OnOk() {
         CustomAgent a = FromBoxes();
-        const std::string problem = CheckCustomAgent(a, others);
+        CustomAgentField field = CustomAgentField::Name;
+        const std::string problem = CheckCustomAgent(a, others, &field);
         if (!problem.empty()) {
             MessageBoxW(hwnd, Utf8ToWide(problem).c_str(), title.c_str(), MB_OK | MB_ICONWARNING);
-            // The box the problem is in.
-            const WORD box = problem.find("ption") != std::string::npos ? kIdOptions
-                             : problem.find("path") != std::string::npos || problem.find("program") != std::string::npos
-                                 ? kIdPath
-                                 : kIdName;
+            const WORD box = field == CustomAgentField::Options ? kIdOptions
+                             : field == CustomAgentField::Path  ? kIdPath
+                                                                : kIdName;
             SetFocus(GetDlgItem(hwnd, box));
             SendDlgItemMessageW(hwnd, box, EM_SETSEL, 0, -1);
             return;

@@ -199,7 +199,7 @@ The tab's menu also has, at its end, a row for each broken install or missing pr
 
 ### `aiAgents` in settings.json
 
-The plugin writes this key itself when you choose a folder, finish looking in WSL, or press *OK* in its windows. You can also edit it by hand; Termi-nous reads it again when `settings.json` changes. When the plugin saves, it writes the whole key again, so anything else you put under `aiAgents` is dropped.
+The plugin writes this key itself when you choose a folder, finish looking in WSL, or press *OK* in its windows. You can also edit it by hand; Termi-nous reads it again when `settings.json` changes. When the plugin saves, it writes its own fields again and keeps anything else under `aiAgents` as it was.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -219,7 +219,7 @@ Each object in `custom`:
 | `options` | string | `""` | Given to it each time, before any flags. Up to 4096 characters. Written only when not empty. |
 | `projectFolder` | boolean | `true` | Whether it asks for a project folder. Written only when `false`. |
 
-An entry in `custom` that breaks these rules is left out of the tab, and is dropped from `settings.json` the next time the plugin saves.
+An entry in `custom` that breaks these rules is left out of the tab, and kept in `settings.json` as it is for you to put right. Until then the tab's menu shows it as *<name> (not read from settings.json)*; choosing that says what is wrong.
 
 Example (made-up paths):
 
@@ -248,13 +248,13 @@ Example (made-up paths):
 
 | Row | What it shows |
 |---|---|
-| *Detected agents* | How many entries start in a project folder: agents found in Windows and WSL, and agents you added that ask for a folder (not models). |
+| *Detected agents* | How many agents are in the tab: those found in Windows and WSL, and those you added (not models). |
 | *Agent: <name>* | One row per entry, agents and models alike, with the command line it runs. |
 | *Broken: <name>* | One row per broken install or missing program: its path, then why. |
 | *Agents you added* | How many are in `custom`. |
 | *Ollama* | *N models*, or *not found*. |
 | *llama.cpp* | *N models*, or *not found*. |
-| *WSL distributions scanned* | How many distributions are in `aiAgents.wsl`, which holds only those where agents were found. |
+| *WSL distributions with agents* | How many distributions agents were found in (`aiAgents.wsl`). |
 | *Recent project folders* | How many folders are in the recent list. |
 
 Buttons: *Rescan Windows Agents* (looks in Windows again and updates the tab), *Scan WSL Agents*, *Command Lines and Flags...*, *Add an Agent...* and *Your Agents...*. The windows open over the Settings dialog.
@@ -281,7 +281,7 @@ Buttons: *Rescan Windows Agents* (looks in Windows again and updates the tab), *
 
 - **No secrets.** The plugin holds no passwords or keys. Agents sign in with their own saved sign-ins.
 - **Only real programs are offered.** An agent's `.exe` must be a valid 32- or 64-bit Windows program before it is listed, so a placeholder or a 16-bit program never starts (which once made Windows ask about 16-bit support).
-- **Quoting.** Program and model paths are put in quotes. Ollama model names are taken only if they consist of letters, digits, `.`, `_` and `-` (and don't start with `.` or `-`), so a file name can't add anything to the command line. Scripts run through `cmd.exe /d`, which skips cmd's AutoRun commands.
+- **Quoting.** Program and model paths are put in quotes. WSL distribution names (from Windows' list or `aiAgents.wsl`) are used only if they consist of letters, digits, `.`, `_` and `-`. Ollama model names are taken only if they consist of letters, digits, `.`, `_` and `-` (and don't start with `.` or `-`), so a file name can't add anything to the command line. Scripts run through `cmd.exe /d`, which skips cmd's AutoRun commands.
 - **WSL results.** Only known agent ids are taken from what WSL prints and from `aiAgents.wsl`, and a Windows program seen through `/mnt` isn't counted.
 - **Agents you add** are checked: no quotes or control characters in the path, only `.exe`, `.com`, `.cmd` or `.bat`, no control characters in the name or options, and length limits.
 - **Your command lines are run as you wrote them.** `commandLines`, `flags` and `options` are put on the command line without changes, and the WSL distribution names in `aiAgents.wsl` aren't quoted. Treat `settings.json` like a script: anyone who can change it can change what runs when you open an entry.
@@ -326,7 +326,6 @@ While it is looking in WSL, it refuses to unload, and Termi-nous says: *Couldn't
 - Agents inside WSL are found only when you ask, and only in `bash` login shells. Ollama and llama.cpp inside WSL aren't looked for.
 - A `.cmd` launcher whose target `.exe` is missing is offered as a working agent, because a missing target is taken to be another branch of the launcher (seen with Hermes). Starting it then fails in the terminal.
 - On the Settings page, *Broken:* rows put the path before the reason, so the reason is cut off unless the column is widened.
-- *WSL distributions scanned* counts only distributions where agents were found, and *Detected agents* doesn't count agents you added with *Ask for a project folder* off.
 - llama.cpp's server is always given port 8080 unless you change its flags or command line. Two servers at once on the default port will clash.
 - *Remove* in *Your agents...* doesn't ask first (*Cancel* undoes it).
 - Model folders are looked through up to a limit (5,000 entries for Ollama's manifests, 20,000 per place for `.gguf` files), so a model in a very large folder may be missed.

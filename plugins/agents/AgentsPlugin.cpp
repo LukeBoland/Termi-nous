@@ -41,6 +41,8 @@ std::map<std::string, std::string> g_flags;
 std::map<std::string, std::string> g_commandLines;
 // Agents you added (aiAgents.custom): in the tab as "custom:" + id, taking flags as "custom:" + id.
 std::vector<CustomAgent> g_custom;
+std::vector<Json> g_customLeftOut;  // entries in settings.json that couldn't be read: kept as they are, and shown
+std::vector<std::pair<std::string, std::string>> g_customProblems;  // their names and what is wrong
 constexpr unsigned kCustomColor = 0x0EA5E9;
 constexpr char kCustomIcon[] = "\xF0\x9F\x94\xA7";  // a wrench
 
@@ -323,6 +325,8 @@ void ReadSettings() {
                 (*map)[o.keyAt(i)] = CleanFlags(o[o.keyAt(i)].asString());
     }
     g_custom.clear();
+    g_customLeftOut.clear();
+    g_customProblems.clear();
     const Json& custom = j["custom"];
     for (size_t i = 0; custom.isArray() && i < custom.size(); ++i) {
         const Json& o = custom.at(i);
@@ -337,11 +341,18 @@ void ReadSettings() {
         for (const CustomAgent& c : g_custom) taken.push_back(c.id);
         if (!IsCustomAgentId(a.id) || std::find(taken.begin(), taken.end(), a.id) != taken.end())
             a.id = NewCustomAgentId(a.name, taken);
-        if (CheckCustomAgent(a, g_custom).empty()) g_custom.push_back(a);  // one written wrongly by hand is left out
+        const std::string problem = CheckCustomAgent(a, g_custom);
+        if (problem.empty()) {
+            g_custom.push_back(a);
+        } else {  // written wrongly by hand: left out of the tab, but kept in settings.json for you to put right
+            g_customLeftOut.push_back(o);
+            g_customProblems.push_back({a.name.empty() ? "An agent you added" : a.name, problem});
+        }
     }
     g_wsl.clear();
     const Json& wsl = j["wsl"];
     for (size_t i = 0; wsl.isObject() && i < wsl.objectSize(); ++i) {
+        if (!IsDistroName(wsl.keyAt(i))) continue;  // only such a name goes on wsl.exe's command line
         const Json& list = wsl[wsl.keyAt(i)];
         for (size_t k = 0; list.isArray() && k < list.size(); ++k)
             if (FindAgent(list.at(k).asString())) g_wsl[wsl.keyAt(i)].push_back(list.at(k).asString());
@@ -350,6 +361,13 @@ void ReadSettings() {
 
 void SaveSettings() {
     Json j = Json::MakeObject(), recent = Json::MakeArray(), wsl = Json::MakeObject();
+    // What else is under aiAgents (from a later version, or written by hand) is kept.
+    const Json before = plugin::Setting("aiAgents");
+    for (size_t i = 0; before.isObject() && i < before.objectSize(); ++i) {
+        const std::string& key = before.keyAt(i);
+        if (key != "recentFolders" && key != "wsl" && key != "flags" && key != "commandLines" && key != "custom")
+            j.set(key, before[key]);
+    }
     for (const std::string& f : g_recent) recent.push(f);
     for (const auto& [distro, ids] : g_wsl) {
         Json list = Json::MakeArray();
@@ -358,7 +376,7 @@ void SaveSettings() {
     }
     j.set("recentFolders", recent);
     j.set("wsl", wsl);
-    if (!g_custom.empty()) {
+    if (!g_custom.empty() || !g_customLeftOut.empty()) {
         Json custom = Json::MakeArray();
         for (const CustomAgent& a : g_custom) {
             Json o = Json::MakeObject();
@@ -369,6 +387,7 @@ void SaveSettings() {
             if (!a.chooseFolder) o.set("projectFolder", Json(false));
             custom.push(o);
         }
+        for (const Json& o : g_customLeftOut) custom.push(o);
         j.set("custom", custom);
     }
     for (const auto& [key, map] : {std::pair<const char*, const std::map<std::string, std::string>*>{"flags", &g_flags},
@@ -435,6 +454,7 @@ void Discover() {
         std::wstring found;
         std::string brokenPath, brokenReason;
         for (const std::wstring& folder : folders) {
+            if (folder.empty()) continue;
             for (const wchar_t* ext : {L".exe", L".cmd", L".bat"}) {
                 const std::wstring file = folder + (folder.back() == L'\\' ? L"" : L"\\") + Utf8ToWide(a.command) + ext;
                 if (!IsFile(file)) continue;
@@ -478,6 +498,9 @@ void Discover() {
         if (CustomParts(c, i.head, i.tail, why)) Add(std::move(i));
         else g_broken.push_back({"custom:" + c.id, c.name, c.path, why, true});
     }
+    for (size_t k = 0; k < g_customProblems.size(); ++k)
+        g_broken.push_back({"custom-left-out:" + std::to_string(k), g_customProblems[k].first, "settings.json",
+                            g_customProblems[k].second, true});
     DiscoverOllama();
     DiscoverLlamaCpp();
 }
@@ -496,7 +519,7 @@ std::vector<std::string> Distros() {
         DWORD size = sizeof(name);
         if (RegGetValueW(lxss, sub, L"DistributionName", RRF_RT_REG_SZ, nullptr, name, &size) != ERROR_SUCCESS) continue;
         const std::string n = WideToUtf8(name);
-        if (n.rfind("docker-desktop", 0) == 0) continue;
+        if (n.rfind("docker-desktop", 0) == 0 || !IsDistroName(n)) continue;
         out.push_back(n);
     }
     RegCloseKey(lxss);
@@ -689,7 +712,10 @@ void SectionMenu(const char* section, void* context, void (*add)(void*, const Tn
     if (after != before) g_mailbox.Post(kAgentsChanged);
     for (const BrokenInstall& b : g_broken) {
         const std::string itemId = "broken:" + b.id;
-        const std::string label = b.name + (b.custom ? " (program not found)" : " (broken install)");
+        const bool leftOut = b.id.rfind("custom-left-out:", 0) == 0;
+        const std::string label = b.name + (leftOut ? " (not read from settings.json)"
+                                            : b.custom ? " (program not found)"
+                                                       : " (broken install)");
         const TnMenuItem warn{itemId.c_str(), label.c_str(), "fix"};
         add(context, &warn);
     }
@@ -750,7 +776,11 @@ void MenuItemChosen(const char* id) {
         const std::string agentId = s.substr(7);
         for (const BrokenInstall& b : g_broken) {
             if (b.id == agentId) {
-                if (b.custom)
+                if (b.id.rfind("custom-left-out:", 0) == 0)
+                    plugin::Banner(b.name + " isn't in the tab: " + b.reason +
+                                       " Put it right in settings.json, under aiAgents.custom.",
+                                   10000);
+                else if (b.custom)
                     plugin::Banner(b.name + " can't start: " + b.reason + ": " + b.path +
                                        ". Change its program in Your agents...",
                                    10000);
@@ -820,14 +850,16 @@ void SettingsChanged() {
 void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
     if (!provide) return;
     std::vector<std::pair<std::string, std::string>> items;
-    items.push_back({"Detected agents", std::to_string(std::count_if(g_installs.begin(), g_installs.end(),
-                                                                     [](const Install& i) { return i.chooseFolder; }))});
+    // Agents, not local models (an agent you added may start without asking for a folder).
+    items.push_back({"Detected agents", std::to_string(std::count_if(g_installs.begin(), g_installs.end(), [](const Install& i) {
+                         return i.group != "ollama" && i.group != "llamacpp" && i.group != "llamacpp-server";
+                     }))});
     for (const Install& inst : g_installs) items.push_back({"Agent: " + inst.name, inst.commandLine});
     for (const BrokenInstall& b : g_broken) items.push_back({"Broken: " + b.name, b.path + " — " + b.reason});
     items.push_back({"Agents you added", std::to_string(g_custom.size())});
     items.push_back({"Ollama", g_ollamaInstalled ? std::to_string(g_ollamaModels) + " models" : "not found"});
     items.push_back({"llama.cpp", g_llamaCppInstalled ? std::to_string(g_llamaCppModels) + " models" : "not found"});
-    items.push_back({"WSL distributions scanned", std::to_string(g_wsl.size())});
+    items.push_back({"WSL distributions with agents", std::to_string(g_wsl.size())});
     items.push_back({"Recent project folders", std::to_string(g_recent.size())});
     const std::vector<std::pair<std::string, std::string>> actions = {
         {"rescan", "Rescan Windows Agents"},

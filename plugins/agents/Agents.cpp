@@ -290,12 +290,15 @@ bool IsRunnableFile(const std::string& path, bool* hasExtension) {
     return ext == ".exe" || ext == ".com" || ext == ".cmd" || ext == ".bat";
 }
 
-std::string CheckCustomAgent(CustomAgent& a, const std::vector<CustomAgent>& others) {
+std::string CheckCustomAgent(CustomAgent& a, const std::vector<CustomAgent>& others, CustomAgentField* field) {
     a.name = Trim(a.name);
     a.path = Trim(a.path);
     if (a.path.size() >= 2 && a.path.front() == '"' && a.path.back() == '"') a.path = Trim(a.path.substr(1, a.path.size() - 2));
     // Line breaks in options (pasted) become spaces; other control characters are refused below.
     a.options = CleanFlags(a.options);
+    CustomAgentField unused;
+    CustomAgentField& in = field ? *field : unused;
+    in = CustomAgentField::Name;
     if (a.name.empty()) return "Give the agent a name.";
     if (a.name.size() > 64) return "The name is too long (64 characters at most).";
     if (HasControl(a.name)) return "The name can't have control characters.";
@@ -303,6 +306,7 @@ std::string CheckCustomAgent(CustomAgent& a, const std::vector<CustomAgent>& oth
         if (o.id != a.id && Lower(Trim(o.name)) == Lower(a.name)) return "There is already an agent named " + o.name + ".";
     for (const Agent& k : KnownAgents())
         if (Lower(k.name) == Lower(a.name)) return a.name + " is the name of an agent Termi-nous finds itself.";
+    in = CustomAgentField::Path;
     if (a.path.empty()) return "Give the program's path, or its name if it is on the PATH.";
     if (a.path.size() > 1024) return "The path is too long.";
     if (HasControl(a.path) || a.path.find('"') != std::string::npos)
@@ -310,9 +314,17 @@ std::string CheckCustomAgent(CustomAgent& a, const std::vector<CustomAgent>& oth
     bool hasExtension = false;
     if (!IsRunnableFile(a.path, &hasExtension) && hasExtension)
         return "It has to be a program (.exe or .com) or a script (.cmd or .bat).";
+    in = CustomAgentField::Options;
     if (a.options.size() > 4096) return "The options are too long.";
     if (HasControl(a.options)) return "The options can't have control characters.";
     return {};
+}
+
+bool IsDistroName(const std::string& name) {
+    if (name.empty() || name.size() > 64) return false;
+    return std::all_of(name.begin(), name.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+    });
 }
 
 bool IsCustomAgentId(const std::string& id) {

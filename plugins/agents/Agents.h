@@ -77,9 +77,16 @@ struct CustomAgent {
     bool chooseFolder = true;  // started in a project folder chosen when it opens
 };
 
+// Which of an agent's boxes a problem is in.
+enum class CustomAgentField { Name, Path, Options };
+
 // Tidies `a` (spaces at the ends, quotes around the path, options on one line) and says what is wrong with it, or
-// nothing if it is fine. `others` are the rest of your agents: two can't have the same name.
-std::string CheckCustomAgent(CustomAgent& a, const std::vector<CustomAgent>& others);
+// nothing if it is fine; `field`, if given, is set to the box the problem is in. `others` are the rest of your
+// agents: two can't have the same name.
+std::string CheckCustomAgent(CustomAgent& a, const std::vector<CustomAgent>& others, CustomAgentField* field = nullptr);
+// A WSL distribution's name as one can be (letters, digits, ".", "_" and "-", at most 64): only such a name goes on
+// a wsl.exe command line.
+bool IsDistroName(const std::string& name);
 // An id for a new agent named `name`: its letters and digits, lower case, joined by "-"; not one of `taken`.
 std::string NewCustomAgentId(const std::string& name, const std::vector<std::string>& taken);
 // An id as one can be: 1 to 40 of a-z, 0-9 and "-".

@@ -222,8 +222,10 @@ def test_run():
     settings = {'aiAgents': {
         'custom': [{'id': 'my-tool', 'name': 'My Tool', 'path': TOOL, 'options': '--alpha 1', 'projectFolder': False},
                    {'id': 'script-tool', 'name': 'Script Tool', 'path': 'scripttool', 'options': '--delta "two words"',
-                    'projectFolder': False}],
-        'flags': {'custom:my-tool': '--verbose'}}}
+                    'projectFolder': False},
+                   {'id': 'bad', 'name': 'Bad Quote', 'path': 'C:\\a"b.exe'}],  # written wrongly by hand
+        'flags': {'custom:my-tool': '--verbose'},
+        'futureField': {'kept': True}}}
     for profile, expect in (('my-tool', 'fake-ollama: --alpha 1 --verbose'),
                             ('script-tool', 'fake-ollama: from-cmd --delta two words')):
         open(LOG, 'w').close()
@@ -234,6 +236,19 @@ def test_run():
             t.check(wait_until(lambda: 'fake-ollama reply: hello there' in read(LOG), 10.0),
                     'what is typed reaches it', read(LOG))
             t.shot('custom-agents-run-' + profile)
+            if profile == 'my-tool':
+                rows = agents_rows(t)
+                t.check('quotes' in rows.get('Broken: Bad Quote', ''),
+                        'an entry written wrongly by hand is shown as such, saying why', rows.get('Broken: Bad Quote', ''))
+                # A save (a folder remembered) keeps it, and what else is under aiAgents.
+                lines = palette(t, 'AI Agents: Command Lines', CL_TITLE)
+                if lines:
+                    ok(lines)
+                    wait_until(lambda: not user32.IsWindow(lines), 4.0)
+                saved = saved_custom()
+                t.check(any(c.get('id') == 'bad' for c in saved.get('custom', [])) and
+                        saved.get('futureField') == {'kept': True},
+                        'saving keeps it, and other fields under aiAgents', json.dumps(saved))
         failures += t.failures
     return failures
 
