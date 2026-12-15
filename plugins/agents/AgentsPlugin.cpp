@@ -1,5 +1,6 @@
 // The AI Agents plugin: a tab of the AI coding agents that run in a terminal, installed in Windows or in WSL, each
-// started in a project folder chosen when it opens.
+// started in a project folder chosen when it opens; and of the local models Ollama and llama.cpp have, to chat with in
+// a terminal (and llama.cpp's server for one, which the AI Assistant finds).
 #include <algorithm>
 #include <atomic>
 #include <map>
@@ -26,7 +27,17 @@ constexpr char kChoose[] = "?choose";
 struct Install {
     std::string profileId, name, sessionName, commandLine, kind;
     unsigned color = 0;
+    bool chooseFolder = true;  // an agent starts in a project folder; a model's chat or server needs none
+    const char* icon = "\xE2\x9C\xA8";
 };
+
+// Local models: Ollama's, and llama.cpp's (a chat, and a server the AI Assistant finds).
+constexpr unsigned kOllamaColor = 0xE5E7EB;
+constexpr unsigned kLlamaCppColor = 0x84CC16;
+constexpr char kLlamaIcon[] = "\xF0\x9F\xA6\x99";  // a llama
+constexpr char kLlamaServerPort[] = "8080";        // llama-server's own, which the AI Assistant tries
+bool g_ollamaInstalled = false, g_llamaCppInstalled = false;
+int g_ollamaModels = 0, g_llamaCppModels = 0;
 
 struct BrokenInstall {
     std::string id, name, path, reason;
@@ -113,6 +124,139 @@ std::string CommandLineFor(const std::wstring& file) {
     return script ? "cmd.exe /d /s /c \"" + quoted + "\"" : quoted;
 }
 
+// An environment variable's value, or empty if it isn't set.
+std::wstring Env(const wchar_t* name) {
+    wchar_t buf[32768];
+    const DWORD n = GetEnvironmentVariableW(name, buf, 32768);
+    return n > 0 && n < 32768 ? std::wstring(buf, n) : std::wstring();
+}
+
+std::wstring Join(const std::wstring& folder, const std::wstring& name) {
+    return folder.empty() ? name : folder + (folder.back() == L'\\' ? L"" : L"\\") + name;
+}
+
+// A program on the PATH or in one of `more` folders, or empty.
+std::wstring FindProgram(const wchar_t* file, const std::vector<std::wstring>& more) {
+    std::vector<std::wstring> folders = SearchFolders();
+    folders.insert(folders.end(), more.begin(), more.end());
+    for (const std::wstring& folder : folders) {
+        if (folder.empty()) continue;
+        const std::wstring path = Join(folder, file);
+        std::string reason;
+        if (IsFile(path) && CheckPeExecutable(path, reason)) return path;
+    }
+    return {};
+}
+
+// The files below `folder` (paths relative to it), to `depth` folders down, not following links to folders; at most
+// `budget` entries looked at in all, so a huge folder can't hold up the menu.
+void ListFiles(const std::wstring& folder, const std::wstring& relative, int depth, std::vector<std::wstring>& out,
+               size_t& budget) {
+    WIN32_FIND_DATAW fd;
+    HANDLE find = FindFirstFileExW(Join(Join(folder, relative), L"*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch,
+                                   nullptr, FIND_FIRST_EX_LARGE_FETCH);
+    if (find == INVALID_HANDLE_VALUE) return;
+    do {
+        if (budget == 0) break;
+        --budget;
+        const std::wstring name = fd.cFileName;
+        if (name == L"." || name == L"..") continue;
+        const std::wstring path = relative.empty() ? name : relative + L"\\" + name;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (depth > 0 && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+                ListFiles(folder, path, depth - 1, out, budget);
+        } else {
+            out.push_back(path);
+        }
+    } while (FindNextFileW(find, &fd));
+    FindClose(find);
+}
+
+std::string Quoted(const std::wstring& path) { return "\"" + WideToUtf8(path) + "\""; }
+
+// Ollama's models, from its manifests (its server needn't be running), each chatted with by `ollama run`.
+void DiscoverOllama() {
+    const std::wstring ollama = FindProgram(L"ollama.exe", {Expand(L"%LOCALAPPDATA%\\Programs\\Ollama")});
+    g_ollamaInstalled = !ollama.empty();
+    g_ollamaModels = 0;
+    if (!g_ollamaInstalled) return;
+    std::wstring root = Env(L"OLLAMA_MODELS");
+    if (root.empty()) root = Expand(L"%USERPROFILE%\\.ollama\\models");
+    std::vector<std::string> names;
+    for (const wchar_t* manifests : {L"manifests", L"manifests-v2"}) {
+        std::vector<std::wstring> files;
+        size_t budget = 5000;
+        ListFiles(Join(root, manifests), L"", 4, files, budget);
+        for (const std::wstring& f : files) {
+            const std::string name = OllamaModelName(WideToUtf8(f));
+            if (!name.empty() && std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
+        }
+    }
+    std::sort(names.begin(), names.end());
+    for (const std::string& name : names) {
+        Install i{"ollama:" + name, name + " (Ollama)", name + " (Ollama)", Quoted(ollama) + " run " + name, "local",
+                  kOllamaColor, false, kLlamaIcon};
+        g_installs.push_back(i);
+    }
+    g_ollamaModels = static_cast<int>(names.size());
+}
+
+// The folders llama.cpp is put in: its releases unzipped (C:\llama.cpp, as its instructions suggest), or built.
+std::vector<std::wstring> LlamaCppFolders() {
+    std::vector<std::wstring> out;
+    for (const wchar_t* base : {L"C:\\llama.cpp", L"%USERPROFILE%\\llama.cpp", L"%LOCALAPPDATA%\\llama.cpp"}) {
+        const std::wstring b = Expand(base);
+        for (const wchar_t* sub : {L"", L"bin", L"build\\bin\\Release", L"build\\bin"}) out.push_back(Join(b, sub));
+    }
+    return out;
+}
+
+// llama.cpp's models: .gguf files in its download cache, Hugging Face's (where llama.cpp's -hf puts them now) and a
+// models folder beside it. Each gets a chat (llama-cli) and a server (llama-server, which the AI Assistant finds).
+void DiscoverLlamaCpp() {
+    const std::vector<std::wstring> folders = LlamaCppFolders();
+    const std::wstring cli = FindProgram(L"llama-cli.exe", folders);
+    const std::wstring server = FindProgram(L"llama-server.exe", folders);
+    g_llamaCppInstalled = !cli.empty() || !server.empty();
+    g_llamaCppModels = 0;
+    if (!g_llamaCppInstalled) return;
+    std::vector<std::wstring> roots;
+    if (const std::wstring cache = Env(L"LLAMA_CACHE"); !cache.empty()) roots.push_back(cache);
+    roots.push_back(Expand(L"%LOCALAPPDATA%\\llama.cpp"));
+    if (const std::wstring hub = Env(L"HF_HUB_CACHE"); !hub.empty()) roots.push_back(hub);
+    if (const std::wstring home = Env(L"HF_HOME"); !home.empty()) roots.push_back(Join(home, L"hub"));
+    roots.push_back(Expand(L"%USERPROFILE%\\.cache\\huggingface\\hub"));
+    const std::wstring beside = (cli.empty() ? server : cli).substr(0, (cli.empty() ? server : cli).find_last_of(L'\\'));
+    roots.push_back(Join(beside, L"models"));
+    roots.push_back(Expand(L"%USERPROFILE%\\models"));
+    std::vector<std::string> seen;  // by name: one model in several snapshots is offered once
+    for (const std::wstring& root : roots) {
+        std::vector<std::wstring> files;
+        size_t budget = 20000;
+        ListFiles(root, L"", 6, files, budget);
+        std::sort(files.begin(), files.end());
+        for (const std::wstring& f : files) {
+            const size_t slash = f.find_last_of(L'\\');
+            const std::string file = WideToUtf8(slash == std::wstring::npos ? f : f.substr(slash + 1));
+            if (!IsChatGguf(file)) continue;
+            const std::string name = GgufModelName(file);
+            std::string key = name;
+            for (char& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (std::find(seen.begin(), seen.end(), key) != seen.end()) continue;
+            seen.push_back(key);
+            const std::wstring path = Join(root, f);
+            if (!cli.empty())
+                g_installs.push_back({"llamacpp:" + key, name + " (llama.cpp)", name + " (llama.cpp)",
+                                      Quoted(cli) + " -m " + Quoted(path), "local", kLlamaCppColor, false, kLlamaIcon});
+            if (!server.empty())
+                g_installs.push_back({"llamacpp-server:" + key, name + " (llama.cpp server)", name + " (llama.cpp server)",
+                                      Quoted(server) + " -m " + Quoted(path) + " --host 127.0.0.1 --port " + kLlamaServerPort,
+                                      "local", kLlamaCppColor, false, kLlamaIcon});
+        }
+    }
+    g_llamaCppModels = static_cast<int>(seen.size());
+}
+
 void ReadSettings() {
     const Json j = plugin::Setting("aiAgents");
     g_recent.clear();
@@ -180,6 +324,8 @@ void Discover() {
                                   "wsl.exe -d " + distro + " -- bash -lic \"exec " + a->command + "\"", "wsl", a->color});
         }
     }
+    DiscoverOllama();
+    DiscoverLlamaCpp();
 }
 
 // The WSL distributions, as Windows has them registered.
@@ -317,11 +463,11 @@ void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
         p.name = i.name.c_str();
         p.section = kSection;
         p.kind = i.kind.c_str();
-        p.icon = "\xE2\x9C\xA8";
+        p.icon = i.icon;
         p.color = i.color;
         p.commandLine = i.commandLine.c_str();
         p.sessionName = i.sessionName.c_str();
-        p.flags = TN_PROFILE_CHOOSE_VARIANT | TN_PROFILE_VARIANT_IS_FOLDER;
+        p.flags = i.chooseFolder ? TN_PROFILE_CHOOSE_VARIANT | TN_PROFILE_VARIANT_IS_FOLDER : 0;
         add(context, &p);
     }
 }
@@ -343,6 +489,15 @@ void SectionMenu(const char* section, void* context, void (*add)(void*, const Tn
         const TnMenuItem warn{itemId.c_str(), label.c_str(), "fix"};
         add(context, &warn);
     }
+    // Installed, with no models to offer: how to get one.
+    if (g_ollamaInstalled && g_ollamaModels == 0) {
+        const TnMenuItem none{"noOllamaModels", "Ollama: no models yet", "how"};
+        add(context, &none);
+    }
+    if (g_llamaCppInstalled && g_llamaCppModels == 0) {
+        const TnMenuItem none{"noLlamaCppModels", "llama.cpp: no models found", "how"};
+        add(context, &none);
+    }
     const TnMenuItem item{"scanWsl", g_scanning ? "Looking for agents in WSL..." : "Look for agents in WSL", nullptr};
     add(context, &item);
 }
@@ -352,6 +507,19 @@ void MenuItemChosen(const char* id) {
     const std::string s(id);
     if (s == "scanWsl") {
         ScanWsl();
+        return;
+    }
+    if (s == "noOllamaModels") {
+        plugin::Banner("Ollama has no models yet: in a terminal, `ollama pull` and a model's name (such as llama3.2) "
+                       "fetches one, and it shows up here.",
+                       10000);
+        return;
+    }
+    if (s == "noLlamaCppModels") {
+        plugin::Banner("No .gguf models were found for llama.cpp. They are looked for in Hugging Face's cache "
+                       "(%USERPROFILE%\\.cache\\huggingface\\hub, where `llama-cli -hf` puts them), llama.cpp's "
+                       "(LLAMA_CACHE or %LOCALAPPDATA%\\llama.cpp), and a models folder beside llama.cpp.",
+                       12000);
         return;
     }
     if (s.rfind("broken:", 0) == 0) {
@@ -414,9 +582,12 @@ void SettingsChanged() {
 void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
     if (!provide) return;
     std::vector<std::pair<std::string, std::string>> items;
-    items.push_back({"Detected agents", std::to_string(g_installs.size())});
+    items.push_back({"Detected agents", std::to_string(std::count_if(g_installs.begin(), g_installs.end(),
+                                                                     [](const Install& i) { return i.chooseFolder; }))});
     for (const Install& inst : g_installs) items.push_back({"Agent: " + inst.name, inst.commandLine});
     for (const BrokenInstall& b : g_broken) items.push_back({"Broken: " + b.name, b.path + " — " + b.reason});
+    items.push_back({"Ollama", g_ollamaInstalled ? std::to_string(g_ollamaModels) + " models" : "not found"});
+    items.push_back({"llama.cpp", g_llamaCppInstalled ? std::to_string(g_llamaCppModels) + " models" : "not found"});
     items.push_back({"WSL distributions scanned", std::to_string(g_wsl.size())});
     items.push_back({"Recent project folders", std::to_string(g_recent.size())});
     const std::vector<std::pair<std::string, std::string>> actions = {
@@ -425,7 +596,8 @@ void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*))
     };
     plugin::ProvideSettingsTab(
         context, provide, "AI Agents",
-        "Auto-discovered terminal AI coding agents (Claude Code, Codex, Gemini, Copilot, Antigravity, Aider, etc.) in Windows and WSL.",
+        "Auto-discovered terminal AI coding agents (Claude Code, Codex, Gemini, Copilot, Antigravity, Aider, etc.) in Windows and "
+        "WSL, and chats with local models (Ollama, llama.cpp).",
         "Recent folders are saved automatically when launching agents from the AI Agents tab.", items, actions);
 }
 
@@ -447,7 +619,8 @@ const TnPlugin kPlugin = {
     "AI Agents",
     "AI coding agents that run in a terminal (Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, Aider, OpenCode, "
     "Hermes, OpenClaw, Goose, OpenHands, Crush, Amp, Kimi CLI, Qwen Code and DeepSeek), installed in Windows or in WSL, each "
-    "started in the project folder you choose.",
+    "started in the project folder you choose; and chats with the local models Ollama and llama.cpp have, and llama.cpp's "
+    "server for the AI Assistant.",
     "1.0",
     Load,
     CanUnload,

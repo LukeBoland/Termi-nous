@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <cstdlib>
 #include <sstream>
 
 namespace tn::agents {
@@ -169,6 +170,81 @@ std::vector<std::string> ExtractCmdTargetExes(const std::string& cmdContent, con
         }
     }
     return out;
+}
+
+namespace {
+
+std::string LowerAscii(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+// A part of a model's name or tag: letters, digits, '.', '_' and '-', not starting with '.' or '-'.
+bool IsNamePart(const std::string& s) {
+    if (s.empty() || s.size() > 128 || s.front() == '.' || s.front() == '-') return false;
+    return std::all_of(s.begin(), s.end(), [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '_' || c == '-';
+    });
+}
+
+// The file name without a split's "-00001-of-00003" and the .gguf; split true if it had one, part its number.
+std::string GgufStem(const std::string& fileName, bool& split, int& part) {
+    split = false;
+    part = 0;
+    std::string stem = fileName;
+    if (stem.size() > 5 && LowerAscii(stem.substr(stem.size() - 5)) == ".gguf") stem.resize(stem.size() - 5);
+    // "-00001-of-00003": 15 characters.
+    if (stem.size() > 15) {
+        const std::string tail = stem.substr(stem.size() - 15);
+        auto digit = [](char c) { return c >= '0' && c <= '9'; };
+        const bool digits = std::all_of(tail.begin() + 1, tail.begin() + 6, digit) &&
+                            std::all_of(tail.begin() + 10, tail.end(), digit);
+        if (tail[0] == '-' && tail.compare(6, 4, "-of-") == 0 && digits) {
+            split = true;
+            part = std::atoi(tail.substr(1, 5).c_str());
+            stem.resize(stem.size() - 15);
+        }
+    }
+    return stem;
+}
+
+}  // namespace
+
+std::string OllamaModelName(const std::string& manifestPath) {
+    std::vector<std::string> parts;
+    std::string part;
+    for (const char c : manifestPath) {
+        if (c == '/' || c == '\\') {
+            if (!part.empty()) parts.push_back(part);
+            part.clear();
+        } else {
+            part += c;
+        }
+    }
+    if (!part.empty()) parts.push_back(part);
+    // registry host / namespace / model / tag
+    if (parts.size() != 4) return {};
+    for (const std::string& p : parts)
+        if (!IsNamePart(p)) return {};
+    if (LowerAscii(parts[0]) == "registry.ollama.ai")
+        return (parts[1] == "library" ? std::string() : parts[1] + "/") + parts[2] + ":" + parts[3];
+    return parts[0] + "/" + parts[1] + "/" + parts[2] + ":" + parts[3];
+}
+
+bool IsChatGguf(const std::string& fileName) {
+    const std::string low = LowerAscii(fileName);
+    if (low.size() <= 5 || low.substr(low.size() - 5) != ".gguf") return false;
+    if (low.find("mmproj") != std::string::npos) return false;
+    bool split = false;
+    int part = 0;
+    GgufStem(fileName, split, part);
+    return !split || part == 1;
+}
+
+std::string GgufModelName(const std::string& fileName) {
+    bool split = false;
+    int part = 0;
+    return GgufStem(fileName, split, part);
 }
 
 }  // namespace tn::agents

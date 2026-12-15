@@ -3657,6 +3657,41 @@ static void TestAgentStubsEdges() {
     }
 }
 
+// The local models the AI Agents tab offers: Ollama's names from its manifests' paths, and llama.cpp's .gguf files.
+static void TestLocalModelNames() {
+    using namespace tn::agents;
+    // Ollama: its own library, someone's, and another registry's (Hugging Face's).
+    CHECK(OllamaModelName("registry.ollama.ai/library/qwen2.5/0.5b") == "qwen2.5:0.5b");
+    CHECK(OllamaModelName("registry.ollama.ai\\library\\llama3.2\\latest") == "llama3.2:latest");
+    CHECK(OllamaModelName("REGISTRY.OLLAMA.AI/library/x/latest") == "x:latest");
+    CHECK(OllamaModelName("registry.ollama.ai/someone/coder/7b-q4_K_M") == "someone/coder:7b-q4_K_M");
+    CHECK(OllamaModelName("hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF/Q4_K_M") ==
+          "hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF:Q4_K_M");
+    // Not one: too few or too many parts, or what can't be a name (and mustn't reach a command line).
+    CHECK(OllamaModelName("").empty());
+    CHECK(OllamaModelName("registry.ollama.ai/library/qwen2.5").empty());
+    CHECK(OllamaModelName("a/b/c/d/e").empty());
+    CHECK(OllamaModelName("registry.ollama.ai/library/x/la test").empty());
+    CHECK(OllamaModelName("registry.ollama.ai/library/x/a&calc").empty());
+    CHECK(OllamaModelName("registry.ollama.ai/library/x/\"q\"").empty());
+    CHECK(OllamaModelName("registry.ollama.ai/library/../latest").empty());
+    CHECK(OllamaModelName("registry.ollama.ai/library/-x/latest").empty());
+    CHECK(OllamaModelName("registry.ollama.ai/library/" + std::string(200, 'a') + "/latest").empty());
+    CHECK(OllamaModelName("//registry.ollama.ai//library/x/latest/") == "x:latest");  // empty parts ignored
+    // llama.cpp: a model, the first of a split one, not its other parts, nor a vision projector.
+    CHECK(IsChatGguf("Qwen3-0.6B-Q8_0.gguf") && GgufModelName("Qwen3-0.6B-Q8_0.gguf") == "Qwen3-0.6B-Q8_0");
+    CHECK(IsChatGguf("model.GGUF") && GgufModelName("model.GGUF") == "model");
+    CHECK(IsChatGguf("Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf") &&
+          GgufModelName("Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf") == "Qwen4-35B-A3B-UD-Q4_K_M");
+    CHECK(!IsChatGguf("Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"));
+    CHECK(!IsChatGguf("mmproj-BF16.gguf") && !IsChatGguf("gemma-3-MMPROJ-f16.gguf"));
+    CHECK(!IsChatGguf("model.bin") && !IsChatGguf(".gguf") && !IsChatGguf("gguf") && !IsChatGguf(""));
+    CHECK(IsChatGguf("x-0001-of-0002.gguf"));  // not llama.cpp's split numbering: a name like any other
+    CHECK(GgufModelName("x-0001-of-0002.gguf") == "x-0001-of-0002");
+    CHECK(IsChatGguf("x-0000a-of-00002.gguf") && GgufModelName("x-0000a-of-00002.gguf") == "x-0000a-of-00002");
+    CHECK(GgufModelName("-00001-of-00002.gguf") == "-00001-of-00002");  // nothing before the number: kept whole
+}
+
 // CheckPeExecutable and ValidateAgentCandidate with real files: this program, hand-made headers, text stubs, shims.
 static void TestAgentFiles() {
     using namespace tn::agents;
@@ -3860,6 +3895,7 @@ static void TestAgents() {
         CHECK(ExtractCmdTargetExes(nodeCmd, "C:\\Users\\me\\AppData\\Roaming\\npm").empty());
     }
     TestAgentStubsEdges();
+    TestLocalModelNames();
     TestAgentFiles();
 }
 
@@ -5338,8 +5374,14 @@ static void TestAssistantCore() {
         }
         why.clear();
     }
-    CHECK(LocalServers().size() == 3 && LocalServers()[0] == "http://127.0.0.1:11434" &&
-          LocalServers()[1] == "http://127.0.0.1:1234" && LocalServers()[2] == "http://127.0.0.1:5272");
+    CHECK(LocalServers().size() == 4 && LocalServers()[0] == "http://127.0.0.1:11434" &&
+          LocalServers()[1] == "http://127.0.0.1:1234" && LocalServers()[2] == "http://127.0.0.1:5272" &&
+          LocalServers()[3] == "http://127.0.0.1:8080");  // llama.cpp's last: other web servers use its port
+    // What counts as a model server's answer when looking for one: a list of models, even an empty one.
+    CHECK(IsModelList(R"({"object":"list","data":[{"id":"m"}]})") && IsModelList(R"({"data":[]})"));
+    CHECK(IsModelList(R"({"object":"list","data":[{"id":"Qwen.gguf"}],"models":[{"name":"Qwen.gguf"}]})"));  // llama.cpp
+    CHECK(!IsModelList("<!DOCTYPE html><html>It works!</html>") && !IsModelList("") && !IsModelList("[]"));
+    CHECK(!IsModelList(R"({"data":{}})") && !IsModelList(R"({"models":[]})") && !IsModelList(R"({"data":[)"));
     CHECK(ServerFor(Provider::Local, "").port == 11434 && ServerFor(Provider::Local, "nonsense:x").port == 11434);
     CHECK(ServerFor(Provider::Local, "http://10.0.0.5:1234").host == "10.0.0.5");
     CHECK(ServerFor(Provider::Anthropic, "ignored").host == "api.anthropic.com" && ServerFor(Provider::Gemini, "").secure);

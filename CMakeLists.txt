@@ -269,6 +269,9 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     target_link_libraries(fake_dosbox PRIVATE shell32 user32)
     target_compile_definitions(fake_dosbox PRIVATE UNICODE _UNICODE)
     terminous_warnings(fake_dosbox)
+    # A stand-in for Ollama's command line, for the AI Agents tab's live test of local models.
+    add_executable(fake_ollama tests/fake_ollama.cpp)
+    terminous_warnings(fake_ollama)
     # A telnet peer that sends and receives files, for the file transfer live tests.
     add_executable(xfer_peer tests/xfer_peer.cpp)
     target_link_libraries(xfer_peer PRIVATE tn_transfer ws2_32)

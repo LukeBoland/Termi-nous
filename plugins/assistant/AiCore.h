@@ -1,7 +1,7 @@
 // The AI assistant's parts that don't need a window or the network: masking secrets in text sent to a provider, the
-// requests for Anthropic's Messages API, Google's Gemini API and local models (Ollama, LM Studio, Foundry Local and
-// other servers that speak OpenAI's chat completions API), reading their streamed answers (server-sent events), and
-// their lists of models.
+// requests for Anthropic's Messages API, Google's Gemini API and local models (Ollama, LM Studio, Foundry Local,
+// llama.cpp and other servers that speak OpenAI's chat completions API), reading their streamed answers (server-sent
+// events), and their lists of models.
 #pragma once
 
 #include <cstddef>
@@ -48,8 +48,11 @@ std::string ServerText(const Server& s);
 // The provider's own server; for a local model, the one in `local` (or Ollama's, if that is empty or unusable).
 Server ServerFor(Provider p, const std::string& local);
 // Where Ollama and LM Studio listen unless told otherwise, then Foundry Local as tools/foundry_local_server.py starts
-// it, in the order they are tried.
+// it, then llama.cpp's llama-server, in the order they are tried.
 std::vector<std::string> LocalServers();
+// A reply to /v1/models that is a list of models ({"data": [...]}, even an empty one): what a model server says, not
+// another web server on its port.
+bool IsModelList(const std::string& body);
 // localhost, an IPv4 address 127.x.x.x (also written ::ffff:127.x.x.x) or ::1. Not names such as 127.example.com.
 bool IsLoopback(const std::string& host);
 

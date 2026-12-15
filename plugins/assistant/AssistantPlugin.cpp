@@ -1,5 +1,5 @@
 // The AI Assistant plugin: a chat with Claude (Anthropic), Gemini (Google) or a local model (Ollama, LM Studio,
-// Foundry Local) in a panel beside the terminal, that can be shown the active session's output with secrets masked;
+// Foundry Local, llama.cpp) in a panel beside the terminal, that can be shown the active session's output with secrets masked;
 // commands suggested from a description, typed at the prompt for the user to run; commands run by the assistant itself
 // in a session the user grants it, each one approved first and written to a log; and its settings, with the API key
 // kept in Windows Credential Manager.
@@ -63,7 +63,7 @@ enum : int {
 struct Settings {
     Provider provider = Provider::Anthropic;
     std::string anthropicModel, geminiModel, localModel;
-    std::string localServer;  // empty: Ollama's, LM Studio's or Foundry Local's, whichever answers
+    std::string localServer;  // empty: Ollama's, LM Studio's, Foundry Local's or llama.cpp's, whichever answers
     std::string& model() { return ModelFor(provider); }
     std::string& ModelFor(Provider p) {
         return p == Provider::Anthropic ? anthropicModel : p == Provider::Gemini ? geminiModel : localModel;
@@ -198,7 +198,7 @@ struct Job {
     Server server;            // where the request goes
     bool suggestion = false;  // a command from a description, not part of the conversation
     bool pickModel = false;   // Gemini or a local model with no model chosen: one from the list
-    bool findServer = false;  // a local model with no server set: Ollama's, LM Studio's or Foundry Local's, whichever answers now
+    bool findServer = false;  // a local model with no server set: Ollama's, LM Studio's, Foundry Local's or llama.cpp's
     HttpCall http;
     std::thread thread;
     // Shared with the thread, under `lock`.
@@ -1090,12 +1090,14 @@ std::string ServedModelAt(const Server& server) {
     return ServedModel(text, server);
 }
 
-// Why no local server could be used: none of Ollama's, LM Studio's and Foundry Local's answered, or the one set didn't.
+// Why no local server could be used: none of Ollama's, LM Studio's, Foundry Local's and llama.cpp's answered, or the
+// one set didn't.
 std::string NoLocalServer(bool searched, const Server& server, const std::string& error) {
     if (searched)
-        return "None of Ollama (127.0.0.1:11434), LM Studio (127.0.0.1:1234) and Foundry Local (127.0.0.1:5272) answered. "
-               "Start one of them (in LM Studio, turn on its server under Developer; for Foundry Local, run "
-               "tools/foundry_local_server.py), or enter the server's address in Settings.";
+        return "None of Ollama (127.0.0.1:11434), LM Studio (127.0.0.1:1234), Foundry Local (127.0.0.1:5272) and "
+               "llama.cpp (127.0.0.1:8080) answered. Start one of them (in LM Studio, turn on its server under "
+               "Developer; for Foundry Local, run tools/foundry_local_server.py; for llama.cpp, a model's server in the "
+               "AI Agents tab, or llama-server), or enter the server's address in Settings.";
     return "Nothing answered at " + ServerText(server) + ": is the local model's server running? (" + error + ")";
 }
 
@@ -1110,7 +1112,7 @@ void RunJob(Job* job) {
         PostMessageW(g_panel, kMsgUpdate, 0, 0);
     };
     // Gemini with no model chosen: Google's current Flash the key can use. A local model: the server, if none is set
-    // (Ollama's, LM Studio's, then Foundry Local's), and its served or first model, if none is chosen.
+    // (Ollama's, LM Studio's, Foundry Local's, then llama.cpp's), and its served or first model, if none is chosen.
     if (job->pickModel || job->findServer) {
         std::vector<Server> servers{job->server};
         if (job->findServer) {
@@ -1120,22 +1122,35 @@ void RunJob(Job* job) {
                 if (ParseServer(text, s)) servers.push_back(s);
             }
         }
-        std::string body, error;
-        int status = 0;
+        std::string body, error, refusedBody;
+        int status = 0, refusedStatus = 0;
         bool found = false;
         for (const Server& s : servers) {
             body.clear();
             error.clear();
             status = 0;
             if (job->http.stopped()) break;
-            if (FetchModels(job->http, s, provider, job->key, body, status, error) && status == 200) {
+            const bool got = FetchModels(job->http, s, provider, job->key, body, status, error);
+            // Looking for one, only a list of models counts: another web server can have llama.cpp's port.
+            if (got && status == 200 && (!job->findServer || IsModelList(body))) {
                 job->server = s;
                 found = true;
                 break;
             }
-            if (status != 0) break;  // a server answered, with an error: that one is the one
+            if (status == 0) continue;
+            if (!job->findServer) break;  // the server set answered, with an error: that is the one
+            // A model server that answered with an error is said if no other will do; a web page isn't one.
+            if (status != 200 && refusedStatus == 0) {
+                refusedStatus = status;
+                refusedBody = body;
+                job->server = s;
+            }
         }
         if (job->http.stopped()) return fail("Stopped.");
+        if (!found && job->findServer) {
+            if (refusedStatus != 0) return fail(ErrorText(provider, refusedStatus, refusedBody));
+            return fail(NoLocalServer(true, job->server, error));
+        }
         if (!found) {
             if (status != 0) return fail(ErrorText(provider, status, body));
             if (provider == Provider::Local && job->http.unreachable()) return fail(NoLocalServer(job->findServer, job->server, error));
@@ -1149,7 +1164,7 @@ void RunJob(Job* job) {
                 return fail(provider == Provider::Local
                                 ? "The local server at " + ServerText(job->server) +
                                       " has no models yet. With Ollama, `ollama pull` and a model's name (such as "
-                                      "llama3.2) fetches one; in LM Studio, download one and load it."
+                                      "llama3.2) fetches one; in LM Studio, download one and load it; llama.cpp's server is started with a model."
                                 : std::string("No Gemini model could be found for this key."));
             job->chosenModel = job->request.model;
         }
@@ -1790,7 +1805,8 @@ struct SettingsDialog {
             MessageBoxW(hwnd, L"Enter an API key first.", L"Termi-nous", MB_ICONINFORMATION);
             return;
         }
-        // Where to ask: the provider's server; for a local model, the address given, or else Ollama's, LM Studio's and Foundry Local's.
+        // Where to ask: the provider's server; for a local model, the address given, or else Ollama's, LM Studio's, Foundry
+        // Local's and llama.cpp's.
         std::vector<Server> servers;
         const std::string serverText = GetText(hwnd, kIdServer);
         if (p != Provider::Local) {
@@ -1815,6 +1831,12 @@ struct SettingsDialog {
         int status = 0;
         bool ok = false, unreachable = false;
         const Server* used = nullptr;
+        // Looking for a local server: the first with a list of models (another web server can have llama.cpp's
+        // port); one that answered with an error is said if none has.
+        const bool searching = p == Provider::Local && serverText.empty();
+        std::string refusedBody;
+        int refusedStatus = 0;
+        const Server* refused = nullptr;
         for (const Server& s : servers) {
             body.clear();
             error.clear();
@@ -1822,9 +1844,32 @@ struct SettingsDialog {
             HttpCall call;
             ok = FetchModels(call, s, p, key, body, status, error);
             unreachable = call.unreachable();
+            if (searching) {
+                if (ok && status == 200 && IsModelList(body)) {
+                    used = &s;
+                    break;
+                }
+                if (ok && status != 200 && !refused) {
+                    refused = &s;
+                    refusedStatus = status;
+                    refusedBody = body;
+                }
+                ok = false;
+                unreachable = true;
+                continue;
+            }
             if (!ok && !unreachable) break;  // reached, then failed: that server's error
             used = &s;
             if (ok) break;  // it answered, well or not
+        }
+        if (searching && !used && refused) {
+            used = refused;
+            ok = true;
+            status = refusedStatus;
+            body = refusedBody;
+        } else if (searching && used) {
+            ok = true;
+            status = 200;
         }
         SecureZeroMemory(key.data(), key.size());
         SetCursor(old);
@@ -1840,7 +1885,7 @@ struct SettingsDialog {
         if (listed.empty() && p == Provider::Local) {
             MessageBoxW(hwnd,
                         L"The server has no models yet. With Ollama, \"ollama pull\" and a model's name (such as llama3.2) "
-                        L"fetches one; in LM Studio, download one and load it.",
+                        L"fetches one; in LM Studio, download one and load it; llama.cpp's server is started with a model.",
                         L"Termi-nous", MB_ICONINFORMATION);
             return;
         }
@@ -1891,12 +1936,12 @@ struct SettingsDialog {
             auto* self = reinterpret_cast<SettingsDialog*>(lParam);
             self->hwnd = hwnd;
             CenterOnOwner(hwnd);
-            for (const wchar_t* p : {L"Claude (Anthropic)", L"Gemini (Google)", L"Local model (Ollama, LM Studio, Foundry Local)"})
+            for (const wchar_t* p : {L"Claude (Anthropic)", L"Gemini (Google)", L"Local model (Ollama, LM Studio, Foundry Local, llama.cpp)"})
                 SendDlgItemMessageW(hwnd, kIdProvider, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(p));
             SendDlgItemMessageW(hwnd, kIdProvider, CB_SETCURSEL, static_cast<WPARAM>(ProviderIndex(self->settings.provider)), 0);
             SetText(hwnd, kIdServer, self->settings.localServer);
             SendDlgItemMessageW(hwnd, kIdServer, EM_SETCUEBANNER, TRUE,
-                                reinterpret_cast<LPARAM>(L"Ollama's, LM Studio's or Foundry Local's"));
+                                reinterpret_cast<LPARAM>(L"Ollama's, LM Studio's, Foundry Local's or llama.cpp's"));
             self->ShowProvider();
             return TRUE;
         }
@@ -2239,7 +2284,7 @@ void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*))
         {"Claude model", s.anthropicModel.empty() ? "(default)" : s.anthropicModel},
         {"Gemini model", s.geminiModel.empty() ? "(default)" : s.geminiModel},
         {"Local model", s.localModel.empty() ? "(auto)" : s.localModel},
-        {"Local server URL", s.localServer.empty() ? "(auto-detect Ollama / LM Studio / Foundry Local)" : s.localServer},
+        {"Local server URL", s.localServer.empty() ? "(auto-detect Ollama / LM Studio / Foundry Local / llama.cpp)" : s.localServer},
         {"API key status", hasKey ? ("Configured (" + keySource + ")") : "Not configured"},
     };
     const std::vector<std::pair<std::string, std::string>> actions = {
@@ -2248,7 +2293,7 @@ void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*))
     };
     plugin::ProvideSettingsTab(
         context, provide, "AI Assistant",
-        "Side-panel chat with Claude, Gemini, or a local model (Ollama, LM Studio, Foundry Local) with secret masking.",
+        "Side-panel chat with Claude, Gemini, or a local model (Ollama, LM Studio, Foundry Local, llama.cpp) with secret masking.",
         "Stored under \"assistant\" in settings.json; API keys stay in Windows Credential Manager or environment variables.",
         items, actions);
 }
@@ -2265,7 +2310,7 @@ const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "assistant",
     "AI Assistant",
-    "A chat with Claude, Gemini or a local model (Ollama, LM Studio, Foundry Local) beside the terminal, that can be shown the session's "
+    "A chat with Claude, Gemini or a local model (Ollama, LM Studio, Foundry Local, llama.cpp) beside the terminal, that can be shown the session's "
     "output with secrets masked, suggest commands for you to run, and run commands itself in a session you let it use, "
     "each one approved by you first.",
     "1.0",

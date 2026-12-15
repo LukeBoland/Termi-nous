@@ -44,6 +44,20 @@ bool CheckPeExecutable(const std::wstring& exePath, std::string& reasonOut);
 bool ValidateAgentCandidate(const std::wstring& file, const std::wstring& folder, std::string& brokenPath,
                             std::string& reasonOut);
 
+// --- Local models: Ollama's and llama.cpp's
+
+// A model Ollama has, as `ollama run` takes it, from its manifest's path below Ollama's manifests folder:
+// "registry.ollama.ai/library/qwen2.5/0.5b" is "qwen2.5:0.5b", "registry.ollama.ai/someone/model/latest"
+// "someone/model:latest", and "hf.co/org/repo/Q4_K_M" "hf.co/org/repo:Q4_K_M". Empty if it isn't one, or has
+// characters a model's name can't (so it can go on a command line as it is).
+std::string OllamaModelName(const std::string& manifestPath);
+
+// Whether a .gguf file is a model to chat with: not a vision projector (mmproj), and of a model split in parts
+// (name-00001-of-00003.gguf), only the first part, which llama.cpp loads the rest from.
+bool IsChatGguf(const std::string& fileName);
+// A .gguf model's name as shown: the file name without .gguf and a split's part number.
+std::string GgufModelName(const std::string& fileName);
+
 // Shared with other plugins.
 using folders::DistroOf;
 using folders::Remember;

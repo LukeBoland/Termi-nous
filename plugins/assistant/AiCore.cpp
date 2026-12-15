@@ -218,8 +218,14 @@ std::string ServerText(const Server& s) {
 
 std::vector<std::string> LocalServers() {
     // Ollama's, then LM Studio's, then Foundry Local's (ONNX Runtime models) as tools/foundry_local_server.py starts
-    // it. 127.0.0.1 rather than localhost: they listen on IPv4 only unless told otherwise.
-    return {"http://127.0.0.1:11434", "http://127.0.0.1:1234", "http://127.0.0.1:5272"};
+    // it, then llama.cpp's llama-server last, as other web servers use its port too. 127.0.0.1 rather than localhost:
+    // they listen on IPv4 only unless told otherwise.
+    return {"http://127.0.0.1:11434", "http://127.0.0.1:1234", "http://127.0.0.1:5272", "http://127.0.0.1:8080"};
+}
+
+bool IsModelList(const std::string& body) {
+    Json d;
+    return Json::Parse(body, d) && d.isObject() && d["data"].isArray();
 }
 
 Server ServerFor(Provider p, const std::string& local) {
@@ -741,7 +747,7 @@ std::string ErrorText(Provider p, int status, const std::string& body) {
         else if (status == 404 && Lower(message).find("model") != std::string::npos)
             lead = "The local server doesn't have that model (for Ollama, `ollama pull` and its name fetches it). ";
         else if (status == 404)
-            lead = "Nothing at that address takes chat requests: is it Ollama's, LM Studio's or Foundry Local's server? ";
+            lead = "Nothing at that address takes chat requests: is it Ollama's, LM Studio's, Foundry Local's or llama.cpp's server? ";
         else if (status == 400 && Lower(message).find("must be loaded") != std::string::npos)
             lead = "Foundry Local has that model but hasn't loaded it: choose the model tools/foundry_local_server.py "
                    "says it is serving, or start the script with this one. ";
