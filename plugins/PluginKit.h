@@ -102,9 +102,9 @@ inline void CopyOut(const std::string& text, char* buffer, size_t size) {
 
 // Runs a command without a window and collects what it prints to standard output, giving up (and ending it) after
 // `timeoutMs`. With a `job`, the process is put in it, so that closing the job ends it early. True if it finished in
-// time; `exitCode` says how.
+// time; `exitCode` says how. With `withErrors`, what it prints to standard error is collected too (for a reason to show).
 inline bool RunAndRead(const std::wstring& commandLine, unsigned long timeoutMs, std::string& output,
-                       HANDLE job = nullptr, unsigned long* exitCode = nullptr) {
+                       HANDLE job = nullptr, unsigned long* exitCode = nullptr, bool withErrors = false) {
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE readEnd = nullptr, writeEnd = nullptr;
     if (!CreatePipe(&readEnd, &writeEnd, &sa, 0)) return false;
@@ -116,7 +116,7 @@ inline bool RunAndRead(const std::wstring& commandLine, unsigned long timeoutMs,
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = nul;
     si.hStdOutput = writeEnd;
-    si.hStdError = nul;
+    si.hStdError = withErrors ? writeEnd : nul;
     PROCESS_INFORMATION pi{};
     std::wstring cmd = commandLine;
     const BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED,

@@ -5347,6 +5347,14 @@ static void TestAssistantCore() {
     CHECK(body["generationConfig"]["responseMimeType"].asString() == "application/json" &&
           body["generationConfig"]["responseJsonSchema"]["type"].asString() == "object");
     CHECK(RequestPath(g) == "/v1beta/models/gemini-3-pro:streamGenerateContent?alt=sse");
+    {
+        // A model id from settings.json can't reach another path, add a query or break the request line.
+        Request odd = g;
+        odd.model = "../files?x=1 HTTP/1.1\r\nX: y";
+        const std::string path = RequestPath(odd);
+        CHECK(path.find("..%2Ffiles%3Fx%3D1%20HTTP%2F1.1%0D%0AX%3A%20y:") != std::string::npos &&
+              path.find('?') == path.rfind('?') && path.find('\r') == std::string::npos);
+    }
     CHECK(RequestHeaders(g, "GK").find("x-goog-api-key: GK\r\n") != std::string::npos);
 
     // Server-sent events, in pieces of any size.

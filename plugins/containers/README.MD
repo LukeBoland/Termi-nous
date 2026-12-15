@@ -53,7 +53,7 @@ so it is bash where the container has it, and sh otherwise. The session is named
 
 ### Starting and stopping containers
 
-*Start \<name\>* and *Stop \<name\>* run `"<engine>.exe" start <name>` and `"<engine>.exe" stop <name>`. While it runs, the top of the menu says *Starting \<name\>...* or *Stopping \<name\>...*, and choosing another row only says *Wait for Starting \<name\> to finish.* When it has finished, a banner says *\<name\> started* or *\<name\> stopped*, or *Starting \<name\> didn't work.* (with the end of what the command printed, when it printed something), and the list is looked at again. The command is given up to 4 minutes.
+*Start \<name\>* and *Stop \<name\>* run `"<engine>.exe" start <name>` and `"<engine>.exe" stop <name>`. While it runs, the top of the menu says *Starting \<name\>...* or *Stopping \<name\>...*, and choosing another row only says *Wait for Starting \<name\> to finish.* When it has finished, a banner says *\<name\> started* or *\<name\> stopped*, or *Starting \<name\> didn't work: ...* with the engine's reason and exit code, such as *Error response from daemon: No such container: web (code 1)*, and the list is looked at again. The command is given up to 4 minutes.
 
 ### Starting and stopping the engine
 
@@ -130,7 +130,7 @@ Untick *Containers* in **Settings > Plugins** to unload it. It can always unload
 | *Stopping Podman didn't work: podman-machine-default: VM does not exist (code 125)* | There is no Podman machine to stop or start, for example with a Podman remote client. Manage that engine yourself |
 | *... didn't work: it took too long* | The engine's command didn't finish within 4 minutes |
 | *Starting Docker is taking long. Use Look again in a while.* | The command worked, but the engine hadn't answered after 3 minutes. Choose *Look again* later |
-| *Starting \<name\> didn't work.* | `docker start` or `podman start` failed. The engine's reason isn't shown, as it writes it to its error output; run the command in a terminal to see it |
+| *Starting \<name\> didn't work: ... (code N)* | `docker start` or `podman start` failed; the engine's reason follows |
 | *Wait for Starting Docker to finish.* | Something is already being started or stopped. Wait for its banner |
 | A container is missing | Its name doesn't pass the [checks](#security), or it belongs to an engine context the CLI isn't pointed at. *Look again* |
 | *Its window couldn't be made.* (in **Settings > Plugins**) | The plugin couldn't start. Try loading it again |

@@ -268,10 +268,12 @@ void Act(const std::string& label, const std::string& done, const std::string& c
         std::string output;
         unsigned long code = 1;
         const bool ran =
-            engine ? RunDetached(cmd, 240000, code, &output) : plugin::RunAndRead(cmd, 240000, output, g_actJob, &code);
+            engine ? RunDetached(cmd, 240000, code, &output)
+                   : plugin::RunAndRead(cmd, 240000, output, g_actJob, &code, true);  // with its error output: the reason
         g_actOk = ran && code == 0;
-        // The engine's own reason, such as Podman's "podman-machine-default: VM does not exist (code 125)".
-        g_actOutput = engine && !g_actOk ? (ran ? EngineFailure(output, code) : "it took too long") : output;
+        // The engine's own reason, such as Podman's "podman-machine-default: VM does not exist (code 125)", or
+        // docker's "Error response from daemon: No such container: web (code 1)".
+        g_actOutput = !g_actOk ? (ran ? EngineFailure(output, code) : "it took too long") : output;
         g_mailbox.Post(kActed);
     });
 }

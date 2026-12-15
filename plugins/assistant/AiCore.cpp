@@ -260,7 +260,20 @@ std::string ModelsHeaders(Provider p, const std::string& key) {
 std::string RequestPath(const Request& r) {
     if (r.provider == Provider::Anthropic) return "/v1/messages";
     if (r.provider == Provider::Local) return r.base + "/v1/chat/completions";
-    return "/v1beta/models/" + r.model + ":streamGenerateContent?alt=sse";
+    // The model comes from settings.json or the model list: anything but a model id's characters is percent-encoded,
+    // so it can't reach another path, add a query or break the request line.
+    std::string model;
+    for (unsigned char c : r.model) {
+        if (std::isalnum(c) || c == '-' || c == '.' || c == '_') {
+            model.push_back(static_cast<char>(c));
+        } else {
+            static const char kHex[] = "0123456789ABCDEF";
+            model += '%';
+            model += kHex[c >> 4];
+            model += kHex[c & 15];
+        }
+    }
+    return "/v1beta/models/" + model + ":streamGenerateContent?alt=sse";
 }
 
 std::string RequestBody(const Request& r) {

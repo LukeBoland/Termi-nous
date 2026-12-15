@@ -1,4 +1,5 @@
 // The Git Bash plugin: a Git Bash tab, sessions of Git for Windows' bash, and a way to open one as administrator.
+#include <cctype>
 #include <string>
 #include <vector>
 
@@ -91,7 +92,20 @@ void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*))
     for (const Install& i : g_installs) {
         items.push_back({i.name, i.commandLine + (i.elevatable ? "  (elevatable)" : "")});
     }
-    items.push_back({"Admin shortcut", "Ctrl+Shift+G (New Git Bash as Administrator)"});
+    // The shortcut as set under Settings > Shortcuts ("keybindings"), or the default.
+    std::string keys = "ctrl+shift+g";
+    const Json keybindings = plugin::Setting("keybindings");
+    const Json& bound = keybindings["gitbash.admin"];
+    if (bound.isString() && !bound.asString().empty() && bound.asString().size() <= 40) keys = bound.asString();
+    std::string shown;
+    bool startOfPart = true;
+    for (char c : keys) {
+        if (static_cast<unsigned char>(c) < 0x20) continue;
+        shown.push_back(startOfPart ? static_cast<char>(std::toupper(static_cast<unsigned char>(c))) : c);
+        startOfPart = c == '+';
+    }
+    if (keys == "none") shown = "None";
+    items.push_back({"Admin shortcut", shown + " (New Git Bash as Administrator)"});
     const std::vector<std::pair<std::string, std::string>> actions = {
         {"rescan", "Rescan Git Bash"},
     };

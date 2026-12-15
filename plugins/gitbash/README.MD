@@ -57,7 +57,7 @@ The *Git Bash* page (`Ctrl+Alt+Space`, then *Git Bash* on the left) says *Auto-d
 |---|---|
 | *Detected Git Bash installs* | How many were found (0, 1 or 2) |
 | *Git Bash*, *Git Bash (for this user)* | Each one's command line, with *(elevatable)* after the one that can run as administrator |
-| *Admin shortcut* | *Ctrl+Shift+G (New Git Bash as Administrator)* |
+| *Admin shortcut* | The shortcut for *New Git Bash as Administrator*, as set under **Settings > Shortcuts** (*Ctrl+Shift+G* unless changed; *None* if removed) |
 
 Its button, ***Rescan Git Bash***, looks for Git for Windows again and updates the tab.
 
@@ -87,7 +87,6 @@ Untick *Git Bash* in **Settings > Plugins** to unload it. It can always unload a
 ## Limitations
 
 - **Only the two usual folders** are looked in; Git for Windows elsewhere isn't found.
-- **The *Admin shortcut* row** on the Settings page always says *Ctrl+Shift+G*, even if you have changed the shortcut.
 - **Untested** (see [remaining_tests.MD](../../remaining_tests.MD)): Windows' approval prompt for administrator shells, as the development PC has User Account Control turned off. No test covers a per-user install of Git for Windows.
 
 ## For developers

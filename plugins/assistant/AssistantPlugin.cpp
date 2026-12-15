@@ -1986,8 +1986,8 @@ void EditSettings() {
     t.Add(kStatic, L"", kIdKeyState, SS_LEFT, 64, 85, 196, 18);
     t.Add(kButton, L"&Forget the saved key", kIdForget, WS_TABSTOP | BS_PUSHBUTTON, 64, 105, 90, 14);
     t.Add(kStatic,
-          L"A key entered here is kept in Windows Credential Manager, never in settings.json. Without one, "
-          L"ANTHROPIC_API_KEY or GEMINI_API_KEY is used if set. What you send, and any terminal output you include "
+          L"A key entered here is kept in Credential Manager, never in settings.json. Without one, "
+          L"ANTHROPIC_API_KEY, GEMINI_API_KEY or GOOGLE_API_KEY is used if set. What you send, and any terminal output you include "
           L"(secrets masked), goes to the provider. With a local model, it goes only to the server named above.",
           kNoId, SS_LEFT, 10, 125, 250, 45);
     t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 148, 174, 54, 15);

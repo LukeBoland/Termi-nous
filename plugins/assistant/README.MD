@@ -156,7 +156,7 @@ Opened by *Settings* in the panel, *AI Assistant Settings...* in the command pal
 | *API key* | A new key for the chosen provider, hidden as you type. Leave it empty to keep the one you have. Spaces and line breaks at its end are taken off. |
 | Key status | *A key is saved in Windows Credential Manager.*, *A key is from the ANTHROPIC_API_KEY environment variable.* (or `GEMINI_API_KEY`, `GOOGLE_API_KEY`), *No key yet.*, or for a local model *No key: a server on this computer usually needs none.* |
 | *Forget the saved key* | Deletes the chosen provider's key from Credential Manager at once (not waiting for OK). Enabled only when one is saved there. |
-| Note | *A key entered here is kept in Windows Credential Manager, never in settings.json. Without one, ANTHROPIC_API_KEY or GEMINI_API_KEY is used if set. What you send, and any terminal output you include (secrets masked), goes to the provider. With a local model, it goes only to the server named above.* |
+| Note | *A key entered here is kept in Credential Manager, never in settings.json. Without one, ANTHROPIC_API_KEY, GEMINI_API_KEY or GOOGLE_API_KEY is used if set. What you send, and any terminal output you include (secrets masked), goes to the provider. With a local model, it goes only to the server named above.* |
 | *OK* | Checks a local model's server address, saves a key you entered, and saves the settings. |
 | *Cancel* | Closes without saving (a key typed is cleared). |
 
@@ -193,7 +193,7 @@ The assistant's settings are kept under `"assistant"` in `settings.json`, writte
 |---|---|---|---|
 | `provider` | string | `"anthropic"` | `"anthropic"` (Claude), `"gemini"` or `"local"`. Anything else is taken as `"anthropic"`. |
 | `anthropicModel` | string | none (`claude-opus-5-5` is used) | Claude's model id. |
-| `geminiModel` | string | none (picked from the key's models, then saved) | Gemini's model id, such as `gemini-flash-latest`. |
+| `geminiModel` | string | none (picked from the key's models, then saved) | Gemini's model id, such as `gemini-flash-latest`. Characters other than letters, digits, `.`, `-` and `_` are percent-encoded in the request, so it can only name a model. |
 | `localModel` | string | none (the served or first model, then saved) | A local model's id, as its server lists it, such as `llama3.2:latest`. |
 | `localServer` | string | none (looked for) | A local model's server address. Empty fields are left out when saved. |
 
