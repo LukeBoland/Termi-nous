@@ -26,6 +26,27 @@ int DrawnRows(const RectF& content, float cellHeight, int rows) {
     return drawn;
 }
 
+bool FindDrawnCursor(const Terminal& term, int64_t& line, int& col) {
+    if (term.cursorVisible()) return false;
+    int found = 0;
+    for (int row = 0; row < term.rows(); ++row) {
+        const int64_t abs = term.screenTop() + row;
+        const std::vector<Cell>& cells = term.GetLine(abs).cells;
+        const int n = std::min(term.cols(), static_cast<int>(cells.size()));
+        auto inverse = [&](int c) { return c >= 0 && c < n && (cells[static_cast<size_t>(c)].attrs & kInverse) != 0; };
+        for (int c = 0; c < n; ++c) {
+            if (!inverse(c) || (cells[static_cast<size_t>(c)].attrs & kWideSpacer)) continue;
+            // A wide character's spacer is part of it, not a neighbour.
+            const int right = (cells[static_cast<size_t>(c)].attrs & kWide) ? c + 2 : c + 1;
+            if (inverse(c - 1) || inverse(right)) continue;
+            if (++found > 1) return false;
+            line = abs;
+            col = c;
+        }
+    }
+    return found == 1;
+}
+
 PaneFont FontForPane(const Settings& cfg, const Profile& prof, double zoomDelta) {
     PaneFont f;
     f.face = prof.fontFace.empty() ? cfg.fontFace : prof.fontFace;

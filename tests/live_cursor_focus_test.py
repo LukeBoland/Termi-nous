@@ -5,13 +5,15 @@
 #   - a small window of the test's own takes the focus: the same cell now holds an empty box, its border lit and its
 #     inside the background;
 #   - the panel given the focus again: solid again;
-#   - a pane detached into its own window, the same in it.
+#   - a pane detached into its own window, the same in it;
+#   - a program that draws its own cursor (an inverse space, the real one hidden, as AI agents do): the same.
 #
 # The cursor's cell is found as the place where the focused and unfocused screenshots differ. This needs the panel in
 # front and the focus moved for real (Termi-nous and a tkinter window take turns), so it only runs when the PC is idle.
 #
 #   python tests\live_cursor_focus_test.py [profile, such as "Windows PowerShell"; Command Prompt by default]
 import ctypes
+import os
 import sys
 import time
 import tkinter
@@ -21,7 +23,16 @@ from handle_types import wait_until, windows_of
 from live_harness import Live, VK_CONTROL, VK_RETURN, VK_SHIFT, pane, user32
 
 VK_P = 0x50
-GWL_STYLE = -16
+AGENT = os.path.join(os.environ['TEMP'], 'tn_cursor_agent.py')
+# A stand-in for an AI agent's input box: the screen cleared, the real cursor hidden, "> hello" and an inverse space
+# after it; the cursor shown again when it ends.
+AGENT_SCRIPT = (
+    "import sys, time\n"
+    "sys.stdout.write('\\x1b[2J\\x1b[H\\x1b[?25l\\r\\n> hello\\x1b[7m \\x1b[27m')\n"
+    "sys.stdout.flush()\n"
+    "time.sleep(40)\n"
+    "sys.stdout.write('\\x1b[?25h\\r\\n')\n"
+)
 
 
 def idle_seconds():
@@ -188,8 +199,29 @@ def main():
                     t.check(focused == 'solid', 'detached window in front: a solid cursor', focused)
                     t.check(unfocused == 'hollow', 'another window in front: an empty box', unfocused)
                     t.check(again == 'hollow', 'and again after the focus came and went', again)
+
+            # A program that draws its own cursor, as Claude Code and Gemini CLI do: the real one hidden, and an
+            # inverse space where typing goes. Termi-nous draws that as an empty box too when it hasn't the keyboard.
+            if 'WSL' not in profile:
+                with open(AGENT, 'w', encoding='utf-8') as f:
+                    f.write(AGENT_SCRIPT)
+                user32.SetForegroundWindow(t.hwnd)
+                time.sleep(0.4)
+                t.send_text('python "%s"\r' % AGENT)
+                time.sleep(3.0)
+                found, problem = cursor_states(t, t.hwnd, other, 200)
+                t.check(bool(found), 'a program\'s own cursor is found', problem)
+                if found:
+                    box, focused, unfocused, again = found
+                    print('       its cursor at %s' % (box,), flush=True)
+                    t.check(focused == 'solid', 'the panel in front: the program\'s cursor is solid', focused)
+                    t.check(unfocused == 'hollow', 'another window in front: an empty box', unfocused)
+                    t.check(again == 'hollow', 'and again after the focus came and went', again)
+                t.shot('agent-cursor-unfocused')
         finally:
             other.close()
+            if os.path.exists(AGENT):
+                os.remove(AGENT)
     return 1 if t.failures else 0
 
 

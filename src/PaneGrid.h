@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "Terminal.h"
 #include "Workspace.h"
 
 namespace tn {
@@ -31,6 +32,13 @@ GridSize GridForContent(const RectF& content, float cellWidth, float cellHeight)
 // How many of `rows` rows, from the top of `content`, the renderer draws: those whose cells are inside it, with a
 // pixel's grace for rounding.
 int DrawnRows(const RectF& content, float cellHeight, int rows);
+
+// The cursor a program draws itself, when it has hidden the terminal's: AI agents' input boxes (Claude Code, Gemini
+// CLI) show it as one character in inverse video. Taken to be the only cell on the screen in inverse video with no
+// inverse neighbour on its line (a highlighted word or row is a run of several); none if the real cursor is shown, or
+// if there are none or several such cells. Its absolute line and column, for the renderer to draw as the real one is:
+// an empty box where typing doesn't go.
+bool FindDrawnCursor(const Terminal& term, int64_t& line, int& col);
 
 // The font a pane is drawn in: its profile's face and size (or else the settings'), the size plus the text size zoom
 // (Ctrl + and -).

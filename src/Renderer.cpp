@@ -1121,6 +1121,15 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
     const std::vector<ViewRow> view = pane->ViewRows();
     int cols = term.cols();
     int cursorRow = -1;
+    // A solid, blinking cursor only where typing goes: the active pane while the terminal has the keyboard.
+    const bool typingHere = isActive && state.keyboardFocus;
+    // Elsewhere, a cursor the program draws itself (as one character in inverse video, having hidden the real one)
+    // becomes an empty box too: that character drawn plainly, and the box around it below.
+    int64_t drawnCursorLine = -1;
+    int drawnCursorCol = -1;
+    if (!typingHere && pane->scrollOffset() == 0 && !FindDrawnCursor(term, drawnCursorLine, drawnCursorCol))
+        drawnCursorLine = -1;
+    auto isDrawnCursor = [&](int64_t abs, int col) { return abs == drawnCursorLine && col == drawnCursorCol; };
 
     // Only rows that fit are drawn; the panes are sized so that that is all of them (see PaneGrid.h).
     const int drawnRows = DrawnRows(content, cellHeight_, static_cast<int>(view.size()));
@@ -1165,7 +1174,7 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
             float x = content.left + col * cellWidth_;
             float w = spanCols * cellWidth_;
 
-            bool inv = (cell.attrs & kInverse) != 0;
+            bool inv = (cell.attrs & kInverse) != 0 && !isDrawnCursor(absLine, col);
             Color bgCode = inv ? cell.fg : cell.bg;
             if (pane->IsCellSelected(absLine, col)) {
                 brush_->SetColor(RgbToD2D(scheme.selection, 0.85f));
@@ -1225,7 +1234,7 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
             }
             float rx = content.left + runStart * cellWidth_;
             float rw = (col - runStart) * cellWidth_;
-            bool inv = (first.attrs & kInverse) != 0;
+            bool inv = (first.attrs & kInverse) != 0 && !isDrawnCursor(absLine, runStart);
             Color fgCode = inv ? first.bg : first.fg;
             brush_->SetColor(ResolveColor(fgCode, scheme, !inv, first.attrs));
             IDWriteTextFormat* fmt = (first.attrs & kBold) ? termBoldFormat_.Get() : termFormat_.Get();
@@ -1263,9 +1272,23 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
         haveCursorLine_ = true;
     }
 
-    // Cursor (drawn when at bottom of scrollback and cursor is visible), on the row its line is shown on.
-    // A solid, blinking block only where typing goes: the active pane while the terminal has the keyboard.
-    const bool typingHere = isActive && state.keyboardFocus;
+    // A program's own cursor, drawn plainly above: the empty box around it.
+    if (drawnCursorLine >= 0) {
+        for (int row = 0; row < drawnRows; ++row) {
+            if (view[static_cast<size_t>(row)].hidden > 0 || view[static_cast<size_t>(row)].line != drawnCursorLine)
+                continue;
+            const float cx = content.left + drawnCursorCol * cellWidth_;
+            const float cy = content.top + row * cellHeight_;
+            const Cell& c = term.GetLine(drawnCursorLine).cells[static_cast<size_t>(drawnCursorCol)];
+            const float w = ((c.attrs & kWide) ? 2 : 1) * cellWidth_;
+            brush_->SetColor(RgbToD2D(scheme.cursor, isActive ? 0.75f : 0.35f));
+            rt_->DrawRectangle(D2D1::RectF(cx, cy, cx + w, cy + cellHeight_), brush_.Get(), 1.5f);
+            break;
+        }
+    }
+
+    // Cursor (drawn when at bottom of scrollback and cursor is visible), on the row its line is shown on: solid and
+    // blinking where typing goes (typingHere), an empty box elsewhere.
     if (pane->scrollOffset() == 0 && cursorRow >= 0 && term.cursorVisible() && (!typingHere || state.cursorBlinkOn)) {
         float cx = content.left + term.cursorX() * cellWidth_;
         float cy = content.top + cursorRow * cellHeight_;

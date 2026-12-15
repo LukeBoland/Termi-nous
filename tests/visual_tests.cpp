@@ -142,6 +142,39 @@ static void TestDrawnRows() {
     CHECK(DrawnRows(content, 20.0f, 0) == 0);
 }
 
+// The cursor an AI agent draws itself (one character in inverse video, the real cursor hidden), found so that it can
+// be drawn as an empty box where typing doesn't go; highlighted words and rows aren't taken for it.
+static void TestFindDrawnCursor() {
+    int64_t line = -1;
+    int col = -1;
+    auto screen = [](const std::string& text) {
+        auto t = std::make_unique<Terminal>(40, 6);
+        t->Feed(text);
+        return t;
+    };
+    // Claude Code's input box: "> hello" with the caret on the "l" after it, the real cursor hidden.
+    auto agent = screen("\x1b[?25l\r\n> hel\x1b[7ml\x1b[27mo");
+    CHECK(FindDrawnCursor(*agent, line, col) && line == agent->screenTop() + 1 && col == 5);
+    // At the end of what is typed: an inverse space.
+    auto atEnd = screen("\x1b[?25l> hi\x1b[7m \x1b[27m");
+    CHECK(FindDrawnCursor(*atEnd, line, col) && col == 4);
+    // The real cursor shown: nothing to find (it is drawn as it is).
+    auto shown = screen("> hel\x1b[7ml\x1b[27mo");
+    CHECK(!FindDrawnCursor(*shown, line, col));
+    // A highlighted word or row is a run, not a cursor; the single cell beside it still is.
+    auto menu = screen("\x1b[?25l\x1b[7m Yes, proceed \x1b[27m\r\n No\r\n> a\x1b[7mb\x1b[27m");
+    CHECK(FindDrawnCursor(*menu, line, col) && line == menu->screenTop() + 2 && col == 3);
+    // Two single cells: which is the cursor can't be told, so neither is taken.
+    auto two = screen("\x1b[?25l\x1b[7ma\x1b[27m b \x1b[7mc\x1b[27m");
+    CHECK(!FindDrawnCursor(*two, line, col));
+    // None at all.
+    auto none = screen("\x1b[?25lplain text");
+    CHECK(!FindDrawnCursor(*none, line, col));
+    // A wide character in inverse video is one cell, its spacer no neighbour.
+    auto wide = screen("\x1b[?25l> \x1b[7m\xE4\xB8\xAD\x1b[27mx");
+    CHECK(FindDrawnCursor(*wide, line, col) && col == 2);
+}
+
 // ----------------------------------------------------------------------------------------------------------------
 // Splits
 
@@ -725,6 +758,7 @@ static void TestConPtyAgentThroughTextSizes() {
 
 int main() {
     TestDrawnRows();
+    TestFindDrawnCursor();
     TestGridFitsEveryPane();
     TestSplitPanesKeepThePrompt();
     TestPanesMeasuredInTheirOwnFont();
