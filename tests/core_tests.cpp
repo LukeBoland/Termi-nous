@@ -7312,6 +7312,27 @@ static void TestProductionAndRemoteTimezones() {
 
 static void TestCloudProfilesAndProduction() {
     using namespace tn::cloud;
+    {
+        // A saved Azure host is only the machine found when the resource groups agree (where both name one).
+        CloudHost h;
+        h.provider = Provider::Azure;
+        h.target = "web1";
+        h.resourceGroup = "rg-prod";
+        CloudTarget t;
+        t.provider = Provider::Azure;
+        t.targetId = "WEB1";
+        t.resourceGroup = "RG-PROD";
+        CHECK(MatchesHost(h, t));
+        t.resourceGroup = "rg-test";
+        CHECK(!MatchesHost(h, t));
+        t.resourceGroup.clear();
+        CHECK(MatchesHost(h, t));
+        t.provider = Provider::AwsSsm;
+        CHECK(!MatchesHost(h, t));
+        CloudSettings off;
+        off.azure = false;
+        CHECK(!ProviderEnabled(off, Provider::Azure) && ProviderEnabled(off, Provider::GcpIap));
+    }
     Json raw;
     CHECK(Json::Parse(R"({
         "hyperv": true, "awsSsm": true, "azure": true, "gcp": true,

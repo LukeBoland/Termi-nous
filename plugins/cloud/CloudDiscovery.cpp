@@ -97,17 +97,6 @@ bool PickAzureBastion(const AzureVm& vm, const std::vector<AzureBastionHost>& ba
     return false;
 }
 
-bool MatchesHost(const CloudHost& h, const CloudTarget& t) {
-    if (h.provider != t.provider) return false;
-    if (!h.target.empty() && LowerAscii(h.target) != LowerAscii(t.targetId)) return false;
-    if (!h.profile.empty() && !t.profile.empty() && LowerAscii(h.profile) != LowerAscii(t.profile)) return false;
-    if (!h.region.empty() && !t.region.empty() && LowerAscii(h.region) != LowerAscii(t.region)) return false;
-    if (h.provider == Provider::Azure && !h.resourceGroup.empty() && !t.resourceGroup.empty() &&
-        LowerAscii(h.resourceGroup) != LowerAscii(t.resourceGroup))
-        return false;
-    return !h.target.empty();
-}
-
 }  // namespace
 
 const char* ProviderName(Provider p) {
@@ -781,6 +770,27 @@ CloudTarget MakeSavedCloudTarget(const std::string& powershellExe, const std::st
         t.commandLine = GcpIapSessionCommand(gcloudExe, inst, eff);
     }
     return t;
+}
+
+bool ProviderEnabled(const CloudSettings& s, Provider p) {
+    switch (p) {
+        case Provider::HyperV: return s.hyperv;
+        case Provider::AwsSsm: return s.awsSsm;
+        case Provider::Azure: return s.azure;
+        case Provider::GcpIap: return s.gcp;
+    }
+    return false;
+}
+
+bool MatchesHost(const CloudHost& h, const CloudTarget& t) {
+    if (h.provider != t.provider) return false;
+    if (!h.target.empty() && LowerAscii(h.target) != LowerAscii(t.targetId)) return false;
+    if (!h.profile.empty() && !t.profile.empty() && LowerAscii(h.profile) != LowerAscii(t.profile)) return false;
+    if (!h.region.empty() && !t.region.empty() && LowerAscii(h.region) != LowerAscii(t.region)) return false;
+    if (h.provider == Provider::Azure && !h.resourceGroup.empty() && !t.resourceGroup.empty() &&
+        LowerAscii(h.resourceGroup) != LowerAscii(t.resourceGroup))
+        return false;
+    return !h.target.empty();
 }
 
 bool ApplyCloudMarkings(CloudTarget& target, const CloudSettings& settings, const CloudScope* scope) {

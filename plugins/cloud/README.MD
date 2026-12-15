@@ -30,6 +30,8 @@ Open the *Cloud & VMs* tab's menu (click the tab, or press its `Ctrl+Alt+F1` to 
 
 - **Each machine found**, as *+ New* and its name. Choosing one opens a session on it. A Production machine carries a **PROD** pill.
 - **Your saved hosts** (see [Saved hosts](#saved-hosts)), unless the same machine was found anyway.
+- ***No running VMs or cloud instances found***, when a look has finished with nothing to list. Choosing it looks again.
+- ***No Hyper-V or cloud CLIs (aws, az, gcloud) found, or all turned off***, when there is nothing to look with. Choosing it opens *Cloud & VMs*.
 - ***Look again***, or *Looking for VMs and cloud targets...* while a look is under way. It finds the tools again and asks each provider for its machines.
 - **A row for each provider that didn't answer** the last time: *Hyper-V didn't answer (check permissions)*, *AWS SSM didn't answer (check credentials)*, *Azure CLI didn't answer (run az login)* or *GCP CLI didn't answer (run gcloud auth login)*. Choosing one looks again.
 - ***Cloud Hosts, Profiles & Regions...***, which opens the [Cloud & VMs window](#the-cloud--vms-window).
@@ -98,7 +100,7 @@ A saved host is a machine you name yourself. It is listed in the tab even when i
 
 When a found machine matches a saved host (the same provider and target, and the same profile, region and, for Azure, resource group where both are given), the found one is listed, with the saved host's Production mark, timezone and name.
 
-Saved hosts are listed whether or not their provider is turned on in settings.json.
+A saved host isn't listed while its provider is turned off in settings.json.
 
 ### Production and timezones
 
@@ -136,6 +138,8 @@ Opened by *Cloud Hosts, Profiles & Regions...* (in the tab's menu or the command
 | *AWS region* / *Location* / *GCP zone* | The region (`--region`), the Azure location, or the GCP zone. Required for GCP, optional otherwise. Greyed out for Hyper-V |
 | *Resource group* | The Azure VM's resource group. Required for Azure, greyed out for the others |
 | *User* | The Azure user name (`--username` through Bastion, `--local-user` with `az ssh vm`). Greyed out except for Azure |
+| *Bastion* | The Azure Bastion host to go through for this machine (`bastion`), instead of `azureBastion` or one found in its resource group. Greyed out except for Azure |
+| *Resource ID* | The Azure VM's full resource ID (`/subscriptions/...`, `resourceId`), which Bastion sessions need. Filled in by *Mark Found...*. Greyed out except for Azure |
 | *Timezone* | Pick from the list or type one: an IANA name such as `Europe/London`, a Windows time zone name, or a UTC offset such as `UTC+9`. Empty for none |
 | *Auto* | Fills in *Timezone* from the region or zone, for the common AWS, Azure and GCP regions. When it doesn't know the region it says *No automatic timezone mapping found for that region. Pick or type one.* Greyed out for Hyper-V |
 | *Production system (show warning banner)* | Marks the host as Production |
@@ -183,7 +187,7 @@ Everything is kept under the `cloud` key of `%APPDATA%\Termi-nous\settings.json`
 | `azureAuthType` | string | `"ssh-key"` | `--auth-type` for Bastion: `"ssh-key"`, `"AAD"` or `"password"` (any case) |
 | `azureUser` | string | none | The user name for Azure sessions, when a saved host doesn't give one |
 | `gcpProject` | string | none | `--project=` for GCP when there are no GCP scopes, and for saved GCP hosts without one |
-| `gcpZone` | string | none | Kept and shown on the Settings page, but not used when looking for instances or opening sessions |
+| `gcpZone` | string | none | A zone (`us-central1-a`) or region (`us-central1`): with no GCP scopes, only instances in it are listed. Saved hosts and sessions use each instance's own zone |
 | `scopes` | array | none | Scopes (below) |
 | `hosts` | array | none | Saved hosts (below) |
 
@@ -323,8 +327,7 @@ The host and scope editors refuse a value with one of these:
 
 - **Only running machines** are found. A stopped machine can be listed only as a saved host, and the plugin can't start or stop machines.
 - **No Hyper-V on other computers:** only the Hyper-V of this PC (`vmconnect localhost`).
-- **Most settings are in the file only:** turning providers on and off, `hypervMode`, the default AWS profile and region, the GCP project and the Azure Bastion, auth type and user have no fields in the Cloud & VMs window.
-- **`gcpZone` does nothing** beyond showing on the Settings page.
+- **Most settings are in the file only:** turning providers on and off, `hypervMode`, the default AWS profile and region, the GCP project and zone, and the global Azure Bastion, auth type and user have no fields in the Cloud & VMs window (a saved host's own Bastion and resource ID do).
 - **Azure scopes** don't change the Bastion host, resource group or user; those come from the saved host or the global settings.
 - **Each provider waits for the one before it:** looking goes through Hyper-V, AWS, Azure and GCP in turn, and through each scope in turn, up to 15 seconds each.
 - **Errors aren't shown:** a CLI that fails is only reported as *didn't answer*; its own error message isn't read.

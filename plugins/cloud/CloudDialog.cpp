@@ -17,7 +17,7 @@ enum : WORD {
     // Host editor
     kIdProvider = 140, kIdName, kIdTarget, kIdProfile, kIdRegion, kIdResourceGroup, kIdUser,
     kIdTimezone, kIdSuggestTz, kIdProduction,
-    kIdProfileLabel, kIdRegionLabel, kIdRgLabel, kIdUserLabel,
+    kIdProfileLabel, kIdRegionLabel, kIdRgLabel, kIdUserLabel, kIdBastion, kIdResourceId,
     // Main settings window
     kIdHosts = 300, kIdHostAdd, kIdHostEdit, kIdHostRemove, kIdMarkDiscovered,
     kIdScopes = 320, kIdScopeAdd, kIdScopeEdit, kIdScopeRemove,
@@ -36,7 +36,7 @@ struct HostEditor {
 
     bool Run(HWND owner) {
         TemplateBuilder t(index < 0 ? L"Add Cloud / VM Host" : L"Edit Cloud / VM Host",
-                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 260, 212);
+                          WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 260, 248);
         const DWORD combo = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST;
         const DWORD editCombo = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWN | CBS_AUTOHSCROLL;
         t.Add(kStatic, L"Pro&vider:", kNoId, SS_LEFT, 10, 12, 62, 9);
@@ -53,13 +53,19 @@ struct HostEditor {
         t.Add(kEditBox, L"", kIdResourceGroup, WS_TABSTOP | ES_AUTOHSCROLL, 76, 100, 174, 13, WS_EX_CLIENTEDGE);
         t.Add(kStatic, L"&User:", kIdUserLabel, SS_LEFT, 10, 120, 62, 9);
         t.Add(kEditBox, L"", kIdUser, WS_TABSTOP | ES_AUTOHSCROLL, 76, 118, 174, 13, WS_EX_CLIENTEDGE);
-        t.Add(kStatic, L"Time&zone:", kNoId, SS_LEFT, 10, 138, 62, 9);
-        t.Add(kComboBox, L"", kIdTimezone, editCombo, 76, 136, 124, 120);
-        t.Add(kButton, L"&Auto", kIdSuggestTz, WS_TABSTOP | BS_PUSHBUTTON, 204, 135, 46, 14);
-        t.Add(kButton, L"P&roduction system (show warning banner)", kIdProduction, WS_TABSTOP | BS_AUTOCHECKBOX,
-              10, 158, 240, 11);
-        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 138, 188, 54, 15);
-        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 196, 188, 54, 15);
+        // Azure only: the Bastion to go through (else the global one, or the one found in the VM's network), and the
+        // VM's full resource ID, which Bastion sessions use.
+        t.Add(kStatic, L"&Bastion:", kNoId, SS_LEFT, 10, 138, 62, 9);
+        t.Add(kEditBox, L"", kIdBastion, WS_TABSTOP | ES_AUTOHSCROLL, 76, 136, 174, 13, WS_EX_CLIENTEDGE);
+        t.Add(kStatic, L"Resource &ID:", kNoId, SS_LEFT, 10, 156, 62, 9);
+        t.Add(kEditBox, L"", kIdResourceId, WS_TABSTOP | ES_AUTOHSCROLL, 76, 154, 174, 13, WS_EX_CLIENTEDGE);
+        t.Add(kStatic, L"Time&zone:", kNoId, SS_LEFT, 10, 174, 62, 9);
+        t.Add(kComboBox, L"", kIdTimezone, editCombo, 76, 172, 124, 120);
+        t.Add(kButton, L"&Auto", kIdSuggestTz, WS_TABSTOP | BS_PUSHBUTTON, 204, 171, 46, 14);
+        t.Add(kButton, L"Production s&ystem (show warning banner)", kIdProduction, WS_TABSTOP | BS_AUTOCHECKBOX,
+              10, 194, 240, 11);
+        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 138, 224, 54, 15);
+        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 196, 224, 54, 15);
         return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
@@ -115,6 +121,8 @@ struct HostEditor {
         EnableWindow(GetDlgItem(hwnd, kIdSuggestTz), isCloud);
         EnableWindow(GetDlgItem(hwnd, kIdResourceGroup), isAzure);
         EnableWindow(GetDlgItem(hwnd, kIdUser), isAzure);
+        EnableWindow(GetDlgItem(hwnd, kIdBastion), isAzure);
+        EnableWindow(GetDlgItem(hwnd, kIdResourceId), isAzure);
     }
 
     void OnInit() {
@@ -132,6 +140,8 @@ struct HostEditor {
         SetText(hwnd, kIdRegion, host.region);
         SetText(hwnd, kIdResourceGroup, host.resourceGroup);
         SetText(hwnd, kIdUser, host.user);
+        SetText(hwnd, kIdBastion, host.bastion);
+        SetText(hwnd, kIdResourceId, host.resourceId);
         for (const std::string& tz : CommonTimezones())
             SendDlgItemMessageW(hwnd, kIdTimezone, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(tz).c_str()));
         SetText(hwnd, kIdTimezone, host.timezone);
@@ -140,7 +150,7 @@ struct HostEditor {
     }
 
     void OnOk() {
-        CloudHost h = host;  // preserves optional resourceId / bastion when editing a marked discovered host
+        CloudHost h = host;
         h.provider = SelectedProvider();
         h.name = GetText(hwnd, kIdName);
         h.target = GetText(hwnd, kIdTarget);
@@ -148,6 +158,8 @@ struct HostEditor {
         h.region = h.provider == Provider::HyperV ? std::string() : GetText(hwnd, kIdRegion);
         h.resourceGroup = h.provider == Provider::Azure ? GetText(hwnd, kIdResourceGroup) : std::string();
         h.user = h.provider == Provider::Azure ? GetText(hwnd, kIdUser) : std::string();
+        h.bastion = h.provider == Provider::Azure ? GetText(hwnd, kIdBastion) : std::string();
+        h.resourceId = h.provider == Provider::Azure ? GetText(hwnd, kIdResourceId) : std::string();
         h.timezone = GetText(hwnd, kIdTimezone);
         h.production = IsDlgButtonChecked(hwnd, kIdProduction) == BST_CHECKED;
         if (h.name.empty()) h.name = h.target;

@@ -152,13 +152,11 @@ void RebuildShown() {
     appendDiscovered(g_found.gcp);
 
     // Append saved Cloud/VM hosts that are not already represented in the discovered targets.
+    // A provider turned off in settings has none of its saved hosts listed either.
     for (const CloudHost& h : g_settings.hosts) {
-        const bool alreadyDiscovered = std::any_of(g_shown.begin(), g_shown.end(), [&](const CloudTarget& t) {
-            if (t.provider != h.provider || LowerAscii(t.targetId) != LowerAscii(h.target)) return false;
-            if (!h.profile.empty() && !t.profile.empty() && LowerAscii(h.profile) != LowerAscii(t.profile)) return false;
-            if (!h.region.empty() && !t.region.empty() && LowerAscii(h.region) != LowerAscii(t.region)) return false;
-            return true;
-        });
+        if (!ProviderEnabled(g_settings, h.provider)) continue;
+        const bool alreadyDiscovered =
+            std::any_of(g_shown.begin(), g_shown.end(), [&](const CloudTarget& t) { return MatchesHost(h, t); });
         if (alreadyDiscovered) continue;
         CloudTarget saved = MakeSavedCloudTarget(psExe, vmcExe, awsExe, azExe, gcloudExe, h, g_settings);
         if (!saved.commandLine.empty()) g_shown.push_back(std::move(saved));
@@ -288,10 +286,14 @@ void Look() {
             if (scopes.empty()) {
                 std::string output;
                 unsigned long code = 1;
+                // gcpZone, a zone (us-central1-a) or a region (us-central1), narrows the list as a scope's does.
+                const std::string zoneFilter = LowerAscii(settings.gcpZone);
                 const std::wstring cmd = Utf8ToWide(GcpInstancesListCommand(gcloudExe, settings));
                 if (plugin::RunAndRead(cmd, kProbeTimeoutMs, output, job, &code) && code == 0) {
                     res.gcp.answered = true;
                     for (const GcpInstance& inst : ParseGcpInstances(output)) {
+                        const std::string z = LowerAscii(inst.zone);
+                        if (!zoneFilter.empty() && z != zoneFilter && z.rfind(zoneFilter + "-", 0) != 0) continue;
                         CloudTarget t = MakeGcpIapTarget(gcloudExe, inst, settings, false);
                         ApplyCloudMarkings(t, settings, nullptr);
                         res.gcp.targets.push_back(std::move(t));
@@ -431,8 +433,17 @@ void SectionMenu(const char* section, void* context, void (*add)(void*, const Tn
             const TnMenuItem item{"refresh", "GCP CLI didn't answer (run gcloud auth login)", nullptr};
             add(context, &item);
         }
+        // The section's own "nothing found" text only shows on a menu with no rows, and this one always has some.
+        if (g_shown.empty() && g_looked && !g_busy) {
+            const TnMenuItem none{"refresh", "No running VMs or cloud instances found", nullptr};
+            add(context, &none);
+        }
         const TnMenuItem refresh{"refresh", g_busy ? "Looking for VMs and cloud targets..." : "Look again", nullptr};
         add(context, &refresh);
+    }
+    if (!g_tools.AnyEnabled(g_settings)) {
+        const TnMenuItem none{"settings", "No Hyper-V or cloud CLIs (aws, az, gcloud) found, or all turned off", nullptr};
+        add(context, &none);
     }
     const TnMenuItem manage{"settings", "Cloud Hosts, Profiles & Regions...", nullptr};
     add(context, &manage);

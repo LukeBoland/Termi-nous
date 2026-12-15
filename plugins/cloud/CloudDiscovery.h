@@ -206,6 +206,12 @@ CloudTarget MakeSavedCloudTarget(const std::string& powershellExe, const std::st
 
 // Applies matching CloudScope and CloudHost markings (production flag, timezone, profile/region) to a discovered target.
 // Returns true if a saved CloudHost matched this target (so the caller can avoid listing a duplicate).
+// Whether a saved host is the machine a target is: same provider and target, and the same profile, region and (Azure)
+// resource group where both name one.
+bool MatchesHost(const CloudHost& h, const CloudTarget& t);
+// Whether looking for (and listing) a provider's machines is turned on.
+bool ProviderEnabled(const CloudSettings& s, Provider p);
+
 bool ApplyCloudMarkings(CloudTarget& target, const CloudSettings& settings, const CloudScope* scope = nullptr);
 
 }  // namespace tn::cloud
