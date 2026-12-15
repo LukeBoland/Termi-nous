@@ -48,7 +48,7 @@ constexpr GamePreset kPresets[] = {
 int PresetIndex(const std::string& game) {
     for (size_t i = 0; i < std::size(kPresets); ++i)
         if (game == kPresets[i].id) return static_cast<int>(i);
-    return 0;
+    return -1;
 }
 
 std::string PresetIdAt(int index) {
@@ -105,6 +105,12 @@ struct ServerEditor {
     const std::vector<RconServer>* all = nullptr;
     int index = -1;
     HWND hwnd = nullptr;
+    std::string ownGame;  // a game settings.json names that the list doesn't offer, kept as it is
+
+    std::string GameAt(int sel) const {
+        if (!ownGame.empty() && sel == static_cast<int>(std::size(kPresets))) return ownGame;
+        return PresetIdAt(sel);
+    }
 
     bool Run(HWND owner) {
         TemplateBuilder t(index < 0 ? L"Add RCON Server" : L"Edit RCON Server",
@@ -167,7 +173,17 @@ struct ServerEditor {
         SendDlgItemMessageW(hwnd, kIdPort, EM_LIMITTEXT, 5, 0);
         for (const GamePreset& gp : kPresets)
             SendDlgItemMessageW(hwnd, kIdGame, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(gp.label));
-        SendDlgItemMessageW(hwnd, kIdGame, CB_SETCURSEL, static_cast<WPARAM>(PresetIndex(server.game)), 0);
+        int preset = PresetIndex(server.game);
+        if (preset < 0 && !server.game.empty()) {
+            ownGame = server.game;
+            std::wstring label = Utf8ToWide(ownGame.substr(0, 40));
+            for (wchar_t& c : label)
+                if (c < 0x20 || c == 0x7F) c = L' ';
+            label += L" (from settings.json)";
+            SendDlgItemMessageW(hwnd, kIdGame, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+            preset = static_cast<int>(std::size(kPresets));
+        }
+        SendDlgItemMessageW(hwnd, kIdGame, CB_SETCURSEL, static_cast<WPARAM>(preset < 0 ? 0 : preset), 0);
         SetText(hwnd, kIdName, server.name);
         SetText(hwnd, kIdHost, server.host);
         SetText(hwnd, kIdPort, std::to_string(server.port));
@@ -185,7 +201,7 @@ struct ServerEditor {
         const int sel = static_cast<int>(SendDlgItemMessageW(hwnd, kIdGame, CB_GETCURSEL, 0, 0));
         const int curPort = std::atoi(GetText(hwnd, kIdPort).c_str());
         if (curPort == 0 || curPort == 25575 || curPort == 27015)
-            SetText(hwnd, kIdPort, std::to_string(DefaultPortForGame(PresetIdAt(sel))));
+            SetText(hwnd, kIdPort, std::to_string(DefaultPortForGame(GameAt(sel))));
     }
 
     void OnOk() {
@@ -194,7 +210,7 @@ struct ServerEditor {
         s.host = GetText(hwnd, kIdHost);
         s.port = std::atoi(GetText(hwnd, kIdPort).c_str());
         const int sel = static_cast<int>(SendDlgItemMessageW(hwnd, kIdGame, CB_GETCURSEL, 0, 0));
-        s.game = PresetIdAt(sel);
+        s.game = GameAt(sel);
         s.colorCodes = IsDlgButtonChecked(hwnd, kIdColorCodes) == BST_CHECKED;
         s.passwordFrom = GetText(hwnd, kIdPasswordFrom);
         s.timezone = GetText(hwnd, kIdTimezone);

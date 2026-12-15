@@ -1,6 +1,7 @@
 // The RCON plugin: interactive Source RCON game server consoles (Minecraft Java, Valve Source, CS2, Factorio, Ark,
 // Palworld, etc.) inside Termi-nous terminal panes, with command history, colour-code translation, saved credentials,
 // Production warnings, and remote timezone display.
+#include <algorithm>
 #include <cstdlib>
 #include <memory>
 #include <set>
@@ -52,20 +53,26 @@ std::set<Running*> g_running;
 
 bool ParseVariantTarget(const std::string& variant, std::string& host, int& port) {
     if (variant.empty()) return false;
+    auto digits = [](const std::string& p) {
+        return !p.empty() && p.size() <= 5 && std::all_of(p.begin(), p.end(), [](char c) { return c >= '0' && c <= '9'; });
+    };
     port = 25575;
     if (variant.front() == '[') {
         const size_t close = variant.find(']');
         if (close == std::string::npos || close == 1) return false;
-        host = variant.substr(1, close - 1);
+        host = variant.substr(0, close + 1);  // the brackets stay: that's how an IPv6 host is checked and saved
         if (close + 1 < variant.size()) {
-            if (variant[close + 1] != ':') return false;
+            if (variant[close + 1] != ':' || !digits(variant.substr(close + 2))) return false;
             port = std::atoi(variant.substr(close + 2).c_str());
         }
     } else {
         const size_t colon = variant.rfind(':');
         if (colon != std::string::npos && variant.find(':') == colon) {
             host = variant.substr(0, colon);
+            if (!digits(variant.substr(colon + 1))) return false;
             port = std::atoi(variant.substr(colon + 1).c_str());
+        } else if (colon != std::string::npos) {
+            host = "[" + variant + "]";  // a bare IPv6 address, with no port
         } else {
             host = variant;
         }

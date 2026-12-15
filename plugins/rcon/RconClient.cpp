@@ -22,6 +22,35 @@ std::string NormalizeCrlf(const std::string& in) {
     return out;
 }
 
+constexpr int kConnectSeconds = 10;  // for each of the host's addresses
+constexpr int kSignInSeconds = 15;
+
+// connect() with a time limit, given up early when the pane is closed. The socket is blocking again afterwards.
+bool ConnectWithin(SOCKET s, const sockaddr* addr, int len, int seconds, const std::atomic<bool>& stopping) {
+    u_long nonBlocking = 1;
+    if (ioctlsocket(s, FIONBIO, &nonBlocking) != 0) return false;
+    bool ok = connect(s, addr, len) == 0;
+    if (!ok && WSAGetLastError() == WSAEWOULDBLOCK) {
+        for (int slice = 0; slice < seconds * 4 && !stopping; ++slice) {
+            fd_set writable, failed;
+            FD_ZERO(&writable);
+            FD_ZERO(&failed);
+            FD_SET(s, &writable);
+            FD_SET(s, &failed);
+            timeval tv{0, 250000};
+            const int n = select(0, nullptr, &writable, &failed, &tv);
+            if (n < 0 || FD_ISSET(s, &failed)) break;
+            if (n > 0 && FD_ISSET(s, &writable)) {
+                ok = true;
+                break;
+            }
+        }
+    }
+    nonBlocking = 0;
+    ioctlsocket(s, FIONBIO, &nonBlocking);
+    return ok && !stopping;
+}
+
 std::string StripBrackets(const std::string& h) {
     if (h.size() >= 2 && h.front() == '[' && h.back() == ']') return h.substr(1, h.size() - 2);
     return h;
@@ -102,14 +131,22 @@ void RconClient::Write(const char* data, size_t size) {
     for (size_t i = 0; i < size; ++i) {
         const char ch = data[i];
         // Handle arrow-key escape sequences for command history (Up: ESC [ A, Down: ESC [ B).
+        // Other keys' sequences (Home, Delete, F5, Ctrl+Left...) are read to their end and dropped, so none of their
+        // bytes lands in the command line.
         if (!escBuf_.empty()) {
             escBuf_.push_back(ch);
-            if (escBuf_.size() == 2 && ch != '[') {
-                escBuf_.clear();
+            if (escBuf_.size() == 2) {
+                if (ch != '[' && ch != 'O') escBuf_.clear();
                 continue;
             }
-            if (escBuf_.size() >= 3) {
-                const char dir = escBuf_[2];
+            const bool finalByte = ch >= 0x40 && ch <= 0x7E;
+            const bool ss3 = escBuf_[1] == 'O';
+            if (!finalByte && !ss3) {
+                if (escBuf_.size() > 32) escBuf_.clear();
+                continue;
+            }
+            {
+                const char dir = escBuf_.size() == 3 ? escBuf_[2] : 0;
                 escBuf_.clear();
                 if ((dir == 'A' || dir == 'B') && !history_.empty()) {
                     const int n = static_cast<int>(history_.size());
@@ -199,7 +236,7 @@ void RconClient::Run() {
     for (addrinfo* a = list; a && !stopping_; a = a->ai_next) {
         s = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
         if (s == INVALID_SOCKET) continue;
-        if (connect(s, a->ai_addr, static_cast<int>(a->ai_addrlen)) == 0) break;
+        if (ConnectWithin(s, a->ai_addr, static_cast<int>(a->ai_addrlen), kConnectSeconds, stopping_)) break;
         closesocket(s);
         s = INVALID_SOCKET;
     }
@@ -232,11 +269,21 @@ void RconClient::Run() {
         return;
     }
 
+    // A server that takes the connection but never answers the sign-in would leave the pane waiting for good.
+    DWORD signInLimit = kSignInSeconds * 1000;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&signInLimit), sizeof(signInLimit));
+
     PacketDecoder decoder;
     char buf[4096];
     int exitCode = 0;
     while (!stopping_) {
         const int n = recv(s, buf, sizeof(buf), 0);
+        if (n < 0 && !authed_ && !stopping_ && WSAGetLastError() == WSAETIMEDOUT) {
+            Emit("\x1b[91mThe server didn't answer the sign-in within " + std::to_string(kSignInSeconds) +
+                 " seconds. Check that the port is the RCON port.\x1b[0m\r\n");
+            exitCode = 1;
+            break;
+        }
         if (n <= 0) break;
         std::vector<Packet> packets;
         if (!decoder.Feed(buf, static_cast<size_t>(n), packets)) {
@@ -255,6 +302,8 @@ void RconClient::Run() {
                     break;
                 }
                 authed_ = true;
+                DWORD noLimit = 0;  // a command's answer may take as long as it takes
+                setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&noLimit), sizeof(noLimit));
                 Emit("\x1b[92mAuthenticated to " + server_.name + ".\x1b[0m Type commands or 'quit' to close.\r\n");
                 EmitPrompt();
             } else {

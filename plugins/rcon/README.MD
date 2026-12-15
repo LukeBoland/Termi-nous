@@ -213,10 +213,11 @@ Your saved servers stay in `settings.json` and come back when you tick it again.
 | Message | Where | What it means and what to do |
 |---|---|---|
 | *Could not resolve host "...".* | Pane | The host name wasn't found. Check its spelling and DNS |
-| *Could not connect to host:port.* | Pane | Nothing answered on that port: the server is down, RCON is off, the port is wrong, or a firewall is in the way. Windows can take about 20 seconds to give up |
+| *Could not connect to host:port.* | Pane | Nothing answered on that port: the server is down, RCON is off, the port is wrong, or a firewall is in the way. It gives up after 10 seconds for each address the host name has |
 | *RCON authentication failed (wrong password).* | Pane | The server refused the password. Check it, and the entry *Password from* names |
 | *Failed to send RCON authentication.* | Pane | The connection broke while signing in |
 | *Failed to send command (connection closed).* | Pane | The connection broke; the command wasn't sent |
+| *The server didn't answer the sign-in within 15 seconds.* | Pane | The port takes connections but isn't speaking RCON, or the server is stuck. Check that the port is the RCON port |
 | *Invalid RCON packet length (N).* | Pane | The server sent something that isn't Source RCON. Check that the port is the RCON port, not the game's port |
 | *RCON receive buffer exceeded limit.* | Pane | The server sent more than 2 MiB without finishing a packet |
 | *Winsock initialization failed.* | Pane | Windows' networking couldn't start |
@@ -238,15 +239,14 @@ Your saved servers stay in `settings.json` and come back when you tick it again.
 
 ## Limitations
 
-- **IPv6 in *RCON Connection*.** An IPv6 address typed there (`[::1]:25575`) is refused, because the brackets are taken off before the host is checked. Save the server with the address in brackets under *Host* instead.
-- **No timeouts.** Connecting waits as long as Windows does, and a server that never answers the sign-in leaves the pane waiting; close the tab.
+- **Time limits.** Connecting gives up after 10 seconds for each of the host's addresses, and a server that doesn't answer the sign-in within 15 seconds is disconnected. Once signed in there is no limit: a command's answer may take as long as it takes.
 - **Multi-packet answers are not joined.** Each packet is printed as it arrives, with a prompt after it, so a long answer split by the server shows the prompt between its parts.
 - **Simple line editing.** Only `Backspace`, `Up`, `Down`, `Ctrl+C` and `Ctrl+D` edit the line; there is no cursor movement or completion. Command history lasts only as long as the session.
-- **The *Game* list.** It offers four games. A `game` written by hand as something else (such as `cs2` or `ark`, which do give port `27015`) shows as *Minecraft / Palworld* in the editor, and is saved as `minecraft` if the server is edited and saved.
+- **The *Game* list.** It offers four games. A `game` written by hand as something else (such as `cs2` or `ark`, which give port `27015`) is added to the list as *cs2 (from settings.json)* and kept when the server is saved.
 - **Ad-hoc connections** (*RCON Connection*) always ask for the password and can't be marked as production.
 - `Delete` and *Remove* in the list don't ask; *Cancel* undoes them.
 
-Not yet tested: [remaining_tests.MD](../../remaining_tests.MD) lists nothing for RCON, but there is no live test of the plugin, and [progress.MD](../../progress.MD) records none: the client against a real game server (Minecraft, Source, Factorio, Ark, Palworld), the dialogs, saved passwords read at connect, the keys in the pane, and long or multi-packet answers have only the unit tests and fuzzing below behind them.
+`tests/live_rcon_test.py` runs Termi-nous against stand-in servers: an IPv6 *RCON Connection*, a command typed with other keys pressed in it, a server that never answers the sign-in, and a hand-written `game` kept by the editor. Not yet tested: the client against a real game server (Minecraft, Source, Factorio, Ark, Palworld), saved passwords read at connect, and long or multi-packet answers, which have only the unit tests and fuzzing below behind them.
 
 ## For developers
 
