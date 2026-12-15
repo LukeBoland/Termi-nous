@@ -15,7 +15,7 @@ It is the plugin `dosbox.dll`, listed as *DOSBox* in **Settings > Plugins**. It 
 | DOSBox-X | `%ProgramFiles%\DOSBox-X\dosbox-x.exe`, `%SystemDrive%\DOSBox-X\dosbox-x.exe`, `%LOCALAPPDATA%\Programs\DOSBox-X\dosbox-x.exe` |
 | DOSBox | `%ProgramFiles(x86)%\DOSBox-0.74-3\DOSBox.exe`, `%ProgramFiles(x86)%\DOSBox-0.74\DOSBox.exe`, `%ProgramFiles%\DOSBox-0.74-3\DOSBox.exe` |
 
-  Then in Windows' list of installed programs (for all users and for you, 64- and 32-bit): an entry whose name has `DOSBox` in it is taken as DOSBox Staging if the name has `Staging`, DOSBox-X if it has `DOSBox-X`, and DOSBox otherwise, using the program its icon points to. Last, `dosbox-x.exe` and `dosbox.exe` on the `PATH` (as DOSBox-X and DOSBox).
+  Then in Windows' list of installed programs (for all users and for you, 64- and 32-bit): an entry whose name has `DOSBox` in it is taken as DOSBox Staging if the name has `Staging`, DOSBox-X if it has `DOSBox-X`, and DOSBox otherwise, using the program its icon points to, if that is a `dosbox*.exe` (any program can add an entry to that list, so nothing else is run). Last, `dosbox-x.exe` and `dosbox.exe` on the `PATH` (as DOSBox-X and DOSBox).
 
 - A copy that is in none of these places can be named in `settings.json` under `emulators` (see [Settings](#settings)).
 
@@ -173,7 +173,7 @@ Buttons:
 
 - *Add DOSBox Game...*: opens [Add a DOSBox Game](#add-a-dosbox-game).
 - *Disable Pane Embed* / *Enable Pane Embed*: turns `embed` off or on, and saves it, keeping the rest of `dosbox`.
-- *Rescan Emulators*: looks for DOSBox again (after installing one, for example) and updates the tab.
+- *Rescan Emulators*: looks for DOSBox again (after installing one, for example), reads the ones named under `emulators` again, and updates the tab.
 
 ## Files and programs
 
@@ -183,7 +183,7 @@ Buttons:
 
 ## Security
 
-- **What runs:** only a DOSBox found in the places listed under [Requirements](#requirements), or a program you name under `emulators`. A DOSBox found through Windows' list of installed programs is the program that entry's icon points to, so an installed-program entry with `DOSBox` in its name decides what is started for it.
+- **What runs:** only a DOSBox found in the places listed under [Requirements](#requirements), or a program you name under `emulators`. A DOSBox found through Windows' list of installed programs is the program that entry's icon points to, and only if its file name is `dosbox*.exe`, since any program can add an entry with `DOSBox` in its name.
 - **Command lines:** a path or command can't hold a double quote or a control character, so it can't end DOSBox's `MOUNT` quoting or add arguments of its own; each argument is quoted as Windows programs read them back.
 - **What DOSBox can reach:** the folder mounted as `C:` and any drives a game mounts. DOS commands run inside DOSBox, not in Windows.
 - **Closing:** each DOSBox is in a Windows job that ends it when Termi-nous closes, so none is left running.
@@ -219,7 +219,6 @@ Untick *DOSBox* in **Settings > Plugins** to unload it at once. Termi-nous close
 - **Add a DOSBox Game** saves a name, a folder, commands and `exitAfter` only; a configuration file, other drives and a DOSBox of its own are written in `settings.json`.
 - **Commands and paths** can't hold double quotes.
 - **One copy of each kind** is used: the first found of Staging, DOSBox-X and DOSBox (or the one named with that id under `emulators`).
-- **Rescan Emulators** looks only in the places it finds DOSBox by itself: DOSBox copies named under `emulators` drop out of the tab until the settings are read again (*Reload settings.json*, or a change in Settings).
 - **Not yet tested** (from [remaining_tests.MD](../../remaining_tests.MD)): an emulator started in the session's folder and with *Choose a folder...*, and the folder remembered (a recent folder is tested); *Add a game...* and the game it saves; the plugin unloaded while DOSBox runs. In its pane: the keyboard going to it when its pane becomes the active one by `Alt`+arrow rather than a click; the mouse captured inside it; resizing its pane by dragging the divider; DOSBox-X's picture keeping its proportions (it stretches to the pane); full screen (`Alt+Enter`) once popped out; the panel sliding away and back with it in view (auto-hide on); a configuration file, CD images and folders as CD-ROM drives; two DOSBox panes side by side; DOSBox's audio.
 
 ## For developers

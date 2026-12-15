@@ -60,7 +60,7 @@ When a session opens, the pane prints a grey line such as `VNC to lab:1. Closing
 
 ### View-only hosts
 
-A host with *View only* ticked shows the screen but sends nothing: no keys, no mouse, no *Send Ctrl+Alt+Del* and no clipboard from Windows. Text copied on the remote computer still arrives on Windows' clipboard.
+A host with *View only* ticked shows the screen but sends nothing: no keys, no mouse, no *Send Ctrl+Alt+Del* and no clipboard either way: nothing from Windows goes to it, and text copied on the remote computer doesn't land on Windows' clipboard, where it could be pasted into a terminal unseen.
 
 ### Passwords
 
@@ -194,7 +194,7 @@ The plugin runs no other programs. It uses Windows' own sockets (Winsock) for th
 - **A refused remembered password is deleted**, so a wrong one isn't tried again. A *Password from* entry is never changed or deleted.
 - **What the server sends is checked:** the screen size (at most 16,384 pixels each way), every rectangle against the screen (one outside it ends the session), Hextile and RRE pieces against their rectangles, a ZRLE rectangle's size (at most 64 MB compressed), and the zlib data itself. Message types and encodings that weren't asked for end the session. The desktop name is kept to 256 bytes and the server's clipboard to 1 MB.
 - **Addresses are checked** before anything connects: no spaces, nothing starting with `-`, IPv6 only in brackets.
-- **View only** sends nothing to the remote computer, for screens you should only watch.
+- **View only** sends nothing to the remote computer, and takes nothing from its clipboard, for screens you should only watch.
 
 ## Unloading
 

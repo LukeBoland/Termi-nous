@@ -536,6 +536,9 @@ void VncView::SendClipboard() {
 }
 
 void VncView::TakeServerClipboard(const std::string& latin1) {
+    // View only means nothing passes between the computers either way: what the other computer copies doesn't land on
+    // this one's clipboard, where it could be pasted into a terminal unseen.
+    if (connection_.viewOnly) return;
     const std::wstring text = RfbTextToUtf16(latin1);
     if (!OpenClipboard(hwnd_)) return;
     EmptyClipboard();

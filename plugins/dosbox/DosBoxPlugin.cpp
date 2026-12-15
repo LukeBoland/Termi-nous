@@ -92,6 +92,12 @@ void FindEmulators() {
                 const size_t comma = exe.rfind(L',');
                 if (comma != std::wstring::npos) exe = exe.substr(0, comma);
                 if (exe.size() > 1 && exe.front() == L'"') exe = exe.substr(1, exe.find(L'"', 1) - 1);
+                // Any program can write an entry whose name says DOSBox: only a dosbox*.exe it points at is taken.
+                const size_t slash = exe.find_last_of(L"\\/");
+                const std::wstring file = slash == std::wstring::npos ? exe : exe.substr(slash + 1);
+                if (file.size() < 10 || _wcsnicmp(file.c_str(), L"dosbox", 6) != 0 ||
+                    _wcsicmp(file.c_str() + file.size() - 4, L".exe") != 0)
+                    continue;
                 if (display.find(L"Staging") != std::wstring::npos) add("staging", "DOSBox Staging", exe);
                 else if (display.find(L"DOSBox-X") != std::wstring::npos) add("x", "DOSBox-X", exe);
                 else add("dosbox", "DOSBox", exe);
@@ -688,6 +694,7 @@ int RunSettingsAction(const char* actionId, void*) {
     }
     if (id == "rescan") {
         FindEmulators();
+        ReadSettings(true);  // the ones named in settings, which FindEmulators doesn't know, come back first
         if (plugin::Host()) plugin::Host()->ContributionsChanged(plugin::Host()->host, "dosbox");
         return 1;
     }
