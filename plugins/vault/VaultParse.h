@@ -37,6 +37,10 @@ bool ParseKeeperPassword(const std::string& json, std::string& passwordOut);
 bool IsKeeperUid(const std::string& uid);
 // Keeper Commander command arguments, prepending `--config <path>` when configured.
 std::string KeeperArguments(const std::string& command, const std::string& configPath = {});
+// Saving to Keeper: Commander is run in batch mode (KeeperArguments("--batch-mode", ...)) and given this line on its
+// input, so the password never goes on its command line, where other programs could read it. Values are quoted for
+// Commander's own splitting of a line (as a POSIX shell's).
+std::string KeeperRecordAddLine(const std::string& title, const std::string& user, const std::string& password);
 
 // How a KeePass database is opened, besides its master password: a key file, a YubiKey's challenge-response slot
 // ("2", or "2:12345678" for the key with that serial number), and whether it has no password at all.

@@ -211,7 +211,7 @@ They are looked for when the plugin loads, each time the window opens, and befor
 | Bitwarden, unlocking | | `bw unlock --raw --passwordenv TN_BW_PASSWORD` (the master password in that environment variable) | |
 | KeePassXC | `keepassxc-cli export -f csv -q [-k <key file>] [-y <slot>] [--no-password] <database>` | `keepassxc-cli show -s -a Password -q [...] <database> <entry>` | `keepassxc-cli add -p [-u <user>] -q [...] <database> <entry>` |
 | Dashlane | `dcli password --output json` | `dcli password id=<id> --output password` | |
-| Keeper | `keeper [--config <path>] list -l --format json` | `keeper [--config <path>] get --format json -- <uid>` | `keeper [--config <path>] record-add --record-type=login --title=<title> [login=<user>] password=<password>` |
+| Keeper | `keeper [--config <path>] list -l --format json` | `keeper [--config <path>] get --format json -- <uid>` | `keeper [--config <path>] --batch-mode`, given `record-add --record-type=login --title='<title>' ['login=<user>'] 'password=<password>'` on its standard input |
 
 Bitwarden's session key, once unlocked, is given to each `bw` command in the `BW_SESSION` environment variable. KeePass master passwords go to `keepassxc-cli` on its standard input (for `add`, the master password then the new password, each on its own line).
 
@@ -225,9 +225,8 @@ Bitwarden's session key, once unlocked, is given to each `bw` command in the `BW
 - **Typed, not stored.** The password goes into the session in use as keystrokes. It isn't put on the clipboard, into other panes (it refuses while broadcast input is on), into the command history, onto the screen by Termi-nous, into `settings.json`, the audit log or any log of the plugin's own.
 - **Wiped.** Every buffer that held a password is overwritten before it is freed: what the tools print, the environment block given to a tool, the line written to its standard input, Credential Manager's blobs (zeroed even when only names are listed), the master password box's text, and the save window's password box. Listings from `bw`, `dcli`, `keeper` and `keepassxc-cli export` contain passwords too: only titles and user names are taken from them, and the rest is wiped.
 - **Held in memory only, until locked:** Bitwarden's session key and KeePass master passwords. *Lock the Password Managers Again*, unloading the plugin or exiting Termi-nous wipes them. A KeePass password that fails to open its database is wiped at once.
-- **Master passwords are never put on a command line** (where other programs could read them): Bitwarden's goes in an environment variable of `bw` alone, KeePass's on `keepassxc-cli`'s standard input. New passwords saved to 1Password, Bitwarden and KeePassXC go on standard input too.
-- **Exception: Keeper.** Saving to Keeper puts the new password on `keeper record-add`'s command line (`password=...`), where other programs running as you can see it while it runs. Prefer another target for sensitive passwords until this changes.
-- **References are checked.** A reference that would read as a tool's option (an id starting with `-`), has control characters, or (for Keeper) isn't 1 to 64 of `A–Z a–z 0–9 _ -` is refused. KeePass entry paths to save are refused if they hold `|`, `..`, control characters or start with `-`. Arguments are quoted as Windows programs read them back. A YubiKey slot that isn't `1`, `2` or `1:`/`2:` and digits is left off the command line.
+- **Master passwords are never put on a command line** (where other programs could read them): Bitwarden's goes in an environment variable of `bw` alone, KeePass's on `keepassxc-cli`'s standard input. New passwords saved to 1Password, Bitwarden, KeePassXC and Keeper go on standard input too (Keeper Commander in batch mode, reading the `record-add` command there).
+- **References are checked.** A reference, or an entry from a tool's own list, that would read as a tool's option (an id starting with `-`), has control characters, or (for Keeper) isn't 1 to 64 of `A–Z a–z 0–9 _ -` is refused. KeePass entry paths to save are refused if they hold `|`, `..`, control characters or start with `-`. Arguments are quoted as Windows programs read them back. A YubiKey slot that isn't `1`, `2` or `1:`/`2:` and digits is left off the command line.
 - **Titles, user names and passwords to save** can't contain control characters or line breaks.
 - **Secret Vault and Credential Manager names** follow Termi-nous's rules: Secret Vault names use letters, digits, `_`, `-`, `.`, `/` and `:` (up to 120); generic names may not start with `Termi-nous ` (reserved for Termi-nous's own entries) or contain `*`.
 
@@ -275,7 +274,7 @@ Untick *Password Managers* in **Settings > Plugins** to unload it. It unloads at
 - Only generic Credential Manager entries are listed, not Windows (domain) credentials or certificates.
 - Only 1Password logins, Bitwarden logins, Keeper's credential record types, and Dashlane passwords are listed. Only the password field is typed (1Password's field labelled `password`; Keeper's `password` or `secret` field).
 - Dashlane can't be saved to.
-- Saving to Keeper puts the password on a command line (see [Security](#security)).
+- Saving to Keeper hasn't been tried against Keeper Commander itself (it isn't installed here), nor against a stand-in.
 - *Unlock...* opens one locked manager at a time (Bitwarden first, then each database in turn): press it again for the next.
 - What the tools write to their error output is discarded, so the messages above are Termi-nous's guesses at why something failed.
 - Each listing runs every tool again; a big vault or a slow tool takes a while each time the window opens.

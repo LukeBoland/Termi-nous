@@ -61,6 +61,15 @@ bool ResolvePath(const std::filesystem::path& root, const std::string& requested
 std::string ToNetascii(const std::string& text);
 std::string FromNetascii(const std::string& wire);
 
+// Windows Firewall: the rule letting devices reach the server, for this program only, on UDP `port` only (the replies
+// to a transfer's own port are let in by the firewall as answers), on private and work (domain) networks only.
+// Named by the port, so that a rule for another port isn't taken for it. netsh's arguments to add and delete it.
+std::wstring FirewallRuleName(int port);
+std::wstring FirewallAddArguments(int port, const std::wstring& program);
+std::wstring FirewallDeleteArguments(const std::wstring& ruleName);
+// The rule earlier versions added: UDP on any port, for the whole program. Replaced when a rule is added or removed.
+inline constexpr const wchar_t* kOldFirewallRule = L"Termi-nous TFTP server";
+
 }  // namespace tftp
 
 struct TftpSettings {

@@ -150,6 +150,28 @@ bool IsKeeperUid(const std::string& uid) {
     return true;
 }
 
+namespace {
+
+// Quoted as a POSIX shell (and Python's shlex, which Commander splits a line with) takes it: in single quotes, a
+// single quote itself closed, given in double quotes, and opened again.
+std::string ShellQuote(const std::string& s) {
+    std::string out = "'";
+    for (const char c : s) {
+        if (c == '\'') out += "'\"'\"'";
+        else out += c;
+    }
+    return out + "'";
+}
+
+}  // namespace
+
+std::string KeeperRecordAddLine(const std::string& title, const std::string& user, const std::string& password) {
+    std::string line = "record-add --record-type=login --title=" + ShellQuote(title);
+    if (!user.empty()) line += " " + ShellQuote("login=" + user);
+    line += " " + ShellQuote("password=" + password) + "\n";
+    return line;
+}
+
 std::string KeeperArguments(const std::string& command, const std::string& configPath) {
     if (configPath.empty()) return command;
     return "--config " + QuoteArgument(configPath) + " " + command;

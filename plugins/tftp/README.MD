@@ -20,7 +20,7 @@ It is `tftp.dll`, in the `plugins` folder, and shows as **TFTP Server** in **Set
 6. If devices on other computers are to reach it, click *Allow through Windows Firewall...* once. See [The firewall rule](#the-firewall-rule).
 7. On the device, give this computer's address and the file's name, relative to the folder, such as `firmware/switch.bin` or `/firmware/switch.bin`.
 
-The settings are saved when the server starts. While it runs, they are greyed out: *Stop* it to change them.
+The settings are saved when the server starts, and when you close the window without starting it. While it runs, they are greyed out: *Stop* it to change them.
 
 ### While it runs
 
@@ -61,7 +61,7 @@ Titled *TFTP Server*. It stays on top of other windows, as the terminal panel do
 | *Let devices upload files to the folder* | Allows uploads. |
 | *Let uploads replace files that are already there* | Allows uploads to replace files. |
 | *Start* / *Stop* | Starts the server with the settings shown, or stops it. |
-| *Allow through Windows Firewall...* | Adds the firewall rule, after asking. Once the rule is there, it reads *Allowed through Windows Firewall* and is greyed out. |
+| *Allow through Windows Firewall...* | Adds the firewall rule for the port in the window, after asking. Once that rule is there, it reads *Remove the Firewall rule...*, which removes it, after asking. The window looks for the rule again when you leave the *Port* box. |
 | Status line | *Serving &lt;folder&gt; on &lt;address&gt;:&lt;port&gt;* (with *, all networks* for 0.0.0.0), then *Devices can download and upload.* or *Devices can only download.*, and how many transfers are running. Stopped, it reads *Stopped.*, or why the server couldn't start. |
 | Transfers list | Newest first: *Time* (when it started), *Device* (its address and port), *File* (as the device asked for it), *Direction* (*To device* or *From device*), *Progress* (a percentage when the size is known, or how much so far), and *Result* (*Running*, *Done*, or *Failed:* and why). |
 | *Clear finished* | Removes the finished transfers from the list. |
@@ -140,8 +140,8 @@ The rows show what is saved in `settings.json`, which is what the server last st
 - **Serves** files from the folder chosen, and its subfolders.
 - **Writes** uploads into the folder, first as `<name>.tftp-<number>` next to the file they are for.
 - **Makes** the folder, if you say yes when starting.
-- **Runs** `netsh.exe advfirewall firewall show rule name="Termi-nous TFTP server"`, hidden, each time the window opens, to see whether the firewall rule is there.
-- **Runs** `netsh.exe advfirewall firewall add rule ...` as administrator, only when you click *Allow through Windows Firewall...* and say yes.
+- **Runs** `netsh.exe advfirewall firewall show rule name="Termi-nous TFTP server (UDP <port>)"`, hidden, when the window opens and when you leave the *Port* box, to see whether the firewall rule is there.
+- **Runs** `netsh.exe advfirewall firewall add rule ...` or `delete rule ...` as administrator (through `cmd.exe`, so that one approval covers removing the earlier versions' rule too), only when you click the firewall button and say yes.
 - **Keeps** the list of transfers in memory only, up to the last 200. There is no log file.
 
 ## Security
@@ -151,7 +151,7 @@ The rows show what is saved in `settings.json`, which is what the server last st
 - **Uploads don't replace files** unless you allow it, and never replace a folder.
 - **Each transfer has a port of its own**, and only takes packets from the device that started it.
 - **Only Termi-nous listens on the port** while it runs, so another program can't take over its requests.
-- **The firewall rule** is for private and work (domain) networks only, not public ones such as cafés. It lets Termi-nous receive UDP on any port, not only the TFTP server's, for as long as the rule is there. Termi-nous doesn't remove it. To remove it, run `netsh advfirewall firewall delete rule name="Termi-nous TFTP server"` in an administrator shell.
+- **The firewall rule** is for private and work (domain) networks only, not public ones such as cafés, and lets Termi-nous receive UDP on the server's port only. A transfer's own port needs no rule: Windows Firewall lets in the device's answers to what the server sent from it. *Remove the Firewall rule...* takes the rule away again. Versions before this one added a broader rule, named `Termi-nous TFTP server`, for UDP on any port; adding or removing a rule from the window removes that one too.
 - **Limits:** no more than 64 transfers at once (more are told *Too many transfers at once; try again soon*), and text (`netascii`) transfers no bigger than 64 MB, as they are held in memory.
 
 ### The firewall rule
@@ -160,11 +160,11 @@ The rows show what is saved in `settings.json`, which is what the server last st
 
 > Devices on other computers can only reach the TFTP server if Windows Firewall lets them.
 >
-> This adds a rule letting Termi-nous receive UDP on private and work (domain) networks, not on public ones such as cafés. Windows asks for administrator approval.
+> This adds a rule letting Termi-nous receive UDP on port 69 only, on private and work (domain) networks, not on public ones such as cafés. Windows asks for administrator approval.
 >
 > Add the rule?
 
-Saying yes runs `netsh` as administrator, which Windows asks you to approve. It adds an inbound rule named `Termi-nous TFTP server`, allowing UDP to the Termi-nous program, as it is installed on this computer, on private and domain networks. Termi-nous waits up to 30 seconds for it, then checks that the rule is there.
+(with the port in the window). Saying yes runs `netsh` as administrator, which Windows asks you to approve. It adds an inbound rule named `Termi-nous TFTP server (UDP <port>)`, allowing UDP on that port to the Termi-nous program, as it is installed on this computer, on private and domain networks. Termi-nous waits up to 30 seconds for it, then checks that the rule is there. A rule is for one port: after changing the port, the button offers to add a rule for the new one.
 
 ## Unloading
 
@@ -214,7 +214,7 @@ These show in the *Result* column (after *Failed:*) and in the banners. Most are
 ### Other problems
 
 - **Devices on other computers time out, but `127.0.0.1` works:** Windows Firewall is blocking them. Click *Allow through Windows Firewall...*. If the device's network is marked *Public* in Windows, the rule doesn't cover it: make it private, if it is one you trust.
-- **The firewall button stays clickable after saying yes:** the rule wasn't added, usually because Windows' approval was refused.
+- **The firewall button still reads *Allow through Windows Firewall...* after saying yes:** the rule wasn't added, usually because Windows' approval was refused.
 - **Opening the window takes a moment:** it runs `netsh` to look for the firewall rule first, which can take a few seconds.
 - *Couldn't make its message window.* shows when the plugin can't load.
 
@@ -237,7 +237,6 @@ An option with a value these don't allow (a block size under 8, a timeout of 0 o
 ### Known limits
 
 - **IPv4 only.**
-- **The root of a drive** (such as `D:\`) can't be served as it is: the `\` at the end of the folder is trimmed, which leaves `D:`, Windows' name for the current folder on that drive. Serve a folder inside it instead.
 - **The server doesn't remember that it was running:** start it again each time Termi-nous starts.
 - **Settings are saved only by starting.** Changes in the window are lost if you close it without starting.
 - **No multicast** option, and no way to limit which devices may connect beyond the address it listens on and the firewall.
@@ -252,7 +251,7 @@ An option with a value these don't allow (a block size under 8, a timeout of 0 o
 | File | Job |
 |---|---|
 | [TftpPlugin.cpp](TftpPlugin.cpp) | The plugin: its table (`TnGetPlugin`), the commands, the bar mark, banners for transfers that end, loading the settings from `tftp` and saving them, the Settings page (`GetSettingsTab`, `RunSettingsAction`), and unloading. The server's threads wake the window's thread through a `plugin::Mailbox`, which polls the server. |
-| [TftpWindow.h](TftpWindow.h), [TftpWindow.cpp](TftpWindow.cpp) | The *TFTP Server* window: its controls, this computer's IPv4 addresses, starting and stopping, the folder box, the transfers list, and the firewall rule (`kFirewallRule`) through `netsh`. |
+| [TftpWindow.h](TftpWindow.h), [TftpWindow.cpp](TftpWindow.cpp) | The *TFTP Server* window: its controls, this computer's IPv4 addresses, starting and stopping, the folder box, the transfers list, and the firewall rule through `netsh` (its name and arguments are in [Tftp.cpp](Tftp.cpp): `FirewallRuleName`, `FirewallAddArguments`). |
 | [Tftp.h](Tftp.h), [Tftp.cpp](Tftp.cpp) | The protocol (RFC 1350, with the options of RFCs 2347, 2348, 2349 and 7440): packets, `ParseRequest`, `Negotiate`, `ResolvePath`, and netascii. Then `TftpServer` (Windows only): a listening thread, and a thread and UDP port for each transfer. The protocol part is built as the `tn_tftp` library in CMake for the tests. |
 | [tftp.vcxproj](tftp.vcxproj) | The Visual Studio project. CMake builds it as `plugin_tftp`. |
 

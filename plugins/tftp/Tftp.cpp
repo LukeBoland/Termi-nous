@@ -248,6 +248,18 @@ std::string FromNetascii(const std::string& wire) {
     return out;
 }
 
+std::wstring FirewallRuleName(int port) { return L"Termi-nous TFTP server (UDP " + std::to_wstring(port) + L")"; }
+
+std::wstring FirewallAddArguments(int port, const std::wstring& program) {
+    return L"advfirewall firewall add rule name=\"" + FirewallRuleName(port) +
+           L"\" dir=in action=allow protocol=UDP localport=" + std::to_wstring(port) +
+           L" profile=private,domain enable=yes program=\"" + program + L"\"";
+}
+
+std::wstring FirewallDeleteArguments(const std::wstring& ruleName) {
+    return L"advfirewall firewall delete rule name=\"" + ruleName + L"\"";
+}
+
 }  // namespace tftp
 
 #ifdef _WIN32

@@ -128,6 +128,17 @@ void TftpWindow::Close() {
     if (hwnd_) DestroyWindow(hwnd_);
 }
 
+void TftpWindow::CloseByUser() {
+    // What was set without starting the server is kept as well (it was only saved on Start).
+    if (hwnd_ && save_ && !server_->running()) {
+        const TftpSettings s = FromControls();
+        const bool changed = s.folder != initial_.folder || s.address != initial_.address || s.port != initial_.port ||
+                             s.allowUploads != initial_.allowUploads || s.allowOverwrite != initial_.allowOverwrite;
+        if (changed && s.port >= 1 && s.port <= 65535 && !s.folder.empty()) save_(s);
+    }
+    Close();
+}
+
 INT_PTR CALLBACK TftpWindow::Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (msg == WM_INITDIALOG) {
         SetWindowLongPtrW(hwnd, DWLP_USER, lParam);
@@ -141,7 +152,7 @@ INT_PTR CALLBACK TftpWindow::Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
     if (!self) return FALSE;
     switch (msg) {
         case WM_COMMAND: self->OnCommand(LOWORD(wParam), HIWORD(wParam)); return TRUE;
-        case WM_CLOSE: self->Close(); return TRUE;  // the server carries on
+        case WM_CLOSE: self->CloseByUser(); return TRUE;  // the server carries on
         case WM_NCDESTROY: {
             const HWND gone = self->hwnd_;
             self->hwnd_ = nullptr;
@@ -193,7 +204,11 @@ void TftpWindow::OnInit() {
 }
 
 void TftpWindow::OnCommand(WORD id, WORD code) {
-    (void)code;
+    if (id == kIdPort && code == EN_KILLFOCUS) {  // the rule is the port's: looked for again for another port
+        firewall_ = FirewallAllows();
+        UpdateControls();
+        return;
+    }
     switch (id) {
         case kIdStartStop: StartOrStop(); break;
         case kIdBrowse: Browse(); break;
@@ -207,7 +222,7 @@ void TftpWindow::OnCommand(WORD id, WORD code) {
             server_->ClearFinished();
             Refresh();
             break;
-        case IDCANCEL: Close(); break;
+        case IDCANCEL: CloseByUser(); break;
     }
 }
 
@@ -215,7 +230,9 @@ TftpSettings TftpWindow::FromControls() const {
     TftpSettings s;
     std::wstring folder(32768, L'\0');
     folder.resize(static_cast<size_t>(GetDlgItemTextW(hwnd_, kIdFolder, folder.data(), static_cast<int>(folder.size()))));
-    while (!folder.empty() && (folder.back() == L' ' || folder.back() == L'\\')) folder.pop_back();
+    while (!folder.empty() && folder.back() == L' ') folder.pop_back();
+    // A trailing "\" goes, but not a drive's own ("D:\"): "D:" alone is the folder in use on drive D.
+    while (folder.size() > 1 && folder.back() == L'\\' && !(folder.size() == 3 && folder[1] == L':')) folder.pop_back();
     s.folder = folder;
     const LRESULT row = SendDlgItemMessageW(hwnd_, kIdAddress, CB_GETCURSEL, 0, 0);
     s.address = row >= 0 && row < static_cast<LRESULT>(addresses_.size()) ? addresses_[static_cast<size_t>(row)] : "0.0.0.0";
@@ -272,26 +289,44 @@ void TftpWindow::Browse() {
     dialog->Release();
 }
 
+bool TftpWindow::HasRule(const std::wstring& name) const {
+    return RunHidden(L"netsh.exe advfirewall firewall show rule name=\"" + name + L"\"") == 0;
+}
+
 bool TftpWindow::FirewallAllows() const {
-    return RunHidden(L"netsh.exe advfirewall firewall show rule name=\"" + std::wstring(kFirewallRule) + L"\"") == 0;
+    const int port = FromControls().port;
+    return port >= 1 && port <= 65535 && HasRule(tftp::FirewallRuleName(port));
 }
 
 void TftpWindow::AllowThroughFirewall() {
+    const int port = FromControls().port;
+    if (port < 1 || port > 65535) {
+        MessageBoxW(hwnd_, L"The port must be between 1 and 65535. TFTP's own is 69.", L"TFTP Server", MB_ICONWARNING);
+        return;
+    }
     std::wstring self(32768, L'\0');
     self.resize(GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size())));
+    const bool removing = firewall_;
+    const std::wstring portText = std::to_wstring(port);
     const std::wstring question =
-        L"Devices on other computers can only reach the TFTP server if Windows Firewall lets them.\n\n"
-        L"This adds a rule letting Termi-nous receive UDP on private and work (domain) networks, not on public "
-        L"ones such as cafés. Windows asks for administrator approval.\n\nAdd the rule?";
+        removing ? L"Remove the Windows Firewall rule that lets devices on other computers reach the TFTP server on "
+                   L"UDP port " + portText + L"?\n\nWindows asks for administrator approval."
+                 : L"Devices on other computers can only reach the TFTP server if Windows Firewall lets them.\n\n"
+                   L"This adds a rule letting Termi-nous receive UDP on port " + portText +
+                   L" only, on private and work (domain) networks, not on public ones such as cafés. Windows asks for "
+                   L"administrator approval.\n\nAdd the rule?";
     if (MessageBoxW(hwnd_, question.c_str(), L"TFTP Server", MB_ICONQUESTION | MB_YESNO) != IDYES) return;
-    const std::wstring args = L"advfirewall firewall add rule name=\"" + std::wstring(kFirewallRule) +
-                              L"\" dir=in action=allow protocol=UDP profile=private,domain enable=yes program=\"" + self +
-                              L"\"";
+    // One approval for all of it: through cmd, the earlier versions' broader rule is removed as well, if it is there.
+    std::wstring commands = L"netsh.exe " + (removing ? tftp::FirewallDeleteArguments(tftp::FirewallRuleName(port))
+                                                      : tftp::FirewallAddArguments(port, self));
+    if (HasRule(tftp::kOldFirewallRule))
+        commands += L" & netsh.exe " + tftp::FirewallDeleteArguments(tftp::kOldFirewallRule);
+    const std::wstring args = L"/d /s /c \"" + commands + L"\"";
     SHELLEXECUTEINFOW sei{sizeof(sei)};
     sei.fMask = SEE_MASK_NOCLOSEPROCESS;
     sei.hwnd = hwnd_;
     sei.lpVerb = L"runas";
-    sei.lpFile = L"netsh.exe";
+    sei.lpFile = L"cmd.exe";
     sei.lpParameters = args.c_str();
     sei.nShow = SW_HIDE;
     if (ShellExecuteExW(&sei) && sei.hProcess) {
@@ -299,8 +334,10 @@ void TftpWindow::AllowThroughFirewall() {
         CloseHandle(sei.hProcess);
     }
     firewall_ = FirewallAllows();
-    if (!firewall_)
-        MessageBoxW(hwnd_, L"The rule wasn't added. Windows may not have given approval.", L"TFTP Server", MB_ICONWARNING);
+    if (firewall_ == removing)
+        MessageBoxW(hwnd_, removing ? L"The rule wasn't removed. Windows may not have given approval."
+                                    : L"The rule wasn't added. Windows may not have given approval.",
+                    L"TFTP Server", MB_ICONWARNING);
     UpdateControls();
 }
 
@@ -310,8 +347,8 @@ void TftpWindow::UpdateControls() {
     for (int id : {kIdFolder, kIdBrowse, kIdAddress, kIdPort, kIdUploads, kIdOverwrite})
         EnableWindow(GetDlgItem(hwnd_, id), !running);
     SetDlgItemTextW(hwnd_, kIdStartStop, running ? L"&Stop" : L"&Start");
-    SetDlgItemTextW(hwnd_, kIdFirewall, firewall_ ? L"Allowed through Windows Firewall" : L"Allow through Windows &Firewall...");
-    EnableWindow(GetDlgItem(hwnd_, kIdFirewall), !firewall_);
+    SetDlgItemTextW(hwnd_, kIdFirewall, firewall_ ? L"Remove the &Firewall rule..." : L"Allow through Windows &Firewall...");
+    EnableWindow(GetDlgItem(hwnd_, kIdFirewall), TRUE);
 }
 
 void TftpWindow::Refresh() {

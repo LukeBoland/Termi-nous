@@ -352,6 +352,10 @@ void WipeTools(Tools& t) {
 // An entry's password, from its password manager's tool; `db` is its KeePass database, with the master password.
 // False, with `secret` empty, if it couldn't be got.
 bool FetchSecret(const Entry& e, const Tools& t, const KeePassDb& db, std::string& secret) {
+    secret.clear();
+    // An id from a tool's listing goes on the next tool's command line: one that starts with "-" could be taken there
+    // as an option (as EntryFromRef refuses for a host's reference).
+    if (e.id.empty() || e.id[0] == '-') return false;
     bool ok = false;
     if (e.source == "1password")
         ok = RunTool(t.op, L"item get " + Utf8ToWide(QuoteArgument(e.id)) + L" --fields label=password --reveal", {}, secret);
@@ -1132,19 +1136,17 @@ int SaveSecret(const char* targetId, const char* titleText, const char* userText
 
     // Keeper Commander
     if (g_kc.empty()) { Wipe(secret); return fail("Keeper Commander CLI (keeper) isn't installed."); }
-    std::string cmd = "record-add --record-type=login --title=" + QuoteArgument(title);
-    if (!user.empty()) cmd += " login=" + QuoteArgument(user);
-    cmd += " password=" + QuoteArgument(secret);
+    // In batch mode Commander reads the command from its input: the password stays off its command line.
+    std::string line = KeeperRecordAddLine(title, user, secret);
     Wipe(secret);
-    std::wstring args = Utf8ToWide(KeeperArguments(cmd, g_kcConfig));
-    Wipe(cmd);
+    const std::wstring args = Utf8ToWide(KeeperArguments("--batch-mode", g_kcConfig));
     std::string out;
     bool ok = false;
     {
         WaitCursor wait;
-        ok = RunTool(g_kc, args, {}, out, 30000, nullptr);
+        ok = RunTool(g_kc, args, {}, out, 30000, &line);
     }
-    SecureZeroMemory(args.data(), args.size() * sizeof(wchar_t));
+    Wipe(line);
     const std::string uid = ok ? ParseKeeperCreatedUid(out) : std::string();
     Wipe(out);
     if (uid.empty()) return fail("Keeper couldn't save the entry. Is Keeper Commander signed in?");

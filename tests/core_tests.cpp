@@ -2137,6 +2137,20 @@ static void TestSftpLive() {
 #endif
 
 static void TestTftpProtocol() {
+    // A drive's root as the folder ("D:\\", kept whole by the window): files in it, and nothing above it.
+    {
+        std::filesystem::path out;
+        std::string why;
+        CHECK(tftp::ResolvePath(L"C:\\", "boot/x.bin", out, why) && out == std::filesystem::path(L"C:\\boot\\x.bin"));
+        CHECK(!tftp::ResolvePath(L"C:\\", "../x.bin", out, why));
+    }
+    // The firewall rule: UDP on the server's port only, for this program only, on private and work networks.
+    CHECK(tftp::FirewallRuleName(69) == L"Termi-nous TFTP server (UDP 69)");
+    CHECK(tftp::FirewallAddArguments(6969, L"C:\\Program Files\\Termi-nous\\Termi-nous.exe") ==
+          L"advfirewall firewall add rule name=\"Termi-nous TFTP server (UDP 6969)\" dir=in action=allow protocol=UDP "
+          L"localport=6969 profile=private,domain enable=yes program=\"C:\\Program Files\\Termi-nous\\Termi-nous.exe\"");
+    CHECK(tftp::FirewallDeleteArguments(tftp::kOldFirewallRule) ==
+          L"advfirewall firewall delete rule name=\"Termi-nous TFTP server\"");
     tftp::Request r;
     r.op = tftp::kRrq;
     r.file = "configs/switch1.cfg";
@@ -7239,6 +7253,12 @@ static void TestProductionAndRemoteTimezones() {
         CHECK(vault::ParseCreatedItemId(R"({"id":"abc123xyz"})") == "abc123xyz");
         CHECK(vault::ParseCreatedItemId(R"({"id":"-bad"})").empty());
         CHECK(vault::ParseKeeperCreatedUid("Record created\nAbCdEfGhIjKlMnOpQrStUv\n") == "AbCdEfGhIjKlMnOpQrStUv");
+        // Saving: the password goes on Commander's input in batch mode, never on its command line; quoted as
+        // Commander splits a line (POSIX): spaces, quotes of both kinds and backslashes kept as they are.
+        CHECK(vault::KeeperArguments("--batch-mode", "C:\\my k\\config.json") == "--config \"C:\\my k\\config.json\" --batch-mode");
+        CHECK(vault::KeeperRecordAddLine("Prod DB", "admin", "p w'\"\\x") ==
+              "record-add --record-type=login --title='Prod DB' 'login=admin' 'password=p w'\"'\"'\"\\x'\n");
+        CHECK(vault::KeeperRecordAddLine("T", "", "s") == "record-add --record-type=login --title='T' 'password=s'\n");
         CHECK(vault::ParseKeeperCreatedUid(R"({"record_uid":"AbCdEfGhIjKlMnOpQrStUv"})") == "AbCdEfGhIjKlMnOpQrStUv");
         CHECK(vault::SanitizeKeePassEntryPath("/Servers/Prod Web/") == "Servers/Prod Web");
         CHECK(vault::SanitizeKeePassEntryPath("../escape").empty());

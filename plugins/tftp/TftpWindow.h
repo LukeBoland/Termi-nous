@@ -18,6 +18,7 @@ public:
     void Show(HMONITOR monitor, TftpServer& server, const TftpSettings& initial,
               std::function<void(const TftpSettings&)> save);
     void Close();
+    void CloseByUser();  // closed by the user: what was set is saved too
     HWND hwnd() const { return hwnd_; }
     // Shows what the server is doing now.
     void Refresh();
@@ -25,8 +26,6 @@ public:
     // Told when the window opens (true) and goes (false).
     std::function<void(HWND, bool)> onOpenClose;
 
-    // The firewall rule that lets devices reach the server, by name, so that it is only ever added once.
-    static constexpr const wchar_t* kFirewallRule = L"Termi-nous TFTP server";
 
 private:
     static INT_PTR CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -34,8 +33,9 @@ private:
     void OnCommand(WORD id, WORD code);
     void StartOrStop();
     void Browse();
-    void AllowThroughFirewall();
-    bool FirewallAllows() const;
+    void AllowThroughFirewall();  // or, with a rule there, removes it
+    bool FirewallAllows() const;  // a rule for the port in the window
+    bool HasRule(const std::wstring& name) const;
     TftpSettings FromControls() const;
     void UpdateControls();
 
