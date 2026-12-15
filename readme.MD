@@ -693,24 +693,26 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 
 | Plugin | File | What it adds |
 |---|---|---|
-| AI Agents | `agents.dll` | The AI Agents tab: AI coding agents installed in Windows or WSL, each started in a folder you choose, and chats with Ollama's and llama.cpp's local models |
-| DOSBox | `dosbox.dll` | The DOSBox tab: DOSBox, DOSBox-X and DOSBox Staging, with a folder or a saved game as C: |
-| Containers | `containers.dll` | The Containers tab: a shell in each running Docker or Podman container, and starting and stopping the containers and the engine |
-| Cloud & VMs | `cloud.dll` | The Cloud & VMs tab: running Hyper-V VMs, AWS SSM, Azure Bastion / Azure CLI and GCP IAP targets |
-| Everything Search | `everything.dll` | Find Files searching all drives with Everything, while it runs, instead of the built-in Windows Search |
-| Output Inspector | `inspector.dll` | JSON, YAML, CSV, column tables and Markdown from a session, as a tree or a table |
-| Git Bash | `gitbash.dll` | The Git Bash tab, and Git Bash as administrator |
-| AI Assistant | `assistant.dll` | The AI Assistant panel, suggested commands, and the assistant's settings |
-| VNC | `vnc.dll` | The VNC tab: VNC sessions with a client of its own, in their panes, and the VNC Hosts window |
-| Remote Desktop | `rdp.dll` | The RDP tab: Remote Desktop sessions through Windows' own Remote Desktop control, in their panes, and the Remote Desktop Hosts window |
-| Password Managers | `vault.dll` | Typing and saving passwords across Windows Credential Manager, Secret Vault, 1Password, Bitwarden, KeePassXC, Dashlane and Keeper |
-| RCON | `rcon.dll` | The RCON tab: Source/Minecraft/Factorio/CS2/Ark game server RCON consoles and saved server manager |
-| Web Consoles | `webconsoles.dll` | The Web Consoles tab: saved web pages for managing things, each in a WebView2 pane |
-| Serial | `serial.dll` | The Serial tab, saved serial configurations, the Serial Ports window, file transfers and the hex view |
-| SSH | `ssh.dll` | The SSH tab, saved hosts and those in `~/.ssh/config`, tunnels, remote files sidebar and PR diff SFTP sync |
-| Telnet | `telnet.dll` | The Telnet tab, its client, the Telnet Hosts window, file transfers and the hex view |
-| FTP | `ftp.dll` | FTP sites and their files, over TLS or plain |
-| TFTP Server | `tftp.dll` | The TFTP server and its window |
+| [AI Agents](plugins/agents/README.MD) | `agents.dll` | The AI Agents tab: AI coding agents installed in Windows or WSL, each started in a folder you choose, and chats with Ollama's and llama.cpp's local models |
+| [DOSBox](plugins/dosbox/README.MD) | `dosbox.dll` | The DOSBox tab: DOSBox, DOSBox-X and DOSBox Staging, with a folder or a saved game as C: |
+| [Containers](plugins/containers/README.MD) | `containers.dll` | The Containers tab: a shell in each running Docker or Podman container, and starting and stopping the containers and the engine |
+| [Cloud & VMs](plugins/cloud/README.MD) | `cloud.dll` | The Cloud & VMs tab: running Hyper-V VMs, AWS SSM, Azure Bastion / Azure CLI and GCP IAP targets |
+| [Everything Search](plugins/everything/README.MD) | `everything.dll` | Find Files searching all drives with Everything, while it runs, instead of the built-in Windows Search |
+| [Output Inspector](plugins/inspector/README.MD) | `inspector.dll` | JSON, YAML, CSV, column tables and Markdown from a session, as a tree or a table |
+| [Git Bash](plugins/gitbash/README.MD) | `gitbash.dll` | The Git Bash tab, and Git Bash as administrator |
+| [AI Assistant](plugins/assistant/README.MD) | `assistant.dll` | The AI Assistant panel, suggested commands, and the assistant's settings |
+| [VNC](plugins/vnc/README.MD) | `vnc.dll` | The VNC tab: VNC sessions with a client of its own, in their panes, and the VNC Hosts window |
+| [Remote Desktop](plugins/rdp/README.MD) | `rdp.dll` | The RDP tab: Remote Desktop sessions through Windows' own Remote Desktop control, in their panes, and the Remote Desktop Hosts window |
+| [Password Managers](plugins/vault/README.MD) | `vault.dll` | Typing and saving passwords across Windows Credential Manager, Secret Vault, 1Password, Bitwarden, KeePassXC, Dashlane and Keeper |
+| [RCON](plugins/rcon/README.MD) | `rcon.dll` | The RCON tab: Source/Minecraft/Factorio/CS2/Ark game server RCON consoles and saved server manager |
+| [Web Consoles](plugins/webconsoles/README.MD) | `webconsoles.dll` | The Web Consoles tab: saved web pages for managing things, each in a WebView2 pane |
+| [Serial](plugins/serial/README.MD) | `serial.dll` | The Serial tab, saved serial configurations, the Serial Ports window, file transfers and the hex view |
+| [SSH](plugins/ssh/README.MD) | `ssh.dll` | The SSH tab, saved hosts and those in `~/.ssh/config`, tunnels, remote files sidebar and PR diff SFTP sync |
+| [Telnet](plugins/telnet/README.MD) | `telnet.dll` | The Telnet tab, its client, the Telnet Hosts window, file transfers and the hex view |
+| [FTP](plugins/ftp/README.MD) | `ftp.dll` | FTP sites and their files, over TLS or plain |
+| [TFTP Server](plugins/tftp/README.MD) | `tftp.dll` | The TFTP server and its window |
+
+Each plugin's name links to its full reference: what it adds, its windows, commands and settings, the files and programs it uses, its security checks, troubleshooting, and how it is tested.
 
 **Settings > Plugins** lists all 18 plugins with their icons. Untick one to unload it at once, and tick it to load it again; Termi-nous remembers which are off. Each loaded plugin also appears as its own vertical tab on the left side of the Settings dialog. Unloading a plugin takes away its tab, menus, commands and windows. Sessions it runs itself, serial and telnet, are closed after asking; sessions it only started, such as Git Bash or SSH in a terminal, keep running. Unloading the SSH plugin stops its tunnels. The TFTP server won't unload while a transfer is under way.
 
