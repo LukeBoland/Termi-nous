@@ -36,6 +36,7 @@
     <ClCompile Include="VaultPlugin.cpp" />
     <ClCompile Include="VaultParse.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
+    <ClCompile Include="..\..\src\SecretVault.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="VaultParse.h" />

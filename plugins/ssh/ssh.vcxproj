@@ -46,6 +46,9 @@
     <ClCompile Include="AskPassBroker.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
     <ClCompile Include="..\..\src\SecretVault.cpp" />
+    <ClCompile Include="PrSync.cpp" />
+    <ClCompile Include="PrSyncDialog.cpp" />
+    <ClCompile Include="..\..\src\Timezone.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="SshConfig.h" />

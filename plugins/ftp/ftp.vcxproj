@@ -38,6 +38,7 @@
     <ClCompile Include="FtpCore.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
     <ClCompile Include="..\..\src\SecretVault.cpp" />
+    <ClCompile Include="..\..\src\Timezone.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="FtpClient.h" />

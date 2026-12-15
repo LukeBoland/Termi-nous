@@ -120,6 +120,8 @@
     <ClCompile Include="src\ShellPaths.cpp" />
     <ClCompile Include="src\Timezone.cpp" />
     <ClCompile Include="src\FindFiles.cpp" />
+    <ClCompile Include="src\HostClockWindow.cpp" />
+    <ClCompile Include="src\Paste.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\AppWindow.h" />
