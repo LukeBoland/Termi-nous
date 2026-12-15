@@ -459,6 +459,10 @@ void TestPlugin(const std::filesystem::path& dll) {
             Check(left.empty(), name + ": left its windows behind after Unload (" + left + ")");
         }
         FreeLibrary(module);
+        // The banners it showed are the test's own keeping, not the plugin's: forgotten each round, so they don't
+        // count as blocks it left.
+        g_banners.clear();
+        g_banners.shrink_to_fit();
 #if defined(_DEBUG) && !defined(__SANITIZE_ADDRESS__)
         if (cycle == 1) _CrtMemCheckpoint(&heapBefore);  // after the first rounds, which may set up for good
 #endif
@@ -1165,6 +1169,9 @@ int main(int argc, char** argv) {
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
     _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+    // The blocks a plugin leaves behind (_CrtMemDumpAllObjectsSince) are warnings: shown too, not only to a debugger.
+    _CrtSetReportMode(_CRT_WARN, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_WARN, _CRTDBG_FILE_STDERR);
 #endif
     // No error boxes from Windows for a DLL that can't be loaded: the test says so instead.
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX | SEM_NOGPFAULTERRORBOX);
