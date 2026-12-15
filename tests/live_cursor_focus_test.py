@@ -64,12 +64,17 @@ def differ(a, b):
     return sum(abs(p - q) for p, q in zip(a, b)) > 60
 
 
-def diff_box(a, b, top_rows):
-    """Bounding box (x0, y0, x1, y1) of the pixels that differ between two shots, within the top rows, or None."""
-    w, h, _ = a
+def diff_box(a, b, top_rows, right_margin=0):
+    """Bounding box (x0, y0, x1, y1) of the pixels that differ between two shots, within the top rows and short of
+    the right margin, or None."""
+    w, h, da = a
+    db = b[2]
     xs, ys = [], []
     for y in range(min(h, top_rows)):
-        for x in range(0, w):
+        row = slice(y * w * 4, (y * w + w - right_margin) * 4)
+        if da[row] == db[row]:
+            continue  # a whole screen is compared quickly
+        for x in range(0, w - right_margin):
             if differ(pixel(a, x, y), pixel(b, x, y)):
                 xs.append(x)
                 ys.append(y)
@@ -81,14 +86,18 @@ def lit_count(shot, box):
     return sum(1 for y in range(y0, y1 + 1) for x in range(x0, x1 + 1) if sum(pixel(shot, x, y)) > 240)
 
 
-def judge(shot, box, background):
-    """'solid', 'hollow' or 'none', from the cursor cell's inside and border."""
+def judge(shot, box, bare):
+    """'solid', 'hollow' or 'none', from the cursor cell's inside and border: what differs from the cell without a
+    cursor (bare: a shot of it, as the cursor blinks off, so a letter under the cursor isn't taken for it; or a
+    background colour)."""
     x0, y0, x1, y1 = box
     inside = [(x, y) for y in range(y0 + 3, y1 - 2) for x in range(x0 + 3, x1 - 2)]
     border = ([(x, y0) for x in range(x0, x1 + 1)] + [(x, y1) for x in range(x0, x1 + 1)] +
               [(x0, y) for y in range(y0, y1 + 1)] + [(x1, y) for y in range(y0, y1 + 1)])
-    lit_inside = sum(1 for x, y in inside if differ(pixel(shot, x, y), background)) / max(1, len(inside))
-    lit_border = sum(1 for x, y in border if differ(pixel(shot, x, y), background)) / max(1, len(border))
+    is_shot = not isinstance(bare[2], int)  # (width, height, pixels) rather than a colour
+    plain = (lambda x, y: pixel(bare, x, y)) if is_shot else (lambda x, y: bare)
+    lit_inside = sum(1 for x, y in inside if differ(pixel(shot, x, y), plain(x, y))) / max(1, len(inside))
+    lit_border = sum(1 for x, y in border if differ(pixel(shot, x, y), plain(x, y))) / max(1, len(border))
     if lit_inside > 0.6:
         return 'solid'
     if lit_border > 0.5 and lit_inside < 0.2:
@@ -124,9 +133,9 @@ class Other:
         self.root.destroy()
 
 
-def cursor_states(t, hwnd, other, top_rows):
+def cursor_states(t, hwnd, other, top_rows, right_margin=0):
     """Focused shots (the brightest of several, as the cursor blinks), then unfocused ones; the cursor's cell, and
-    what it is in each."""
+    what it is in each. Only the top rows are compared, short of the right margin (where the test's own window is)."""
     user32.SetForegroundWindow(hwnd)
     time.sleep(0.4)
     if user32.GetForegroundWindow() != hwnd:
@@ -139,9 +148,11 @@ def cursor_states(t, hwnd, other, top_rows):
     user32.SetForegroundWindow(hwnd)
     time.sleep(0.3)
     best, best_lit, box = None, -1, None
+    shots = []
     for _ in range(10):  # over more than one blink
         shot = grab(hwnd)
-        b = diff_box(shot, unfocused, top_rows)
+        shots.append(shot)
+        b = diff_box(shot, unfocused, top_rows, right_margin)
         if b and (b[2] - b[0]) < 60 and (b[3] - b[1]) < 80:
             lit = lit_count(shot, b)
             if lit > best_lit:
@@ -149,7 +160,11 @@ def cursor_states(t, hwnd, other, top_rows):
         time.sleep(0.12)
     if not box:
         return None, 'no cell changed between the focused and unfocused shots'
-    background = pixel(unfocused, unfocused[0] - 40, box[1] + (box[3] - box[1]) // 2)
+    # The cell without a cursor: the dimmest focused shot, if the cursor blinked off in one; else the background.
+    bare = min(shots, key=lambda s: lit_count(s, box))
+    if lit_count(bare, box) >= best_lit:
+        bare = pixel(unfocused, unfocused[0] - 40, box[1] + (box[3] - box[1]) // 2)
+    background = bare
     focused_kind = judge(best, box, background)
     other.take_focus()
     time.sleep(0.5)
@@ -202,14 +217,21 @@ def main():
 
             # A program that draws its own cursor, as Claude Code and Gemini CLI do: the real one hidden, and an
             # inverse space where typing goes. Termi-nous draws that as an empty box too when it hasn't the keyboard.
+            # TN_CURSOR_AGENT=claude (or gemini) starts that agent instead of the stand-in; nothing is sent to it.
+            real_agent = os.environ.get('TN_CURSOR_AGENT', '')
             if 'WSL' not in profile:
-                with open(AGENT, 'w', encoding='utf-8') as f:
-                    f.write(AGENT_SCRIPT)
                 user32.SetForegroundWindow(t.hwnd)
                 time.sleep(0.4)
-                t.send_text('python "%s"\r' % AGENT)
-                time.sleep(3.0)
-                found, problem = cursor_states(t, t.hwnd, other, 200)
+                if real_agent:
+                    t.send_text(real_agent + '\r')
+                    time.sleep(20.0)
+                else:
+                    with open(AGENT, 'w', encoding='utf-8') as f:
+                        f.write(AGENT_SCRIPT)
+                    t.send_text('python "%s"\r' % AGENT)
+                    time.sleep(3.0)
+                # An agent's input box is at the bottom: the whole height, clear of the test's window.
+                found, problem = cursor_states(t, t.hwnd, other, 100000, 320)
                 t.check(bool(found), 'a program\'s own cursor is found', problem)
                 if found:
                     box, focused, unfocused, again = found
