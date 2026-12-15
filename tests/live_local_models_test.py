@@ -169,7 +169,7 @@ def test_ollama():
         t.check(rows.get('Detected agents') == str(len(agents)), 'models aren\'t counted as agents',
                 '%s, %d agents' % (rows.get('Detected agents'), len(agents)))
         command_lines_test(t)
-        failures += t.failures
+    failures += t.failures
     with Live(tabs=[pane('plugin:agents:ollama:qwen2.5:0.5b')], start_wait=6) as t:
         t.check(wait_until(lambda: 'fake-ollama: run qwen2.5:0.5b' in read(OLLAMA_LOG), 10.0),
                 'opening qwen2.5:0.5b (Ollama) runs `ollama run qwen2.5:0.5b`', read(OLLAMA_LOG))
@@ -178,14 +178,14 @@ def test_ollama():
         t.check(wait_until(lambda: 'fake-ollama reply: hello there' in read(OLLAMA_LOG), 10.0),
                 'what is typed reaches it', read(OLLAMA_LOG))
         t.shot('local-models-ollama')
-        failures += t.failures
+    failures += t.failures
     # Flags saved for Ollama's models: given to the one opened.
     open(OLLAMA_LOG, 'w').close()
     flags = {'aiAgents': {'flags': {'ollama': '--verbose'}}}
     with Live(tabs=[pane('plugin:agents:ollama:qwen2.5:0.5b')], start_wait=6, settings=flags) as t:
         t.check(wait_until(lambda: 'fake-ollama: run qwen2.5:0.5b --verbose' in read(OLLAMA_LOG), 10.0),
                 'with flags saved for Ollama\'s models, it runs `ollama run qwen2.5:0.5b --verbose`', read(OLLAMA_LOG))
-        failures += t.failures
+    failures += t.failures
     return failures
 
 

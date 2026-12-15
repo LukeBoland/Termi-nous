@@ -261,4 +261,78 @@ std::string ComposeCommandLine(const std::string& head, const std::string& flags
     return head + (clean.empty() ? std::string() : " " + clean) + tail;
 }
 
+namespace {
+
+std::string Trim(const std::string& s) {
+    const size_t first = s.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return {};
+    return s.substr(first, s.find_last_not_of(" \t\r\n") - first + 1);
+}
+
+bool HasControl(const std::string& s) {
+    return std::any_of(s.begin(), s.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7F; });
+}
+
+std::string Lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+}  // namespace
+
+bool IsRunnableFile(const std::string& path, bool* hasExtension) {
+    const size_t slash = path.find_last_of("\\/:");
+    const size_t dot = path.find_last_of('.');
+    const bool has = dot != std::string::npos && (slash == std::string::npos || dot > slash) && dot + 1 < path.size();
+    if (hasExtension) *hasExtension = has;
+    if (!has) return false;
+    const std::string ext = Lower(path.substr(dot));
+    return ext == ".exe" || ext == ".com" || ext == ".cmd" || ext == ".bat";
+}
+
+std::string CheckCustomAgent(CustomAgent& a, const std::vector<CustomAgent>& others) {
+    a.name = Trim(a.name);
+    a.path = Trim(a.path);
+    if (a.path.size() >= 2 && a.path.front() == '"' && a.path.back() == '"') a.path = Trim(a.path.substr(1, a.path.size() - 2));
+    // Line breaks in options (pasted) become spaces; other control characters are refused below.
+    a.options = CleanFlags(a.options);
+    if (a.name.empty()) return "Give the agent a name.";
+    if (a.name.size() > 64) return "The name is too long (64 characters at most).";
+    if (HasControl(a.name)) return "The name can't have control characters.";
+    for (const CustomAgent& o : others)
+        if (o.id != a.id && Lower(Trim(o.name)) == Lower(a.name)) return "There is already an agent named " + o.name + ".";
+    for (const Agent& k : KnownAgents())
+        if (Lower(k.name) == Lower(a.name)) return a.name + " is the name of an agent Termi-nous finds itself.";
+    if (a.path.empty()) return "Give the program's path, or its name if it is on the PATH.";
+    if (a.path.size() > 1024) return "The path is too long.";
+    if (HasControl(a.path) || a.path.find('"') != std::string::npos)
+        return "The path can't have quotes or control characters in it.";
+    bool hasExtension = false;
+    if (!IsRunnableFile(a.path, &hasExtension) && hasExtension)
+        return "It has to be a program (.exe or .com) or a script (.cmd or .bat).";
+    if (a.options.size() > 4096) return "The options are too long.";
+    if (HasControl(a.options)) return "The options can't have control characters.";
+    return {};
+}
+
+bool IsCustomAgentId(const std::string& id) {
+    if (id.empty() || id.size() > 40) return false;
+    return std::all_of(id.begin(), id.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'; });
+}
+
+std::string NewCustomAgentId(const std::string& name, const std::vector<std::string>& taken) {
+    std::string base;
+    for (const char c : Lower(name)) {
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) base += c;
+        else if (!base.empty() && base.back() != '-') base += '-';
+    }
+    while (!base.empty() && base.back() == '-') base.pop_back();
+    if (base.size() > 32) base.resize(32);
+    while (!base.empty() && base.back() == '-') base.pop_back();
+    if (base.empty()) base = "agent";
+    std::string id = base;
+    for (int n = 2; std::find(taken.begin(), taken.end(), id) != taken.end(); ++n) id = base + "-" + std::to_string(n);
+    return id;
+}
+
 }  // namespace tn::agents

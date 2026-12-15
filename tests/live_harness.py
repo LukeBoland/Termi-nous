@@ -295,46 +295,7 @@ class Live:
             if not user32.AttachThreadInput(kernel32.GetCurrentThreadId(), thread, True):
                 raise RuntimeError('AttachThreadInput failed (%d)' % ctypes.get_last_error())
             self.attached_to = thread
-            if user32.GetForegroundWindow() == self.hwnd:
-                # Back to where the user was; the panel stays open. Only once attached: Windows lets a program that
-                # isn't in front move the foreground no other way, and a Termi-nous started straight after another
-                # one closed comes up in front. The window in front when this run began may be gone, or be the last
-                # run's Termi-nous, so the one in front when the test began is tried as well.
-                tried = []
-                for target in (previous, _first_foreground):
-                    if not target or target == self.hwnd or target in tried or not user32.IsWindow(target):
-                        continue
-                    tried.append(target)
-                    for attempt in range(3):
-                        if attempt == 0:
-                            user32.SetForegroundWindow(target)
-                        else:
-                            # Some windows (Windows Terminal, for one) refuse that; attached to their thread as well,
-                            # and then by SwitchToThisWindow, they take it.
-                            other = user32.GetWindowThreadProcessId(target, None)
-                            joined = user32.AttachThreadInput(kernel32.GetCurrentThreadId(), other, True)
-                            try:
-                                user32.BringWindowToTop(target)
-                                user32.SetForegroundWindow(target)
-                                if attempt == 2:
-                                    user32.SwitchToThisWindow(target, True)
-                            finally:
-                                if joined:
-                                    user32.AttachThreadInput(kernel32.GetCurrentThreadId(), other, False)
-                        time.sleep(0.5)
-                        if user32.GetForegroundWindow() != self.hwnd:
-                            break
-                    if user32.GetForegroundWindow() != self.hwnd:
-                        break
-                if user32.GetForegroundWindow() == self.hwnd:
-                    names = ['%#x %r' % (w, _window_title(w)) for w in (previous, _first_foreground)]
-                    raise RuntimeError('Termi-nous started in front, and the focus could not be given back (to %s).'
-                                       % ', '.join(names))
-                # Moving the focus away from Termi-nous's thread leaves the key state no longer shared with it, so
-                # posted Ctrl+Shift+P arrived as "p": attached to it afresh.
-                user32.AttachThreadInput(kernel32.GetCurrentThreadId(), thread, False)
-                if not user32.AttachThreadInput(kernel32.GetCurrentThreadId(), thread, True):
-                    raise RuntimeError('AttachThreadInput failed again (%d)' % ctypes.get_last_error())
+            self.give_back_foreground()
         print('panel on %s, %s' % (self.monitor, 'real keyboard' if self.keyboard else 'keys posted to it'), flush=True)
 
     def _stop(self):
@@ -366,6 +327,52 @@ class Live:
         mi.cbSize = ctypes.sizeof(mi)
         user32.GetMonitorInfoW(user32.MonitorFromWindow(window, 2), ctypes.byref(mi))  # MONITOR_DEFAULTTONEAREST
         return mi.szDevice
+
+    def give_back_foreground(self):
+        """If Termi-nous is in front (it started there, or a dialog of its own closed and Windows put its owner back
+        in front), the window that was in front before is put back, so keys posted to it aren't mixed with real ones."""
+        if self.keyboard or user32.GetForegroundWindow() != self.hwnd:
+            return
+        previous, thread = self._previous, self.attached_to
+        # Back to where the user was; the panel stays open. Only once attached: Windows lets a program that
+        # isn't in front move the foreground no other way, and a Termi-nous started straight after another
+        # one closed comes up in front. The window in front when this run began may be gone, or be the last
+        # run's Termi-nous, so the one in front when the test began is tried as well.
+        tried = []
+        for target in (previous, _first_foreground):
+            if not target or target == self.hwnd or target in tried or not user32.IsWindow(target):
+                continue
+            tried.append(target)
+            for attempt in range(3):
+                if attempt == 0:
+                    user32.SetForegroundWindow(target)
+                else:
+                    # Some windows (Windows Terminal, for one) refuse that; attached to their thread as well,
+                    # and then by SwitchToThisWindow, they take it.
+                    other = user32.GetWindowThreadProcessId(target, None)
+                    joined = user32.AttachThreadInput(kernel32.GetCurrentThreadId(), other, True)
+                    try:
+                        user32.BringWindowToTop(target)
+                        user32.SetForegroundWindow(target)
+                        if attempt == 2:
+                            user32.SwitchToThisWindow(target, True)
+                    finally:
+                        if joined:
+                            user32.AttachThreadInput(kernel32.GetCurrentThreadId(), other, False)
+                time.sleep(0.5)
+                if user32.GetForegroundWindow() != self.hwnd:
+                    break
+            if user32.GetForegroundWindow() != self.hwnd:
+                break
+        if user32.GetForegroundWindow() == self.hwnd:
+            names = ['%#x %r' % (w, _window_title(w)) for w in (previous, _first_foreground)]
+            raise RuntimeError('Termi-nous is in front, and the focus could not be given back (to %s).'
+                               % ', '.join(names))
+        # Moving the focus away from Termi-nous's thread leaves the key state no longer shared with it, so
+        # posted Ctrl+Shift+P arrived as "p": attached to it afresh.
+        user32.AttachThreadInput(kernel32.GetCurrentThreadId(), thread, False)
+        if not user32.AttachThreadInput(kernel32.GetCurrentThreadId(), thread, True):
+            raise RuntimeError('AttachThreadInput failed again (%d)' % ctypes.get_last_error())
 
     # --- Keys --------------------------------------------------------------------------------------------------------
     def assert_in_front(self):

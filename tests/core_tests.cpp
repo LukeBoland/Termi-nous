@@ -3658,6 +3658,54 @@ static void TestAgentStubsEdges() {
 }
 
 // The local models the AI Agents tab offers: Ollama's names from its manifests' paths, and llama.cpp's .gguf files.
+static void TestCustomAgents() {
+    using namespace tn::agents;
+    // Tidied: spaces at the ends, quotes around a path, options on one line.
+    CustomAgent a{"", "  My Tool ", " \"C:\\Tools\\my tool.exe\" ", " --alpha 1\r\n--beta ", true};
+    CHECK(CheckCustomAgent(a, {}).empty());
+    CHECK(a.name == "My Tool" && a.path == "C:\\Tools\\my tool.exe" && a.options == "--alpha 1  --beta");
+    // A name on the PATH, with or without its extension; scripts; %VARIABLES% (expanded when it is run).
+    for (const char* path : {"aider", "aider.exe", "tool.CMD", "x.bat", "y.com", "%USERPROFILE%\\bin\\z.exe", "C:\\a.b\\tool"}) {
+        CustomAgent p{"", "N", path, "", true};
+        CHECK(CheckCustomAgent(p, {}).empty());
+    }
+    // What is refused, and why.
+    auto problem = [](CustomAgent c, const std::vector<CustomAgent>& others = {}) { return CheckCustomAgent(c, others); };
+    CHECK(problem({"", "  ", "x.exe", "", true}).find("name") != std::string::npos);
+    CHECK(!problem({"", std::string(65, 'n'), "x.exe", "", true}).empty());
+    CHECK(!problem({"", "a\x01" "b", "x.exe", "", true}).empty());
+    CHECK(problem({"", "N", "", "", true}).find("path") != std::string::npos);
+    CHECK(problem({"", "N", "\"\"", "", true}).find("path") != std::string::npos);
+    CHECK(problem({"", "N", "C:\\a\"b.exe", "", true}).find("quotes") != std::string::npos);
+    CHECK(problem({"", "N", "C:\\a\x07.exe", "", true}).find("control") != std::string::npos);
+    CHECK(problem({"", "N", "tool.ps1", "", true}).find("program") != std::string::npos);
+    CHECK(problem({"", "N", "notes.txt", "", true}).find("program") != std::string::npos);
+    CHECK(problem({"", "N", std::string(1100, 'p') + ".exe", "", true}).find("long") != std::string::npos);
+    CHECK(problem({"", "N", "x.exe", "a\x01", true}).find("ptions") != std::string::npos);
+    CHECK(problem({"", "N", "x.exe", std::string(5000, 'o'), true}).find("ptions") != std::string::npos);
+    // Names: not two the same (in any case), nor one Termi-nous finds itself; renaming one keeps its own name free.
+    const std::vector<CustomAgent> mine{{"my-tool", "My Tool", "x.exe", "", true}};
+    CHECK(problem({"", "my TOOL", "y.exe", "", true}, mine).find("already") != std::string::npos);
+    CHECK(problem({"my-tool", "my TOOL", "y.exe", "", true}, mine).empty());
+    CHECK(problem({"", "claude code", "y.exe", "", true}).find("finds itself") != std::string::npos);
+    // Ids: from the name, kept apart from those taken.
+    CHECK(NewCustomAgentId("My Tool", {}) == "my-tool");
+    CHECK(NewCustomAgentId("My Tool", {"my-tool", "my-tool-2"}) == "my-tool-3");
+    CHECK(NewCustomAgentId("  --Über!! Agent 2 ", {}) == "ber-agent-2");
+    CHECK(NewCustomAgentId("!!!", {}) == "agent" && NewCustomAgentId("", {"agent"}) == "agent-2");
+    CHECK(NewCustomAgentId(std::string(50, 'a') + " b", {}).size() == 32);
+    CHECK(IsCustomAgentId("my-tool-3") && !IsCustomAgentId("") && !IsCustomAgentId("My") &&
+          !IsCustomAgentId("a:b") && !IsCustomAgentId(std::string(41, 'a')));
+    bool ext = true;
+    CHECK(IsRunnableFile("C:\\x\\A.EXE") && IsRunnableFile("a.cmd") && !IsRunnableFile("a.ps1") &&
+          !IsRunnableFile("C:\\a.b\\tool", &ext) && !ext && !IsRunnableFile("tool.", &ext) && !ext);
+    // Its command line: program and options, then its flags.
+    CHECK(ComposeCommandLine(ComposeCommandLine("\"C:\\t\\tool.exe\"", "--alpha 1", ""), "--verbose", "") ==
+          "\"C:\\t\\tool.exe\" --alpha 1 --verbose");
+    CHECK(ComposeCommandLine(ComposeCommandLine("cmd.exe /d /s /c \"\"C:\\t\\tool.cmd\"", "--alpha", ""), "", "\"") ==
+          "cmd.exe /d /s /c \"\"C:\\t\\tool.cmd\" --alpha\"");
+}
+
 static void TestLocalModelNames() {
     using namespace tn::agents;
     // Ollama: its own library, someone's, and another registry's (Hugging Face's).
@@ -3907,6 +3955,7 @@ static void TestAgents() {
     }
     TestAgentStubsEdges();
     TestLocalModelNames();
+    TestCustomAgents();
     TestAgentFiles();
 }
 

@@ -66,6 +66,27 @@ std::string CleanFlags(const std::string& flags);
 // `tail` (the end of a quoting around them, such as cmd's or bash's), with a space before them.
 std::string ComposeCommandLine(const std::string& head, const std::string& flags, const std::string& tail);
 
+// --- Agents you add yourself
+
+// An agent added by hand: its program run with its options (then its flags), from the AI Agents tab.
+struct CustomAgent {
+    std::string id;            // kept when it is renamed: in settings, and its profile id is "custom:" + id
+    std::string name;          // as shown
+    std::string path;          // a program (.exe, .com) or a script (.cmd, .bat): its path, or its name on the PATH
+    std::string options;       // given to it each time, before any flags
+    bool chooseFolder = true;  // started in a project folder chosen when it opens
+};
+
+// Tidies `a` (spaces at the ends, quotes around the path, options on one line) and says what is wrong with it, or
+// nothing if it is fine. `others` are the rest of your agents: two can't have the same name.
+std::string CheckCustomAgent(CustomAgent& a, const std::vector<CustomAgent>& others);
+// An id for a new agent named `name`: its letters and digits, lower case, joined by "-"; not one of `taken`.
+std::string NewCustomAgentId(const std::string& name, const std::vector<std::string>& taken);
+// An id as one can be: 1 to 40 of a-z, 0-9 and "-".
+bool IsCustomAgentId(const std::string& id);
+// A file this can run: .exe, .com, .cmd or .bat (in any case). `hasExtension` is set if it has one at all.
+bool IsRunnableFile(const std::string& path, bool* hasExtension = nullptr);
+
 // Shared with other plugins.
 using folders::DistroOf;
 using folders::Remember;

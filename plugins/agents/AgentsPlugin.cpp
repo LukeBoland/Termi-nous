@@ -11,6 +11,7 @@
 #include "../PluginKit.h"
 #include "Agents.h"
 #include "CommandLinesDialog.h"
+#include "CustomAgentsDialog.h"
 #include "Utf.h"
 
 #include <shlobj.h>
@@ -38,6 +39,10 @@ struct Install {
 // and whole command lines of entries' own ("commandLines", by profile id).
 std::map<std::string, std::string> g_flags;
 std::map<std::string, std::string> g_commandLines;
+// Agents you added (aiAgents.custom): in the tab as "custom:" + id, taking flags as "custom:" + id.
+std::vector<CustomAgent> g_custom;
+constexpr unsigned kCustomColor = 0x0EA5E9;
+constexpr char kCustomIcon[] = "\xF0\x9F\x94\xA7";  // a wrench
 
 std::string Lookup(const std::map<std::string, std::string>& map, const std::string& key) {
     const auto it = map.find(key);
@@ -60,6 +65,9 @@ std::string GroupName(const std::string& group) {
     if (group == "ollama") return "Ollama models";
     if (group == "llamacpp") return "llama.cpp chats";
     if (group == "llamacpp-server") return "llama.cpp servers";
+    if (group.rfind("custom:", 0) == 0)
+        for (const CustomAgent& c : g_custom)
+            if ("custom:" + c.id == group) return c.name;
     const Agent* a = FindAgent(group);
     return a ? a->name : group;
 }
@@ -74,6 +82,7 @@ int g_ollamaModels = 0, g_llamaCppModels = 0;
 
 struct BrokenInstall {
     std::string id, name, path, reason;
+    bool custom = false;  // one you added, whose program isn't there
 };
 
 std::vector<Install> g_installs;
@@ -313,6 +322,23 @@ void ReadSettings() {
             if (o[o.keyAt(i)].isString() && !CleanFlags(o[o.keyAt(i)].asString()).empty())
                 (*map)[o.keyAt(i)] = CleanFlags(o[o.keyAt(i)].asString());
     }
+    g_custom.clear();
+    const Json& custom = j["custom"];
+    for (size_t i = 0; custom.isArray() && i < custom.size(); ++i) {
+        const Json& o = custom.at(i);
+        if (!o.isObject()) continue;
+        CustomAgent a;
+        a.id = o["id"].isString() ? o["id"].asString() : "";
+        a.name = o["name"].isString() ? o["name"].asString() : "";
+        a.path = o["path"].isString() ? o["path"].asString() : "";
+        a.options = o["options"].isString() ? o["options"].asString() : "";
+        a.chooseFolder = !o["projectFolder"].isBool() || o["projectFolder"].asBool();
+        std::vector<std::string> taken;
+        for (const CustomAgent& c : g_custom) taken.push_back(c.id);
+        if (!IsCustomAgentId(a.id) || std::find(taken.begin(), taken.end(), a.id) != taken.end())
+            a.id = NewCustomAgentId(a.name, taken);
+        if (CheckCustomAgent(a, g_custom).empty()) g_custom.push_back(a);  // one written wrongly by hand is left out
+    }
     g_wsl.clear();
     const Json& wsl = j["wsl"];
     for (size_t i = 0; wsl.isObject() && i < wsl.objectSize(); ++i) {
@@ -332,6 +358,19 @@ void SaveSettings() {
     }
     j.set("recentFolders", recent);
     j.set("wsl", wsl);
+    if (!g_custom.empty()) {
+        Json custom = Json::MakeArray();
+        for (const CustomAgent& a : g_custom) {
+            Json o = Json::MakeObject();
+            o.set("id", Json(a.id));
+            o.set("name", Json(a.name));
+            o.set("path", Json(a.path));
+            if (!a.options.empty()) o.set("options", Json(a.options));
+            if (!a.chooseFolder) o.set("projectFolder", Json(false));
+            custom.push(o);
+        }
+        j.set("custom", custom);
+    }
     for (const auto& [key, map] : {std::pair<const char*, const std::map<std::string, std::string>*>{"flags", &g_flags},
                                    {"commandLines", &g_commandLines}}) {
         Json o = Json::MakeObject();
@@ -341,6 +380,51 @@ void SaveSettings() {
     }
     std::string error;
     if (!plugin::SaveSetting("aiAgents", j, &error)) plugin::Banner("The AI agents' settings couldn't be saved: " + error, 6000);
+}
+
+// The file a custom agent's program is: its path (with %VARIABLES% expanded, and .exe, .com, .cmd or .bat tried after
+// it if it has no extension), or a name looked for on the PATH. Empty, with why, if there is none it can run.
+std::wstring ResolveCustomAgent(const CustomAgent& a, std::string& why) {
+    const std::wstring path = Expand(Utf8ToWide(a.path).c_str());
+    bool hasExtension = false;
+    IsRunnableFile(a.path, &hasExtension);
+    std::vector<std::wstring> names{path};
+    if (!hasExtension)
+        for (const wchar_t* ext : {L".exe", L".com", L".cmd", L".bat"}) names.push_back(path + ext);
+    std::vector<std::wstring> candidates;
+    if (path.find_first_of(L"\\/:") != std::wstring::npos) {
+        candidates = names;
+    } else {
+        for (const std::wstring& folder : SearchFolders())
+            if (!folder.empty())
+                for (const std::wstring& n : names) candidates.push_back(Join(folder, n));
+    }
+    why = path.find_first_of(L"\\/:") != std::wstring::npos ? "There is no such program" : "It isn't on the PATH";
+    for (const std::wstring& c : candidates) {
+        if (!IsFile(c) || !IsRunnableFile(WideToUtf8(c))) continue;
+        std::string reason;
+        const bool script = IsRunnableFile(WideToUtf8(c)) && (_wcsicmp(c.c_str() + c.size() - 4, L".cmd") == 0 ||
+                                                               _wcsicmp(c.c_str() + c.size() - 4, L".bat") == 0);
+        if (script || CheckPeExecutable(c, reason)) return c;
+        why = "It isn't a Windows program it can run (" + reason + ")";
+    }
+    return {};
+}
+
+// What a custom agent runs without flags of its own: its program and options, a script through cmd (NativeParts).
+bool CustomParts(const CustomAgent& a, std::string& head, std::string& tail, std::string& why) {
+    const std::wstring file = ResolveCustomAgent(a, why);
+    if (file.empty()) return false;
+    NativeParts(file, head, tail);
+    head = ComposeCommandLine(head, a.options, "");
+    return true;
+}
+
+// For the add and change window: what it would run, or why it can't.
+std::string PreviewCustomAgent(const CustomAgent& a) {
+    std::string head, tail, why;
+    if (!CustomParts(a, head, tail, why)) return why + ": " + a.path;
+    return ComposeCommandLine(head, Lookup(g_flags, "custom:" + a.id), tail);
 }
 
 void Discover() {
@@ -387,6 +471,12 @@ void Discover() {
             i.tail = "\"";
             Add(std::move(i));
         }
+    }
+    for (const CustomAgent& c : g_custom) {
+        Install i{"custom:" + c.id, c.name, c.name, "", "local", kCustomColor, c.chooseFolder, kCustomIcon, "custom:" + c.id};
+        std::string why;
+        if (CustomParts(c, i.head, i.tail, why)) Add(std::move(i));
+        else g_broken.push_back({"custom:" + c.id, c.name, c.path, why, true});
     }
     DiscoverOllama();
     DiscoverLlamaCpp();
@@ -480,6 +570,41 @@ void EditCommandLines(HWND owner) {
     plugin::Host()->ContributionsChanged(plugin::Host()->host, "agents");
 }
 
+// After your agents changed: saved, and the tab made again with them.
+void CustomAgentsChanged() {
+    SaveSettings();
+    Discover();
+    plugin::Host()->ContributionsChanged(plugin::Host()->host, "agents");
+}
+
+// The window to add an agent, over `owner`.
+void AddAgent(HWND owner) {
+    CustomAgent a;
+    if (!EditCustomAgent(owner ? owner : plugin::MainWindow(), a, g_custom, PreviewCustomAgent)) return;
+    std::vector<std::string> taken;
+    for (const CustomAgent& c : g_custom) taken.push_back(c.id);
+    a.id = NewCustomAgentId(a.name, taken);
+    g_custom.push_back(a);
+    CustomAgentsChanged();
+    std::string why;
+    plugin::Banner(ResolveCustomAgent(a, why).empty() ? a.name + " was added, but its program can't be found: " + why + "."
+                                                      : a.name + " is in the AI Agents tab.",
+                   6000);
+}
+
+// "Your Agents", over `owner`: what was removed takes its flags and command line with it.
+void ManageAgents(HWND owner) {
+    std::vector<CustomAgent> agents = g_custom;
+    if (!ManageCustomAgents(owner ? owner : plugin::MainWindow(), agents, PreviewCustomAgent)) return;
+    for (const CustomAgent& old : g_custom) {
+        if (std::any_of(agents.begin(), agents.end(), [&](const CustomAgent& a) { return a.id == old.id; })) continue;
+        g_flags.erase("custom:" + old.id);
+        g_commandLines.erase("custom:" + old.id);
+    }
+    g_custom = agents;
+    CustomAgentsChanged();
+}
+
 // Asks for a project folder. False if cancelled.
 bool PickFolder(std::string& out) {
     std::wstring folder;
@@ -564,7 +689,7 @@ void SectionMenu(const char* section, void* context, void (*add)(void*, const Tn
     if (after != before) g_mailbox.Post(kAgentsChanged);
     for (const BrokenInstall& b : g_broken) {
         const std::string itemId = "broken:" + b.id;
-        const std::string label = b.name + " (broken install)";
+        const std::string label = b.name + (b.custom ? " (program not found)" : " (broken install)");
         const TnMenuItem warn{itemId.c_str(), label.c_str(), "fix"};
         add(context, &warn);
     }
@@ -581,6 +706,12 @@ void SectionMenu(const char* section, void* context, void (*add)(void*, const Tn
     add(context, &item);
     const TnMenuItem lines{"editCommandLines", "Command lines and flags...", nullptr};
     add(context, &lines);
+    const TnMenuItem addAgent{"addAgent", "Add an agent...", nullptr};
+    add(context, &addAgent);
+    if (!g_custom.empty()) {
+        const TnMenuItem yours{"yourAgents", "Your agents...", nullptr};
+        add(context, &yours);
+    }
 }
 
 void MenuItemChosen(const char* id) {
@@ -592,6 +723,14 @@ void MenuItemChosen(const char* id) {
     }
     if (s == "editCommandLines") {
         EditCommandLines(nullptr);
+        return;
+    }
+    if (s == "addAgent") {
+        AddAgent(nullptr);
+        return;
+    }
+    if (s == "yourAgents") {
+        ManageAgents(nullptr);
         return;
     }
     if (s == "noOllamaModels") {
@@ -611,9 +750,14 @@ void MenuItemChosen(const char* id) {
         const std::string agentId = s.substr(7);
         for (const BrokenInstall& b : g_broken) {
             if (b.id == agentId) {
-                plugin::Banner(b.name + " cannot start: " + b.path + " — " + b.reason +
-                                   ". Reinstall the agent or run its postinstall script.",
-                               10000);
+                if (b.custom)
+                    plugin::Banner(b.name + " can't start: " + b.reason + ": " + b.path +
+                                       ". Change its program in Your agents...",
+                                   10000);
+                else
+                    plugin::Banner(b.name + " cannot start: " + b.path + " — " + b.reason +
+                                       ". Reinstall the agent or run its postinstall script.",
+                                   10000);
                 return;
             }
         }
@@ -654,12 +798,18 @@ void Commands(void* context, void (*add)(void*, const TnCommand*)) {
     add(context, &scan);
     const TnCommand lines{"editCommandLines", "AI Agents: Command Lines and Flags...", nullptr};
     add(context, &lines);
+    const TnCommand addAgent{"addAgent", "AI Agents: Add an Agent...", nullptr};
+    add(context, &addAgent);
+    const TnCommand yours{"yourAgents", "AI Agents: Your Agents...", nullptr};
+    add(context, &yours);
 }
 
 void RunCommand(const char* id) {
     if (!id) return;  // null: nothing to do
     if (std::string(id) == "scanWsl") ScanWsl();
     if (std::string(id) == "editCommandLines") EditCommandLines(nullptr);
+    if (std::string(id) == "addAgent") AddAgent(nullptr);
+    if (std::string(id) == "yourAgents") ManageAgents(nullptr);
 }
 
 void SettingsChanged() {
@@ -674,6 +824,7 @@ void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*))
                                                                      [](const Install& i) { return i.chooseFolder; }))});
     for (const Install& inst : g_installs) items.push_back({"Agent: " + inst.name, inst.commandLine});
     for (const BrokenInstall& b : g_broken) items.push_back({"Broken: " + b.name, b.path + " — " + b.reason});
+    items.push_back({"Agents you added", std::to_string(g_custom.size())});
     items.push_back({"Ollama", g_ollamaInstalled ? std::to_string(g_ollamaModels) + " models" : "not found"});
     items.push_back({"llama.cpp", g_llamaCppInstalled ? std::to_string(g_llamaCppModels) + " models" : "not found"});
     items.push_back({"WSL distributions scanned", std::to_string(g_wsl.size())});
@@ -682,13 +833,16 @@ void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*))
         {"rescan", "Rescan Windows Agents"},
         {"scanWsl", "Scan WSL Agents"},
         {"editCommandLines", "Command Lines and Flags..."},
+        {"addAgent", "Add an Agent..."},
+        {"yourAgents", "Your Agents..."},
     };
     plugin::ProvideSettingsTab(
         context, provide, "AI Agents",
         "Auto-discovered terminal AI coding agents (Claude Code, Codex, Gemini, Copilot, Antigravity, Aider, etc.) in Windows and "
         "WSL, and chats with local models (Ollama, llama.cpp).",
         "Recent folders are saved automatically when launching agents from the AI Agents tab. Command Lines and Flags... "
-        "adds flags to each kind (an agent, Ollama's models, llama.cpp's chats or servers) or changes one's command line.",
+        "adds flags to each kind (an agent, Ollama's models, llama.cpp's chats or servers) or changes one's command line. "
+        "Add an Agent... puts one it doesn't know in the tab: its name, program and options.",
         items, actions);
 }
 
@@ -697,6 +851,14 @@ int RunSettingsAction(const char* actionId, void* owner) {
     const std::string id(actionId);
     if (id == "editCommandLines") {
         EditCommandLines(static_cast<HWND>(owner));
+        return 1;
+    }
+    if (id == "addAgent") {
+        AddAgent(static_cast<HWND>(owner));
+        return 1;
+    }
+    if (id == "yourAgents") {
+        ManageAgents(static_cast<HWND>(owner));
         return 1;
     }
     if (id == "rescan") {

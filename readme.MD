@@ -624,7 +624,16 @@ The AI Agents page in Settings shows how many models each has.
 - **Flags for every one of a kind:** for an agent (such as `--model opus` for Claude Code), for all of Ollama's models, all of llama.cpp's chats, or all of its servers (such as `-c 16384 --jinja`). They go at the end of each one's command line, inside the quotes of the `cmd` or `bash` that starts an agent from npm or in WSL. llama.cpp takes the last of an option given twice, so `--port 9000` there overrides the server's `--port 8080` (the AI Assistant then needs `http://127.0.0.1:9000` as its server's address).
 - **A command line of its own** for any one entry, instead of its default and those flags. The box shows the command line the entry runs, wrapped and scrolled so a long one can be read to its end and any part of it copied; change it to give that entry its own. *Use default* puts the default back.
 
-They are saved under `aiAgents` in `settings.json`, as `flags` (by agent id, `ollama`, `llamacpp` or `llamacpp-server`) and `commandLines` (by entry), and used for sessions opened from then on.
+They are saved under `aiAgents` in `settings.json`, as `flags` (by agent id, `ollama`, `llamacpp`, `llamacpp-server`, or `custom:` and the id of one you added) and `commandLines` (by entry), and used for sessions opened from then on.
+
+**Agents you add:** *Add an agent...* in the tab's menu (also in the command palette, and a button on the AI Agents page in Settings) puts one Termi-nous doesn't know in the tab:
+
+- **Name:** as shown in the tab; two can't have the same one, nor one of the agents found by themselves.
+- **Program:** its path (with *Browse...*, and `%VARIABLES%` allowed), or its name if it is on the `PATH`. It can be a program (`.exe`, `.com`) or a script (`.cmd`, `.bat`, run through `cmd`), and a name without an extension is tried with each. For a program inside WSL, give `wsl.exe` and options such as `-d Ubuntu -- bash -lic mytool`.
+- **Options:** given to it each time it starts. Its flags in *Command lines and flags...* go after them.
+- **Ask for a project folder to start it in:** on, it starts in a folder chosen when it opens, like the other agents; off, it opens at once.
+
+The window shows what it will run as you type. One whose program can't be found is still kept, and shows in the menu as *(program not found)* until it is there. *Your agents...* lists those you added, to change or remove; removing one also drops its flags and command line. They are saved under `aiAgents` in `settings.json`, as `custom`.
 
 Agents installed inside WSL are found when you choose *Look for agents in WSL* in the tab's menu or the command palette, because looking starts each distribution. What it finds is remembered, under `aiAgents` in `settings.json`. They run in a login shell, so that whatever sets up their `PATH`, such as nvm, has run.
 
