@@ -1,5 +1,8 @@
 #include "SshKeysDialog.h"
 
+#include "AskPassBroker.h"
+#include "../PluginKit.h"
+
 #include <commctrl.h>
 #include <commdlg.h>
 
@@ -157,7 +160,18 @@ struct GenerateKeyDialog {
             return;
         }
         HCURSOR old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
-        const bool ok = GenerateSshKey(sshDir, spec, pass, error);
+        // A passphrase reaches ssh-keygen through its askpass (Termi-nous run again, asking this plugin's broker for
+        // it), never on its command line or in its environment, where other programs could read it.
+        std::vector<std::wstring> askPassEnv;
+        std::string secretRef;
+        std::wstring broker;
+        if (!pass.empty() && plugin::Host() && askpass::GrantSecret(pass, secretRef, broker)) {
+            askPassEnv = {std::wstring(L"SSH_ASKPASS=") + plugin::Host()->ProgramPath(plugin::Host()->host),
+                          L"SSH_ASKPASS_REQUIRE=force", L"TERMINOUS_ASKPASS=1", L"TERMINOUS_ASKPASS_BROKER=" + broker,
+                          L"TERMINOUS_ASKPASS_SECRET=" + Utf8ToWide(secretRef)};
+        }
+        const bool ok = GenerateSshKey(sshDir, spec, pass, error, askPassEnv);
+        if (!secretRef.empty()) askpass::Revoke(secretRef);
         wipe();
         SetCursor(old);
         if (!ok) {

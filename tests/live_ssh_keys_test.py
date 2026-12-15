@@ -12,6 +12,7 @@ import ctypes
 import os
 import shutil
 import tempfile
+import subprocess
 import time
 from ctypes import wintypes
 
@@ -27,7 +28,8 @@ ID_KEY_COPY = 403
 ID_KEY_DELETE = 404
 ID_HOST_REMOVE = 421
 ID_STATUS = 423
-ID_GEN_COMMENT = 452
+ID_GEN_NAME, ID_GEN_COMMENT, ID_GEN_PASS, ID_GEN_CONFIRM = 451, 452, 453, 454
+LOCKED_PASS = 'live-pass 1'  # made up for the test
 
 TITLE_KEYS = 'SSH Keys & Known Hosts'
 TITLE_GEN = 'Generate SSH Key'
@@ -143,7 +145,25 @@ def main():
             t.check(deleted and not os.path.exists(priv_path) and not os.path.exists(pub_path),
                     'Delete removed both private and .pub key files')
 
-            # 5. Close dialog cleanly.
+            # 5. A key with a passphrase: ssh-keygen gets it through Termi-nous's askpass and the plugin's broker,
+            # not on its command line; the key opens with it and not without.
+            click(dlg, ID_KEY_GEN)
+            gen = wait_until(lambda: user32.FindWindowW('#32770', TITLE_GEN), 5.0)
+            if gen:
+                set_text(user32.GetDlgItem(gen, ID_GEN_NAME), 'id_locked')
+                set_text(user32.GetDlgItem(gen, ID_GEN_COMMENT), 'locked@termi-nous')
+                set_text(user32.GetDlgItem(gen, ID_GEN_PASS), LOCKED_PASS)
+                set_text(user32.GetDlgItem(gen, ID_GEN_CONFIRM), LOCKED_PASS)
+                click(gen, IDOK)
+                t.check(wait_until(lambda: not user32.FindWindowW('#32770', TITLE_GEN), 60.0),
+                        'a key with a passphrase is generated')
+            locked = os.path.join(ssh_dir, 'id_locked')
+            opens = lambda p: subprocess.run(['ssh-keygen', '-y', '-P', p, '-f', locked], capture_output=True,
+                                             creationflags=0x08000000).returncode == 0
+            t.check(os.path.isfile(locked) and opens(LOCKED_PASS) and not opens(''),
+                    'it opens with its passphrase and not without')
+
+            # 6. Close dialog cleanly.
             user32.PostMessageW(dlg, WM_CLOSE, 0, 0)
             t.check(wait_until(lambda: not user32.FindWindowW('#32770', TITLE_KEYS), 4.0),
                     'SSH Keys & Known Hosts dialog closed cleanly')

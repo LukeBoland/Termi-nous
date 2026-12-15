@@ -259,7 +259,9 @@ void RestrictKeyPermissions(const std::wstring& path) {
     CloseHandle(token);
 }
 
-bool RunHiddenProcess(std::wstring commandLine, std::string& output, DWORD& exitCode, std::string& error) {
+// `environment`: "NAME=value" entries to set (over this process's own), or none.
+bool RunHiddenProcess(std::wstring commandLine, std::string& output, DWORD& exitCode, std::string& error,
+                      const std::vector<std::wstring>& environment = {}) {
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE readPipe = nullptr, writePipe = nullptr;
     if (!CreatePipe(&readPipe, &writePipe, &sa, 0)) {
@@ -273,22 +275,59 @@ bool RunHiddenProcess(std::wstring commandLine, std::string& output, DWORD& exit
     si.wShowWindow = SW_HIDE;
     si.hStdOutput = writePipe;
     si.hStdError = writePipe;
-    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    // Nothing to read from: with no terminal, ssh-keygen asks its askpass program rather than waiting on input.
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+    si.hStdInput = nul;
+
+    // The environment: this process's, with `environment` set over it.
+    std::vector<wchar_t> block;
+    if (!environment.empty()) {
+        std::vector<std::wstring> vars;
+        if (wchar_t* env = GetEnvironmentStringsW()) {
+            for (const wchar_t* p = env; *p; p += wcslen(p) + 1) vars.push_back(p);
+            FreeEnvironmentStringsW(env);
+        }
+        for (const std::wstring& set : environment) {
+            const std::wstring name = set.substr(0, set.find(L'=') + 1);
+            vars.erase(std::remove_if(vars.begin(), vars.end(), [&](const std::wstring& v) {
+                           return _wcsnicmp(v.c_str(), name.c_str(), name.size()) == 0;
+                       }),
+                       vars.end());
+            vars.push_back(set);
+        }
+        for (const std::wstring& v : vars) block.insert(block.end(), v.c_str(), v.c_str() + v.size() + 1);
+        block.push_back(L'\0');
+    }
 
     PROCESS_INFORMATION pi{};
-    const BOOL ok = CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    const BOOL ok = CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, TRUE,
+                                   CREATE_NO_WINDOW | (block.empty() ? 0 : CREATE_UNICODE_ENVIRONMENT),
+                                   block.empty() ? nullptr : block.data(), nullptr, &si, &pi);
     SecureZeroMemory(commandLine.data(), commandLine.size() * sizeof(wchar_t));
     CloseHandle(writePipe);
+    if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
     if (!ok) {
         CloseHandle(readPipe);
         error = "Couldn't start ssh-keygen.exe. Make sure Windows' OpenSSH Client is installed.";
         return false;
     }
+    // Until it ends (a minute at most), messages sent to this thread are handled: an askpass may be asking a window
+    // of this thread. What it writes is small (-q), and read once it has ended.
+    const ULONGLONG deadline = GetTickCount64() + 60000;
+    for (;;) {
+        const ULONGLONG now = GetTickCount64();
+        if (now >= deadline) break;
+        const DWORD r = MsgWaitForMultipleObjects(1, &pi.hProcess, FALSE, static_cast<DWORD>(deadline - now), QS_SENDMESSAGE);
+        if (r != WAIT_OBJECT_0 + 1) break;
+        MSG m;
+        PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);  // handles the messages sent
+    }
+    if (WaitForSingleObject(pi.hProcess, 0) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1);
     char buf[1024];
     DWORD got = 0;
     while (ReadFile(readPipe, buf, sizeof(buf), &got, nullptr) && got > 0) output.append(buf, got);
     CloseHandle(readPipe);
-    WaitForSingleObject(pi.hProcess, 30000);
+    WaitForSingleObject(pi.hProcess, 5000);
     exitCode = 1;
     GetExitCodeProcess(pi.hProcess, &exitCode);
     CloseHandle(pi.hThread);
@@ -457,8 +496,10 @@ std::wstring BuildKeygenCommandLine(const SshKeySpec& spec, const std::wstring& 
     args.push_back(Utf8ToWide(spec.comment));
     args.push_back(L"-f");
     args.push_back(outputPath);
-    args.push_back(L"-N");
-    args.push_back(Utf8ToWide(passphrase));
+    if (passphrase.empty()) {
+        args.push_back(L"-N");
+        args.push_back(L"");
+    }
     std::wstring cmd;
     for (size_t i = 0; i < args.size(); ++i) {
         if (i > 0) cmd.push_back(L' ');
@@ -642,7 +683,8 @@ bool RemoveKnownHostEntry(const std::wstring& sshDir, size_t lineIndex, std::str
     return true;
 }
 
-bool GenerateSshKey(const std::wstring& sshDir, const SshKeySpec& spec, const std::string& passphrase, std::string& error) {
+bool GenerateSshKey(const std::wstring& sshDir, const SshKeySpec& spec, const std::string& passphrase, std::string& error,
+                    const std::vector<std::wstring>& askPassEnvironment) {
     error = ValidateKeyName(spec.name);
     if (!error.empty()) return false;
     error = ValidateKeyComment(spec.comment);
@@ -669,9 +711,13 @@ bool GenerateSshKey(const std::wstring& sshDir, const SshKeySpec& spec, const st
         error = "Couldn't build the ssh-keygen command.";
         return false;
     }
+    if (!passphrase.empty() && askPassEnvironment.empty()) {
+        error = "The passphrase can't be given to ssh-keygen safely here.";
+        return false;
+    }
     std::string out;
     DWORD exitCode = 1;
-    if (!RunHiddenProcess(std::move(cmd), out, exitCode, error)) return false;
+    if (!RunHiddenProcess(std::move(cmd), out, exitCode, error, askPassEnvironment)) return false;
     if (exitCode != 0) {
         error = Trim(out).empty() ? "ssh-keygen failed with exit code " + std::to_string(exitCode) + "." : Trim(out);
         return false;

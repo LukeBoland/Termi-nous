@@ -65,7 +65,8 @@ const char* SshKeyTypeLabel(SshKeyType type);
 std::string DefaultKeyNameForType(SshKeyType type);
 std::string ValidateKeyName(const std::string& name);
 std::string ValidateKeyComment(const std::string& comment);
-// Builds the quoted Windows command line for ssh-keygen.exe (empty if spec is invalid).
+// Builds the quoted Windows command line for ssh-keygen.exe (empty if spec is invalid). A passphrase never goes on
+// it, where other programs could read it: with none, -N ""; with one, ssh-keygen asks its askpass program for it.
 std::wstring BuildKeygenCommandLine(const SshKeySpec& spec, const std::wstring& outputPath, const std::string& passphrase);
 
 std::vector<KnownHostEntry> ParseKnownHosts(const std::string& text);
@@ -76,7 +77,11 @@ std::wstring DefaultSshDirectory();
 std::vector<SshKeyInfo> ListSshKeys(const std::wstring& sshDir);
 bool ReadKnownHostsFile(const std::wstring& sshDir, std::vector<KnownHostEntry>& entries, std::string& error);
 bool RemoveKnownHostEntry(const std::wstring& sshDir, size_t lineIndex, std::string& error);
-bool GenerateSshKey(const std::wstring& sshDir, const SshKeySpec& spec, const std::string& passphrase, std::string& error);
+// With a passphrase, `askPassEnvironment` ("NAME=value" entries, such as SSH_ASKPASS and SSH_ASKPASS_REQUIRE=force)
+// says how ssh-keygen gets it; without them, a passphrase is refused. Window messages sent to this thread are
+// handled while ssh-keygen runs, so an askpass answered from this thread's windows can be.
+bool GenerateSshKey(const std::wstring& sshDir, const SshKeySpec& spec, const std::string& passphrase, std::string& error,
+                    const std::vector<std::wstring>& askPassEnvironment = {});
 bool ImportSshKey(const std::wstring& sshDir, const std::wstring& sourcePrivatePath, const std::string& destName,
                   std::string& error);
 bool DeleteSshKey(const SshKeyInfo& key, std::string& error);

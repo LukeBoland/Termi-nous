@@ -284,7 +284,56 @@ std::wstring EnvironmentValue(const wchar_t* name) {
 
 }  // namespace
 
+namespace {
+
+// The window a broker's reply comes to when no box is shown (see RunAskPass).
+LRESULT CALLBACK DirectAskPassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    auto* box = reinterpret_cast<AskPassBox*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (box && msg == WM_COPYDATA) {
+        const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+        if (!data || data->dwData != kAskPassReply || reinterpret_cast<HWND>(wParam) != box->brokerWindow ||
+            !box->brokerWindow || !data->lpData || data->cbData == 0 || data->cbData > 8192)
+            return FALSE;
+        box->brokerAnswer.assign(static_cast<const char*>(data->lpData), data->cbData);
+        box->brokerAnswered = true;
+        return TRUE;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+// A secret of the Termi-nous that started this (such as a new key's passphrase for ssh-keygen), read from its broker
+// and written out with no box: only a "once:" reference, which that Termi-nous made for this alone.
+int AnswerFromBroker(const std::string& ref) {
+    if (ref.rfind("once:", 0) != 0) return 1;
+    AskPassBox box;
+    box.broker = EnvironmentValue(L"TERMINOUS_ASKPASS_BROKER");
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = DirectAskPassProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"TermiNousAskPassDirect";
+    RegisterClassW(&wc);
+    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, wc.hInstance, nullptr);
+    if (!hwnd) return 1;
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&box));
+    std::string secret, why;
+    const bool ok = box.AskBroker(hwnd, ref, secret, why);
+    DestroyWindow(hwnd);
+    if (!ok) return 1;
+    std::string out = secret + "\n";
+    WipeString(secret);
+    HANDLE stdOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD written = 0;
+    const bool wrote = stdOut && stdOut != INVALID_HANDLE_VALUE &&
+                       WriteFile(stdOut, out.data(), static_cast<DWORD>(out.size()), &written, nullptr);
+    SecureZeroMemory(out.data(), out.size());
+    return wrote ? 0 : 1;
+}
+
+}  // namespace
+
 int RunAskPass(const std::wstring& prompt) {
+    if (const std::wstring direct = EnvironmentValue(L"TERMINOUS_ASKPASS_SECRET"); !direct.empty())
+        return AnswerFromBroker(WideToUtf8(direct));
     AskPassBox box;
     box.prompt = prompt;
     // ssh's prompts end in a space, and its questions about host keys run over several lines.

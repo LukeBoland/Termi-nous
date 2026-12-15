@@ -358,7 +358,7 @@ All without a window.
 | The PR window's hashes | `ssh.exe -o BatchMode=yes -T <the host's arguments> "sha256sum -- '<path>' ..."`, in batches of about 4,000 characters |
 | A pull request's files | `gh pr view <PR> --json files`, in the local repository |
 | A branch's files | `git diff --name-status <ref>...HEAD`, in the local repository |
-| Generating a key | `ssh-keygen.exe -q -t <type> [-b 4096\|256] -C <comment> -f <path> -N <passphrase>` |
+| Generating a key | `ssh-keygen.exe -q -t <type> [-b 4096\|256] -C <comment> -f <path>`, with `-N ""` for no passphrase; a passphrase is asked for by `ssh-keygen` through `Termi-nous.exe` as its askpass (`SSH_ASKPASS_REQUIRE=force`) |
 | A `.pub` for an imported key | `ssh-keygen.exe -y -f <path>` |
 | Password prompts | `Termi-nous.exe` again, as `SSH_ASKPASS` (see [Security](#security)) |
 
@@ -382,7 +382,7 @@ Tunnel and sidebar `ssh` processes get only the handles they need, and each runs
 
 **Agent forwarding** is off by default, labelled *only to hosts you trust*, and used only by the terminal session, never by tunnels.
 
-**Keys.** Generated and imported private keys get a protected access list that only your account can use, as OpenSSH expects. The passphrase for a new key is passed to `ssh-keygen` on its command line (`-N`), so while `ssh-keygen` runs, other programs running as you could read it from the process list; the plugin wipes its copies afterwards. Deleting a key asks first, and removing a `known_hosts` entry touches only that line.
+**Keys.** Generated and imported private keys get a protected access list that only your account can use, as OpenSSH expects. The passphrase for a new key never goes on `ssh-keygen`'s command line or in its environment, where other programs running as you could read it. `ssh-keygen` asks its askpass program for it, which is `Termi-nous.exe` run again: that asks the plugin, by a window message carrying a random one-time token, and the plugin answers only that token, from a copy of this same `Termi-nous.exe`, until `ssh-keygen` has ended. The plugin then wipes its copies. Deleting a key asks first, and removing a `known_hosts` entry touches only that line.
 
 **The PR window.** PR numbers and refs are refused if they start with `-` or contain spaces, control characters, or any of `;`, `|`, `&`, `$`, `<`, `>`, `"`, `'` or a backtick. Paths in a file list are refused if absolute, on a drive, containing `..` or control characters, so nothing can be read or written outside the repository and *Remote dir*. Remote paths given to `sha256sum` are single-quoted. The hash check runs with `BatchMode=yes`, so it never asks for anything. Uploading to a production host asks first.
 

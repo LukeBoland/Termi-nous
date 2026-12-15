@@ -3120,7 +3120,10 @@ static void TestSshKeys() {
         CHECK(cmd.find(L"-b ") == std::wstring::npos);
 
         SshKeySpec rsa{"id_rsa", SshKeyType::Rsa4096, ""};
-        CHECK(BuildKeygenCommandLine(rsa, L"C:\\k\\id_rsa", "pw").find(L"-t rsa -b 4096") != std::wstring::npos);
+        const std::wstring locked = BuildKeygenCommandLine(rsa, L"C:\\k\\id_rsa", "pw-secret");
+        CHECK(locked.find(L"-t rsa -b 4096") != std::wstring::npos);
+        // A passphrase never goes on the command line (other programs can read it there): ssh-keygen asks for it.
+        CHECK(locked.find(L"pw-secret") == std::wstring::npos && locked.find(L"-N") == std::wstring::npos);
         SshKeySpec sk{"id_sk", SshKeyType::Ed25519Sk, ""};
         CHECK(BuildKeygenCommandLine(sk, L"C:\\k\\id_sk", "").find(L"-t ed25519-sk") != std::wstring::npos);
     }
@@ -3162,7 +3165,19 @@ static void TestSshKeys() {
 
     // Generate an unencrypted Ed25519 key and an encrypted Ed25519 key.
     CHECK(GenerateSshKey(dir.wstring(), {"id_plain", SshKeyType::Ed25519, "plain@test"}, "", error));
-    CHECK(GenerateSshKey(dir.wstring(), {"id_locked", SshKeyType::Ed25519, "locked@test"}, "secret-pass-42", error));
+    // With a passphrase: refused with no askpass to give it; given by one (here a script answering it, standing in for
+    // Termi-nous asking the plugin's broker), the key is locked with it.
+    CHECK(!GenerateSshKey(dir.wstring(), {"id_locked", SshKeyType::Ed25519, "locked@test"}, "secret-pass-42", error));
+    CHECK(error.find("safely") != std::string::npos);
+    fs::create_directories(dir, ec);
+    const fs::path askpass = dir / L"askpass.cmd";
+    {
+        std::ofstream f(askpass, std::ios::binary);
+        f << "@echo secret-pass-42\r\n";
+    }
+    CHECK(GenerateSshKey(dir.wstring(), {"id_locked", SshKeyType::Ed25519, "locked@test"}, "secret-pass-42", error,
+                         {L"SSH_ASKPASS=" + askpass.wstring(), L"SSH_ASKPASS_REQUIRE=force"}));
+    fs::remove(askpass, ec);
     CHECK(!GenerateSshKey(dir.wstring(), {"id_plain", SshKeyType::Ed25519, "dup"}, "", error));  // no overwrite
 
     const auto listed = ListSshKeys(dir.wstring());

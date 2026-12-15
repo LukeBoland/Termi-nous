@@ -20,6 +20,10 @@ constexpr const wchar_t* kClass = L"TermiNousAskPassBroker";
 HWND g_broker = nullptr;
 std::mutex g_lock;
 std::map<std::string, std::string> g_grants;  // reference -> its token, for as long as the plugin is loaded
+struct Secret {
+    std::string token, value;
+};
+std::map<std::string, Secret> g_secrets;  // "once:..." -> the plugin's own secret, until revoked
 
 // A token no other program can guess, or "" if Windows couldn't make one (then nothing is granted).
 std::string NewToken() {
@@ -61,6 +65,18 @@ void Answer(HWND to, const std::string& request) {
     const size_t newline = request.find('\n');
     if (newline == std::string::npos) return;
     const std::string token = request.substr(0, newline), ref = request.substr(newline + 1);
+    if (ref.rfind("once:", 0) == 0) {  // a secret of the plugin's own
+        std::string answer;
+        {
+            std::lock_guard<std::mutex> lock(g_lock);
+            const auto it = g_secrets.find(ref);
+            if (it == g_secrets.end() || token.empty() || it->second.token != token) return;
+            answer = "1" + it->second.value;
+        }
+        if (IsOurProgram(to)) Reply(to, answer);
+        WipeString(answer);
+        return;
+    }
     bool granted = false;
     {
         std::lock_guard<std::mutex> lock(g_lock);
@@ -110,6 +126,29 @@ void CloseBroker() {
     UnregisterClassW(kClass, plugin::Module());
     std::lock_guard<std::mutex> lock(g_lock);
     g_grants.clear();
+    for (auto& [ref, secret] : g_secrets) WipeString(secret.value);
+    g_secrets.clear();
+}
+
+bool GrantSecret(const std::string& secret, std::string& ref, std::wstring& broker) {
+    if (!g_broker) return false;
+    const std::string id = NewToken(), token = NewToken();
+    if (id.empty() || token.empty()) return false;
+    ref = "once:" + id;
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        g_secrets[ref] = {token, secret};
+    }
+    broker = std::to_wstring(reinterpret_cast<uintptr_t>(g_broker)) + L":" + Utf8ToWide(token);
+    return true;
+}
+
+void Revoke(const std::string& ref) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    const auto it = g_secrets.find(ref);
+    if (it == g_secrets.end()) return;
+    WipeString(it->second.value);
+    g_secrets.erase(it);
 }
 
 std::wstring Grant(const std::string& ref) {
