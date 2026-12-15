@@ -3690,6 +3690,17 @@ static void TestLocalModelNames() {
     CHECK(GgufModelName("x-0001-of-0002.gguf") == "x-0001-of-0002");
     CHECK(IsChatGguf("x-0000a-of-00002.gguf") && GgufModelName("x-0000a-of-00002.gguf") == "x-0000a-of-00002");
     CHECK(GgufModelName("-00001-of-00002.gguf") == "-00001-of-00002");  // nothing before the number: kept whole
+
+    // Flags of your own, put where they go: after a program's default arguments, inside cmd's or bash's quotes.
+    CHECK(CleanFlags("  -c 16384\t--jinja\r\n") == "-c 16384 --jinja" && CleanFlags(" \t\r\n").empty() && CleanFlags("").empty());
+    CHECK(ComposeCommandLine("\"C:\\l\\llama-server.exe\" -m \"m.gguf\" --port 8080", "--port 9000 -c 8192", "") ==
+          "\"C:\\l\\llama-server.exe\" -m \"m.gguf\" --port 8080 --port 9000 -c 8192");  // the last --port wins
+    CHECK(ComposeCommandLine("cmd.exe /d /s /c \"\"C:\\npm\\claude.cmd\"", "--model opus", "\"") ==
+          "cmd.exe /d /s /c \"\"C:\\npm\\claude.cmd\" --model opus\"");
+    CHECK(ComposeCommandLine("wsl.exe -d Ubuntu -- bash -lic \"exec claude", " --continue ", "\"") ==
+          "wsl.exe -d Ubuntu -- bash -lic \"exec claude --continue\"");
+    CHECK(ComposeCommandLine("\"ollama.exe\" run qwen2.5:0.5b", "", "") == "\"ollama.exe\" run qwen2.5:0.5b");
+    CHECK(ComposeCommandLine("x", "\n\n", "\"") == "x\"");  // only line breaks: no flags, no stray space
 }
 
 // CheckPeExecutable and ValidateAgentCandidate with real files: this program, hand-made headers, text stubs, shims.

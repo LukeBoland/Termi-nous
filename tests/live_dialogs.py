@@ -151,6 +151,13 @@ def listview_set_checked(lv, pid, row, checked):
         user32.SendMessageW(lv, LVM_SETITEMSTATE, row, mem.addr)
 
 
+def listview_select(lv, pid, row):
+    """Selects a row of a list in another process (selected and focused), as a click would."""
+    with Remote(pid, ctypes.sizeof(LVITEMW)) as mem:
+        mem.write(LVITEMW(state=3, stateMask=3))  # LVIS_FOCUSED | LVIS_SELECTED
+        user32.SendMessageW(lv, LVM_SETITEMSTATE, row, mem.addr)
+
+
 def open_settings(t):
     user32.PostMessageW(t.hwnd, WM_HOTKEY, 2, 0)  # the Settings hotkey
     return wait_until(lambda: user32.FindWindowW('#32770', SETTINGS_TITLE))

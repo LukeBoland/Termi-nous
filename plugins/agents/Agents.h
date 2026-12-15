@@ -58,6 +58,14 @@ bool IsChatGguf(const std::string& fileName);
 // A .gguf model's name as shown: the file name without .gguf and a split's part number.
 std::string GgufModelName(const std::string& fileName);
 
+// --- Command lines, with flags of your own
+
+// Flags as typed, made one line: tabs and line breaks become spaces, and spaces at either end go.
+std::string CleanFlags(const std::string& flags);
+// A command line with flags put where they go: after `head` (the program and what it is always given) and before
+// `tail` (the end of a quoting around them, such as cmd's or bash's), with a space before them.
+std::string ComposeCommandLine(const std::string& head, const std::string& flags, const std::string& tail);
+
 // Shared with other plugins.
 using folders::DistroOf;
 using folders::Remember;

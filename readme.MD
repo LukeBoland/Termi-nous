@@ -619,6 +619,13 @@ An agent whose program is there but can't run is listed as *(broken install)* wi
 
 The AI Agents page in Settings shows how many models each has.
 
+**Command lines and flags:** *Command lines and flags...* in the tab's menu (also in the command palette, and a button on the AI Agents page in Settings) shows what each agent and model runs, and changes it:
+
+- **Flags for every one of a kind:** for an agent (such as `--model opus` for Claude Code), for all of Ollama's models, all of llama.cpp's chats, or all of its servers (such as `-c 16384 --jinja`). They go at the end of each one's command line, inside the quotes of the `cmd` or `bash` that starts an agent from npm or in WSL. llama.cpp takes the last of an option given twice, so `--port 9000` there overrides the server's `--port 8080` (the AI Assistant then needs `http://127.0.0.1:9000` as its server's address).
+- **A command line of its own** for any one entry, instead of its default and those flags. *Use default* puts the default back.
+
+They are saved under `aiAgents` in `settings.json`, as `flags` (by agent id, `ollama`, `llamacpp` or `llamacpp-server`) and `commandLines` (by entry), and used for sessions opened from then on.
+
 Agents installed inside WSL are found when you choose *Look for agents in WSL* in the tab's menu or the command palette, because looking starts each distribution. What it finds is remembered, under `aiAgents` in `settings.json`. They run in a login shell, so that whatever sets up their `PATH`, such as nvm, has run.
 
 ## Password managers

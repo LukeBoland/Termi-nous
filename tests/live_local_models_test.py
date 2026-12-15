@@ -2,7 +2,9 @@
 #
 #   ollama     a stand-in Ollama (fake_ollama.exe as ollama.exe, first on the PATH) with three models in a manifests
 #              folder (OLLAMA_MODELS): the AI Agents page in Settings lists each, and opening one runs `ollama run
-#              <model>` in a terminal, which takes what is typed.
+#              <model>` in a terminal, which takes what is typed. In the Command Lines and Flags window, flags for
+#              Ollama's models go on each of their command lines, one model's own command line replaces its own, and
+#              "Use default" puts it back; what is saved is used when a model is opened.
 #   webpage    an ordinary web server on llama.cpp's port (8080), and no model server: the AI Assistant, looking for a
 #              local server, says none answered rather than taking the web page for one.
 #   server     llama.cpp's server for a real model (the first .gguf found, or the one whose name has TN_LLAMA_MODEL in
@@ -28,7 +30,8 @@ import urllib.request
 from ctypes import wintypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from live_dialogs import close_dialog, listview_rows, open_settings, show_page, visible_child
+from live_dialogs import (BM_CLICK, close_dialog, listview_rows, listview_select, open_settings, show_page,
+                          visible_child)
 from live_harness import Live, VK_CONTROL, VK_RETURN, VK_SHIFT, pane, user32
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -43,6 +46,10 @@ MANIFESTS = ['registry.ollama.ai/library/qwen2.5/0.5b', 'registry.ollama.ai/some
 EXPECTED = ['qwen2.5:0.5b', 'someone/coder:7b', 'hf.co/org/Model-GGUF:Q4_K_M']
 
 ID_PLUG_LIST = 222
+ID_CL_LIST, ID_CL_FLAGS_LABEL, ID_CL_FLAGS, ID_CL_OWN_LABEL, ID_CL_OWN, ID_CL_DEFAULT = 400, 401, 402, 403, 404, 405
+CL_TITLE = 'AI Agents: Command Lines'
+OWN_CODER = '"C:\\x\\ollama.exe" run someone/coder:7b --keepalive 5m'
+SETTINGS = os.path.join(os.environ['APPDATA'], 'Termi-nous', 'settings.json')
 ID_TRANSCRIPT, ID_INPUT, ID_SEND = 100, 101, 102
 VK_X, VK_P = 0x58, 0x50
 WM_COMMAND, WM_SETTEXT, WM_GETTEXT, WM_GETTEXTLENGTH = 0x0111, 0x000C, 0x000D, 0x000E
@@ -101,7 +108,7 @@ def find_panel(parent):
 
 
 def text_of(h):
-    n = user32.SendMessageW(h, WM_GETTEXTLENGTH, 0, None)
+    n = user32.SendMessageW(h, WM_GETTEXTLENGTH, 0, None)  # (a control in another process: WM_GETTEXT is marshalled)
     buf = ctypes.create_unicode_buffer(n + 1)
     user32.SendMessageW(h, WM_GETTEXT, n + 1, buf)
     return buf.value
@@ -159,16 +166,95 @@ def test_ollama():
                   not k.endswith(('(Ollama)', '(llama.cpp)', '(llama.cpp server)'))]
         t.check(rows.get('Detected agents') == str(len(agents)), 'models aren\'t counted as agents',
                 '%s, %d agents' % (rows.get('Detected agents'), len(agents)))
+        command_lines_test(t)
         failures = t.failures
     with Live(tabs=[pane('plugin:agents:ollama:qwen2.5:0.5b')], start_wait=6) as t:
         t.check(wait_until(lambda: 'fake-ollama: run qwen2.5:0.5b' in read(OLLAMA_LOG), 10.0),
                 'opening qwen2.5:0.5b (Ollama) runs `ollama run qwen2.5:0.5b`', read(OLLAMA_LOG))
+        t.check('fake-ollama: run qwen2.5:0.5b\n' in read(OLLAMA_LOG), 'with no flags of yours, just that')
         t.send_text('hello there\r')
         t.check(wait_until(lambda: 'fake-ollama reply: hello there' in read(OLLAMA_LOG), 10.0),
                 'what is typed reaches it', read(OLLAMA_LOG))
         t.shot('local-models-ollama')
         failures += t.failures
+    # Flags saved for Ollama's models: given to the one opened.
+    open(OLLAMA_LOG, 'w').close()
+    flags = {'aiAgents': {'flags': {'ollama': '--verbose'}}}
+    with Live(tabs=[pane('plugin:agents:ollama:qwen2.5:0.5b')], start_wait=6, settings=flags) as t:
+        t.check(wait_until(lambda: 'fake-ollama: run qwen2.5:0.5b --verbose' in read(OLLAMA_LOG), 10.0),
+                'with flags saved for Ollama\'s models, it runs `ollama run qwen2.5:0.5b --verbose`', read(OLLAMA_LOG))
+        failures += t.failures
     return failures
+
+
+def command_lines_test(t):
+    """The Command Lines and Flags window, opened from the command palette."""
+    t.press(VK_P, [VK_CONTROL, VK_SHIFT], 0.5)
+    t.send_text('AI Agents: Command Lines')
+    time.sleep(0.5)
+    t.press(VK_RETURN, wait=1.0)
+    dialog = wait_until(lambda: user32.FindWindowW('#32770', CL_TITLE), 6.0)
+    t.check(bool(dialog), 'the command palette opens the Command Lines and Flags window')
+    if not dialog:
+        return
+    item = lambda i: user32.GetDlgItem(dialog, i)
+    lv = item(ID_CL_LIST)
+    names = [r[0] for r in listview_rows(lv, t.proc.pid)]
+
+    def line_of(name):
+        rows = dict((a, b) for a, b in listview_rows(lv, t.proc.pid))
+        return rows.get(name, '')
+
+    def edit(i, text):
+        user32.SendMessageW(item(i), WM_SETTEXT, 0, ctypes.create_unicode_buffer(text))
+        time.sleep(0.3)
+
+    t.check(all('%s (Ollama)' % n in names for n in EXPECTED), 'it lists Ollama\'s models', ' | '.join(names))
+    qwen, coder = names.index('qwen2.5:0.5b (Ollama)'), names.index('someone/coder:7b (Ollama)')
+    listview_select(lv, t.proc.pid, qwen)
+    time.sleep(0.4)
+    t.check('Ollama models' in text_of(item(ID_CL_FLAGS_LABEL)), 'choosing one shows the flags for Ollama\'s models',
+            text_of(item(ID_CL_FLAGS_LABEL)))
+    edit(ID_CL_FLAGS, '  --verbose \t--nowordwrap ')
+    t.check(line_of('qwen2.5:0.5b (Ollama)').endswith('run qwen2.5:0.5b --verbose --nowordwrap') and
+            line_of('someone/coder:7b (Ollama)').endswith('run someone/coder:7b --verbose --nowordwrap'),
+            'flags typed go on each of Ollama\'s models\' command lines, tidied',
+            line_of('qwen2.5:0.5b (Ollama)'))
+    t.check(not any(line_of(n).endswith('--nowordwrap') for n in names if not n.endswith('(Ollama)')),
+            'and on no other entry\'s')
+    listview_select(lv, t.proc.pid, coder)
+    time.sleep(0.4)
+    t.check(text_of(item(ID_CL_FLAGS)).strip() == '--verbose \t--nowordwrap'.strip() or
+            '--nowordwrap' in text_of(item(ID_CL_FLAGS)), 'another of the same kind shows the same flags')
+    edit(ID_CL_OWN, OWN_CODER)
+    t.check(line_of('someone/coder:7b (Ollama)') == OWN_CODER, 'a command line of its own replaces that one\'s',
+            line_of('someone/coder:7b (Ollama)'))
+    # Another's own line, then "Use default": back to the default with the flags.
+    hf = names.index('hf.co/org/Model-GGUF:Q4_K_M (Ollama)')
+    listview_select(lv, t.proc.pid, hf)
+    time.sleep(0.4)
+    edit(ID_CL_OWN, 'something else')
+    user32.SendMessageW(item(ID_CL_DEFAULT), BM_CLICK, 0, None)
+    time.sleep(0.4)
+    t.check(line_of('hf.co/org/Model-GGUF:Q4_K_M (Ollama)').endswith('run hf.co/org/Model-GGUF:Q4_K_M --verbose --nowordwrap'),
+            '"Use default" puts the default back', line_of('hf.co/org/Model-GGUF:Q4_K_M (Ollama)'))
+    t.shot('local-models-command-lines')
+    user32.PostMessageW(item(1), BM_CLICK, 0, None)  # OK
+    t.check(wait_until(lambda: not user32.IsWindow(dialog), 5.0), 'OK closed it')
+    saved = {}
+    try:
+        saved = json.loads(read(SETTINGS)).get('aiAgents', {})
+    except ValueError:
+        pass
+    t.check(saved.get('flags', {}).get('ollama') == '--verbose --nowordwrap', 'the flags were saved, tidied',
+            json.dumps(saved.get('flags')))
+    t.check(saved.get('commandLines', {}) == {'ollama:someone/coder:7b': OWN_CODER},
+            'the one command line of its own was saved, and not the one put back to the default',
+            json.dumps(saved.get('commandLines')))
+    rows = agents_rows(t)
+    t.check(rows.get('Agent: someone/coder:7b (Ollama)') == OWN_CODER and
+            rows.get('Agent: qwen2.5:0.5b (Ollama)', '').endswith('--verbose --nowordwrap'),
+            'the AI Agents page in Settings shows them')
 
 
 # --- An ordinary web server on llama.cpp's port -------------------------------------------------------------------------

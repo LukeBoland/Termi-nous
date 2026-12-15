@@ -247,4 +247,18 @@ std::string GgufModelName(const std::string& fileName) {
     return GgufStem(fileName, split, part);
 }
 
+std::string CleanFlags(const std::string& flags) {
+    std::string out = flags;
+    for (char& c : out)
+        if (c == '\t' || c == '\r' || c == '\n') c = ' ';
+    const size_t first = out.find_first_not_of(' ');
+    if (first == std::string::npos) return {};
+    return out.substr(first, out.find_last_not_of(' ') - first + 1);
+}
+
+std::string ComposeCommandLine(const std::string& head, const std::string& flags, const std::string& tail) {
+    const std::string clean = CleanFlags(flags);
+    return head + (clean.empty() ? std::string() : " " + clean) + tail;
+}
+
 }  // namespace tn::agents
