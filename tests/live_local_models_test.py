@@ -21,6 +21,7 @@ import ctypes
 import glob
 import json
 import os
+import socket
 import shutil
 import sys
 import tempfile
@@ -153,6 +154,7 @@ def setup_ollama():
 
 def test_ollama():
     setup_ollama()
+    failures = 0
     with Live(tabs=[pane('Command Prompt')], start_wait=6) as t:
         rows = agents_rows(t)
         print('       rows: %s' % ' | '.join('%s = %s' % kv for kv in rows.items()), flush=True)
@@ -167,7 +169,7 @@ def test_ollama():
         t.check(rows.get('Detected agents') == str(len(agents)), 'models aren\'t counted as agents',
                 '%s, %d agents' % (rows.get('Detected agents'), len(agents)))
         command_lines_test(t)
-        failures = t.failures
+        failures += t.failures
     with Live(tabs=[pane('plugin:agents:ollama:qwen2.5:0.5b')], start_wait=6) as t:
         t.check(wait_until(lambda: 'fake-ollama: run qwen2.5:0.5b' in read(OLLAMA_LOG), 10.0),
                 'opening qwen2.5:0.5b (Ollama) runs `ollama run qwen2.5:0.5b`', read(OLLAMA_LOG))
@@ -215,7 +217,7 @@ def command_lines_test(t):
     time.sleep(0.4)
     t.check('Ollama models' in text_of(item(ID_CL_FLAGS_LABEL)), 'choosing one shows the flags for Ollama\'s models',
             text_of(item(ID_CL_FLAGS_LABEL)))
-    edit(ID_CL_FLAGS, '  --verbose \t--nowordwrap ')
+    edit(ID_CL_FLAGS, '  --verbose --nowordwrap ')  # (spaces inside are kept as typed: they may be quoted)
     t.check(line_of('qwen2.5:0.5b (Ollama)').endswith('run qwen2.5:0.5b --verbose --nowordwrap') and
             line_of('someone/coder:7b (Ollama)').endswith('run someone/coder:7b --verbose --nowordwrap'),
             'flags typed go on each of Ollama\'s models\' command lines, tidied',
@@ -224,8 +226,7 @@ def command_lines_test(t):
             'and on no other entry\'s')
     listview_select(lv, t.proc.pid, coder)
     time.sleep(0.4)
-    t.check(text_of(item(ID_CL_FLAGS)).strip() == '--verbose \t--nowordwrap'.strip() or
-            '--nowordwrap' in text_of(item(ID_CL_FLAGS)), 'another of the same kind shows the same flags')
+    t.check('--verbose --nowordwrap' in text_of(item(ID_CL_FLAGS)), 'another of the same kind shows the same flags')
     edit(ID_CL_OWN, OWN_CODER)
     t.check(line_of('someone/coder:7b (Ollama)') == OWN_CODER, 'a command line of its own replaces that one\'s',
             line_of('someone/coder:7b (Ollama)'))
@@ -239,7 +240,7 @@ def command_lines_test(t):
     t.check(line_of('hf.co/org/Model-GGUF:Q4_K_M (Ollama)').endswith('run hf.co/org/Model-GGUF:Q4_K_M --verbose --nowordwrap'),
             '"Use default" puts the default back', line_of('hf.co/org/Model-GGUF:Q4_K_M (Ollama)'))
     t.shot('local-models-command-lines')
-    user32.PostMessageW(item(1), BM_CLICK, 0, None)  # OK
+    user32.PostMessageW(item(1), BM_CLICK, 0, 0)  # OK
     t.check(wait_until(lambda: not user32.IsWindow(dialog), 5.0), 'OK closed it')
     saved = {}
     try:
@@ -272,13 +273,10 @@ class WebPage(BaseHTTPRequestHandler):
 
 
 def port_free(port):
-    try:
-        urllib.request.urlopen('http://127.0.0.1:%d/' % port, timeout=2)
-        return False
-    except OSError as e:
-        return 'refused' in str(e).lower() or 'actively' in str(e).lower()
-    except Exception:
-        return False
+    """Nothing listens on 127.0.0.1:port (a connection is refused)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(2.0)
+        return sock.connect_ex(('127.0.0.1', port)) != 0
 
 
 def test_webpage():
