@@ -195,17 +195,20 @@ void AppWindow::TickPanel() {
 }
 
 // Programs that asked (mode 1004) are told when their pane gains and loses the keyboard.
+// Panes in detached windows too: the one in front has the keyboard.
 void AppWindow::UpdateFocusReports() {
     HWND fg = GetForegroundWindow();
     PaneSession* now = fg == hwnd_ ? ActivePane() : nullptr;
+    for (const auto& win : detached_)
+        if (!now && win && win->hwnd() == fg) now = win->activePane();
     const uint64_t id = now ? now->id() : 0;
     if (id == focusReportedPane_) return;
-    for (auto& tab : tabs_) {
-        std::vector<PaneSession*> panes;
-        CollectPanes(tab->root.get(), panes);
-        for (PaneSession* p : panes)
-            if (p->id() == focusReportedPane_ && p->terminal().focusReporting()) p->SendReport("\x1b[O");
-    }
+    std::vector<PaneSession*> panes;
+    for (auto& tab : tabs_) CollectPanes(tab->root.get(), panes);
+    for (const auto& win : detached_)
+        if (win) win->CollectAllPanes(panes);
+    for (PaneSession* p : panes)
+        if (p->id() == focusReportedPane_ && p->terminal().focusReporting()) p->SendReport("\x1b[O");
     if (now && now->terminal().focusReporting()) now->SendReport("\x1b[I");
     focusReportedPane_ = id;
 }
