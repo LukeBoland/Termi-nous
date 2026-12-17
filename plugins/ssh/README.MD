@@ -33,7 +33,7 @@ The FTP plugin, when loaded, adds *FTP sites...* to this menu too; see its own d
 Choosing a host opens a new session that runs `ssh.exe` in the terminal, so `ssh` asks there for passwords, passphrases and new host keys as usual. The session is named after the host (*Web*, or *Web (1)* and *Web (2)* when several are open).
 
 - **A saved host** runs `ssh.exe` with its port, user, key file, jump hosts, agent forwarding and SSH options (see [Files and programs](#files-and-programs)).
-- **A host from `~/.ssh/config`** runs `ssh.exe <alias>`, so everything about it comes from your config file.
+- **A host from `~/.ssh/config`** runs `ssh.exe <alias>`, so everything about it comes from your config file. The file is read again every few seconds, so a host you add or remove there shows up in the tab without a restart. Files it names with `Include` are read too: `~` is your home folder, a relative path is in `~/.ssh`, and the last part may be a pattern such as `config.d/*`.
 - **A production host** gets Termi-nous's red **⚠ PRODUCTION** banner and border.
 - **A host with a timezone** shows the host's local time at the top right of the session. The session also gets a `TZ` variable, which `ssh` is told to send (`-o SendEnv=TZ`); the server uses it only if its `sshd_config` accepts `TZ` (`AcceptEnv TZ`).
 
@@ -432,7 +432,7 @@ Ticking it again loads the settings again, and starts the tunnels marked *Start 
 
 ## Limitations
 
-- **Hosts from `~/.ssh/config`** are listed by name only, can't carry tunnels or saved passwords, and are read again only when the plugin loads or settings change. `Include`d files aren't read.
+- **Hosts from `~/.ssh/config`** are listed by name only, and can't carry tunnels or saved passwords. Host patterns (`*`, `?`, `!`) aren't listed, nor names starting with `-` or holding quotes or spaces.
 - **Tunnels** go only through saved hosts, don't use agent forwarding, and ask for a password again each time they reconnect unless the key is in the agent.
 - **The remote timezone's `TZ`** reaches the remote shell only if the server accepts it (`AcceptEnv TZ`); the clock in Termi-nous shows either way.
 - **The files sidebar** is mouse-only; it follows the shell only with OSC 7 or a `user@host: folder` title; it skips links in folders; it can't show sessions that run a command of their own; folders of more than 200,000 files and folders aren't copied whole.

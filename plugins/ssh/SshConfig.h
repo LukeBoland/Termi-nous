@@ -87,8 +87,12 @@ struct SshSettings {
 // telnet was a plugin, are left for it.
 SshSettings LoadSshSettings(const Json& hosts, const Json& tunnels, std::vector<std::string>* warnings);
 
-// The hosts named in an ssh config file (~/.ssh/config), without patterns such as *.
+// The hosts named in an ssh config file (~/.ssh/config), without patterns such as * and without names that couldn't be
+// passed to ssh.exe safely (starting with -, or with quotes or control characters). "Host a b", "Host=a" and quoted
+// names are read as ssh reads them.
 std::vector<std::string> SshConfigHosts(const std::string& text);
+// What the file's Include lines name, each word on its own (ssh expands ~ and globs in them, relative to ~/.ssh).
+std::vector<std::string> SshConfigIncludes(const std::string& text);
 
 // The same for tunnels. A tunnel's host must be one of `hosts`, and an SSH one.
 const char* TunnelTypeName(TunnelType type);  // as in settings.json: local, remote, dynamic

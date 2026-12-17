@@ -41,28 +41,76 @@ std::wstring ConfiguredSshDirectory() {
     return text.empty() ? DefaultSshDirectory() : Utf8ToWide(text);
 }
 
-std::vector<std::string> ReadConfigHosts() {
-    PWSTR home = nullptr;
-    std::wstring path;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &home))) path = std::wstring(home) + L"\\.ssh\\config";
-    CoTaskMemFree(home);
+// The hosts in one config file, then in the files its Include lines name: ~ is the home folder, a relative path is
+// in ~/.ssh, and the last part may be a pattern (its files in name order, as ssh takes them).
+void ReadConfigFile(const std::wstring& path, const std::wstring& home, int depth, std::vector<std::string>& hosts,
+                    int& files) {
+    if (depth > 8 || ++files > 64) return;  // an Include that names itself, or far too many
     std::ifstream in(path, std::ios::binary);
-    if (path.empty() || !in) return {};
+    if (!in) return;
     std::ostringstream text;
     text << in.rdbuf();
-    return SshConfigHosts(text.str());
+    for (std::string& h : SshConfigHosts(text.str()))
+        if (std::find(hosts.begin(), hosts.end(), h) == hosts.end()) hosts.push_back(std::move(h));
+    for (const std::string& include : SshConfigIncludes(text.str())) {
+        std::wstring pattern = Utf8ToWide(include);
+        for (wchar_t& c : pattern)
+            if (c == L'/') c = L'\\';
+        if (pattern.rfind(L"~\\", 0) == 0) pattern = home + pattern.substr(1);
+        else if (!(pattern.size() > 2 && pattern[1] == L':') && pattern.rfind(L"\\", 0) != 0)
+            pattern = home + L"\\.ssh\\" + pattern;
+        const size_t slash = pattern.find_last_of(L'\\');
+        const std::wstring folder = slash == std::wstring::npos ? std::wstring() : pattern.substr(0, slash + 1);
+        std::vector<std::wstring> matches;
+        WIN32_FIND_DATAW found{};
+        HANDLE find = FindFirstFileW(pattern.c_str(), &found);
+        if (find == INVALID_HANDLE_VALUE) continue;
+        do {
+            if (!(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) matches.push_back(folder + found.cFileName);
+        } while (FindNextFileW(find, &found));
+        FindClose(find);
+        std::sort(matches.begin(), matches.end());
+        for (const std::wstring& m : matches) ReadConfigFile(m, home, depth + 1, hosts, files);
+    }
+}
+
+std::vector<std::string> ReadConfigHosts() {
+    PWSTR home = nullptr;
+    std::wstring folder;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &home))) folder = home;
+    CoTaskMemFree(home);
+    if (folder.empty()) return {};
+    std::vector<std::string> hosts;
+    int files = 0;
+    ReadConfigFile(folder + L"\\.ssh\\config", folder, 0, hosts, files);
+    return hosts;
+}
+
+// ~/.ssh/config (and what it includes) read again every few seconds, so hosts added or removed there show in the SSH
+// tab without restarting. The files are small; reading them is cheaper than watching each folder.
+ULONGLONG g_configReadAt = 0;
+void RereadConfigHosts() {
+    const ULONGLONG now = GetTickCount64();
+    if (now - g_configReadAt < 3000) return;
+    g_configReadAt = now;
+    std::vector<std::string> hosts = ReadConfigHosts();
+    if (hosts == g_configHosts) return;
+    g_configHosts = std::move(hosts);
+    if (plugin::Host()) plugin::Host()->ContributionsChanged(plugin::Host()->host, "ssh");
 }
 
 void Reload(bool tell) {
     std::vector<std::string> warnings;
     g_settings = LoadSshSettings(plugin::Setting("hosts"), plugin::Setting("tunnels"), &warnings);
     g_configHosts = ReadConfigHosts();
+    g_configReadAt = GetTickCount64();
     if (g_tunnels) g_tunnels->Configure(g_settings.tunnels, g_settings.hosts);
     if (tell && !warnings.empty()) plugin::Banner(warnings.front(), 6000);
 }
 
 // Shows what the tunnels have to say, and updates the menu when one of them changes state.
 void Poll() {
+    RereadConfigHosts();
     if (!g_tunnels) return;
     const std::vector<std::string> news = g_tunnels->Poll();
     if (news.size() == 1) plugin::Banner(news.front(), 6000);

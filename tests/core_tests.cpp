@@ -3504,6 +3504,12 @@ static void TestHosts() {
     // ~/.ssh/config: the hosts it names, without patterns.
     const auto aliases = SshConfigHosts("Host web db\n  HostName 10.0.0.1\n\nhost *.corp !x jump\nHost web\nMatch all\n");
     CHECK((aliases == std::vector<std::string>{"web", "db", "jump"}));
+    // As ssh splits lines: "Host=x", "Host = x", quotes, CRLF, tabs and comments; names unsafe on a command line left out.
+    const auto more = SshConfigHosts("Host=firewall\r\n  User root\r\nHOST = homeassistant\r\n\tHost\t\"un raid\" nas\r\n"
+                                     "# Host commented\r\nHost -oProxyCommand=calc bad\"q ok\r\nHostName notahost\r\n");
+    CHECK((more == std::vector<std::string>{"firewall", "homeassistant", "nas", "ok"}));
+    const auto includes = SshConfigIncludes("Include config.d/*\r\ninclude = ~/.ssh/work \"my hosts\"\r\n# Include no\r\n");
+    CHECK((includes == std::vector<std::string>{"config.d/*", "~/.ssh/work", "my hosts"}));
 }
 
 

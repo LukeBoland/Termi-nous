@@ -213,23 +213,66 @@ SshSettings LoadSshSettings(const Json& hosts, const Json& tunnels, std::vector<
     return s;
 }
 
+namespace {
+
+// A config line's keyword (lower case) and its words, as ssh splits them: "Key value", "Key=value" or "Key = value",
+// with words in double quotes kept whole. A comment line gives no keyword.
+std::string ConfigLine(const std::string& line, std::vector<std::string>& words) {
+    words.clear();
+    size_t i = 0;
+    auto space = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    while (i < line.size() && space(line[i])) ++i;
+    if (i >= line.size() || line[i] == '#') return {};
+    std::string key;
+    while (i < line.size() && !space(line[i]) && line[i] != '=')
+        key += static_cast<char>(std::tolower(static_cast<unsigned char>(line[i++])));
+    while (i < line.size() && space(line[i])) ++i;
+    if (i < line.size() && line[i] == '=') ++i;
+    for (;;) {
+        while (i < line.size() && space(line[i])) ++i;
+        if (i >= line.size()) break;
+        std::string word;
+        if (line[i] == '"') {
+            const size_t close = line.find('"', i + 1);
+            word = line.substr(i + 1, close == std::string::npos ? std::string::npos : close - i - 1);
+            i = close == std::string::npos ? line.size() : close + 1;
+        } else {
+            while (i < line.size() && !space(line[i])) word += line[i++];
+        }
+        if (!word.empty()) words.push_back(std::move(word));
+    }
+    return key;
+}
+
+}  // namespace
+
 std::vector<std::string> SshConfigHosts(const std::string& text) {
     std::vector<std::string> out;
     std::istringstream in(text);
     std::string line;
+    std::vector<std::string> words;
     while (std::getline(in, line)) {
-        std::istringstream ls(line);
-        std::string key;
-        ls >> key;
-        std::transform(key.begin(), key.end(), key.begin(),
-                       [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
-        if (key != "host") continue;
-        std::string host;
-        while (ls >> host) {
+        if (ConfigLine(line, words) != "host") continue;
+        for (const std::string& host : words) {
             if (host.find_first_of("*?!") != std::string::npos) continue;  // patterns, not hosts
+            if (host.size() > 255 || host[0] == '-' ||
+                std::any_of(host.begin(), host.end(), [](char c) {
+                    return static_cast<unsigned char>(c) < 0x20 || c == 0x7F || c == '"' || c == '\'' || c == ' ';
+                }))
+                continue;  // not something to put on ssh.exe's command line
             if (std::find(out.begin(), out.end(), host) == out.end()) out.push_back(host);
         }
     }
+    return out;
+}
+
+std::vector<std::string> SshConfigIncludes(const std::string& text) {
+    std::vector<std::string> out;
+    std::istringstream in(text);
+    std::string line;
+    std::vector<std::string> words;
+    while (std::getline(in, line))
+        if (ConfigLine(line, words) == "include") out.insert(out.end(), words.begin(), words.end());
     return out;
 }
 
