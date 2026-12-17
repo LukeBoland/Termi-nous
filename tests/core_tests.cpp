@@ -108,6 +108,20 @@ static void TestBasicPrint() {
     CHECK(t.cursorX() == 5 && t.cursorY() == 1);
 }
 
+// Trigger highlights are found in a line's UTF-8 and drawn in cells: each byte maps to the cells of its character.
+static void TestLineUtf8Cells() {
+    Terminal t(30, 2);
+    t.Feed("\xE2\x94\x82  Fatal \xE7\x95\x8C error   ");  // "│  Fatal 界 error", then spaces
+    std::vector<int> cellOf, cellEndOf;
+    const std::string line = t.LineUtf8(t.screenTop(), cellOf, cellEndOf);
+    CHECK(line == "\xE2\x94\x82  Fatal \xE7\x95\x8C error");  // trailing spaces trimmed
+    CHECK(cellOf.size() == line.size() && cellEndOf.size() == line.size());
+    const size_t fatal = line.find("Fatal"), error = line.find("error"), wide = line.find("\xE7\x95\x8C");
+    CHECK(cellOf[fatal] == 3 && cellEndOf[fatal + 4] == 8);  // after │ (3 bytes, 1 cell) and two spaces
+    CHECK(cellOf[wide] == 9 && cellOf[wide + 2] == 9 && cellEndOf[wide + 2] == 11);  // 界 takes two cells
+    CHECK(cellOf[error] == 12 && cellEndOf[error + 4] == 17);
+}
+
 static void TestWrapAndScroll() {
     Terminal t(5, 2, 100);
     t.Feed("abcdefgh");
@@ -7675,6 +7689,7 @@ static void TestPrSshSync() {
 int main() {
     TestBarScroll();
     TestBasicPrint();
+    TestLineUtf8Cells();
     TestWrapAndScroll();
     TestCursorAndErase();
     TestSgr();

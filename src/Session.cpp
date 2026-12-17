@@ -868,7 +868,10 @@ void PaneSession::GoToMatch(int64_t line, int col) {
 std::vector<TriggerHighlight> PaneSession::EvaluateTriggers(int64_t absLine, bool* notifyOut) const {
     std::vector<TriggerHighlight> out;
     if (triggers_.empty()) return out;
-    std::string utf8 = WideToUtf8(U32ToWide(term_.LineText(absLine)));
+    // Matched in UTF-8, but drawn in cells: a byte's position isn't its column once the line has a character of more
+    // than one byte (a box-drawing line, an accent) or a wide one before the match.
+    std::vector<int> cellOf, cellEndOf;
+    const std::string utf8 = term_.LineUtf8(absLine, cellOf, cellEndOf);
     if (utf8.empty()) return out;
     for (const auto& ct : triggers_) {
         if (!ct.valid) continue;
@@ -877,8 +880,11 @@ std::vector<TriggerHighlight> PaneSession::EvaluateTriggers(int64_t absLine, boo
             if (ct.spec.notify && notifyOut) *notifyOut = true;
             if (ct.spec.hasColor) {
                 TriggerHighlight h;
-                h.col = static_cast<int>(it->position());
-                h.length = static_cast<int>(it->length());
+                const size_t start = static_cast<size_t>(it->position());
+                const size_t length = static_cast<size_t>(it->length());
+                if (length == 0 || start + length > cellOf.size()) continue;
+                h.col = cellOf[start];
+                h.length = cellEndOf[start + length - 1] - h.col;
                 h.color = ct.spec.color;
                 out.push_back(h);
             }

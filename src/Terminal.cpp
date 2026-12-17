@@ -336,6 +336,31 @@ std::u32string Terminal::LineText(int64_t absLine, bool trimRight) const {
     return s;
 }
 
+std::string Terminal::LineUtf8(int64_t absLine, std::vector<int>& cellOfByte, std::vector<int>& cellEndOfByte) const {
+    const Line& l = GetLine(absLine);
+    std::string s;
+    cellOfByte.clear();
+    cellEndOfByte.clear();
+    size_t keep = 0;  // bytes up to the last character that isn't a space
+    for (size_t i = 0; i < l.cells.size(); ++i) {
+        const Cell& c = l.cells[i];
+        if (c.attrs & kWideSpacer) continue;
+        const char32_t cp = c.ch ? c.ch : U' ';
+        const size_t before = s.size();
+        AppendUtf8(s, cp);
+        const bool wide = i + 1 < l.cells.size() && (l.cells[i + 1].attrs & kWideSpacer);
+        for (size_t b = before; b < s.size(); ++b) {
+            cellOfByte.push_back(static_cast<int>(i));
+            cellEndOfByte.push_back(static_cast<int>(i + (wide ? 2 : 1)));
+        }
+        if (cp != U' ') keep = s.size();
+    }
+    s.resize(keep);
+    cellOfByte.resize(keep);
+    cellEndOfByte.resize(keep);
+    return s;
+}
+
 void Terminal::Feed(const char* data, size_t len) {
     for (size_t i = 0; i < len; ++i) {
         unsigned char b = static_cast<unsigned char>(data[i]);

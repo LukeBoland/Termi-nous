@@ -124,6 +124,10 @@ public:
     int64_t screenTop() const { return dropped_ + static_cast<int64_t>(ActiveScrollback().size()); }
     const Line& GetLine(int64_t absLine) const;
     std::u32string LineText(int64_t absLine, bool trimRight = true) const;
+    // The line as UTF-8 (trailing spaces trimmed), with the cell each byte is drawn in: cellOfByte[i] is the first
+    // cell of the character byte i belongs to, cellEndOfByte[i] one past its last cell (2 cells for a wide one). A
+    // match found in the text is drawn from cellOfByte[start] to cellEndOfByte[end - 1].
+    std::string LineUtf8(int64_t absLine, std::vector<int>& cellOfByte, std::vector<int>& cellEndOfByte) const;
 
     int cursorX() const { return cx_; }
     int cursorY() const { return cy_; }
