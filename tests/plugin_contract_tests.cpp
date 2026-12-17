@@ -1029,8 +1029,18 @@ void TestAgentsBroken(const std::filesystem::path& folder) {
 
         g_step = "SectionMenu";
         std::vector<Row> rows = menu(*p);
+        // A working Hermes installed on this computer, in a folder searched after the stand-in's, is rightly preferred
+        // to the broken shim: the shim's checks are then skipped.
+        bool realHermes = false;
+        if (p->Profiles)
+            p->Profiles(&realHermes, [](void* c, const TnProfile* prof) {
+                if (prof && prof->id && std::string(prof->id) == "native:hermes") *static_cast<bool*>(c) = true;
+            });
+        if (realHermes && cycle == 0)
+            std::printf("note   agents broken installs: a working Hermes is installed here, so the broken shim isn't listed; its checks are skipped\n");
         Check(has(rows, "broken:openclaw"), "agents broken installs: no broken:openclaw row for a text stub openclaw.exe");
-        Check(has(rows, "broken:hermes"), "agents broken installs: no broken:hermes row for a shim pointing at a 16-bit program");
+        Check(realHermes || has(rows, "broken:hermes"),
+              "agents broken installs: no broken:hermes row for a shim pointing at a 16-bit program");
         for (const Row& r : rows)
             if (r.id.rfind("broken:", 0) == 0)
                 Check(r.label.find("(broken install)") != std::string::npos && r.badge == "fix",
@@ -1048,8 +1058,8 @@ void TestAgentsBroken(const std::filesystem::path& folder) {
                   (g_banners.empty() ? std::string() : " (said \"" + g_banners.back() + "\")"));
         g_banners.clear();
         p->MenuItemChosen("broken:hermes");
-        Check(g_banners.size() == 1 && g_banners[0].find("hermes.exe") != std::string::npos &&
-                  g_banners[0].find("Not a valid 32/64-bit Windows executable") != std::string::npos,
+        Check(realHermes || (g_banners.size() == 1 && g_banners[0].find("hermes.exe") != std::string::npos &&
+                             g_banners[0].find("Not a valid 32/64-bit Windows executable") != std::string::npos),
               "agents broken installs: choosing broken:hermes didn't name the program the shim points at");
         g_banners.clear();
         const std::string longId = "broken:" + std::string(70000, 'q');
@@ -1060,7 +1070,8 @@ void TestAgentsBroken(const std::filesystem::path& folder) {
 
         g_step = "GetSettingsTab";
         const std::string tab = tabText(*p);
-        Check(tab.find("Broken: OpenClaw=") != std::string::npos && tab.find("Broken: Hermes=") != std::string::npos,
+        Check(tab.find("Broken: OpenClaw=") != std::string::npos &&
+                  (realHermes || tab.find("Broken: Hermes=") != std::string::npos),
               "agents broken installs: the settings tab doesn't list both broken agents");
 
         // Mended (openclaw becomes a real program: this test's own copy) and gone (hermes' target removed), then
