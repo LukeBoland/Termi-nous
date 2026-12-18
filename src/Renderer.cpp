@@ -1389,8 +1389,11 @@ void Renderer::DrawOverlay(const RenderState& state, float width, float height) 
         const auto& item = state.overlayItems[itemIdx];
         float ry = boxY + 42.0f + i * 28.0f;
         const bool selected = (static_cast<int>(itemIdx) == state.overlaySelected);
-        if (selected) {
-            brush_->SetColor(RgbToD2D(ui.overlaySelection, ui.overlaySelectionAlpha));
+        const bool hovered = static_cast<int>(itemIdx) == state.overlayHover;
+        if (selected || hovered) {
+            // The item under the mouse is shown in a lighter shade of the selection, so it can be told from the one
+            // Enter would choose.
+            brush_->SetColor(RgbToD2D(ui.overlaySelection, selected ? ui.overlaySelectionAlpha : ui.overlaySelectionAlpha * 0.5f));
             rt_->FillRoundedRectangle(
                 D2D1::RoundedRect(D2D1::RectF(boxX + 6.0f, ry, boxX + boxW - 6.0f, ry + 26.0f), 4.0f, 4.0f),
                 brush_.Get());

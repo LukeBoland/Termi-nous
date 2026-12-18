@@ -89,6 +89,7 @@ struct RenderState {
     std::string overlayQuery;
     std::vector<OverlayItem> overlayItems;
     int overlaySelected = 0;
+    int overlayHover = -1;  // the item under the mouse in the palette and the other lists over the terminal, or -1
     std::string launcherFilterCategory;  // "", "local", "wsl", "ssh", "serial"
 
     std::string statusBanner;

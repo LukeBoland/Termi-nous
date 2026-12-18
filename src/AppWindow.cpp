@@ -361,6 +361,18 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             PAINTSTRUCT ps{};
             BeginPaint(hwnd_, &ps);
             renderState_.activeTab = activeTab_;
+            // The item under the mouse, again: typing filters the list and the arrow keys scroll it under a mouse
+            // that hasn't moved.
+            renderState_.overlayHover = -1;
+            if (mouseTracked_ && renderState_.overlay != OverlayMode::None &&
+                renderState_.overlay != OverlayMode::SectionMenu) {
+                POINT pt{};
+                GetCursorPos(&pt);
+                ScreenToClient(hwnd_, &pt);
+                const int hit = renderer_.OverlayHit(renderState_, static_cast<float>(pt.x) / renderer_.dpiScale(),
+                                                     static_cast<float>(pt.y) / renderer_.dpiScale());
+                renderState_.overlayHover = hit >= 0 ? hit : -1;
+            }
             renderer_.Render(renderState_);
             EndPaint(hwnd_, &ps);
             return 0;
@@ -524,7 +536,28 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_MOUSELEAVE:
             mouseTracked_ = false;
             TrackBannerHover(-1.0f, -1.0f);
+            if (renderState_.overlayHover >= 0) {
+                renderState_.overlayHover = -1;
+                InvalidateRect(hwnd_, nullptr, FALSE);
+            }
             return 0;
+
+        case WM_SETCURSOR:
+            // Over the palette and the other lists drawn over the terminal: a hand on an item, which a click chooses,
+            // and the arrow on the rest of the box; the terminal's I-beam elsewhere.
+            if (LOWORD(lParam) == HTCLIENT && renderState_.overlay != OverlayMode::None &&
+                renderState_.overlay != OverlayMode::SectionMenu) {
+                POINT pt{};
+                GetCursorPos(&pt);
+                ScreenToClient(hwnd_, &pt);
+                const int hit = renderer_.OverlayHit(renderState_, static_cast<float>(pt.x) / renderer_.dpiScale(),
+                                                     static_cast<float>(pt.y) / renderer_.dpiScale());
+                if (hit != Renderer::kOverlayOutside) {
+                    SetCursor(LoadCursorW(nullptr, hit >= 0 ? IDC_HAND : IDC_ARROW));
+                    return TRUE;
+                }
+            }
+            break;
 
         case WM_LBUTTONUP:
             OnMouseUp(static_cast<float>(GET_X_LPARAM(lParam)) / renderer_.dpiScale(),
@@ -2315,6 +2348,17 @@ void AppWindow::OnMouseDown(float x, float y, bool rightButton) {
 }
 
 void AppWindow::OnMouseMove(float x, float y) {
+    if (renderState_.overlay != OverlayMode::None && renderState_.overlay != OverlayMode::SectionMenu) {
+        // The palette and the other lists over the terminal: the item under the mouse is highlighted (WM_SETCURSOR
+        // shows the hand over it).
+        const int hit = renderer_.OverlayHit(renderState_, x, y);
+        const int hover = hit >= 0 ? hit : -1;
+        if (hover != renderState_.overlayHover) {
+            renderState_.overlayHover = hover;
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+        return;
+    }
     if (draggingPane_) {
         if (!draggingPaneMoved_ && std::hypot(x - draggingPaneStartX_, y - draggingPaneStartY_) >= 8.0f) {
             draggingPaneMoved_ = true;
