@@ -1,7 +1,7 @@
 # Live test of the focus mode banner (see live_harness.py). Keys and clicks are posted to Termi-nous's window.
 #   In each theme (dark, light, high contrast) and with a split tab:
 #   1. Ctrl+Shift+Enter turns focus mode on: the terminal moves up into the tabs' place, and "Click here to leave
-#      Focus Mode" shows in the middle of it (the middle of the window changes; a screenshot is kept to look at).
+#      Focus Mode" shows at the top centre of it (that part of the window changes; a screenshot is kept to look at).
 #   2. A click away from the banner leaves focus mode on.
 #   3. A click on the banner turns it off: the terminal moves back down and the banner is gone.
 #
@@ -23,9 +23,9 @@ def top_of(hwnd):
 
 
 def middle(t):
-    """The middle of the window's client area, and the pixels of a 300 x 40 box around it."""
+    """The top centre of the window's client area, where the banner goes, and the pixels of a 300 x 40 box there."""
     w, h, data = t.screenshot()
-    cx, cy = w // 2, h // 2
+    cx, cy = w // 2, 32
     box = bytes(data[(y * w + x) * 4 + c] for y in range(cy - 20, cy + 20, 2) for x in range(cx - 150, cx + 150, 2)
                 for c in range(3))
     return (cx, cy), box
@@ -59,7 +59,7 @@ def run(theme, tabs, name):
                 'top %d, was %d' % (focus_top, normal_top))
         (cx, cy), shown = middle(t)
         changed = differs(before, shown)
-        t.check(changed > 300, '%s: the banner shows in the middle' % name, '%d pixels changed' % changed)
+        t.check(changed > 300, '%s: the banner shows at the top centre' % name, '%d pixels changed' % changed)
         t.shot('focus-banner-' + name)
         w, h, _ = t.screenshot()
         click(t, 20, h - 20)

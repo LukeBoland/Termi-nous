@@ -230,7 +230,7 @@ private:
     // The status message in `area` (the terminals' part of the window), out of the way of the active cursor's line.
     void DrawStatusBanner(const RenderState& state, const RectF& area);
     RectF bannerRect_{};
-    // "Click here to leave Focus Mode", in the middle of `area`, while focus mode is on.
+    // "Click here to leave Focus Mode", at the top centre of `area`, while focus mode is on.
     void DrawFocusBanner(const RenderState& state, const RectF& area);
     RectF focusBannerRect_{};
     // The host's local time at the top right of a pane's terminal area, for a host with a timezone; hidden while the

@@ -1502,8 +1502,8 @@ void Renderer::DrawFocusBanner(const RenderState& state, const RectF& area) {
     const float padX = 12.0f, padY = 6.0f;
     const float w = m.widthIncludingTrailingWhitespace + 2.0f * padX, h = m.height + 2.0f * padY;
     if (w > area.width() || h > area.height()) return;
-    const float cx = (area.left + area.right) / 2.0f, cy = (area.top + area.bottom) / 2.0f;
-    const RectF r{std::floor(cx - w / 2.0f), std::floor(cy - h / 2.0f), std::floor(cx - w / 2.0f) + w, std::floor(cy - h / 2.0f) + h};
+    const float left = std::floor((area.left + area.right - w) / 2.0f), top = area.top + 8.0f;
+    const RectF r{left, top, left + w, top + h};
     const UiPalette ui = UiPaletteFor(state.settings->theme);
     D2D1_MATRIX_3X2_F saved{};
     rt_->GetTransform(&saved);
