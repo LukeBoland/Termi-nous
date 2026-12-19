@@ -1,6 +1,7 @@
 # Live test of the tab bar scrolling when it has more sections than F keys (more than 12), in the running program
 # (see live_harness.py). Plugins are turned off and the user's profiles hidden, so the bar has 17 sections: Extra 01,
-# Command Prompt (the open session's), then Extra 02..Extra 16.
+# Command Prompt (the open session's), then Extra 02..Extra 16. The sections Termi-nous finds itself (PowerShell, WSL)
+# are hidden too.
 #
 #   - at the far left, F1 opens the first section (no left arrow key) and F11 the eleventh;
 #   - F12 scrolls right and opens the section that came into view (the first step skips one, for the left arrow);
@@ -30,6 +31,8 @@ HOTKEY_SECTION = 100  # + 0 for F1 (TabBar.cpp's kHotkeySection)
 T = os.path.join(os.environ['TEMP'], 'tn-live', 'bar-scroll')
 EXE = os.path.join(T, 'tnsection.exe')
 COUNT = 16
+BUILT_IN = ['PowerShell', 'Windows PowerShell', 'WSL', 'Git Bash', 'Azure Cloud Shell', 'Developer Command Prompt',
+            'Developer PowerShell']
 PLUGINS = sorted(d for d in os.listdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugins'))
                  if os.path.isdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugins', d)))
 
@@ -63,6 +66,8 @@ try:
               settings=lambda s: {'profiles': [dict(p, hidden=True) for p in s.get('profiles', [])
                                                if p.get('name') != 'Command Prompt'] + profiles,
                                   'disabledPlugins': PLUGINS,
+                                  # Sections Termi-nous finds itself, not from profiles in settings.json.
+                                  'hiddenSections': BUILT_IN,
                                   'sectionOrder': [name(0), 'Command Prompt'] + [name(i) for i in range(1, COUNT)],
                                   'tabSwitchFKeys': True}) as t:
 
