@@ -913,7 +913,8 @@ void Renderer::DrawSectionMenu(const RenderState& state) {
         }
         const uint32_t menuAccent = ui.isHighContrast ? 0xFFFF00 : accent;
         if (item.current) {
-            brush_->SetColor(RgbToD2D(menuAccent));
+            // In high contrast the selection is the accent's yellow: there the bar takes the selected text's colour.
+            brush_->SetColor(RgbToD2D(selected && ui.isHighContrast ? ui.menuSelectedMutedText : menuAccent));
             rt_->FillRoundedRectangle(
                 D2D1::RoundedRect(D2D1::RectF(r.left + 1.0f, r.top + 3.0f, r.left + 5.0f, r.bottom - 3.0f), 2.0f, 2.0f),
                 brush_.Get());

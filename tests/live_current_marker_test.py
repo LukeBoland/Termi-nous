@@ -5,8 +5,10 @@
 #   2. In the section's menu, the session in use has a bar in the section's colour at its left: the menu is opened by a
 #      click posted to the tab bar, and a screenshot kept to look at.
 #
-#   python tests\live_current_marker_test.py
+#   python tests\live_current_marker_test.py [dark|light|highContrast]   (dark if not given; the blue-pixel check is
+#   left out in high contrast, which has its own colours: look at the screenshots)
 import ctypes
+import sys
 import time
 from ctypes import wintypes
 
@@ -50,29 +52,29 @@ def count_in_bar(t, bar, colour):
     return count
 
 
-def main():
+def main(theme):
     failures = 0
     counts = {}
     # The first tab in workspace.json is the one in use.
     for name, tabs in (('powershell', [pane('Windows PowerShell'), pane('Command Prompt')]),
                        ('cmd', [pane('Command Prompt'), pane('Windows PowerShell')])):
-        with Live(tabs=tabs, settings={'sectionOrder': SECTIONS}, start_wait=5) as t:
+        with Live(tabs=tabs, settings={'sectionOrder': SECTIONS, 'theme': theme}, start_wait=5) as t:
             bar = tab_bar()
             t.check(bool(bar), 'the tab bar is there')
             if bar:
                 time.sleep(1.0)
                 counts[name] = count_in_bar(t, bar, POWERSHELL_BLUE)
-                t.shot('current-marker-bar-' + name, whole_monitor=True)
+                t.shot('current-marker-bar-%s-%s' % (theme, name), whole_monitor=True)
                 if name == 'powershell':
                     scale = (user32.GetDpiForWindow(bar) or 96) / 96.0
                     xy = (int(18 * scale) << 16) | int(110 * scale)  # within the first tab, PowerShell
                     user32.PostMessageW(bar, 0x0201, 1, xy)
                     user32.PostMessageW(bar, 0x0202, 0, xy)
                     time.sleep(1.5)
-                    t.shot('current-marker-menu', whole_monitor=True)
+                    t.shot('current-marker-menu-' + theme, whole_monitor=True)
                     user32.PostMessageW(t.hwnd, 0x0100, 0x1B, 0)  # Escape closes the menu
         failures += t.failures  # after the with: an error inside it is counted there
-    if len(counts) == 2:
+    if len(counts) == 2 and theme != 'highContrast':
         ok = counts['powershell'] >= counts['cmd'] + 300
         print('%s the PowerShell section is marked when its session is in use (blue pixels in the bar: %d in use, '
               '%d not)' % ('ok    ' if ok else 'FAILED', counts['powershell'], counts['cmd']))
@@ -81,4 +83,4 @@ def main():
 
 
 if __name__ == '__main__':
-    raise SystemExit(1 if main() else 0)
+    raise SystemExit(1 if main(sys.argv[1] if len(sys.argv) > 1 else 'dark') else 0)
