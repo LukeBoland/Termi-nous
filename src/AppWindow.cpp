@@ -516,6 +516,10 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                 if (action) action();
                 return 0;
             }
+            if (renderState_.focusMode && renderer_.focusBannerRect().contains(x, y)) {
+                ExecuteAction("toggleFocusMode");
+                return 0;
+            }
             OnMouseDown(x, y, false);
             return 0;
         }
@@ -543,6 +547,16 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_SETCURSOR:
+            if (LOWORD(lParam) == HTCLIENT && renderState_.focusMode) {
+                POINT pt{};
+                GetCursorPos(&pt);
+                ScreenToClient(hwnd_, &pt);
+                if (renderer_.focusBannerRect().contains(static_cast<float>(pt.x) / renderer_.dpiScale(),
+                                                         static_cast<float>(pt.y) / renderer_.dpiScale())) {
+                    SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                    return TRUE;
+                }
+            }
             // Over the palette and the other lists drawn over the terminal: a hand on an item, which a click chooses,
             // and the arrow on the rest of the box; the terminal's I-beam elsewhere.
             if (LOWORD(lParam) == HTCLIENT && renderState_.overlay != OverlayMode::None &&
@@ -1144,6 +1158,8 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "toggleFullscreen") { ToggleFullscreen(); return true; }
     if (action == "toggleFocusMode") {
         renderState_.focusMode = !renderState_.focusMode;
+        accessibility_.Announce(renderState_.focusMode ? "Focus mode on. Ctrl+Shift+Enter shows the tabs again."
+                                                       : "Focus mode off.");
         ResizeAllPanesToLayout();
         InvalidateRect(hwnd_, nullptr, FALSE);
         return true;

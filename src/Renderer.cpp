@@ -452,6 +452,8 @@ void Renderer::Render(RenderState& state) {
         DrawOverlay(state, width, height);
     }
 
+    focusBannerRect_ = RectF{};
+    if (state.focusMode) DrawFocusBanner(state, RectF{0.0f, 0.0f, width - state.reservedRight, height});
     if (!state.statusBanner.empty()) DrawStatusBanner(state, RectF{0.0f, 0.0f, width - state.reservedRight, height});
     else bannerRect_ = RectF{};
 
@@ -1486,6 +1488,37 @@ void Renderer::DrawStatusBanner(const RenderState& state, const RectF& area) {
     rt_->PopAxisAlignedClip();
     rt_->SetTransform(saved);
     bannerRect_ = r;
+}
+
+void Renderer::DrawFocusBanner(const RenderState& state, const RectF& area) {
+    if (!uiSmallFormat_ || !dwFactory_) return;
+    static const std::wstring text = L"Click here to leave Focus Mode";
+    ComPtr<IDWriteTextLayout> layout;
+    if (FAILED(dwFactory_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), uiSmallFormat_.Get(), 10000.0f,
+                                            10000.0f, layout.GetAddressOf())))
+        return;
+    DWRITE_TEXT_METRICS m{};
+    layout->GetMetrics(&m);
+    const float padX = 12.0f, padY = 6.0f;
+    const float w = m.widthIncludingTrailingWhitespace + 2.0f * padX, h = m.height + 2.0f * padY;
+    if (w > area.width() || h > area.height()) return;
+    const float cx = (area.left + area.right) / 2.0f, cy = (area.top + area.bottom) / 2.0f;
+    const RectF r{std::floor(cx - w / 2.0f), std::floor(cy - h / 2.0f), std::floor(cx - w / 2.0f) + w, std::floor(cy - h / 2.0f) + h};
+    const UiPalette ui = UiPaletteFor(state.settings->theme);
+    D2D1_MATRIX_3X2_F saved{};
+    rt_->GetTransform(&saved);
+    rt_->SetTransform(D2D1::Matrix3x2F::Identity());
+    const D2D1_ROUNDED_RECT box = D2D1::RoundedRect(D2D1::RectF(r.left, r.top, r.right, r.bottom), 5.0f, 5.0f);
+    brush_->SetColor(RgbToD2D(ui.bannerBg, ui.isHighContrast ? 1.0f : 0.95f));
+    rt_->FillRoundedRectangle(box, brush_.Get());
+    if (ui.bannerBorderWidth > 0.0f) {
+        brush_->SetColor(RgbToD2D(ui.bannerBorder));
+        rt_->DrawRoundedRectangle(box, brush_.Get(), ui.bannerBorderWidth);
+    }
+    brush_->SetColor(RgbToD2D(ui.bannerText));
+    rt_->DrawTextLayout(D2D1::Point2F(r.left + padX, r.top + padY), layout.Get(), brush_.Get());
+    rt_->SetTransform(saved);
+    focusBannerRect_ = r;
 }
 
 }  // namespace tn

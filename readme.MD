@@ -292,7 +292,7 @@ All of these can be changed under **Settings > Shortcuts**, or in `keybindings`.
 | `Ctrl+Shift+Space` | Turn auto-hide on or off |
 | `Ctrl+Shift+K` | Pin the panel to its monitor, or let it follow |
 | `Alt+Enter` | Full screen |
-| `Ctrl+Shift+Enter` | Focus mode (hide the tabs) |
+| `Ctrl+Shift+Enter` | Focus mode (hide the tabs). While it is on, a banner in the middle of the terminal says *Click here to leave Focus Mode* |
 | `Ctrl+Shift+M` | Privacy mode (mask IP addresses and secrets) |
 | `Ctrl+Shift+L` | Remote files sidebar, for SSH sessions (plugin) |
 | `Ctrl+Shift+J` | Find files (Windows Search, or Everything when its plugin answers) |
