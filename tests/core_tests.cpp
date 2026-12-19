@@ -4593,6 +4593,44 @@ static void TestInspector() {
     CHECK(Detect("Error: the thing failed").format == Format::None);
     CHECK(Detect("hello world\nthis is just text\n").format == Format::None);
     CHECK(Detect("a,b\n1,2\n", Format::Yaml).format == Format::None);
+    // One fenced code block, as an AI agent prints a file: what is inside it, by the fence's language.
+    const char* fenced =
+        "```yaml\n"
+        "# ==========\n"
+        "#  aider configuration\n"
+        "# ==========\n"
+        "\n"
+        "# ---- Model / endpoint ----------\n"
+        "model: openai/qwen4-35b-a3b\n"
+        "weak-model: openai/qwen4-35b-a3b\n"
+        "openai-api-base: http://127.0.0.1:8080/v1\n"
+        "# that fail to apply, try: udiff | whole | search/replace | patch\n"
+        "edit-format: diff\n"
+        "map-tokens: 1024\n"
+        "auto-commits: true\n"
+        "# commands: [\"/test\", \"/lint\"]   # custom slash commands\n"
+        "```\n";
+    p = Detect(fenced);
+    CHECK(p.format == Format::Yaml && p.fence == "yaml" && p.tree.kind == Node::Object && p.tree.children.size() == 6 &&
+          p.tree.children[2].key == "openai-api-base" && p.tree.children[2].value == "http://127.0.0.1:8080/v1");
+    // The selection stopping short of the closing fence, and asked for as YAML.
+    p = Detect(std::string(fenced, std::strlen(fenced) - 4), Format::Yaml);
+    CHECK(p.format == Format::Yaml && p.tree.children.size() == 6);
+    // Asked for as Markdown: one block of code.
+    p = Detect(fenced, Format::Markdown);
+    CHECK(p.format == Format::Markdown && p.fence.empty() && p.tree.children.size() == 1 &&
+          p.tree.children[0].key == "code (yaml)");
+    // No language: read as whatever is inside; plain text in a fence is Markdown.
+    p = Detect("```\n[{\"a\": 1}, {\"a\": 2}]\n```");
+    CHECK(p.format == Format::Json && p.fence == "code" && p.hasTable);
+    p = Detect("```\nhello world\nthis is just text\n```\n");
+    CHECK(p.format == Format::Markdown && p.fence.empty());
+    // Two blocks are Markdown's, not the first block's.
+    p = Detect("```yaml\na: 1\nb: 2\n```\n\n```powershell\naider --model x\n```\n");
+    CHECK(p.format == Format::Markdown && p.tree.children.size() == 2);
+    // A whole answer with the fenced YAML under a heading is Markdown.
+    p = Detect(std::string("## `.aider.conf.yml`\n\n") + fenced + "\n## Running it\n\nRun aider.\n");
+    CHECK(p.format == Format::Markdown);
 
     // Paths, labels and comparing cells.
     CHECK(ParseJson(R"({"items": [{"odd key": 1}], "_ok": 2})", n));

@@ -1114,10 +1114,59 @@ bool TableFromArray(const Node& array, Table& out) {
     return true;
 }
 
+namespace {
+// Text that is one fenced code block and nothing else: "```yaml", the code, and "```" (left off when the selection
+// stops short of it). Gives the code inside and the fence's language, in lower case.
+bool UnwrapFence(std::string_view text, std::string& code, std::string& language) {
+    const auto lines = SplitLines(text);
+    if (lines.size() < 2) return false;
+    const std::string first = Trim(lines[0]);
+    if (first.size() < 3 || (first[0] != '`' && first[0] != '~')) return false;
+    size_t run = 0;
+    while (run < first.size() && first[run] == first[0]) ++run;
+    if (run < 3) return false;
+    const std::string fence = first.substr(0, run);
+    language = Trim(first.substr(run));
+    if (language.find('`') != npos) return false;  // ```inline code``` on one line
+    language = language.substr(0, language.find_first_of(" \t{"));
+    for (char& c : language) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    size_t end = lines.size();
+    const std::string last = Trim(lines.back());
+    if (last.rfind(fence, 0) == 0 && last.find_first_not_of(first[0]) == npos) end = lines.size() - 1;
+    code.clear();
+    for (size_t k = 1; k < end; ++k) {
+        // Another fence inside: more than one block, which is Markdown's to read.
+        if (Trim(lines[k]).rfind(fence, 0) == 0) return false;
+        code.append(lines[k]);
+        code += '\n';
+    }
+    return !IsBlank(code);
+}
+}  // namespace
+
 Parsed Detect(std::string_view text, Format forced) {
     Parsed r;
     const std::string trimmed = Trim(text);
     if (trimmed.empty()) return r;
+    // One code block: what is inside it, read as its language says, or as whatever it reads as.
+    if (forced != Format::Markdown) {
+        std::string code, language;
+        if (UnwrapFence(trimmed, code, language)) {
+            Format said = Format::None;
+            if (language == "yaml" || language == "yml") said = Format::Yaml;
+            else if (language == "json" || language == "jsonc") said = Format::Json;
+            else if (language == "jsonl" || language == "ndjson") said = Format::JsonLines;
+            else if (language == "csv" || language == "tsv") said = Format::Delimited;
+            Parsed inside;
+            if (forced != Format::None) inside = Detect(code, forced);
+            else if (said != Format::None) inside = Detect(code, said);
+            if (inside.format == Format::None && forced == Format::None) inside = Detect(code);
+            if (inside.format != Format::None) {
+                inside.fence = language.empty() ? "code" : language;
+                return inside;
+            }
+        }
+    }
     auto finishTree = [&](Format f) {
         r.format = f;
         r.hasTable = TableFromArray(r.tree, r.table);
@@ -1246,7 +1295,7 @@ Parsed Detect(std::string_view text, Format forced) {
     };
     // Markdown: first when it shows what only Markdown has (more than one heading, code fences or tables), or else
     // after YAML, which reads "# Title" as a comment and "- item" as a list.
-    auto tryMarkdown = [&](std::string_view text, bool strong) {
+    auto tryMarkdown = [&](std::string_view text, bool strong, bool asked = false) {
         // A prompt after the output (ending in >, $, # or %) would read as a paragraph: it is left out.
         std::string body(text);
         size_t dropped = 0;
@@ -1263,7 +1312,8 @@ Parsed Detect(std::string_view text, Format forced) {
         MarkdownSigns s;
         if (!ParseMarkdown(body, n, &s)) return false;
         const int marks = s.headings + s.fences + s.tables;
-        if (strong ? (marks < 2 || s.blocks < 3) : (marks < 1 || s.blocks < 2)) return false;
+        if (asked ? s.blocks < 1
+                  : strong ? (marks < 2 || s.blocks < 3) : (marks < 1 || (s.blocks < 2 && s.fences == 0))) return false;
         r.tree = std::move(n);
         r.skippedAfter = dropped;
         return finishTree(Format::Markdown);
@@ -1280,7 +1330,7 @@ Parsed Detect(std::string_view text, Format forced) {
         case Format::Yaml: around([&](std::string_view t) { return tryYaml(t, false); }); break;
         case Format::Delimited: around(tryDelimited); break;
         case Format::Columns: around(tryColumns); break;
-        case Format::Markdown: tryMarkdown(trimmed, false); break;
+        case Format::Markdown: tryMarkdown(trimmed, false, true); break;
         default:
             tryJson() || around(tryDelimited) || tryMarkdown(trimmed, true) ||
                 around([&](std::string_view t) { return tryYaml(t, true); }) || tryMarkdown(trimmed, false) ||

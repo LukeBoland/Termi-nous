@@ -35,6 +35,7 @@ struct Parsed {
     std::string tablePath;  // where the table view's list is, when it isn't the whole thing (such as ".items")
     char delimiter = 0;     // for Format::Delimited
     size_t skippedBefore = 0, skippedAfter = 0;  // lines of other text around the JSON found
+    std::string fence;  // read from inside one fenced code block: its language, or "code"
 };
 
 // Strict JSON. `consumed` is where the value ends (after it, only whitespace is checked by ParseJson's callers).

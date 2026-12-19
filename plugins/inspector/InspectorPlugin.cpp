@@ -364,6 +364,7 @@ void ShowStatus() {
             s += ": " + std::to_string(n) + (g_parsed.tree.kind == Node::Object ? (n == 1 ? " key" : " keys") : (n == 1 ? " item" : " items"));
         }
         s += ", from " + std::string(kSourceNames[g_which]);
+        if (!g_parsed.fence.empty()) s += " (inside a " + g_parsed.fence + " code block)";
         if (g_parsed.skippedBefore + g_parsed.skippedAfter) s += " (other text around it left out)";
     }
     SetWindowTextW(g_status, W(s).c_str());
