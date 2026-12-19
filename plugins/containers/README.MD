@@ -53,7 +53,7 @@ so it is bash where the container has it, and sh otherwise. The session is named
 
 ### Starting and stopping containers
 
-*Start \<name\>* and *Stop \<name\>* run `"<engine>.exe" start <name>` and `"<engine>.exe" stop <name>`. While it runs, the top of the menu says *Starting \<name\>...* or *Stopping \<name\>...*, and choosing another row only says *Wait for Starting \<name\> to finish.* When it has finished, a banner says *\<name\> started* or *\<name\> stopped*, or *Starting \<name\> didn't work: ...* with the engine's reason and exit code, such as *Error response from daemon: No such container: web (code 1)*, and the list is looked at again. The command is given up to 4 minutes.
+*Start \<name\>* and *Stop \<name\>* run `"<engine>.exe" start <name>` and `"<engine>.exe" stop <name>`. While it runs, the top of the menu says *Starting \<name\>...* or *Stopping \<name\>...*, and choosing another row only says *Wait for Starting \<name\> to finish.* When it has finished, a banner says *\<name\> started* or *\<name\> stopped*, or *Starting \<name\> didn't work: ...* with the engine's reason and exit code, such as *No such container: web (code 1)* or *failed to set up container networking: ... Bind for 127.0.0.1:8080 failed: port is already allocated (code 1)*, and the list is looked at again. Where docker gives the daemon's error and then a summary (*failed to start containers: web*), the daemon's error is the one shown, with *Error response from daemon:* and 64-digit ids left out so that it fits. The command is given up to 4 minutes.
 
 ### Starting and stopping the engine
 

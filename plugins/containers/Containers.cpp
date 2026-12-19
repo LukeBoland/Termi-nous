@@ -56,8 +56,10 @@ std::string EngineCommandLine(const std::string& engineId, const std::string& en
 
 std::string EngineFailure(const std::string& output, unsigned long code) {
     const std::string codeText = std::to_string(code);
-    // The last line with something on it, its ANSI escape sequences (colours) and other control characters taken out.
-    std::string last;
+    // The last line with something on it, its ANSI escape sequences (colours) and other control characters taken out;
+    // but the daemon's own error where there is one, as docker's last line can be a summary ("failed to start
+    // containers: web") after it.
+    std::string last, daemon;
     size_t start = 0;
     while (start < output.size()) {
         size_t end = output.find('\n', start);
@@ -82,8 +84,33 @@ std::string EngineFailure(const std::string& output, unsigned long code) {
         }
         const size_t first = line.find_first_not_of(' ');
         const size_t lastChar = line.find_last_not_of(' ');
-        if (first != std::string::npos) last = line.substr(first, lastChar - first + 1);
+        if (first != std::string::npos) {
+            last = line.substr(first, lastChar - first + 1);
+            constexpr const char* kDaemon = "Error response from daemon:";
+            if (last.rfind(kDaemon, 0) == 0) {
+                const size_t text = last.find_first_not_of(' ', std::char_traits<char>::length(kDaemon));
+                if (text != std::string::npos) daemon = last.substr(text);
+            }
+        }
         start = end + 1;
+    }
+    if (!daemon.empty()) last = daemon;
+    // Container and image ids (64 hex digits) say little and push the reason past the cut: " (<id>)" goes, a bare id
+    // is shortened to the 12 digits docker shows.
+    for (size_t at = 0; at + 64 <= last.size();) {
+        size_t n = 0;
+        while (at + n < last.size() && std::isxdigit(static_cast<unsigned char>(last[at + n]))) ++n;
+        if (n != 64) {
+            at += n ? n : 1;
+            continue;
+        }
+        if (at >= 2 && last.compare(at - 2, 2, " (") == 0 && at + 64 < last.size() && last[at + 64] == ')') {
+            last.erase(at - 2, 64 + 3);
+            at -= 2;
+        } else {
+            last.erase(at + 12, 52);
+            at += 12;
+        }
     }
     for (const char* prefix : {"Error:", "error:", "ERROR:"})
         if (last.rfind(prefix, 0) == 0) {

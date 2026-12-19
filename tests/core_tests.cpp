@@ -4053,6 +4053,17 @@ static void TestContainers() {
           "podman-machine-default: VM does not exist (code 125)");
     CHECK(EngineFailure("Starting machine \"podman-machine-default\"\r\nError: unable to start: wsl not found\r\n\r\n", 125) ==
           "unable to start: wsl not found (code 125)");
+    // Docker 29: the daemon's error, not the summary after it, with the endpoint's id taken out so the reason fits.
+    const std::string id = "abdefc462cea5cdfe7719d66b32356be485b6d58ad5120febed77b95e9c8d37f";
+    CHECK(EngineFailure("Error response from daemon: failed to set up container networking: driver failed programming "
+                        "external connectivity on endpoint web (" + id + "): Bind for 127.0.0.1:2397 failed: port is "
+                        "already allocated\nfailed to start containers: web\n", 1) ==
+          "failed to set up container networking: driver failed programming external connectivity on endpoint web: "
+          "Bind for 127.0.0.1:2397 failed: port is already allocated (code 1)");
+    CHECK(EngineFailure("Error response from daemon: No such image: " + id + "\n", 1) ==
+          "No such image: abdefc462cea (code 1)");
+    CHECK(EngineFailure("Error response from daemon: \nlast words\n", 1) == "last words (code 1)");
+    CHECK(EngineFailure(std::string(70, 'a') + "\n", 1) == std::string(70, 'a') + " (code 1)");  // not an id: 70 digits
     CHECK(EngineFailure("", 1) == "it ended with code 1");
     CHECK(EngineFailure("\r\n \n\t\n", 3) == "it ended with code 3");
     CHECK(EngineFailure("Error: ", 125) == "it ended with code 125");
