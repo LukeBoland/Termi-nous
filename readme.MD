@@ -336,7 +336,7 @@ Plugins also open focused editor dialogs from their settings tabs, the command p
 - **RCON Servers & Web Consoles:** see [RCON (Game Servers)](#rcon-game-servers) and [Web Consoles](#web-consoles).
 - **TFTP Server:** see [TFTP server](#tftp-server).
 
-Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain comments and trailing commas. The dialog changes only the settings you change. Use *Reload settings.json* in the command palette after editing the file by hand. The open tabs are kept in `workspace.json` next to it.
+Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain comments and trailing commas. The dialog changes only the settings you change. Use *Reload settings.json* in the command palette after editing the file by hand (this applies `panelWidthPercent` and `panelHeightPercent` too). The open tabs are kept in `workspace.json` next to it.
 
 ### settings.json
 

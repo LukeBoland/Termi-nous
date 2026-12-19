@@ -1265,6 +1265,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
             ApplyPluginContributions();
         }
         ApplyWindowBackdrop();
+        PlacePanel();  // panelWidthPercent and panelHeightPercent as they now are
         ResizeAllPanesToLayout();
         ShowStatusBanner("Reloaded settings.json");
         ApplyHotkeys();

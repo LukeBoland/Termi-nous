@@ -411,7 +411,12 @@ rtf::Style TextStyle() {
     }
     RECT rc{};
     GetClientRect(g_text_, &rc);
-    s.width = std::max(1440, static_cast<int>(static_cast<long long>(rc.right - rc.left - Px(28)) * 1440 / static_cast<int>(dpi)));
+    // Room for the vertical scroll bar whether it shows now or not, so text laid out while it was away (the text
+    // short, or being replaced) doesn't come out wider than the box once it's back, with a horizontal bar under it.
+    SCROLLBARINFO bar{sizeof(bar)};
+    const bool barShown = GetScrollBarInfo(g_text_, OBJID_VSCROLL, &bar) && !(bar.rgstate[0] & STATE_SYSTEM_INVISIBLE);
+    const int scrollBar = barShown ? 0 : GetSystemMetricsForDpi(SM_CXVSCROLL, dpi);
+    s.width = std::max(1440, static_cast<int>(static_cast<long long>(rc.right - rc.left - scrollBar - Px(28)) * 1440 / static_cast<int>(dpi)));
     return s;
 }
 
@@ -759,7 +764,17 @@ LRESULT CALLBACK PanelProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_CONTEXTMENU:
             if (reinterpret_cast<HWND>(wParam) == g_text_) {
                 POINT at{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-                if (at.x == -1 && at.y == -1) GetCursorPos(&at);
+                if (at.x == -1 && at.y == -1) {  // from the keyboard: at the caret, or the text's corner if it's out of view
+                    CHARRANGE sel{};
+                    SendMessageW(g_text_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&sel));
+                    POINTL caret{};
+                    SendMessageW(g_text_, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&caret), sel.cpMax);
+                    RECT client{};
+                    GetClientRect(g_text_, &client);
+                    at = {caret.x, caret.y + 16};
+                    if (!PtInRect(&client, at)) at = {8, 8};
+                    ClientToScreen(g_text_, &at);
+                }
                 ShowTextMenu(at);
                 return 0;
             }
