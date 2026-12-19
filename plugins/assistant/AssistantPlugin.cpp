@@ -1424,7 +1424,7 @@ void Suggest(const std::string& description, bool withOutput) {
 bool Approve(const std::string& command, const std::string& why, const std::string& risk, const std::string& warning,
              bool keys = false) {
     if (g_noAsk && risk.empty()) {
-        Note("Run without asking, as you chose for this chat.");
+        Note(keys ? "Pressed without asking, as you chose for this chat." : "Run without asking, as you chose for this chat.");
         return true;
     }
     std::wstring content = L"In " + Utf8ToWide(g_grantName) + L":\n\n" + Utf8ToWide(command);
@@ -1457,7 +1457,7 @@ bool Approve(const std::string& command, const std::string& why, const std::stri
         c.cButtons = 2;
         c.pButtons = buttons;
         c.nDefaultButton = kSkip;
-        if (risk.empty()) c.pszVerificationText = L"Don't ask again in this chat (risky commands and keys still ask)";
+        if (risk.empty()) c.pszVerificationText = L"Don't ask again in this chat (risky commands still ask)";
         int chosen = 0;
         BOOL dontAsk = FALSE;
         if (SUCCEEDED(taskDialog(&c, &chosen, nullptr, &dontAsk))) {
@@ -1583,7 +1583,7 @@ void FinishKeys(const StateOf& st, const std::string& note) {
     result.name = g_calls[g_callAt].name;
     if (!note.empty()) result.content = note + "\n";
     result.content += st.found ? "The screen now:\n" + ScreenForModel(run.session, masked) : std::string("The session has closed.");
-    Note("Pressed" + (note.empty() ? std::string() : " (" + note + ")") + "; the screen was sent back" +
+    Note((note.empty() ? std::string("Pressed.") : "Pressed. " + note) + " The screen was sent back" +
          (masked ? ", " + std::to_string(masked) + (masked == 1 ? " secret" : " secrets") + " masked" : std::string()) + ".");
     Answered(std::move(result));
     NextCall();
