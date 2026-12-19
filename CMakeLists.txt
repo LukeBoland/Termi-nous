@@ -148,7 +148,8 @@ target_include_directories(tn_telnet PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/
 target_link_libraries(tn_telnet PUBLIC terminous_core)
 terminous_warnings(tn_telnet)
 
-add_library(tn_inspector STATIC plugins/inspector/Structured.cpp)
+add_library(tn_inspector STATIC plugins/inspector/Structured.cpp plugins/inspector/Markdown.cpp
+            plugins/inspector/Highlight.cpp plugins/inspector/Rtf.cpp)
 target_include_directories(tn_inspector PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/inspector)
 terminous_warnings(tn_inspector)
 
@@ -254,7 +255,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     terminous_plugin(plugin_cloud cloud plugins/cloud/CloudPlugin.cpp plugins/cloud/CloudDialog.cpp)
     target_link_libraries(plugin_cloud PRIVATE tn_cloud)
     terminous_plugin(plugin_inspector inspector plugins/inspector/InspectorPlugin.cpp)
-    target_link_libraries(plugin_inspector PRIVATE tn_inspector comctl32 uxtheme)
+    target_link_libraries(plugin_inspector PRIVATE tn_inspector comctl32 uxtheme shell32)
     terminous_plugin(plugin_everything everything plugins/everything/EverythingPlugin.cpp)
     target_link_libraries(plugin_everything PRIVATE tn_everything)
     terminous_plugin(plugin_vault vault plugins/vault/VaultPlugin.cpp)
@@ -315,6 +316,11 @@ if(WIN32)
 endif()
 terminous_warnings(core_tests)
 add_test(NAME core_tests COMMAND core_tests)
+
+# The Markdown reader against the CommonMark specification's examples (run by hand: markdown_spec spec.json [-v]).
+add_executable(markdown_spec tests/markdown_spec.cpp)
+target_link_libraries(markdown_spec PRIVATE tn_inspector)
+terminous_warnings(markdown_spec)
 
 # Robustness: every parser of outside input given edge cases and seeded mutations (tests/fuzz_targets.h), checked by
 # the debug heap for overruns and leaks, or by AddressSanitizer.

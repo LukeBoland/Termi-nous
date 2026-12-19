@@ -29,6 +29,9 @@
 #include "../plugins/everything/EverythingIpc.h"
 #include "../plugins/ftp/FtpCore.h"
 #include "../plugins/webconsoles/WcCore.h"
+#include "../plugins/inspector/Highlight.h"
+#include "../plugins/inspector/Markdown.h"
+#include "../plugins/inspector/Rtf.h"
 #include "../plugins/inspector/Structured.h"
 #include "../plugins/rcon/RconCore.h"
 #include "../plugins/rdp/RdpHosts.h"
@@ -357,6 +360,28 @@ inline void Markdown(const uint8_t* data, size_t size) {
     (void)tn::ai::ParseInline(Str(data, size));
     tn::inspect::Node node;
     (void)tn::inspect::ParseMarkdown(Str(data, size), node);
+    // The inspector's text view: CommonMark (and without GitHub's extensions), as HTML and as RTF.
+    const std::string text = Str(data, size);
+    const tn::inspect::md::Block doc = tn::inspect::md::Parse(text);
+    (void)tn::inspect::md::ToHtml(doc);
+    (void)tn::inspect::rtf::FromMarkdown(doc, tn::inspect::rtf::ThemeStyle("dark", 0xD6DAE1, 0x8A93A3, 0x11141A));
+    tn::inspect::md::Options plain;
+    plain.gfm = false;
+    (void)tn::inspect::md::ToHtml(tn::inspect::md::Parse(text, plain));
+}
+
+inline void Highlight(const uint8_t* data, size_t size) {
+    const std::string text = Str(data, size);
+    for (const char* language : {"cpp", "python", "powershell", "bash", "json", "yaml", "diff", "html", "toml", "css",
+                                 "sql", "rust", "bat", "ruby", "lua", "markdown", "csv"}) {
+        const auto spans = tn::inspect::hl::Highlight(text, language);
+        size_t end = 0;
+        for (const auto& span : spans) {
+            if (span.start < end || span.start + span.length > text.size()) std::abort();  // in order, inside the text
+            end = span.start + span.length;
+        }
+    }
+    (void)tn::inspect::rtf::FromCode(text, "yaml", tn::inspect::rtf::ThemeStyle("light", 0x1F2937, 0x6B7280, 0xFFFFFF));
 }
 
 inline void Structured(const uint8_t* data, size_t size) {
@@ -658,6 +683,14 @@ inline const std::vector<Target>& Targets() {
         {"markdown", Markdown,
          {"# Title\n\n- a\n  - b\n1. one\n\n```bash\n$ ls -la\nout\n```\n| a | b |\n|---|---|\n| 1 | 2 |\n> quote\n"
           "**bold** *it* `code` [link](http://x) ~~s~~\n---\n"}},
+        {"highlight", Highlight,
+         {"#include <x>\nint main() { return 0x1F; } // c\n/* block */ \"s\\\"\" 'c'\n",
+          "def f(x):\n    '''doc'''\n    return f\"{x}\" # c\n@dec\n",
+          "$env:Path -split ';' | Where-Object { $_ -like '*x*' } <# c #> @\"\nhere\n\"@\n",
+          "key: \"v\" # c\nlist:\n  - &a { b: 1 }\n  - *a\ntext: |\n  block\n",
+          "--- a\n+++ b\n@@ -1 +1 @@\n-x\n+y\n",
+          "<a href=\"x\">&amp;<!-- c --></a>",
+          "[s]\nk = \"v\" # c\nn = 1979-05-27T07:32:00Z\n"}},
         {"structured", Structured,
          {"{\"a\": [1, 2, {\"b\": null}], \"c\": \"\\u00e9\"}", "a: 1\nb:\n  - x\n  - y: [1, 2]\nc: |\n  text\n",
           "name,size\n\"a, b\",1\nc,\"2\"\"\"\n", "NAME   STATUS   AGE\nweb    Running  5d\n"}},

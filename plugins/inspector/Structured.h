@@ -36,6 +36,7 @@ struct Parsed {
     char delimiter = 0;     // for Format::Delimited
     size_t skippedBefore = 0, skippedAfter = 0;  // lines of other text around the JSON found
     std::string fence;  // read from inside one fenced code block: its language, or "code"
+    std::string source;  // the text read as the format (without other text around it, or the fence)
 };
 
 // Strict JSON. `consumed` is where the value ends (after it, only whitespace is checked by ParseJson's callers).

@@ -1,16 +1,22 @@
-// The Output Inspector plugin: JSON, YAML, CSV and column tables from a session, read into a panel beside the
-// terminal, as a tree that opens a level at a time or as a sortable table, with a filter, and copying of values, jq
-// paths, JSON and rows.
+// The Output Inspector plugin: JSON, YAML, CSV, column tables and Markdown from a session, read into a panel beside
+// the terminal, as a tree that opens a level at a time, a sortable table, or text (Markdown laid out as a document,
+// the rest with its syntax coloured), with a filter, and copying of values, jq paths, JSON and rows.
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <string>
 #include <vector>
 
 #include "../PluginKit.h"
+#include "Markdown.h"
+#include "Rtf.h"
 #include "Structured.h"
 #include "Utf.h"
 
 #include <commctrl.h>
+#include <commdlg.h>
+#include <richedit.h>
+#include <shellapi.h>
 #include <uxtheme.h>
 #include <windowsx.h>
 
@@ -22,11 +28,16 @@ using namespace tn::inspect;
 constexpr wchar_t kClassName[] = L"TermiNousInspectorPanel";
 constexpr float kMaxWidth = 640.0f;
 constexpr UINT_PTR kFilterTimer = 1;
+constexpr UINT_PTR kResizeTimer = 2;  // the text laid out again for a new width
+constexpr int kMaxMatches = 2000;     // filter matches marked in the text
 constexpr size_t kMaxChildrenShown = 20000;  // in one level of the tree; the rest is summed up
 constexpr size_t kMaxFilteredItems = 5000;
 
-enum : int { kIdSource = 100, kIdFormat, kIdView, kIdRefresh, kIdClose, kIdFilter, kIdTree, kIdList, kIdStatus };
-enum : UINT { kCopyValue = 1, kCopyPath, kCopyJson, kCopyRows, kCopyRowsCsv };
+enum : int { kIdSource = 100, kIdFormat, kIdView, kIdRefresh, kIdClose, kIdFilter, kIdTree, kIdList, kIdStatus, kIdText };
+enum : UINT { kCopyValue = 1, kCopyPath, kCopyJson, kCopyRows, kCopyRowsCsv, kCopySelection, kSelectAll, kCopyHtml, kCopySource };
+
+enum class View { Tree, Table, Text };
+const wchar_t* const kViewNames[] = {L"Tree", L"Table", L"Text"};
 
 // Which text, as the source box lists them (the order of TN_TEXT_*).
 const wchar_t* const kSources[] = {L"Automatic", L"Selection", L"Last command's output", L"Screen", L"Whole session"};
@@ -37,7 +48,8 @@ const struct {
 } kFormats[] = {{L"Any format", Format::None}, {L"JSON", Format::Json}, {L"YAML", Format::Yaml},
                 {L"CSV", Format::Delimited}, {L"Columns", Format::Columns}, {L"Markdown", Format::Markdown}};
 
-HWND g_panel, g_source, g_format, g_view, g_refresh, g_close, g_filter, g_tree, g_list, g_status;
+HWND g_panel, g_source, g_format, g_view, g_refresh, g_close, g_filter, g_tree, g_list, g_status, g_text_;
+HMODULE g_richEdit;  // msftedit.dll, for the text view
 HFONT g_font;
 HBRUSH g_background, g_field;
 COLORREF g_text = 0, g_dim = 0, g_bg = 0, g_fieldBg = 0;
@@ -46,7 +58,9 @@ bool g_classRegistered = false;
 
 Parsed g_parsed;
 int g_which = TN_TEXT_AUTO;
-bool g_tableView = false;
+View g_mode = View::Tree;
+size_t g_matches = 0;   // in the text view, with a filter
+std::wstring g_hoverUrl;  // the link under the mouse in the text view
 std::vector<size_t> g_rows;  // the table's rows shown, in order
 int g_sortColumn = -1;
 bool g_sortUp = true;
@@ -95,6 +109,8 @@ void ApplyTheme() {
     ListView_SetBkColor(g_list, g_fieldBg);
     ListView_SetTextBkColor(g_list, g_fieldBg);
     ListView_SetTextColor(g_list, g_text);
+    SetWindowTheme(g_text_, explorer, nullptr);
+    SendMessageW(g_text_, EM_SETBKGNDCOLOR, 0, static_cast<LPARAM>(g_fieldBg));
     if (g_panel) InvalidateRect(g_panel, nullptr, TRUE);
 }
 
@@ -103,7 +119,7 @@ void MakeFont() {
     NONCLIENTMETRICSW m{sizeof(m)};
     SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(m), &m, 0, static_cast<UINT>(96 * Scale()));
     g_font = CreateFontIndirectW(&m.lfMessageFont);
-    for (HWND h : {g_source, g_format, g_view, g_refresh, g_close, g_filter, g_tree, g_list, g_status})
+    for (HWND h : {g_source, g_format, g_view, g_refresh, g_close, g_filter, g_tree, g_list, g_status, g_text_})
         if (h) SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
 }
 
@@ -128,6 +144,7 @@ void Layout() {
     const int statusH = Px(20), top = filterTop + Px(24) + gap, bottom = rc.bottom - m - statusH;
     MoveWindow(g_tree, m + Px(1), top, w - 2 * m - Px(1), std::max(0, bottom - top), TRUE);
     MoveWindow(g_list, m + Px(1), top, w - 2 * m - Px(1), std::max(0, bottom - top), TRUE);
+    MoveWindow(g_text_, m + Px(1), top, w - 2 * m - Px(1), std::max(0, bottom - top), TRUE);
     MoveWindow(g_status, m + Px(1), bottom + Px(4), w - 2 * m - Px(1), statusH, TRUE);
 }
 
@@ -346,6 +363,150 @@ std::string RowsText(char delimiter) {
     return out;
 }
 
+// --- The text
+
+std::string CodeLanguage() {
+    switch (g_parsed.format) {
+        case Format::Json:
+        case Format::JsonLines: return "json";
+        case Format::Yaml: return "yaml";
+        case Format::Delimited: return g_parsed.delimiter == '\t' ? "tsv" : g_parsed.delimiter == ',' ? "csv" : "";
+        default: return "";
+    }
+}
+
+// Cascadia Mono where Windows has it (Windows 11, or Windows Terminal installed), else Consolas.
+std::string MonoFont() {
+    static std::string font = [] {
+        LOGFONTW lf{};
+        lf.lfCharSet = DEFAULT_CHARSET;
+        wcscpy_s(lf.lfFaceName, L"Cascadia Mono");
+        bool found = false;
+        HDC dc = GetDC(nullptr);
+        EnumFontFamiliesExW(dc, &lf, [](const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM p) -> int {
+            *reinterpret_cast<bool*>(p) = true;
+            return 0;
+        }, reinterpret_cast<LPARAM>(&found), 0);
+        ReleaseDC(nullptr, dc);
+        return std::string(found ? "Cascadia Mono" : "Consolas");
+    }();
+    return font;
+}
+
+uint32_t ToRgb(COLORREF c) { return (static_cast<uint32_t>(GetRValue(c)) << 16) | (static_cast<uint32_t>(GetGValue(c)) << 8) | GetBValue(c); }
+
+std::string ThemeName() {
+    const std::string theme = plugin::Host() ? plugin::Host()->Theme(plugin::Host()->host) : "dark";
+    return theme == "light" || theme == "highContrast" ? theme : "dark";
+}
+
+rtf::Style TextStyle() {
+    rtf::Style s = rtf::ThemeStyle(ThemeName(), ToRgb(g_text), ToRgb(g_dim), ToRgb(g_fieldBg));
+    s.mono = MonoFont();
+    const UINT dpi = std::max<UINT>(96, GetDpiForWindow(g_panel));
+    LOGFONTW lf{};
+    if (g_font && GetObjectW(g_font, sizeof(lf), &lf)) {
+        const double points = std::abs(static_cast<double>(lf.lfHeight)) * 72.0 / dpi;
+        s.size = std::clamp(static_cast<int>(std::lround(points * 2)) + 1, 18, 32);
+    }
+    RECT rc{};
+    GetClientRect(g_text_, &rc);
+    s.width = std::max(1440, static_cast<int>(static_cast<long long>(rc.right - rc.left - Px(28)) * 1440 / static_cast<int>(dpi)));
+    return s;
+}
+
+// The filter's matches marked, and the first scrolled to.
+void MarkMatches() {
+    g_matches = 0;
+    const std::wstring filter = W(FilterText());
+    if (filter.empty()) return;
+    const std::string theme = ThemeName();
+    CHARFORMAT2W cf{};
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_BACKCOLOR;
+    cf.crBackColor = theme == "highContrast" ? GetSysColor(COLOR_HIGHLIGHT) : theme == "light" ? RGB(0xFF, 0xE5, 0x8F) : RGB(0x6B, 0x55, 0x12);
+    FINDTEXTEXW find{};
+    find.chrg.cpMin = 0;
+    find.chrg.cpMax = -1;
+    find.lpstrText = filter.c_str();
+    LONG first = -1;
+    while (g_matches < static_cast<size_t>(kMaxMatches)) {
+        const LRESULT at = SendMessageW(g_text_, EM_FINDTEXTEXW, FR_DOWN, reinterpret_cast<LPARAM>(&find));
+        if (at < 0 || find.chrgText.cpMax <= find.chrg.cpMin) break;
+        SendMessageW(g_text_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&find.chrgText));
+        SendMessageW(g_text_, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&cf));
+        if (first < 0) first = find.chrgText.cpMin;
+        ++g_matches;
+        find.chrg.cpMin = find.chrgText.cpMax;
+    }
+    CHARRANGE caret{std::max<LONG>(first, 0), std::max<LONG>(first, 0)};
+    SendMessageW(g_text_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&caret));
+    if (first >= 0) SendMessageW(g_text_, EM_SCROLLCARET, 0, 0);  // the first match in view, even without the focus
+}
+
+void FillText() {
+    const rtf::Style style = TextStyle();
+    const std::string text = g_parsed.format == Format::Markdown ? rtf::FromMarkdown(md::Parse(g_parsed.source), style)
+                                                                  : rtf::FromCode(g_parsed.source, CodeLanguage(), style);
+    const LRESULT firstLine = SendMessageW(g_text_, EM_GETFIRSTVISIBLELINE, 0, 0);
+    SendMessageW(g_text_, WM_SETREDRAW, FALSE, 0);
+    // Markdown wraps to the panel; code keeps its lines, with a scroll bar across.
+    SendMessageW(g_text_, EM_SETTARGETDEVICE, 0, g_parsed.format == Format::Markdown ? 0 : 1);
+    SETTEXTEX set{ST_DEFAULT, CP_UTF8};
+    SendMessageW(g_text_, EM_SETTEXTEX, reinterpret_cast<WPARAM>(&set), reinterpret_cast<LPARAM>(text.c_str()));
+    MarkMatches();
+    if (!g_matches) {
+        CHARRANGE top{0, 0};
+        SendMessageW(g_text_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&top));
+    }
+    SendMessageW(g_text_, WM_SETREDRAW, TRUE, 0);
+    if (g_matches) SendMessageW(g_text_, EM_SCROLLCARET, 0, 0);
+    else if (firstLine > 0) SendMessageW(g_text_, EM_LINESCROLL, 0, firstLine);
+    InvalidateRect(g_text_, nullptr, TRUE);
+}
+
+// A link's address: the field instruction (HYPERLINK "address") the control keeps, hidden, before the link's text.
+std::wstring LinkAt(const CHARRANGE& range) {
+    const LONG from = std::max<LONG>(0, range.cpMin - 4096);
+    std::wstring buf(static_cast<size_t>(range.cpMax - from) + 1, L'\0');
+    TEXTRANGEW tr{};
+    tr.chrg.cpMin = from;
+    tr.chrg.cpMax = range.cpMax;
+    tr.lpstrText = buf.data();
+    SendMessageW(g_text_, EM_GETTEXTRANGE, 0, reinterpret_cast<LPARAM>(&tr));
+    buf.resize(wcslen(buf.c_str()));
+    const size_t at = buf.rfind(L"HYPERLINK \"");
+    std::wstring url;
+    if (at != std::wstring::npos) {
+        const size_t start = at + 11, end = buf.find(L'"', start);
+        url = buf.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
+    } else {
+        url = buf.substr(static_cast<size_t>(range.cpMin - from));
+    }
+    while (!url.empty() && (url.back() == L' ' || url.back() == L'\r' || url.back() == L'\n')) url.pop_back();
+    return url;
+}
+
+bool StartsWithNoCase(const std::wstring& s, const wchar_t* prefix) {
+    const size_t n = wcslen(prefix);
+    return s.size() >= n && _wcsnicmp(s.c_str(), prefix, n) == 0;
+}
+
+void OpenLink(const std::wstring& url) {
+    // Only web and mail links: the text is the session's output, from anywhere.
+    if (!StartsWithNoCase(url, L"http://") && !StartsWithNoCase(url, L"https://") && !StartsWithNoCase(url, L"mailto:")) {
+        plugin::Banner("Only http, https and mailto links are opened from the inspector.", 4000);
+        return;
+    }
+    ShellExecuteW(g_panel, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+// Tab and Esc go to the panel (to the next control, and to close it), not into the text.
+LRESULT CALLBACK TextProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
+    if (msg == WM_GETDLGCODE) return DefSubclassProc(hwnd, msg, wParam, lParam) & ~static_cast<LRESULT>(DLGC_WANTTAB | DLGC_WANTALLKEYS);
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
 // --- Showing it
 
 void ShowStatus() {
@@ -354,7 +515,15 @@ void ShowStatus() {
         s = "Nothing in " + std::string(kSourceNames[g_which]) + " reads as JSON, YAML, CSV, columns or Markdown.";
     } else {
         s = FormatName(g_parsed.format);
-        if (g_tableView) {
+        if (g_mode == View::Text) {
+            if (!FilterText().empty())
+                s += ": " + (g_matches >= static_cast<size_t>(kMaxMatches) ? std::string("over ") + std::to_string(kMaxMatches) : std::to_string(g_matches)) +
+                     (g_matches == 1 ? " match" : " matches");
+            if (!g_hoverUrl.empty()) {
+                SetWindowTextW(g_status, g_hoverUrl.c_str());
+                return;
+            }
+        } else if (g_mode == View::Table) {
             if (!g_parsed.tablePath.empty()) s += " " + g_parsed.tablePath;
             const size_t rows = g_parsed.table.rows.size(), cols = g_parsed.table.header.size();
             s += ": " + std::to_string(rows) + (rows == 1 ? " row, " : " rows, ") + std::to_string(cols) + (cols == 1 ? " column" : " columns");
@@ -370,20 +539,38 @@ void ShowStatus() {
     SetWindowTextW(g_status, W(s).c_str());
 }
 
+std::vector<View> Views() {
+    std::vector<View> views;
+    const Format f = g_parsed.format;
+    if (f == Format::None) return views;
+    if (f == Format::Json || f == Format::JsonLines || f == Format::Yaml || f == Format::Markdown) views.push_back(View::Tree);
+    if (g_parsed.hasTable) views.push_back(View::Table);
+    views.push_back(View::Text);
+    return views;
+}
+
 void ShowView() {
     const bool any = g_parsed.format != Format::None;
-    const bool treeFormat = g_parsed.format == Format::Json || g_parsed.format == Format::JsonLines ||
-                            g_parsed.format == Format::Yaml || g_parsed.format == Format::Markdown;
-    if (!treeFormat) g_tableView = g_parsed.hasTable;
-    if (g_tableView && !g_parsed.hasTable) g_tableView = false;
-    SendMessageW(g_view, CB_SETCURSEL, g_tableView ? 1 : 0, 0);
-    EnableWindow(g_view, treeFormat && g_parsed.hasTable);
-    if (g_tableView) FillTable();
-    else if (any) FillTree();
-    ShowWindow(g_tree, any && !g_tableView ? SW_SHOW : SW_HIDE);
-    ShowWindow(g_list, any && g_tableView ? SW_SHOW : SW_HIDE);
+    const std::vector<View> views = Views();
+    if (!views.empty() && std::find(views.begin(), views.end(), g_mode) == views.end()) g_mode = views.front();
+    SendMessageW(g_view, CB_RESETCONTENT, 0, 0);
+    for (View v : views) SendMessageW(g_view, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(kViewNames[static_cast<int>(v)]));
+    const auto at = std::find(views.begin(), views.end(), g_mode);
+    SendMessageW(g_view, CB_SETCURSEL, at == views.end() ? static_cast<WPARAM>(-1) : static_cast<WPARAM>(at - views.begin()), 0);
+    EnableWindow(g_view, views.size() > 1);
+    g_hoverUrl.clear();
+    if (any) {
+        if (g_mode == View::Table) FillTable();
+        else if (g_mode == View::Text) FillText();
+        else FillTree();
+    }
+    ShowWindow(g_tree, any && g_mode == View::Tree ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_list, any && g_mode == View::Table ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_text_, any && g_mode == View::Text ? SW_SHOW : SW_HIDE);
     ShowStatus();
 }
+
+HWND ViewWindow() { return g_mode == View::Table ? g_list : g_mode == View::Text ? g_text_ : g_tree; }
 
 struct Got {
     std::string text;
@@ -425,8 +612,10 @@ void Refresh(bool newText) {
     }
     if (newText) {
         g_sortColumn = -1;
-        g_tableView = !(g_parsed.format == Format::Json || g_parsed.format == Format::JsonLines ||
-                        g_parsed.format == Format::Yaml || g_parsed.format == Format::Markdown);
+        const Format f = g_parsed.format;
+        g_mode = f == Format::Markdown ? View::Text
+                 : f == Format::Json || f == Format::JsonLines || f == Format::Yaml ? View::Tree
+                                                                                       : View::Table;
     }
     ShowView();
 }
@@ -472,7 +661,46 @@ void ShowMenu(bool table, POINT at) {
     }
 }
 
+void ShowTextMenu(POINT at) {
+    CHARRANGE sel{};
+    SendMessageW(g_text_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&sel));
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING | (sel.cpMax > sel.cpMin ? 0 : MF_GRAYED), kCopySelection, L"Copy\tCtrl+C");
+    AppendMenuW(menu, MF_STRING, kSelectAll, L"Select all\tCtrl+A");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    if (g_parsed.format == Format::Markdown) AppendMenuW(menu, MF_STRING, kCopyHtml, L"Copy as HTML");
+    AppendMenuW(menu, MF_STRING, kCopySource, g_parsed.format == Format::Markdown ? L"Copy Markdown" : L"Copy all text");
+    const UINT chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, g_panel, nullptr);
+    DestroyMenu(menu);
+    switch (chosen) {
+        case kCopySelection: SendMessageW(g_text_, WM_COPY, 0, 0); break;
+        case kSelectAll: {
+            CHARRANGE all{0, -1};
+            SendMessageW(g_text_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&all));
+            break;
+        }
+        case kCopyHtml: CopyText(md::ToHtml(md::Parse(g_parsed.source))); break;
+        case kCopySource: CopyText(g_parsed.source); break;
+        default: break;
+    }
+}
+
 LRESULT OnNotify(NMHDR* n) {
+    if (n->hwndFrom == g_text_ && n->code == EN_LINK) {
+        const auto* link = reinterpret_cast<ENLINK*>(n);
+        if (link->msg == WM_LBUTTONUP) {
+            OpenLink(LinkAt(link->chrg));
+            return 1;
+        }
+        if (link->msg == WM_MOUSEMOVE) {
+            const std::wstring url = LinkAt(link->chrg);
+            if (url != g_hoverUrl) {
+                g_hoverUrl = url;
+                ShowStatus();
+            }
+        }
+        return 0;
+    }
     if (n->hwndFrom == g_tree) {
         if (n->code == TVN_ITEMEXPANDINGW) {
             auto* e = reinterpret_cast<NMTREEVIEWW*>(n);
@@ -524,7 +752,25 @@ LRESULT OnNotify(NMHDR* n) {
 
 LRESULT CALLBACK PanelProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
-        case WM_SIZE: Layout(); return 0;
+        case WM_SIZE:
+            Layout();
+            if (g_mode == View::Text && IsWindowVisible(g_text_)) SetTimer(hwnd, kResizeTimer, 150, nullptr);
+            return 0;
+        case WM_CONTEXTMENU:
+            if (reinterpret_cast<HWND>(wParam) == g_text_) {
+                POINT at{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+                if (at.x == -1 && at.y == -1) GetCursorPos(&at);
+                ShowTextMenu(at);
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        case WM_SETCURSOR:
+            // Off a link in the text: its address no longer shown.
+            if (!g_hoverUrl.empty() && reinterpret_cast<HWND>(wParam) != g_text_) {
+                g_hoverUrl.clear();
+                ShowStatus();
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
         case WM_ERASEBKGND: {
             RECT rc{};
             GetClientRect(hwnd, &rc);
@@ -551,7 +797,9 @@ LRESULT CALLBACK PanelProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             else if (id == kIdRefresh) Refresh(true);
             else if ((id == kIdSource || id == kIdFormat) && code == CBN_SELCHANGE) Refresh(true);
             else if (id == kIdView && code == CBN_SELCHANGE) {
-                g_tableView = SendMessageW(g_view, CB_GETCURSEL, 0, 0) == 1;
+                const std::vector<View> views = Views();
+                const LRESULT sel = SendMessageW(g_view, CB_GETCURSEL, 0, 0);
+                if (sel >= 0 && static_cast<size_t>(sel) < views.size()) g_mode = views[static_cast<size_t>(sel)];
                 ShowView();
             } else if (id == kIdFilter && code == EN_CHANGE) SetTimer(hwnd, kFilterTimer, 200, nullptr);
             return 0;
@@ -560,6 +808,9 @@ LRESULT CALLBACK PanelProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (wParam == kFilterTimer) {
                 KillTimer(hwnd, kFilterTimer);
                 ShowView();
+            } else if (wParam == kResizeTimer) {
+                KillTimer(hwnd, kResizeTimer);
+                if (g_mode == View::Text && g_parsed.format != Format::None) FillText();
             }
             return 0;
         case WM_MOUSEWHEEL: {
@@ -605,7 +856,6 @@ bool MakePanel() {
     for (const auto& f : kFormats) SendMessageW(g_format, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(f.label));
     SendMessageW(g_format, CB_SETCURSEL, 0, 0);
     g_view = Make(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP, kIdView);
-    for (const wchar_t* s : {L"Tree", L"Table"}) SendMessageW(g_view, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(s));
     g_refresh = Make(WC_BUTTONW, L"&Refresh", BS_PUSHBUTTON | WS_TABSTOP, kIdRefresh);
     g_close = Make(WC_BUTTONW, L"✕", BS_PUSHBUTTON | WS_TABSTOP, kIdClose);
     g_filter = Make(WC_EDITW, L"", ES_AUTOHSCROLL | WS_TABSTOP, kIdFilter, WS_EX_CLIENTEDGE);
@@ -616,6 +866,16 @@ bool MakePanel() {
     ListView_SetExtendedListViewStyle(g_list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_HEADERDRAGDROP);
     SetWindowSubclass(g_list, ListProc, 1, 0);
     g_status = Make(WC_STATICW, L"", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, kIdStatus);
+    if (!g_richEdit) g_richEdit = LoadLibraryW(L"msftedit.dll");
+    g_text_ = Make(MSFTEDIT_CLASS, L"", ES_MULTILINE | ES_READONLY | ES_NOHIDESEL | WS_VSCROLL | WS_HSCROLL | ES_AUTOHSCROLL | WS_TABSTOP, kIdText);
+    if (g_text_) {
+        SendMessageW(g_text_, EM_SETTEXTMODE, TM_RICHTEXT | TM_MULTILEVELUNDO | TM_MULTICODEPAGE, 0);
+        SendMessageW(g_text_, EM_EXLIMITTEXT, 0, 0x7FFFFFFE);
+        SendMessageW(g_text_, EM_SETEVENTMASK, 0, ENM_LINK);
+        SendMessageW(g_text_, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(Px(6), Px(6)));
+        SetWindowSubclass(g_text_, TextProc, 1, 0);
+        ShowWindow(g_text_, SW_HIDE);
+    }
     ShowWindow(g_list, SW_HIDE);
     MakeFont();
     ApplyTheme();
@@ -635,7 +895,7 @@ void Inspect() {
     Refresh(true);
     Place(true);
     Layout();
-    SetFocus(g_tableView ? g_list : g_tree);
+    SetFocus(ViewWindow());
 }
 
 // --- The plugin
@@ -650,9 +910,13 @@ void Unload() {
         if (g_width) plugin::Host()->SetSidePanel(plugin::Host()->host, "inspector", nullptr, 0);
         plugin::Host()->RemoveDialog(plugin::Host()->host, g_panel);
         RemoveWindowSubclass(g_list, ListProc, 1);
+        if (g_text_) RemoveWindowSubclass(g_text_, TextProc, 1);
         DestroyWindow(g_panel);
     }
-    g_panel = g_source = g_format = g_view = g_refresh = g_close = g_filter = g_tree = g_list = g_status = nullptr;
+    g_panel = g_source = g_format = g_view = g_refresh = g_close = g_filter = g_tree = g_list = g_status = g_text_ = nullptr;
+    if (g_richEdit) FreeLibrary(g_richEdit);
+    g_richEdit = nullptr;
+    g_hoverUrl.clear();
     g_width = 0;
     for (HGDIOBJ* o : {reinterpret_cast<HGDIOBJ*>(&g_font), reinterpret_cast<HGDIOBJ*>(&g_background), reinterpret_cast<HGDIOBJ*>(&g_field)}) {
         if (*o) DeleteObject(*o);
@@ -682,6 +946,7 @@ void RunCommand(const char* id) {
 void SettingsChanged() {
     if (!g_panel) return;
     ApplyTheme();
+    if (g_mode == View::Text && g_parsed.format != Format::None && IsWindowVisible(g_text_)) FillText();
 }
 
 void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
@@ -689,6 +954,7 @@ void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*))
     const std::vector<std::pair<std::string, std::string>> items = {
         {"Panel state", g_width > 0 ? "Open" : "Closed"},
         {"Supported formats", "JSON, YAML, CSV, TSV, Markdown, aligned column tables"},
+        {"Views", "Tree, table, and text (Markdown laid out, code coloured)"},
         {"Shortcut", "Ctrl+Shift+I (Inspect Output)"},
     };
     const std::vector<std::pair<std::string, std::string>> actions = {
@@ -713,8 +979,9 @@ const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "inspector",
     "Output Inspector",
-    "JSON, YAML, CSV and column tables from a session (the selection, the last command's output or the screen), in a "
-    "panel beside the terminal: a tree or a sortable table, with a filter, and copying of values, jq paths and rows.",
+    "JSON, YAML, CSV, column tables and Markdown from a session (the selection, the last command's output or the "
+    "screen), in a panel beside the terminal: a tree, a sortable table, or text (Markdown laid out as a document, code "
+    "with its syntax coloured), with a filter, and copying of values, jq paths and rows.",
     "1.0",
     Load,
     nullptr,

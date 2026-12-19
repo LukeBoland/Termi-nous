@@ -35,10 +35,16 @@
   <ItemGroup>
     <ClCompile Include="InspectorPlugin.cpp" />
     <ClCompile Include="Structured.cpp" />
+    <ClCompile Include="Markdown.cpp" />
+    <ClCompile Include="Highlight.cpp" />
+    <ClCompile Include="Rtf.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Structured.h" />
+    <ClInclude Include="Markdown.h" />
+    <ClInclude Include="Highlight.h" />
+    <ClInclude Include="Rtf.h" />
     <ClInclude Include="..\PluginKit.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

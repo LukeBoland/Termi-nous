@@ -1,6 +1,6 @@
 # Output Inspector
 
-The Output Inspector reads structured text out of the session you are in and shows it in a panel on the right of the window. It understands JSON (also JSON Lines), YAML, CSV and other delimited text, tables lined up in columns (as `docker ps`, `kubectl get` and PowerShell's `Format-Table` print them), and Markdown. You see it as a tree that opens a level at a time, or as a table you can sort, with a filter, and you can copy values, jq paths, JSON and rows.
+The Output Inspector reads structured text out of the session you are in and shows it in a panel on the right of the window. It understands JSON (also JSON Lines), YAML, CSV and other delimited text, tables lined up in columns (as `docker ps`, `kubectl get` and PowerShell's `Format-Table` print them), and Markdown. You see it as a tree that opens a level at a time, as a table you can sort, or as text: Markdown laid out as the CommonMark specification says (with GitHub's tables, task lists and strikethrough), and code coloured by its language. There is a filter, and you can copy values, jq paths, JSON, rows, text and HTML.
 
 It is the plugin `inspector.dll`, listed as *Output Inspector* in **Settings > Plugins**. It adds two commands to the command palette, the shortcut `Ctrl+Shift+I`, and a page of its own in Settings. It has no tab, no sessions and no settings of its own in `settings.json`.
 
@@ -47,7 +47,7 @@ For all formats but JSON and Markdown, if the whole text doesn't read, up to thr
 
 Choose *JSON*, *YAML*, *CSV*, *Columns* or *Markdown* in the second list to read that format only. Asked for by name, YAML accepts a mapping or list of one, and Markdown accepts any text with at least one block. A single fenced code block asked for as *Markdown* shows as one `code (yaml)` block; asked for as any other format, its inside is read as that format. Markdown with a heading at the top and only `key: value` lines under it reads as YAML under *Any format* (YAML takes `#` as a comment); choose *Markdown* to read it as Markdown.
 
-**How Markdown is shown:** as an outline. Each heading (`#` to `######`, or a line underlined with `===` or `---`) becomes a section, keyed by its text, holding what follows it at its level. Inside a section: paragraphs (key `paragraph`), lists (key `list`; `-`, `*`, `+`, `1.` and `1)` items, nested by indentation, an item with items under it becoming a list headed by its own text), fenced code blocks (key `code`, or `code (python)` with the fence's language), quotes (key `quote`) and tables (key `table`: a list of rows, each keyed by the header). Horizontal rules are skipped.
+**How Markdown is shown:** in the *Text* view (where it opens), laid out; see [The text view](#the-text-view). In the *Tree* view, as an outline. Each heading (`#` to `######`, or a line underlined with `===` or `---`) becomes a section, keyed by its text, holding what follows it at its level. Inside a section: paragraphs (key `paragraph`), lists (key `list`; `-`, `*`, `+`, `1.` and `1)` items, nested by indentation, an item with items under it becoming a list headed by its own text), fenced code blocks (key `code`, or `code (python)` with the fence's language), quotes (key `quote`) and tables (key `table`: a list of rows, each keyed by the header). Horizontal rules are skipped.
 
 If nothing reads, the status line says *Nothing in the screen reads as JSON, YAML, CSV, columns or Markdown.* (naming the text it read).
 
@@ -58,6 +58,49 @@ JSON, JSON Lines, YAML and Markdown are shown as a tree. Each line reads like `n
 The tree starts with the first level shown, and each item of it opened when there are 30 or fewer. A branch's children are added when you first open it. A level with more than 20,000 items shows the first 20,000 and a line *... N more*.
 
 The status line says the format and how many keys or items are at the top, such as *JSON: 3 keys, from the screen*.
+
+### The text view
+
+The third list's *Text* shows the text itself. Markdown opens in it; JSON and YAML open in the tree, CSV and columns in the table, and *Text* is the last choice in the list for each of them.
+
+**Markdown** is laid out as [CommonMark 0.31.2](https://spec.commonmark.org/0.31.2/) says, with GitHub's extensions:
+
+- headings in six sizes, with a line under the first two levels;
+- **bold**, *italic*, ~~strikethrough~~ (GitHub), `inline code` on a shaded background, and hard line breaks;
+- fenced and indented code blocks in a box, coloured by the fence's language (see below);
+- bullet lists (`•`, then `◦` and `▪` as they nest), numbered lists from their first number, and task lists (`☑` and `☐`, GitHub);
+- quotes with a bar on their left, nested quotes inside them;
+- tables (GitHub), with the header shaded and each column aligned as its `:---`, `:---:` or `---:` says;
+- horizontal rules;
+- links: `[text](url)`, `<url>`, reference links (`[text][ref]` with `[ref]: url` anywhere in the text) and, as GitHub does, addresses written in the text (`https://...`, `www.`). Hovering over one shows its address in the status line; clicking it opens it in your browser. Only `http`, `https` and `mailto` links open: anything else says so in a banner;
+- images as a link with the image's description, `[image: alt]`; they aren't downloaded or shown;
+- HTML: `<br>` breaks the line and comments are hidden; other tags show as dim text, and HTML blocks as a code box. HTML is never run;
+- backslash escapes and entities (`&copy;`, `&#169;`) as the specification says.
+
+Long lines wrap to the panel's width, and the text is laid out again when the panel's size changes.
+
+**Code** is coloured: keywords, types, functions, strings, numbers, `true`/`false`/`null`, comments, keys, variables, and added and removed lines of a diff. It uses colours like those of One Dark in the dark theme and GitHub's in the light one; the high contrast theme shows code in the theme's text colour only. The language comes from a code block's fence (```` ```python ````), or from the format for text read as JSON, YAML or CSV. Code doesn't wrap. These names are understood, case ignored:
+
+| Language | Names |
+|---|---|
+| C, C++, C#, Java, Kotlin | `c`, `h`, `cpp`, `c++`, `cc`, `cxx`, `hpp`, `cuda`, `cs`, `csharp`, `c#`, `java`, `kotlin`, `kt` |
+| JavaScript, TypeScript | `js`, `javascript`, `jsx`, `mjs`, `node`, `ts`, `typescript`, `tsx` |
+| Python, Ruby, Lua, PHP, Go, Rust, Swift | `python`, `py`, `ruby`, `rb`, `lua`, `php`, `go`, `golang`, `rust`, `rs`, `swift` |
+| Shells | `powershell`, `ps1`, `pwsh`, `ps`, `bash`, `sh`, `shell`, `zsh`, `fish`, `console`, `bat`, `cmd`, `batch` |
+| SQL | `sql`, `mysql`, `postgres`, `postgresql`, `pgsql`, `tsql`, `plsql`, `sqlite` |
+| Build files | `dockerfile`, `docker`, `containerfile`, `makefile`, `make`, `hcl`, `terraform`, `tf` |
+| JSON | `json`, `jsonc`, `json5`, `jsonl`, `ndjson`, `geojson` |
+| YAML | `yaml`, `yml` |
+| Diff | `diff`, `patch`, `udiff` |
+| XML and HTML | `xml`, `html`, `htm`, `xhtml`, `svg`, `xaml`, `csproj`, `vcxproj`, `props`, `plist`, `vue`, and others |
+| INI and TOML | `ini`, `cfg`, `conf`, `properties`, `editorconfig`, `gitconfig`, `env`, `toml`, `reg` |
+| CSS | `css`, `scss`, `less`, `sass` |
+| Markdown | `markdown`, `md`, `mdx` |
+| CSV | `csv`, `tsv` |
+
+A block with another name, or none, is shown in the code font without colours.
+
+**The font** is the panel's for Markdown, and Cascadia Mono for code (Consolas where Windows has no Cascadia Mono), at the size of Termi-nous's font, between 9 and 16 points.
 
 ### The table
 
@@ -79,6 +122,7 @@ Type in the *Filter* box. A moment after you stop typing (200 ms), only what mat
 
 - **In the tree:** the items whose line (key and value) contains the text, and the branches that lead to them, opened. At most 5,000 items are shown.
 - **In the table:** the rows with any cell containing the text. The status line adds *(N shown)*.
+- **In the text:** every place the text appears is marked in yellow, and the status line says how many there are, such as *Markdown: 2 matches*. At most 2,000 are marked (*over 2,000 matches*). The first one is scrolled into view.
 
 ### Copying
 
@@ -95,6 +139,11 @@ In the table:
 
 Rows are copied in the order shown (sorted, if sorted), with their cells in the original column order, even if columns were dragged.
 
+In the text:
+
+- Select with the mouse or `Shift` and the arrows; `Ctrl+C` copies what is selected, and `Ctrl+A` selects it all.
+- Right-click for *Copy*, *Select all*, *Copy as HTML* (Markdown only: the text turned into HTML as the CommonMark specification writes it, to paste into a page or a mail) and *Copy Markdown* (the Markdown as it was read), or *Copy all text* for other formats (the code as it was read).
+
 ### Closing and reading again
 
 *Refresh* (or `Alt+R`) reads the text again. `Esc`, the close button (`✕`) or *Close the Output Inspector* in the command palette puts the panel away and gives the keyboard back to the terminal. `Tab` moves between the panel's controls. The mouse wheel scrolls the tree or table under the pointer.
@@ -109,11 +158,11 @@ The inspector has one window: the side panel *Output Inspector*. From top to bot
 |---|---|
 | First list | Which text to read: *Automatic*, *Selection*, *Last command's output*, *Screen*, *Whole session*. |
 | Second list | Which format: *Any format*, *JSON*, *YAML*, *CSV*, *Columns*, *Markdown*. |
-| Third list | *Tree* or *Table*, for JSON, YAML and Markdown that hold a table. |
+| Third list | The view: *Tree* (JSON, YAML, Markdown), *Table* (where there is a table to show) and *Text*. |
 | *Refresh* | Reads the text again. |
 | `✕` | Closes the panel. |
 | *Filter* | Keeps only what matches. |
-| Tree or table | What was found. Right-click for the copy menu. |
+| Tree, table or text | What was found. Right-click for the copy menu. |
 | Status line | The format, its size, which text it came from, whether it was read from inside a code block, and whether text around it was left out. |
 
 There are no dialogs. The right-click menus are listed under [Copying](#copying).
@@ -134,6 +183,8 @@ Inside the panel:
 | `Ctrl+C` | Tree | Copies the selected value (a branch as compact JSON). |
 | `Ctrl+C` | Table | Copies the selected rows, tab-separated. |
 | `Ctrl+A` | Table | Selects every row shown. |
+| `Ctrl+C`, `Ctrl+A` | Text | Copies what is selected; selects it all. |
+| Arrows, `Page Up`, `Page Down`, `Home`, `End` | Text | Move through the text; with `Shift`, select. |
 | `Alt+R` | Panel | *Refresh*. |
 | `Esc` | Panel | Closes the panel. |
 | `Tab`, `Shift+Tab` | Panel | Moves between the controls. |
@@ -151,19 +202,21 @@ The *Output Inspector* page shows:
 |---|---|
 | *Panel state* | *Open* or *Closed* |
 | *Supported formats* | *JSON, YAML, CSV, TSV, Markdown, aligned column tables* |
+| *Views* | *Tree, table, and text (Markdown laid out, code coloured)* |
 | *Shortcut* | *Ctrl+Shift+I (Inspect Output)* |
 
 and one button, *Inspect Active Output*, which does the same as `Ctrl+Shift+I`.
 
 ## Files and programs
 
-The Output Inspector reads no files, writes no files and starts no programs. It reads the session's text through Termi-nous, and writes to the clipboard only when you copy.
+The Output Inspector reads no files and writes no files. It reads the session's text through Termi-nous, and writes to the clipboard only when you copy. The text view uses Windows's rich edit control (`msftedit.dll`). Clicking a link opens it with Windows's default program for `http`, `https` or `mailto` (your browser or mail program).
 
 ## Security
 
 - **What it reads:** the text of the session in use, only when you open the panel, press *Refresh* or change the source or format. It reads what the session holds even in privacy mode (which hides only the screen). Nothing leaves your PC: the text is read in memory, and is kept only until the panel reads again or the plugin unloads.
 - **Untrusted text:** session output can come from anywhere, so the readers are written to be safe against any text: JSON and YAML nesting stops at 256 levels, JSON is looked for at no more than 2,000 places in a text, lines are not dropped from texts of more than 50,000 lines, and the tree, filter, cells and labels are capped (see [Limitations](#limitations)). The readers are fuzzed (see [For developers](#for-developers)).
 - **Clipboard:** only what you copy is put there.
+- **Links and HTML:** Markdown can come from anywhere, so a link only opens when you click it, and only `http`, `https` and `mailto` links do (not `file:`, `javascript:` or programs). Images aren't fetched, and HTML is shown as text, never run. The rich text shown is written by the inspector itself, with every character of the session's text escaped, so the text can't add its own formatting or objects.
 
 ## Unloading
 
@@ -177,7 +230,8 @@ Untick *Output Inspector* in **Settings > Plugins** to unload it at once. If the
 | *Nothing in the selection reads as JSON, YAML, CSV, columns or Markdown.* (or *the last command's output*, *the screen*, *the whole session*) | The text didn't fit any format, or there was no such text (nothing selected, no marked command output). | Select just the output and choose *Selection*; or choose the format in the second list; or try *Whole session*. |
 | It reads the wrong part, or YAML where you wanted Markdown | *Any format* takes the first format that fits. | Choose the format in the second list, or select exactly the output. |
 | *Last command's output* never finds anything | The shell doesn't mark its commands (OSC 133). | Set up shell integration, or use *Selection* or *Screen*. |
-| The *Tree*/*Table* list is greyed out | CSV and column tables have only a table; JSON, YAML or Markdown without a list of objects have only a tree. | Nothing to do. |
+| Code in the text view has no colours | The block's language isn't one the inspector knows, or it has none; or the theme is high contrast. | Add the language after the fence (```` ```python ````). |
+| A link does nothing but show a banner | Only `http`, `https` and `mailto` links open. | Copy the address from the status line or the text. |
 | A line *... N more* in the tree | A level has more than 20,000 items. | Use the filter to find the items. |
 | The table has fewer rows than you expect | The filter is hiding some: the status line says *(N shown)*. | Empty the filter. |
 | A table of columns splits or joins columns wrongly | Column tables are found from where every line has a space. | Choose *CSV* if it is delimited, or copy the output into a tool that writes JSON (such as `--output json`). |
@@ -186,7 +240,9 @@ Untick *Output Inspector* in **Settings > Plugins** to unload it at once. If the
 
 - **Sizes:** at most 20,000 items shown in one level of the tree (the rest summed up as *... N more*); at most 5,000 items shown while filtering; at most 200 columns in a table made from a list of objects; cells show their first 1,000 characters, tree lines their first 300; the filter reads up to 511 characters; nesting deeper than 256 levels doesn't read.
 - **YAML** is the YAML programs print, not all of it: anchors and tags are dropped, aliases stay as text, and complex keys (`? key`) aren't read.
-- **Markdown** is read as an outline: emphasis, links and inline code stay as text; HTML blocks and indented (unfenced) code blocks read as paragraphs.
+- **Markdown** in the *Tree* view is an outline: emphasis, links and inline code stay as text; HTML blocks and indented (unfenced) code blocks read as paragraphs. The *Text* view lays it all out.
+- **The text view:** HTML is shown as text, not drawn; images show as a link, not the picture; footnotes, math and other extensions beyond GitHub's tables, task lists, strikethrough and links in text are shown as written. Tables are nested at most three deep (quotes and code boxes count); deeper ones show flat. Code over 4 MB isn't coloured. In the dark theme a code block is outlined, not shaded, as Windows's rich edit control drops text colours on dark shading.
+- **Colouring** follows the words of each language, not a full parser: code that only a compiler would tell apart (such as a type and a function with the same name) may be coloured the same.
 - **Filter** case-folding is for the letters A to Z only.
 - **The status line says *CSV*** for tab-, semicolon- and pipe-delimited text too.
 - **The panel's width** is set when it opens (45% of the window, at most 640 pixels at 100% scaling); it can't be dragged wider.
@@ -199,7 +255,10 @@ Untick *Output Inspector* in **Settings > Plugins** to unload it at once. If the
 
 | File | Its job |
 |---|---|
-| [InspectorPlugin.cpp](InspectorPlugin.cpp) | The plugin: its `TnPlugin` table (`inspector`, API version from [../../include/TermiNousPlugin.h](../../include/TermiNousPlugin.h)), the side panel (`MakePanel`, `Layout`, `ApplyTheme`), reading the session (`Refresh`, through the host's `GetSessionText` with `TN_TEXT_*`), the tree (`FillTree`, `AddChildren` when a branch opens, `AddMatching` for the filter), the owner-data table (`FillTable`, `LVN_GETDISPINFOW`), the copy menu (`ShowMenu`, `PathOf`, `RowsText`), the commands, and the Settings page (`GetSettingsTab`, `RunSettingsAction`). The panel is shown with the host's `SetSidePanel` (id `inspector`) and registered with `AddDialog` for `Tab` and `Esc`. |
+| [InspectorPlugin.cpp](InspectorPlugin.cpp) | The plugin: its `TnPlugin` table (`inspector`, API version from [../../include/TermiNousPlugin.h](../../include/TermiNousPlugin.h)), the side panel (`MakePanel`, `Layout`, `ApplyTheme`), reading the session (`Refresh`, through the host's `GetSessionText` with `TN_TEXT_*`), the tree (`FillTree`, `AddChildren` when a branch opens, `AddMatching` for the filter), the owner-data table (`FillTable`, `LVN_GETDISPINFOW`), the copy menu (`ShowMenu`, `PathOf`, `RowsText`), the text view (`FillText`, `MarkMatches`, `LinkAt`, `OpenLink`, `ShowTextMenu`), the commands, and the Settings page (`GetSettingsTab`, `RunSettingsAction`). The panel is shown with the host's `SetSidePanel` (id `inspector`) and registered with `AddDialog` for `Tab` and `Esc`. |
+| [Markdown.h](Markdown.h), [Markdown.cpp](Markdown.cpp) | The CommonMark parser, with no Windows code: `md::Parse` gives a tree of `Block` and `Inline` (with GitHub's extensions when `Options::gfm`), `ToHtml` writes it as the specification's HTML, `PlainText` and `Language`. Built like commonmark.js: blocks first, line by line, then inlines with a delimiter stack. Nesting stops at 64 levels and backtick runs are indexed, so no text takes long. |
+| [Highlight.h](Highlight.h), [Highlight.cpp](Highlight.cpp) | `hl::Highlight(code, language)` gives coloured spans (`Span`, `Token`); `Knows(language)`. A lexer driven by a table of each language's words, comments, strings and numbers, and lexers of their own for JSON, YAML, diff, XML, INI, CSS, Markdown and CSV. |
+| [Rtf.h](Rtf.h), [Rtf.cpp](Rtf.cpp) | `rtf::FromMarkdown` and `rtf::FromCode` write the rich text the text view shows, in a `Style` from `ThemeStyle` (dark, light or high contrast). Code boxes, quotes and rules are one-cell tables, as the rich edit control draws no paragraph borders. |
 | [Structured.h](Structured.h), [Structured.cpp](Structured.cpp) | The readers, with no Windows code: `ParseJson`/`ParseJsonValue`, `ParseYaml` (the `Yaml` class), `ParseDelimited`, `ParseColumns`, `ParseMarkdown` (with `MarkdownSigns`), `TableFromArray`, and `Detect`, which picks the format (the order and fall-backs above). Also `PathStep` (jq paths), `ToJson`, `ValueText`, `Label`, `FormatName`, `Contains` and `CompareCells`. |
 | [inspector.vcxproj](inspector.vcxproj) | Builds `inspector.dll`. |
 
@@ -207,6 +266,7 @@ Plugin helpers come from [../PluginKit.h](../PluginKit.h) (`plugin::Host`, `plug
 
 ### Tests
 
-- **Unit tests:** `TestInspector` in [../../tests/core_tests.cpp](../../tests/core_tests.cpp): JSON (key order, escapes and surrogate pairs, numbers, eight kinds of bad JSON, compact and indented output); YAML (mappings, sequences level with their key, flow, scalars of each kind, block scalars, comments); delimited tables (quotes, commas and line breaks in them, Markdown pipes); column tables (`docker ps`, PowerShell's dashes); which format a text is, with a prompt and command before and the next prompt after; Markdown (headings `#` and underlined, paragraphs, nested lists, fenced code with a `#` in it, quotes, tables with an escaped `\|`, told apart from YAML, the prompt left out); one fenced code block (YAML inside it by its language, with and without the closing fence, asked for as YAML and as Markdown, JSON in a fence with no language, plain text in a fence, two blocks, a whole answer with headings); jq paths, labels and comparing cells.
-- **Fuzz targets** in [../../tests/fuzz_targets.h](../../tests/fuzz_targets.h), run by `robustness_tests` and [../../tests/run_fuzz.py](../../tests/run_fuzz.py): `structured` (`ParseJson`, `ParseYaml`, `ParseDelimited` with `,` and tab, `ParseColumns`, `Detect`) and `markdown` (which includes `ParseMarkdown`).
-- **Live tests:** there is no live test script for the inspector. It was tested by hand in the running program, with real keys, mouse and clipboard, as [../../progress.MD](../../progress.MD) records: JSON with the prompt around it (tree and `.items` table), the filter, `Esc` and `Ctrl+Shift+I` again, YAML, CSV with a quoted comma, a PowerShell `Format-Table`, the message when nothing reads, Markdown release notes (with its table), `Ctrl+C` on a value and a branch, *Copy path (jq)*, *Copy as JSON*, sorting both ways, and `Ctrl+A`, `Ctrl+C` on rows.
+- **Unit tests:** `TestInspector` in [../../tests/core_tests.cpp](../../tests/core_tests.cpp): JSON (key order, escapes and surrogate pairs, numbers, eight kinds of bad JSON, compact and indented output); YAML (mappings, sequences level with their key, flow, scalars of each kind, block scalars, comments); delimited tables (quotes, commas and line breaks in them, Markdown pipes); column tables (`docker ps`, PowerShell's dashes); which format a text is, with a prompt and command before and the next prompt after; Markdown (headings `#` and underlined, paragraphs, nested lists, fenced code with a `#` in it, quotes, tables with an escaped `\|`, told apart from YAML, the prompt left out); one fenced code block (YAML inside it by its language, with and without the closing fence, asked for as YAML and as Markdown, JSON in a fence with no language, plain text in a fence, two blocks, a whole answer with headings); jq paths, labels and comparing cells. `TestInspectorText`: GitHub's tables, task lists, strikethrough and links in text, and the same text with them off; deep nesting and long runs of `*` and backticks finishing in time; code languages and colours for JSON, YAML, C++, PowerShell, Python, bash, diff, HTML and TOML; the rich text's escaping, parts and balanced braces in each theme; the source text kept for the text view.
+- **CommonMark specification:** `markdown_spec` ([../../tests/markdown_spec.cpp](../../tests/markdown_spec.cpp)) runs every example of the specification's `spec.json` through `Parse` and `ToHtml`: `markdown_spec spec.json [-v] [section]`. All 652 examples of CommonMark 0.31.2 pass. `markdown_spec --rtf file.md [dark|light] [width] [language]` writes the rich text for a file, to look at.
+- **Fuzz targets** in [../../tests/fuzz_targets.h](../../tests/fuzz_targets.h), run by `robustness_tests` and [../../tests/run_fuzz.py](../../tests/run_fuzz.py): `structured` (`ParseJson`, `ParseYaml`, `ParseDelimited` with `,` and tab, `ParseColumns`, `Detect`) and `markdown` (which includes `ParseMarkdown`, `md::Parse` with and without GitHub's extensions, `ToHtml` and `FromMarkdown`) and `highlight` (`Highlight` in 17 languages, checking each span is in order and inside the text, and `FromCode`).
+- **Live tests:** [../../tests/live_inspector_text_test.py](../../tests/live_inspector_text_test.py) types a Markdown file and a JSON file in Command Prompt and checks the text view in the dark and light themes: Markdown opens in it laid out, with no `**`, fences or table lines left, code blocks, lists and a task; the filter's count; Tree and back; JSON in the tree, then as text. Before it, the inspector was tested by hand in the running program, with real keys, mouse and clipboard, as [../../progress.MD](../../progress.MD) records: JSON with the prompt around it (tree and `.items` table), the filter, `Esc` and `Ctrl+Shift+I` again, YAML, CSV with a quoted comma, a PowerShell `Format-Table`, the message when nothing reads, Markdown release notes (with its table), `Ctrl+C` on a value and a branch, *Copy path (jq)*, *Copy as JSON*, sorting both ways, and `Ctrl+A`, `Ctrl+C` on rows.

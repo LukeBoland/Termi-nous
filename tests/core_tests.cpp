@@ -47,6 +47,9 @@
 #include "../plugins/vault/VaultParse.h"
 #include "../plugins/ftp/FtpCore.h"
 #include "../plugins/dosbox/DosBox.h"
+#include "../plugins/inspector/Highlight.h"
+#include "../plugins/inspector/Markdown.h"
+#include "../plugins/inspector/Rtf.h"
 #include "../plugins/inspector/Structured.h"
 #include "../plugins/transfer/FileTransfer.h"
 #include "../plugins/rdp/RdpHosts.h"
@@ -4424,6 +4427,154 @@ static void TestKittyGraphics() {
 }
 
 // The output inspector's readers: JSON, YAML, delimited and column tables, and picking which a text is.
+// The inspector's text view: Markdown with GitHub's extensions (CommonMark itself is checked against its
+// specification's examples by markdown_spec), syntax highlighting, and the RTF the rich edit control is given.
+static void TestInspectorText() {
+    using namespace tn::inspect;
+    constexpr size_t npos = std::string::npos;
+    // Tables: alignment, a short row filled out, a paragraph line before the header, an escaped pipe in code.
+    CHECK(md::ToHtml(md::Parse("| a | b |\n|:--|--:|\n| 1 | 2 |\n| 3 |\n")) ==
+          "<table>\n<thead>\n<tr>\n<th align=\"left\">a</th>\n<th align=\"right\">b</th>\n</tr>\n</thead>\n<tbody>\n"
+          "<tr>\n<td align=\"left\">1</td>\n<td align=\"right\">2</td>\n</tr>\n<tr>\n<td align=\"left\">3</td>\n"
+          "<td align=\"right\"></td>\n</tr>\n</tbody>\n</table>\n");
+    {
+        const md::Block d = md::Parse("Intro text\n| a | b |\n| - | - |\n| 1 | 2 |\n\nAfter\n");
+        CHECK(d.children.size() == 3 && d.children[0].kind == md::Block::Paragraph && d.children[1].kind == md::Block::Table &&
+              d.children[1].rows.size() == 2 && d.children[2].kind == md::Block::Paragraph);
+        const md::Block e = md::Parse("| x |\n|---|\n| `a\\|b` |\n");
+        CHECK(e.children.size() == 1 && e.children[0].rows.size() == 2 && e.children[0].rows[1][0].size() == 1 &&
+              e.children[0].rows[1][0][0].kind == md::Inline::Code && e.children[0].rows[1][0][0].text == "a|b");
+        // Not a table: the header and delimiter rows differ in cells, or there's no pipe.
+        CHECK(md::Parse("| a | b |\n| --- |\n").children[0].kind == md::Block::Paragraph);
+        CHECK(md::Parse("a\n---\n").children[0].kind == md::Block::Heading);
+    }
+    // Task list items.
+    {
+        const md::Block d = md::Parse("- [x] done\n- [ ] to do\n- [y] not a task\n");
+        const auto& items = d.children[0].children;
+        CHECK(items.size() == 3 && items[0].task == 1 && items[1].task == 0 && items[2].task == -1);
+        CHECK(md::PlainText(items[0].children[0].inlines) == "done" && md::PlainText(items[2].children[0].inlines) == "[y] not a task");
+    }
+    // Strikethrough, and links found in text (trailing punctuation and an unmatched ")" left out).
+    CHECK(md::ToHtml(md::Parse("~~gone~~ ~one~ ~~~three~~~\n")) == "<p><del>gone</del> <del>one</del> ~~~three~~~</p>\n");
+    CHECK(md::ToHtml(md::Parse("See www.example.com/a, https://x.org/b?c=1). Mail me@example.com.\n")) ==
+          "<p>See <a href=\"http://www.example.com/a\">www.example.com/a</a>, <a href=\"https://x.org/b?c=1\">"
+          "https://x.org/b?c=1</a>). Mail <a href=\"mailto:me@example.com\">me@example.com</a>.</p>\n");
+    CHECK(md::ToHtml(md::Parse("`www.example.com` [x](http://a.b) http://localhost\n")) ==
+          "<p><code>www.example.com</code> <a href=\"http://a.b\">x</a> http://localhost</p>\n");
+    md::Options plain;
+    plain.gfm = false;
+    CHECK(md::ToHtml(md::Parse("~~a~~ www.x.com\n| a |\n|---|\n", plain)) == "<p>~~a~~ www.x.com\n| a |\n|---|</p>\n");
+    // Deep nesting and long runs of markers finish, and quickly.
+    {
+        const auto start = std::chrono::steady_clock::now();
+        (void)md::ToHtml(md::Parse(std::string(5000, '>') + " x\n"));
+        std::string list;
+        for (int k = 0; k < 300; ++k) list += std::string(static_cast<size_t>(k) * 2, ' ') + "- x\n";
+        (void)md::ToHtml(md::Parse(list));
+        std::string ticks;
+        for (int k = 0; k < 4000; ++k) ticks += std::string(static_cast<size_t>(k % 7 + 1), '`') + " a ";
+        (void)md::Parse(ticks);
+        const std::string stars(20000, '*'), open(20000, '['), close(20000, ']');
+        (void)md::Parse(stars + "a" + stars);
+        (void)md::Parse(open + "a" + close);
+        (void)md::Parse(std::string(20000, '<') + std::string(20000, '&'));
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        CHECK(ms < 5000);
+    }
+    CHECK(md::Language("Python {.x}") == "python" && md::Language("").empty());
+
+    // Highlighting: the token at the first place `what` is found.
+    using T = hl::Token;
+    auto tokenAt = [](std::string_view code, const char* language, std::string_view what) {
+        const size_t at = code.find(what);
+        for (const hl::Span& sp : hl::Highlight(code, language))
+            if (sp.start <= at && at < sp.start + sp.length) return sp.token;
+        return T::Plain;
+    };
+    const char* json = "{\"name\": \"web\", \"n\": -1.5e3, \"ok\": true}";
+    CHECK(tokenAt(json, "json", "\"name\"") == T::Key && tokenAt(json, "json", "\"web\"") == T::String &&
+          tokenAt(json, "json", "-1.5e3") == T::Number && tokenAt(json, "json", "true") == T::Literal);
+    const char* yaml = "# top\nmodel: openai/x # note\nlist:\n  - name: \"a\"\n    n: 3\nanchor: &base\ntext: |\n  model: not a key\nafter: yes\n";
+    CHECK(tokenAt(yaml, "yaml", "# top") == T::Comment && tokenAt(yaml, "yaml", "model") == T::Key &&
+          tokenAt(yaml, "yaml", "openai/x") == T::String && tokenAt(yaml, "yaml", "# note") == T::Comment &&
+          tokenAt(yaml, "yaml", "name") == T::Key && tokenAt(yaml, "yaml", "\"a\"") == T::String && tokenAt(yaml, "yaml", "3") == T::Number &&
+          tokenAt(yaml, "yaml", "&base") == T::Variable && tokenAt(yaml, "yaml", "model: not") == T::String &&
+          tokenAt(yaml, "yaml", "after") == T::Key && tokenAt(yaml, "yaml", "yes") == T::Literal);
+    const char* cpp = "#include <vector>\n// note\nint main() { return 0x1F + Sum(2.5f); /* c */ }\nconst char* s = \"a\\\"b\";\n";
+    CHECK(tokenAt(cpp, "cpp", "#include") == T::Meta && tokenAt(cpp, "cpp", "// note") == T::Comment && tokenAt(cpp, "cpp", "int") == T::Type &&
+          tokenAt(cpp, "cpp", "return") == T::Keyword && tokenAt(cpp, "cpp", "0x1F") == T::Number && tokenAt(cpp, "cpp", "Sum") == T::Function &&
+          tokenAt(cpp, "cpp", "2.5f") == T::Number && tokenAt(cpp, "cpp", "/* c */") == T::Comment && tokenAt(cpp, "cpp", "\"a") == T::String &&
+          tokenAt(cpp, "cpp", "b\"") == T::String);
+    const char* ps = "$env:Path -split ';' | Where-Object { $_.Length -gt 1GB } # c\nfunction Get-X { param($Name) }\n";
+    CHECK(tokenAt(ps, "powershell", "$env:Path") == T::Variable && tokenAt(ps, "powershell", "-split") == T::Keyword &&
+          tokenAt(ps, "powershell", "';'") == T::String && tokenAt(ps, "powershell", "Where-Object") == T::Function &&
+          tokenAt(ps, "powershell", "-gt") == T::Keyword && tokenAt(ps, "powershell", "1GB") == T::Number &&
+          tokenAt(ps, "powershell", "# c") == T::Comment && tokenAt(ps, "powershell", "function") == T::Keyword &&
+          tokenAt(ps, "powershell", "$Name") == T::Variable);
+    const char* py = "@dec\ndef f(x):\n    '''doc'''\n    return f\"{x}\" if x else None  # c\n";
+    CHECK(tokenAt(py, "py", "@dec") == T::Meta && tokenAt(py, "py", "def") == T::Keyword && tokenAt(py, "py", "'''doc'''") == T::String &&
+          tokenAt(py, "py", "f\"") == T::String && tokenAt(py, "py", "None") == T::Literal && tokenAt(py, "py", "# c") == T::Comment);
+    const char* sh = "export PATH=\"$HOME/bin\" # c\necho $1 ${X} 'a$b'\n";
+    CHECK(tokenAt(sh, "bash", "export") == T::Keyword && tokenAt(sh, "bash", "\"$HOME") == T::String && tokenAt(sh, "bash", "# c") == T::Comment &&
+          tokenAt(sh, "bash", "$1") == T::Variable && tokenAt(sh, "bash", "${X}") == T::Variable && tokenAt(sh, "bash", "'a$b'") == T::String);
+    CHECK(tokenAt("a#b c", "bash", "#") == T::Plain);  // # inside a word isn't a comment
+    const char* diff = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n same\n";
+    CHECK(tokenAt(diff, "diff", "--- a") == T::Meta && tokenAt(diff, "diff", "@@") == T::Heading && tokenAt(diff, "diff", "-old") == T::Removed &&
+          tokenAt(diff, "diff", "+new") == T::Added && tokenAt(diff, "diff", " same") == T::Plain);
+    const char* html = "<a href=\"x\">t &amp; <!-- c --></a>";
+    CHECK(tokenAt(html, "html", "a ") == T::Tag && tokenAt(html, "html", "href") == T::Attribute && tokenAt(html, "html", "\"x\"") == T::String &&
+          tokenAt(html, "html", "&amp;") == T::Literal && tokenAt(html, "html", "<!--") == T::Comment);
+    const char* toml = "[server]\nport = 8080 # c\nname = \"web\"\non = true\n";
+    CHECK(tokenAt(toml, "toml", "[server]") == T::Heading && tokenAt(toml, "toml", "port") == T::Key && tokenAt(toml, "toml", "8080") == T::Number &&
+          tokenAt(toml, "toml", "# c") == T::Comment && tokenAt(toml, "toml", "\"web\"") == T::String && tokenAt(toml, "toml", "true") == T::Literal);
+    CHECK(hl::Highlight("anything", "nosuchlanguage").empty() && !hl::Knows("nosuchlanguage") && hl::Knows("YML") && hl::Knows("ps1") &&
+          hl::Knows("c#"));
+
+    // RTF: escaping, a document's parts, and braces in the text kept from closing its groups.
+    CHECK(rtf::Escape("a\\b{c}\n\t\xC3\xA9\xF0\x9F\x98\x80\x01") == "a\\\\b\\{c\\}\\line \\tab \\u233?\\u-10179?\\u-8704?");
+    {
+        const rtf::Style style = rtf::ThemeStyle("dark", 0xD6DAE1, 0x8A93A3, 0x11141A);
+        const std::string r = rtf::FromMarkdown(
+            md::Parse("# Title\n\nSome **bold** [link](https://x.y/\"q\") and `code`.\n\n```python\ndef f(): pass\n```\n\n> quote\n\n| a |\n|---|\n| 1 |\n"),
+            style);
+        CHECK(r.rfind("{\\rtf1", 0) == 0 && r.back() == '}');
+        CHECK(r.find("\\b Title") != npos && r.find("{\\b bold}") != npos);
+        CHECK(r.find(R"(HYPERLINK "https://x.y/\\"q\\" ")") != npos);
+        CHECK(r.find("\\trowd") != npos && r.find("\\cell") != npos && r.find("\\row") != npos);
+        CHECK(r.find("{\\cf") != npos && r.find("\\highlight") != npos);
+        auto balanced = [](const std::string& t) {
+            int depth = 0;
+            for (size_t i = 0; i < t.size(); ++i) {
+                if (t[i] == '\\') {
+                    ++i;
+                    continue;
+                }
+                if (t[i] == '{') ++depth;
+                if (t[i] == '}' && --depth < 0) return false;
+            }
+            return depth == 0;
+        };
+        CHECK(balanced(r));
+        CHECK(balanced(rtf::FromMarkdown(md::Parse("}{\\rtf1 x} \\par {\\field\n\n```\n}}}\n```\n[a](<}>)\n"), style)));
+        const std::string code = rtf::FromCode("a: 1\nb: \"{x}\"\n", "yaml", style);
+        CHECK(code.find("\\par") != npos && code.find("\\{x\\}") != npos && balanced(code));
+        // High contrast: no colours for tokens.
+        const rtf::Style contrast = rtf::ThemeStyle("highContrast", 0xFFFFFF, 0xC0C0C0, 0x000000);
+        CHECK(!contrast.colourTokens && rtf::FromCode("a: 1\n", "yaml", contrast).find("{\\cf") == npos);
+    }
+
+    // What Detect read, for the text view.
+    {
+        Parsed p = Detect("PS> cmd\n{\"a\": 1}\nPS> ");
+        CHECK(p.format == Format::Json && p.source == "{\"a\": 1}");
+        p = Detect("```yaml\na: 1\nb: 2\n```\n");
+        CHECK(p.format == Format::Yaml && p.source == "a: 1\nb: 2");
+        p = Detect("# T\n\ntext here\n\n- a\n");
+        CHECK(p.format == Format::Markdown && p.source.find("text here") != npos);
+    }
+}
+
 static void TestInspector() {
     using namespace tn::inspect;
     Node n;
@@ -7808,6 +7959,7 @@ int main() {
     TestInlineImages();
     TestKittyGraphics();
     TestInspector();
+    TestInspectorText();
     TestFileTransfer();
     TestFolds();
     TestRdp();

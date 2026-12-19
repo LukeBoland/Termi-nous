@@ -1188,7 +1188,10 @@ Parsed Detect(std::string_view text, Format forced) {
         return true;
     };
     auto tryJson = [&] {
-        if (ParseJson(trimmed, r.tree)) return finishTree(Format::Json);
+        if (ParseJson(trimmed, r.tree)) {
+            r.source = trimmed;
+            return finishTree(Format::Json);
+        }
         // JSON found among other text, such as a prompt before it: the biggest value starting a line.
         const auto lines = SplitLines(trimmed);
         size_t offset = 0, bestStart = 0, bestEnd = 0, coveredTo = 0;
@@ -1231,6 +1234,7 @@ Parsed Detect(std::string_view text, Format forced) {
             }
             if (values >= 2 && values == nonBlank) {
                 r.tree = std::move(all);
+                r.source = trimmed;
                 return finishTree(Format::JsonLines);
             }
             for (size_t k = 0; k < lines.size(); ++k) {
@@ -1240,6 +1244,7 @@ Parsed Detect(std::string_view text, Format forced) {
             }
             // Text after the JSON on its last line counts too.
             r.tree = std::move(best);
+            r.source = trimmed.substr(bestStart, bestEnd - bestStart);
             return finishTree(Format::Json);
         }
         return false;
@@ -1279,6 +1284,7 @@ Parsed Detect(std::string_view text, Format forced) {
             }
         }
         if (!bestColumns) return false;
+        r.source = std::string(text);
         r.format = Format::Delimited;
         r.hasTable = true;
         return true;
@@ -1291,6 +1297,7 @@ Parsed Detect(std::string_view text, Format forced) {
         if (!n.IsContainer()) return false;
         if (strict && !(n.children.size() >= 2 || (n.children.size() == 1 && n.children[0].IsContainer()))) return false;
         r.tree = std::move(n);
+        r.source = std::string(text);
         return finishTree(Format::Yaml);
     };
     // Markdown: first when it shows what only Markdown has (more than one heading, code fences or tables), or else
@@ -1316,10 +1323,12 @@ Parsed Detect(std::string_view text, Format forced) {
                   : strong ? (marks < 2 || s.blocks < 3) : (marks < 1 || (s.blocks < 2 && s.fences == 0))) return false;
         r.tree = std::move(n);
         r.skippedAfter = dropped;
+        r.source = body;
         return finishTree(Format::Markdown);
     };
     auto tryColumns = [&](std::string_view text) {
         if (!ParseColumns(text, r.table)) return false;
+        r.source = std::string(text);
         r.format = Format::Columns;
         r.hasTable = true;
         return true;
