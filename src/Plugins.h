@@ -46,6 +46,8 @@ public:
     };
     virtual bool SessionStateForPlugins(uint64_t sessionId, SessionState& out) = 0;
     virtual bool TypeIntoSession(uint64_t sessionId, const std::string& text, bool pressEnter) = 0;
+    // A key (vk, TN_KEY_* mods) pressed in that session alone, or `text` typed there as keystrokes.
+    virtual bool SendKeyToSession(uint64_t sessionId, unsigned vk, unsigned mods, const std::string& text) = 0;
     virtual bool SessionTextOfForPlugins(uint64_t sessionId, int what, std::string& text, int& which) = 0;
     virtual void OpenPluginProfile(const std::string& pluginId, const std::string& profileId, const std::string& variant) = 0;
     virtual void OpenPluginProfileElevated(const std::string& pluginId, const std::string& profileId) = 0;

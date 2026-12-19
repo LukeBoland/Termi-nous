@@ -221,6 +221,7 @@ TnHostApi FakeHost() {
     api.GetSessionText = [](void*, int, void*, void (*)(void*, const char*, size_t, int)) -> int { return 0; };
     api.GetSessionState = [](void*, uint64_t, void*, void (*)(void*, const TnSessionState*)) -> int { return 0; };
     api.TypeIntoSession = [](void*, uint64_t, const char*, int) -> int { return 0; };
+    api.SendKeyToSession = [](void*, uint64_t, uint32_t, uint32_t, const char*) -> int { return 0; };
     api.GetSessionTextOf = [](void*, uint64_t, int, void*, void (*)(void*, const char*, size_t, int)) -> int { return 0; };
     api.InvokePluginAction = [](void*, const char*, const char*, const char*, char* error, size_t size) -> int {
         if (error && size) error[0] = '\0';
@@ -507,6 +508,7 @@ public:
     bool ActiveSessionForPlugins(ActiveSession&) override { return false; }
     bool SessionStateForPlugins(uint64_t, SessionState&) override { return false; }
     bool TypeIntoSession(uint64_t, const std::string&, bool) override { return false; }
+    bool SendKeyToSession(uint64_t, unsigned, unsigned, const std::string&) override { return false; }
     bool SessionTextOfForPlugins(uint64_t, int, std::string&, int&) override { return false; }
     void OpenPluginProfile(const std::string&, const std::string&, const std::string&) override {}
     void OpenPluginProfileElevated(const std::string&, const std::string&) override {}
@@ -680,6 +682,8 @@ void TestHostSide(const std::filesystem::path& probeFolder) {
         api->OpenShellIn(h, s);
         guarded("TypeSecretIntoActiveSession", [&](char* b, size_t n) { (void)api->TypeSecretIntoActiveSession(h, s, 0, b, n); });
         (void)api->TypeIntoSession(h, 12345, s, 0);
+        (void)api->SendKeyToSession(h, 12345, VK_RETURN, TN_KEY_CTRL, s);
+        (void)api->SendKeyToSession(h, 12345, 'C', TN_KEY_CTRL, nullptr);
         guarded("InvokePluginAction", [&](char* b, size_t n) {
             Check(api->InvokePluginAction(h, s, s, s, b, n) == 0, "host side: InvokePluginAction of no plugin");
         });

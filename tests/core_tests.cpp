@@ -5518,6 +5518,61 @@ static std::vector<tn::ai::SseParser::Event> AiEvents(const std::string& stream,
     return out;
 }
 
+// The keys the AI Assistant may press (send_keys): their names, the list it gives, and how they are shown.
+static void TestAssistantKeys() {
+    using namespace tn::ai;
+    const auto J = [](const std::string& text) {
+        Json j;
+        Json::Parse(text, j);
+        return j;
+    };
+    KeyPress k;
+    CHECK(ParseKeyName("Enter", k) && k.vk == 0x0D && k.mods == 0);
+    CHECK(ParseKeyName(" escape ", k) && k.vk == 0x1B);
+    CHECK(ParseKeyName("ctrl+c", k) && k.vk == 'C' && k.mods == 2);
+    CHECK(ParseKeyName("^D", k) && k.vk == 'D' && k.mods == 2);
+    CHECK(ParseKeyName("Shift+Tab", k) && k.vk == 0x09 && k.mods == 1);
+    CHECK(ParseKeyName("Alt+x", k) && k.vk == 'X' && k.mods == 4);
+    CHECK(ParseKeyName("Control+Alt+Delete", k) && k.vk == 0x2E && k.mods == 6);
+    CHECK(ParseKeyName("PgDn", k) && k.vk == 0x22);
+    CHECK(ParseKeyName("F12", k) && k.vk == 0x7B);
+    CHECK(ParseKeyName("Ctrl+Space", k) && k.vk == 0x20 && k.mods == 2);
+    CHECK(!ParseKeyName("F13", k) && !ParseKeyName("F01", k) && !ParseKeyName("F", k));
+    CHECK(!ParseKeyName("a", k));        // a lone character is text
+    CHECK(!ParseKeyName("Ctrl+1", k));   // Ctrl only with a letter
+    CHECK(!ParseKeyName("Meta+x", k) && !ParseKeyName("", k) && !ParseKeyName("Ctrl+", k) && !ParseKeyName("+", k));
+    CHECK(!ParseKeyName("Ctrl+:", k));
+
+    std::vector<KeyPress> keys;
+    std::string error;
+    Json list = J(R"([{"text": ":wq"}, {"key": "Enter"}, {"key": "Ctrl+C"}])");
+    CHECK(ParseKeys(list, keys, error) && keys.size() == 3);
+    CHECK(KeysShown(keys) == "\":wq\" [Enter] [Ctrl+C]");
+    CHECK(KeysTyped(keys) == ":wq\n");
+    CHECK(!ParseKeys(J("[]"), keys, error) && !error.empty());
+    CHECK(!ParseKeys(J(R"([{"text": "a", "key": "Enter"}])"), keys, error));
+    CHECK(!ParseKeys(J(R"([{}])"), keys, error));
+    CHECK(!ParseKeys(J(R"([{"text": ""}])"), keys, error));
+    CHECK(!ParseKeys(J(R"([{"text": "ls\nrm -rf /"}])"), keys, error) && error.find("Enter") != std::string::npos);
+    CHECK(!ParseKeys(J(R"([{"text": "a\u001b[2J"}])"), keys, error));
+    CHECK(!ParseKeys(J(R"([{"text": "a\u200bb"}])"), keys, error));
+    CHECK(!ParseKeys(J(R"([{"key": "Hyper+Q"}])"), keys, error) && error.find("Hyper+Q") != std::string::npos);
+    CHECK(!ParseKeys(J(R"({"key": "Enter"})"), keys, error));
+    std::string many = "[";
+    for (size_t i = 0; i <= kMaxKeyPresses; ++i) many += std::string(i ? "," : "") + R"({"key": "Up"})";
+    CHECK(!ParseKeys(J(many + "]"), keys, error));
+    const std::string longText = R"([{"text": ")" + std::string(kMaxKeysText + 1, 'x') + R"("}])";
+    CHECK(!ParseKeys(J(longText), keys, error));
+    // Risky typing is caught as a command would be.
+    CHECK(ParseKeys(J(R"([{"text": "rm -rf ~/work"}, {"key": "Enter"}])"), keys, error));
+    CHECK(!RiskyCommand(KeysTyped(keys)).empty());
+    // Names round-trip in what the user is shown.
+    for (const char* name : {"Esc", "PageUp", "PageDown", "F5", "Shift+Tab", "Alt+X", "Ctrl+Alt+Delete", "Backspace"}) {
+        CHECK(ParseKeyName(name, k));
+        CHECK(KeysShown({k}) == std::string("[") + name + "]");
+    }
+}
+
 static void TestAssistantCore() {
     using namespace tn::ai;
     int n = 0;
@@ -8122,6 +8177,7 @@ int main() {
     TestVnc();
     TestInflateAndZrle();
     TestAssistantCore();
+    TestAssistantKeys();
     TestBannerLayout();
     TestHostClockLayout();
 #ifdef _WIN32

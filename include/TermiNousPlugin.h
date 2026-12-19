@@ -30,7 +30,7 @@
 extern "C" {
 #endif
 
-#define TN_PLUGIN_API_VERSION 10
+#define TN_PLUGIN_API_VERSION 11
 
 #ifdef _WIN32
 #define TN_PLUGIN_EXPORT __declspec(dllexport)
@@ -222,7 +222,20 @@ typedef struct TnHostApi {
      * once, and the password managers' entries when asked for. 1 with its reference in `ref` (which may hold the one
      * chosen before), or 0 if cancelled. */
     int (*ChooseSavedPassword)(void* host, void* owner, char* ref, size_t size);
+
+    /* API 11: presses a key in that session alone, as the keyboard would, in whatever mode the program there asked
+     * for (application cursor keys, the Kitty keyboard protocol). `key` is a Windows virtual-key code (VK_RETURN,
+     * VK_UP, 'C' for Ctrl+C...) and `mods` TN_KEY_* flags. With `text` (UTF-8, not empty), types it instead, as
+     * keystrokes rather than a paste; control characters and ESC in it are left out. It doesn't bring the terminal
+     * forward or change the session in use. Returns 0 if there is no such session, it has ended, or the key has no
+     * meaning in a terminal. */
+    int (*SendKeyToSession)(void* host, uint64_t sessionId, uint32_t key, uint32_t mods, const char* text);
 } TnHostApi;
+
+/* Modifiers for SendKeyToSession (API 11). */
+#define TN_KEY_SHIFT 1
+#define TN_KEY_CTRL 2
+#define TN_KEY_ALT 4
 
 /* API 9: a plugin's settings tab displayed inside the main Termi-nous Settings dialog. */
 typedef struct TnSettingsItem {

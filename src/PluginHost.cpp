@@ -477,6 +477,42 @@ bool AppWindow::TypeIntoSession(uint64_t sessionId, const std::string& text, boo
     return true;
 }
 
+bool AppWindow::SendKeyToSession(uint64_t sessionId, unsigned vk, unsigned tnMods, const std::string& text) {
+    PaneSession* pane = FindPaneById(sessionId);
+    if (!pane || !pane->isAlive()) return false;
+    if (!text.empty()) {
+        // Typed as keys, not pasted: a program such as vim takes them as commands. No control characters or ESC.
+        std::string clean;
+        for (char c : text)
+            if (static_cast<unsigned char>(c) >= 0x20 && c != 0x7F) clean += c;
+        if (clean.empty()) return false;
+        pane->SendInput(clean);  // that pane alone, even while typing goes to all of its tab's panes
+        return true;
+    }
+    uint8_t mods = 0;
+    if (tnMods & TN_KEY_SHIFT) mods |= kModShift;
+    if (tnMods & TN_KEY_CTRL) mods |= kModCtrl;
+    if (tnMods & TN_KEY_ALT) mods |= kModAlt;
+    std::string bytes = KeyBytesFor(*pane, vk, mods);
+    if (bytes.empty()) {
+        // Keys the keyboard sends as characters (WM_CHAR): Ctrl+letter as its control character, Alt+key after ESC.
+        char c = 0;
+        if (vk >= 'A' && vk <= 'Z') c = static_cast<char>((mods & kModShift) ? vk : vk - 'A' + 'a');
+        else if (vk >= '0' && vk <= '9') c = static_cast<char>(vk);
+        else if (vk == VK_SPACE) c = ' ';
+        if (!c) return false;
+        if (mods & kModCtrl) {
+            if (vk >= 'A' && vk <= 'Z') c = static_cast<char>(vk - 'A' + 1);
+            else if (vk == VK_SPACE) c = 0;
+            else return false;
+        }
+        bytes.assign(1, c);
+        if (mods & kModAlt) bytes.insert(bytes.begin(), '\x1b');
+    }
+    pane->SendInput(bytes);
+    return true;
+}
+
 bool AppWindow::SessionTextForPlugins(int what, std::string& text, int& which) {
     return PaneTextForPlugins(ActivePane(), what, text, which);
 }

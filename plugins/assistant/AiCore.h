@@ -24,6 +24,28 @@ using tn::RedactSecrets;
 std::string RiskyCommand(const std::string& command);
 // The command in an answer: its last code block, when that is one line; empty otherwise.
 std::string CommandFromAnswer(const std::string& answer);
+// Whether `command` would type exactly what it shows: no control characters (ESC, DEL, C1) and none of the invisible
+// ones that change how text is shown (bidirectional marks, zero-width spaces).
+bool PlainCommand(const std::string& command);
+
+// --- Keys the assistant presses (send_keys)
+
+// Text typed as keystrokes, or a key: a Windows virtual-key code and TN_KEY_* modifiers (1 Shift, 2 Ctrl, 4 Alt).
+struct KeyPress {
+    std::string text;
+    unsigned vk = 0, mods = 0;
+};
+constexpr size_t kMaxKeyPresses = 50, kMaxKeysText = 2000;
+// A key's name, such as "Enter", "Esc", "Up", "PageDown", "F5", "Ctrl+C", "Shift+Tab" or "Alt+X" (any case; "^C" for
+// Ctrl+C). False if it isn't one: a lone character with no modifier is typed text, and Ctrl goes only with a letter
+// or Space.
+bool ParseKeyName(const std::string& name, KeyPress& out);
+// send_keys' "keys": a list of {"text": "..."} (one line of plain text) and {"key": "<name>"}. False with why.
+bool ParseKeys(const Json& keys, std::vector<KeyPress>& out, std::string& error);
+// How they are shown to the user: "ls -la" [Enter] [Ctrl+C].
+std::string KeysShown(const std::vector<KeyPress>& keys);
+// The text they type, for RiskyCommand.
+std::string KeysTyped(const std::vector<KeyPress>& keys);
 
 // --- Conversations
 

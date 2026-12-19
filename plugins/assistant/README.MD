@@ -2,7 +2,7 @@
 
 The AI Assistant plugin (`assistant.dll`) adds a chat panel along the right of the terminal. In it you talk to Claude (Anthropic), Gemini (Google) or a local model served on your own computer or network (Ollama, LM Studio, Foundry Local, llama.cpp's `llama-server`, or another server that speaks OpenAI's chat completions API). The assistant knows which kind of session is active and its folder, and can be shown the session's output, with secrets masked first.
 
-It can also turn a description into one command and type it at the prompt for you to run, explain the last command's output, and, in a session you grant it, run commands itself: each one shown to you and approved before it runs, and written to a log. It appears as a side panel, in the command palette (commands starting with *AI*), and as its own tab in the Settings dialog.
+It can also turn a description into one command and type it at the prompt for you to run, explain the last command's output, and, in a session you grant it, run commands and press keys in interactive programs itself: each one shown to you and approved before it runs, and written to a log. It appears as a side panel, in the command palette (commands starting with *AI*), and as its own tab in the Settings dialog.
 
 ## Requirements
 
@@ -87,6 +87,21 @@ While a session is granted, the assistant may call a tool, `run_command`, with a
 After 25 commands for one message, the assistant is told to stop and say where things stand; the chat says *The assistant has run 25 commands for this message. Ask it to carry on.*
 
 Each command it wanted to run is written to a log (see [Files and programs](#files-and-programs)).
+
+### Keys the assistant presses
+
+In a granted session the assistant can also work programs that need keys rather than a command: an editor such as vim or nano, a pager, a REPL such as `python`, a program asking a question, an `ssh` login, `top`, an installer's menu. It has two more tools:
+
+- **`send_keys`** presses keys in the granted session, as if typed at its keyboard, and gets the screen back once it has been still for a second (or after the number of seconds it asked to wait at most, 1 to 30, 10 if it didn't say). It gives a list, in order, of:
+  - **text**, typed as keystrokes, not as a paste, so a program like vim takes it as commands. Only one line, and plain text (no control or invisible characters);
+  - **keys**: `Enter`, `Tab`, `Esc`, `Backspace`, `Delete`, `Insert`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `Space`, `F1` to `F12`, or `Ctrl`, `Alt` and `Shift` with a letter (`Ctrl+C`, `Ctrl+D`, `Alt+X`, `Shift+Tab`). Keys go the way the program there asked for (application cursor keys, the Kitty keyboard protocol), as your keyboard's would.
+
+  At most 50 entries and 2,000 characters of text at a time. A wrong entry (an unknown key, a line break or a control character in the text) is refused without asking, and the assistant is told how to fix it.
+- **`read_screen`** sends the granted session's screen back (secrets masked, the end of it if long), so it can see where a program is. It changes nothing, so it isn't asked about; the chat notes it, such as *Read the screen of PowerShell: 1,024 characters sent back.*
+
+Keys are approved like commands: the chat shows *Wants to press keys in **session**:* with them written out (`":wq" [Enter]`), and a window asks *The assistant wants to press keys*, with *Press them* and *Don't press them* (the default; *Press them* can't be clicked for the first 0.8 seconds). Text that would type a risky command (see below; `Enter` counts as the end of a line) is asked about with *Careful:* every time. *Don't ask again in this chat* covers keys and commands together. Unlike a command, keys don't need the session to be at an empty prompt: that is what they are for.
+
+**Stop** while it waits for the screen to settle ends the wait. Reading the screen and pressing keys count toward the 25 steps for each message, as commands do. Pressed, declined and failed keys are written to the command log.
 
 ### Risky commands
 
@@ -248,7 +263,8 @@ The *AI Assistant* tab in the Settings dialog shows the subtitle *Side-panel cha
 - `declined`: you clicked *Don't run it*;
 - `failed`: the session closed, was taken back or became busy while you were asked, or the command couldn't be typed;
 - `exit`: it finished, with its exit code (where the shell reports one);
-- `ended waiting`: the wait ended without an exit code (the session ended, 10 still seconds without a prompt, 2 minutes, or *Stop*).
+- `ended waiting`: the wait ended without an exit code (the session ended, 10 still seconds without a prompt, 2 minutes, or *Stop*);
+- `pressed`, `pressed (not asked)`, `declined keys`, `failed keys`: the same for keys (`send_keys`), with the keys written out as the approval shows them.
 
 Commands refused by the checks before you are asked aren't logged. The log never holds a command's output. It isn't cut down or rotated.
 
@@ -345,7 +361,7 @@ To send more session output to Ollama than its default context holds, raise it w
 - The chat and conversation are kept only while the plugin is loaded; they aren't saved.
 - Changing provider starts the conversation over.
 - At most 24,000 characters of session output go with a question (8,000 to a local model), and 12,000 bytes of a command's output go back (4,000 for a local model): the end of it.
-- The assistant may run one-line commands only, in one session at a time, up to 25 for each message you send, and waits for each up to 2 minutes. Interactive programs and commands that wait for input don't work well: it can only tell from prompts or a still screen when a command is done.
+- The assistant may run one-line commands only, in one session at a time, up to 25 steps (commands, keys and screen reads) for each message you send, and waits for each command up to 2 minutes. For interactive programs it presses keys and reads the screen: it sees the screen as text, without colours or where the cursor is, and takes a still screen for a second as the program having answered.
 - Without shell integration, the assistant can't tell whether the session is at an empty prompt (you are asked to check), gets no exit code, and takes a still screen for 2 seconds as the end of a command.
 - Secret masking goes by the look of things and can't find every secret.
 - Risky-command detection is a list of patterns, not a guarantee.

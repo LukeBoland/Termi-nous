@@ -75,6 +75,9 @@ private:
     bool HandleKeyDown(UINT vk, LPARAM lParam);
     bool HandleChar(wchar_t ch);
     std::string TranslateKeyToVt(UINT vk, uint8_t mods, bool appCursor) const;
+    // What a key sends to `pane`'s program: the Kitty protocol's way where it asked for that, else VT (empty for keys
+    // typed as characters).
+    std::string KeyBytesFor(PaneSession& pane, UINT vk, uint8_t mods) const;
     void SendToActiveOrBroadcast(const std::string& bytes);
     void CopySelectionToClipboard();
     void SetClipboardText(const std::wstring& text);
@@ -219,6 +222,7 @@ private:
     bool SessionTextForPlugins(int what, std::string& text, int& which) override;
     bool SessionStateForPlugins(uint64_t sessionId, SessionState& out) override;
     bool TypeIntoSession(uint64_t sessionId, const std::string& text, bool pressEnter) override;
+    bool SendKeyToSession(uint64_t sessionId, unsigned vk, unsigned mods, const std::string& text) override;
     bool SessionTextOfForPlugins(uint64_t sessionId, int what, std::string& text, int& which) override;
     PaneSession* FindPaneById(uint64_t sessionId, Tab** tab = nullptr);
     bool PaneTextForPlugins(PaneSession* pane, int what, std::string& text, int& which);

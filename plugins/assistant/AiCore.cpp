@@ -95,6 +95,161 @@ std::string CommandFromAnswer(const std::string& answer) {
     return block;
 }
 
+// Whether `command` would type exactly what it shows: no control characters (ESC, DEL, C1) and none of the invisible
+// ones that change how text is shown (bidirectional marks, zero-width spaces).
+bool PlainCommand(const std::string& command) {
+    for (size_t i = 0; i < command.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(command[i]);
+        if ((c < 0x20 && c != '\t') || c == 0x7F) return false;
+        const unsigned char n1 = i + 1 < command.size() ? static_cast<unsigned char>(command[i + 1]) : 0;
+        const unsigned char n2 = i + 2 < command.size() ? static_cast<unsigned char>(command[i + 2]) : 0;
+        if (c == 0xC2 && n1 >= 0x80 && n1 <= 0x9F) return false;                                        // U+0080-009F
+        if (c == 0xE2 && n1 == 0x80 && ((n2 >= 0x8B && n2 <= 0x8F) || (n2 >= 0xAA && n2 <= 0xAE))) return false;  // U+200B-200F, U+202A-202E
+        if (c == 0xE2 && n1 == 0x81 && n2 >= 0xA6 && n2 <= 0xA9) return false;                          // U+2066-2069
+        if (c == 0xEF && n1 == 0xBB && n2 == 0xBF) return false;                                        // U+FEFF
+    }
+    return true;
+}
+
+namespace {
+constexpr unsigned kShift = 1, kCtrl = 2, kAlt = 4;
+struct NamedKey {
+    const char* name;
+    unsigned vk;
+};
+// Windows virtual-key codes.
+constexpr NamedKey kNamedKeys[] = {
+    {"enter", 0x0D},    {"return", 0x0D},  {"tab", 0x09},      {"esc", 0x1B},       {"escape", 0x1B},
+    {"backspace", 0x08}, {"delete", 0x2E}, {"del", 0x2E},      {"insert", 0x2D},    {"ins", 0x2D},
+    {"up", 0x26},       {"down", 0x28},    {"left", 0x25},     {"right", 0x27},     {"home", 0x24},
+    {"end", 0x23},      {"pageup", 0x21},  {"pgup", 0x21},     {"pagedown", 0x22},  {"pgdn", 0x22},
+    {"space", 0x20},
+};
+
+std::string KeyLabel(const KeyPress& k) {
+    std::string label;
+    if (k.mods & kCtrl) label += "Ctrl+";
+    if (k.mods & kAlt) label += "Alt+";
+    if (k.mods & kShift) label += "Shift+";
+    for (const NamedKey& n : kNamedKeys) {
+        if (n.vk != k.vk) continue;
+        std::string name = n.name;
+        if (name == "esc") name = "Esc";
+        else if (name == "pageup") name = "PageUp";
+        else if (name == "pagedown") name = "PageDown";
+        else name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+        return label + name;
+    }
+    if (k.vk >= 0x70 && k.vk <= 0x7B) return label + "F" + std::to_string(k.vk - 0x70 + 1);
+    return label + std::string(1, static_cast<char>(k.vk));
+}
+}  // namespace
+
+bool ParseKeyName(const std::string& name, KeyPress& out) {
+    out = KeyPress();
+    std::string rest = name;
+    while (!rest.empty() && rest.front() == ' ') rest.erase(0, 1);
+    while (!rest.empty() && rest.back() == ' ') rest.pop_back();
+    if (rest.size() == 2 && rest[0] == '^' && std::isalpha(static_cast<unsigned char>(rest[1]))) rest = "ctrl+" + rest.substr(1);
+    unsigned mods = 0;
+    for (;;) {
+        const size_t plus = rest.find('+');
+        if (plus == std::string::npos || plus == 0 || plus + 1 == rest.size()) break;
+        const std::string mod = Lower(rest.substr(0, plus));
+        if (mod == "ctrl" || mod == "control") mods |= kCtrl;
+        else if (mod == "alt") mods |= kAlt;
+        else if (mod == "shift") mods |= kShift;
+        else return false;
+        rest = rest.substr(plus + 1);
+    }
+    const std::string key = Lower(rest);
+    unsigned vk = 0;
+    for (const NamedKey& n : kNamedKeys)
+        if (key == n.name) vk = n.vk;
+    if (!vk && key.size() >= 2 && key.size() <= 3 && key[0] == 'f') {
+        const int n = std::atoi(key.c_str() + 1);
+        if (n >= 1 && n <= 12 && std::to_string(n) == key.substr(1)) vk = 0x70 + static_cast<unsigned>(n - 1);
+    }
+    if (!vk && key.size() == 1 && std::isalnum(static_cast<unsigned char>(key[0]))) {
+        if (!mods) return false;  // a lone character is text
+        vk = static_cast<unsigned>(std::toupper(static_cast<unsigned char>(key[0])));
+        if ((mods & kCtrl) && !(vk >= 'A' && vk <= 'Z')) return false;
+    }
+    if (!vk) return false;
+    if ((mods & kCtrl) && vk == 0x20) mods &= ~kShift;
+    out.vk = vk;
+    out.mods = mods;
+    return true;
+}
+
+bool ParseKeys(const Json& keys, std::vector<KeyPress>& out, std::string& error) {
+    out.clear();
+    if (!keys.isArray() || keys.size() == 0) {
+        error = "Give keys: a list of {\"text\": ...} and {\"key\": ...}.";
+        return false;
+    }
+    if (keys.size() > kMaxKeyPresses) {
+        error = "At most " + std::to_string(kMaxKeyPresses) + " keys at a time.";
+        return false;
+    }
+    size_t typed = 0;
+    for (size_t i = 0; i < keys.size(); ++i) {
+        const Json& item = keys.at(i);
+        const bool hasText = item.isObject() && item["text"].isString(), hasKey = item.isObject() && item["key"].isString();
+        KeyPress k;
+        if (hasText == hasKey) {
+            error = "Each entry needs either \"text\" or \"key\".";
+            return false;
+        }
+        if (hasText) {
+            k.text = item["text"].asString();
+            if (k.text.empty()) {
+                error = "A text entry is empty.";
+                return false;
+            }
+            if (k.text.find_first_of("\r\n") != std::string::npos) {
+                error = "Text can't hold a line break: send {\"key\": \"Enter\"} between lines.";
+                return false;
+            }
+            if (!PlainCommand(k.text)) {
+                error = "Text has control or invisible characters: use a key entry (such as Ctrl+C or Esc) for those.";
+                return false;
+            }
+            typed += k.text.size();
+        } else if (!ParseKeyName(item["key"].asString(), k)) {
+            error = "Unknown key \"" + item["key"].asString() +
+                    "\". Use Enter, Tab, Esc, Backspace, Delete, Insert, Up, Down, Left, Right, Home, End, PageUp, "
+                    "PageDown, Space, F1-F12, or Ctrl/Alt/Shift with a letter (Ctrl+C); type characters as text.";
+            return false;
+        }
+        out.push_back(std::move(k));
+    }
+    if (typed > kMaxKeysText) {
+        error = "At most " + std::to_string(kMaxKeysText) + " characters of text at a time.";
+        return false;
+    }
+    return true;
+}
+
+std::string KeysShown(const std::vector<KeyPress>& keys) {
+    std::string shown;
+    for (const KeyPress& k : keys) {
+        if (!shown.empty()) shown += ' ';
+        shown += k.text.empty() ? "[" + KeyLabel(k) + "]" : "\"" + k.text + "\"";
+    }
+    return shown;
+}
+
+std::string KeysTyped(const std::vector<KeyPress>& keys) {
+    std::string typed;
+    for (const KeyPress& k : keys) {
+        if (!k.text.empty()) typed += k.text;
+        else if (k.vk == 0x0D) typed += "\n";
+        else if (k.vk == 0x20 && !k.mods) typed += ' ';
+    }
+    return typed;
+}
+
 bool AnthropicTakesEffort(const std::string& m) {
     for (const char* p : {"claude-opus-5", "claude-sonnet-5", "claude-haiku-5", "claude-fable-", "claude-mythos-", "claude-opus-4-6",
                           "claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-4-6"})

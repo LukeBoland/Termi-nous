@@ -230,6 +230,9 @@ TnHostApi PluginManager::MakeApi(PluginManager* self) {
     api.TypeIntoSession = [](void* h, uint64_t id, const char* text, int pressEnter) -> int {
         return Self(h)->host_.TypeIntoSession(id, Str(text), pressEnter != 0) ? 1 : 0;
     };
+    api.SendKeyToSession = [](void* h, uint64_t id, uint32_t key, uint32_t mods, const char* text) -> int {
+        return Self(h)->host_.SendKeyToSession(id, key, mods, Str(text)) ? 1 : 0;
+    };
     api.GetSessionTextOf = [](void* h, uint64_t id, int what, void* context, void (*got)(void*, const char*, size_t, int)) -> int {
         std::string text;
         int which = 0;

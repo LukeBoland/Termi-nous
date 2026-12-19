@@ -2031,9 +2031,18 @@ bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {
     PaneSession* pane = ActivePane();
     if (!pane) return false;
 
+    const std::string seq = KeyBytesFor(*pane, vk, mods);
+    if (!seq.empty()) {
+        SendToActiveOrBroadcast(seq);
+        return true;
+    }
+    return false;
+}
+
+std::string AppWindow::KeyBytesFor(PaneSession& pane, UINT vk, uint8_t mods) const {
     // A program that asked for the Kitty keyboard protocol gets keys that would otherwise be ambiguous its way, such
     // as Shift+Enter apart from Enter.
-    if (const int flags = pane->terminal().keyboardFlags()) {
+    if (const int flags = pane.terminal().keyboardFlags()) {
         uint8_t kmods = 0;
         if (mods & kModShift) kmods |= kKittyShift;
         if (mods & kModAlt) kmods |= kKittyAlt;
@@ -2053,17 +2062,9 @@ bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {
                 break;
             }
         }
-        if (!seq.empty()) {
-            SendToActiveOrBroadcast(seq);
-            return true;
-        }
+        if (!seq.empty()) return seq;
     }
-    std::string seq = TranslateKeyToVt(vk, mods, pane->terminal().appCursorKeys());
-    if (!seq.empty()) {
-        SendToActiveOrBroadcast(seq);
-        return true;
-    }
-    return false;
+    return TranslateKeyToVt(vk, mods, pane.terminal().appCursorKeys());
 }
 
 bool AppWindow::HandleChar(wchar_t ch) {

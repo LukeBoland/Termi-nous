@@ -189,6 +189,8 @@ struct Running {
     bool integration = false;  // the shell marks its prompts: one more means the command has finished
     ULONGLONG started = 0, lastChange = 0;
     std::string lastScreen;
+    bool keys = false;      // keys pressed (send_keys), not a command: done once the screen is still
+    ULONGLONG waitMs = 0;   // how long, at most, to wait for it to settle
 } g_running;
 
 // The request under way, on a thread of its own.
@@ -997,6 +999,74 @@ Tool RunCommandTool() {
     return t;
 }
 
+Tool SendKeysTool() {
+    Tool t;
+    t.name = "send_keys";
+    t.description =
+        "Presses keys in the terminal session the user granted, once they approve them, as if typed at its keyboard, "
+        "and returns the screen afterwards (secrets masked). For interactive programs (editors, pagers, REPLs, "
+        "prompts, menus, top, ssh logins, installers that ask questions): run_command is better for a plain command "
+        "at the shell's prompt. Text is typed as it is (one line; send {\"key\": \"Enter\"} to press Enter); keys are "
+        "Enter, Tab, Esc, Backspace, Delete, Insert, Up, Down, Left, Right, Home, End, PageUp, PageDown, Space, "
+        "F1-F12, or Ctrl/Alt/Shift with a letter, such as Ctrl+C. It waits until the screen has been still for a "
+        "second, or `wait` seconds at most.";
+    Json str = Json::MakeObject();
+    str.set("type", "string");
+    Json text = str, key = str, why = str;
+    text.set("description", "Text to type, one line, as it is.");
+    key.set("description", "A key to press, such as Enter, Esc, Up, Ctrl+C or F2.");
+    why.set("description", "One short sentence for the user: why you want to press these keys.");
+    Json itemProps = Json::MakeObject();
+    itemProps.set("text", std::move(text));
+    itemProps.set("key", std::move(key));
+    Json item = Json::MakeObject();
+    item.set("type", "object");
+    item.set("description", "Either text or key.");
+    item.set("properties", std::move(itemProps));
+    Json keys = Json::MakeObject();
+    keys.set("type", "array");
+    keys.set("description", "What to press, in order, such as [{\"text\": \":wq\"}, {\"key\": \"Enter\"}].");
+    keys.set("items", std::move(item));
+    Json wait = Json::MakeObject();
+    wait.set("type", "number");
+    wait.set("description", "The most seconds to wait for the screen to settle afterwards, 1 to 30 (default 10).");
+    Json props = Json::MakeObject();
+    props.set("keys", std::move(keys));
+    props.set("why", std::move(why));
+    props.set("wait", std::move(wait));
+    Json required = Json::MakeArray();
+    required.push("keys");
+    required.push("why");
+    t.schema = Json::MakeObject();
+    t.schema.set("type", "object");
+    t.schema.set("properties", std::move(props));
+    t.schema.set("required", std::move(required));
+    return t;
+}
+
+Tool ReadScreenTool() {
+    Tool t;
+    t.name = "read_screen";
+    t.description = "Returns what is on the screen of the terminal session the user granted now (secrets masked), "
+                    "such as to see where an interactive program is before pressing keys. It changes nothing.";
+    // A property, as some providers won't take an object with none.
+    Json why = Json::MakeObject();
+    why.set("type", "string");
+    why.set("description", "Optional: what you are looking for.");
+    Json props = Json::MakeObject();
+    props.set("why", std::move(why));
+    t.schema = Json::MakeObject();
+    t.schema.set("type", "object");
+    t.schema.set("properties", std::move(props));
+    return t;
+}
+
+void AddTools(Request& r) {
+    r.tools.push_back(RunCommandTool());
+    r.tools.push_back(SendKeysTool());
+    r.tools.push_back(ReadScreenTool());
+}
+
 // The tool goes with every request while a session is granted, and with any whose conversation has used it (a
 // provider won't take tool calls in the history of a request without tools).
 bool OfferTools() {
@@ -1055,8 +1125,11 @@ std::string ChatSystem() {
              ", with the run_command tool: they see and approve each command before it runs, and you get its output "
              "back. Use it to look things up and to check your work, one single-line command at a time, written for "
              "that shell. Prefer commands that only read; before changing or deleting anything, say what and why. "
-             "Never start editors, pagers, interactive programs or anything that waits for input or runs on. If the "
-             "user declines a command, don't run it again: ask, or suggest another way. Other sessions you can't use. ";
+             "Don't start editors, pagers or interactive programs with run_command. Where something interactive is "
+             "needed (an editor, a REPL, a program asking questions, a login), or a command has started one, use "
+             "send_keys to press keys there and read_screen to see the screen; the user approves keys too. Leave "
+             "the session at its shell's prompt when you are done. If the user declines a command or keys, don't "
+             "send them again: ask, or suggest another way. Other sessions you can't use. ";
     } else {
         s += "You can't run anything yourself: the user runs what you suggest (they can let you run commands in a "
              "session from the assistant's panel). ";
@@ -1289,7 +1362,7 @@ void Send(const std::string& given = std::string(), bool withOutput = false) {
     r.system = ChatSystem();
     r.effort = "medium";
     r.turns = g_turns;
-    if (OfferTools()) r.tools.push_back(RunCommandTool());
+    if (OfferTools()) AddTools(r);
     // After calls that weren't followed by an answer (stopped), what the user says goes with what they came to.
     const bool merge = !g_turns.empty() && g_turns.back().user && !g_turns.back().results.empty();
     if (merge) r.turns.back().text = message;
@@ -1348,7 +1421,8 @@ void Suggest(const std::string& description, bool withOutput) {
 // --- Commands the assistant runs
 
 // Asks the user whether to run `command`. A risky one always asks, with "Don't run" as the default.
-bool Approve(const std::string& command, const std::string& why, const std::string& risk, const std::string& warning) {
+bool Approve(const std::string& command, const std::string& why, const std::string& risk, const std::string& warning,
+             bool keys = false) {
     if (g_noAsk && risk.empty()) {
         Note("Run without asking, as you chose for this chat.");
         return true;
@@ -1365,7 +1439,8 @@ bool Approve(const std::string& command, const std::string& why, const std::stri
     auto taskDialog = comctl ? reinterpret_cast<TaskDialogFn>(GetProcAddress(comctl, "TaskDialogIndirect")) : nullptr;
     enum { kRun = 100, kSkip };
     if (taskDialog) {
-        const TASKDIALOG_BUTTON buttons[] = {{kRun, L"Run it"}, {kSkip, L"&Don't run it"}};
+        const TASKDIALOG_BUTTON buttons[] = {{kRun, keys ? L"Press them" : L"Run it"},
+                                             {kSkip, keys ? L"&Don't press them" : L"&Don't run it"}};
         TASKDIALOGCONFIG c{};
         c.cbSize = sizeof(c);
         c.hwndParent = plugin::MainWindow();
@@ -1377,12 +1452,12 @@ bool Approve(const std::string& command, const std::string& why, const std::stri
         };
         c.pszWindowTitle = L"AI Assistant";
         c.pszMainIcon = risk.empty() ? TD_INFORMATION_ICON : TD_WARNING_ICON;
-        c.pszMainInstruction = L"The assistant wants to run a command";
+        c.pszMainInstruction = keys ? L"The assistant wants to press keys" : L"The assistant wants to run a command";
         c.pszContent = content.c_str();
         c.cButtons = 2;
         c.pButtons = buttons;
         c.nDefaultButton = kSkip;
-        if (risk.empty()) c.pszVerificationText = L"Don't ask again in this chat (risky commands still ask)";
+        if (risk.empty()) c.pszVerificationText = L"Don't ask again in this chat (risky commands and keys still ask)";
         int chosen = 0;
         BOOL dontAsk = FALSE;
         if (SUCCEEDED(taskDialog(&c, &chosen, nullptr, &dontAsk))) {
@@ -1390,32 +1465,128 @@ bool Approve(const std::string& command, const std::string& why, const std::stri
             return chosen == kRun;
         }
     }
-    const std::wstring question = L"The assistant wants to run a command.\n\n" + content + L"\n\nRun it?";
+    const std::wstring question = (keys ? L"The assistant wants to press keys.\n\n" : L"The assistant wants to run a command.\n\n") +
+                                  content + (keys ? L"\n\nPress them?" : L"\n\nRun it?");
     return MessageBoxW(plugin::MainWindow(), question.c_str(), L"AI Assistant",
                        (risk.empty() ? MB_ICONQUESTION : MB_ICONWARNING) | MB_DEFBUTTON2 | MB_YESNO) == IDYES;
 }
 
 void ContinueAfterCalls();
 
-// Whether `command` would type exactly what it shows: no control characters (ESC, DEL, C1) and none of the invisible
-// ones that change how text is shown (bidirectional marks, zero-width spaces).
-bool PlainCommand(const std::string& command) {
-    for (size_t i = 0; i < command.size(); ++i) {
-        const unsigned char c = static_cast<unsigned char>(command[i]);
-        if ((c < 0x20 && c != '\t') || c == 0x7F) return false;
-        const unsigned char n1 = i + 1 < command.size() ? static_cast<unsigned char>(command[i + 1]) : 0;
-        const unsigned char n2 = i + 2 < command.size() ? static_cast<unsigned char>(command[i + 2]) : 0;
-        if (c == 0xC2 && n1 >= 0x80 && n1 <= 0x9F) return false;                                        // U+0080-009F
-        if (c == 0xE2 && n1 == 0x80 && ((n2 >= 0x8B && n2 <= 0x8F) || (n2 >= 0xAA && n2 <= 0xAE))) return false;  // U+200B-200F, U+202A-202E
-        if (c == 0xE2 && n1 == 0x81 && n2 >= 0xA6 && n2 <= 0xA9) return false;                          // U+2066-2069
-        if (c == 0xEF && n1 == 0xBB && n2 == 0xBF) return false;                                        // U+FEFF
+void Answered(ToolResult result) {
+    g_results.push_back(std::move(result));
+    ++g_callAt;
+}
+
+void NextCall();
+
+// The screen of the granted session for the model: secrets masked, the end of it if long.
+std::string ScreenForModel(uint64_t session, int& masked) {
+    std::string screen = RedactSecrets(TextOf(session, TN_TEXT_SCREEN), &masked);
+    while (!screen.empty() && (screen.back() == '\n' || screen.back() == '\r' || screen.back() == ' ')) screen.pop_back();
+    const size_t most = LoadSettings().provider == Provider::Local ? kMaxLocalToolOutput : kMaxToolOutput;
+    if (screen.size() > most) screen = "[Only the last " + std::to_string(most) + " characters.]\n" + Tail(screen, most);
+    return screen.empty() ? "(the screen is empty)" : screen;
+}
+
+// send_keys and read_screen. False when the call is under way (keys pressed, waiting for the screen to settle) or
+// waits to ask; true when `result` is its answer.
+bool KeysCall(const ToolCall& call, StateOf& st, ToolResult& result) {
+    const bool read = call.name == "read_screen";
+    std::vector<KeyPress> keys;
+    std::string error;
+    if (g_callsStopped) {
+        result.content = read ? "Not read: the user stopped." : "Not pressed: the user stopped.";
+    } else if (!g_grant) {
+        result.content = "The user hasn't let you use a session (or has stopped letting you).";
+    } else if (!st.found || !st.alive) {
+        result.content = "The session the user granted has closed.";
+        Grant(false);
+    } else if (g_steps >= kMaxSteps) {
+        result.content = "That is " + std::to_string(kMaxSteps) +
+                         " steps for this message. Stop here and tell the user where things stand; they can ask you to carry on.";
+    } else if (read) {
+        int masked = 0;
+        result.content = ScreenForModel(g_grant, masked);
+        result.error = false;
+        ++g_steps;
+        g_ranAny = true;
+        Note("Read the screen of " + g_grantName + ": " + std::to_string(result.content.size()) + " characters sent back" +
+             (masked ? ", " + std::to_string(masked) + (masked == 1 ? " secret" : " secrets") + " masked" : std::string()) + ".");
+    } else if (!plugin::Host()->SendKeyToSession) {
+        result.content = "This version of Termi-nous can't press keys; use run_command.";
+    } else if (!ParseKeys(call.input["keys"], keys, error)) {
+        result.content = error;
+    } else if (!IsWindowEnabled(plugin::MainWindow())) {
+        SetTimer(g_panel, kRetryTimer, 500, nullptr);  // asked once the other window has gone
+        return false;
+    } else {
+        const std::string shown = KeysShown(keys), why = call.input["why"].asString();
+        Action("Wants to press keys in **" + g_grantName + "**:\n````\n" + shown + "\n````\n" + (why.empty() ? "" : "Why: " + why));
+        const bool approved = Approve(shown, why, RiskyCommand(KeysTyped(keys)), "", true);
+        st = SessionStateOf(g_grant);
+        const std::string name = g_grantName;
+        if (!approved) {
+            Note("Not pressed: you declined.");
+            LogAction(name, "declined keys", shown);
+            result.content = "The user declined to press them.";
+        } else if (!g_grant || !st.found || !st.alive || g_callsStopped) {
+            Note("Not pressed: the session closed or was taken back meanwhile.");
+            LogAction(name, "failed keys", shown);
+            result.content = "Not pressed: the session closed, or the user stopped letting you use it.";
+        } else {
+            size_t sent = 0;
+            for (const KeyPress& k : keys) {
+                const int ok = plugin::Host()->SendKeyToSession(plugin::Host()->host, g_grant, k.vk, k.mods,
+                                                                k.text.empty() ? nullptr : k.text.c_str());
+                if (!ok) break;
+                ++sent;
+            }
+            if (sent < keys.size()) {
+                Note("Only " + std::to_string(sent) + " of the keys could be pressed in " + name + ".");
+                LogAction(name, "failed keys", shown);
+                result.content = "Only the first " + std::to_string(sent) + " of the keys could be pressed: the session "
+                                 "may have ended.";
+                return true;
+            }
+            LogAction(name, g_noAsk ? "pressed (not asked)" : "pressed", shown);
+            ++g_steps;
+            g_ranAny = true;
+            g_running = Running();
+            g_running.active = true;
+            g_running.keys = true;
+            g_running.session = g_grant;
+            g_running.sessionName = name;
+            g_running.command = shown;
+            double wait = call.input["wait"].isNumber() ? call.input["wait"].asNumber() : 10.0;
+            wait = std::clamp(wait, 1.0, 30.0);
+            g_running.waitMs = static_cast<ULONGLONG>(wait * 1000);
+            g_running.started = g_running.lastChange = GetTickCount64();
+            g_running.lastScreen = TextOf(g_grant, TN_TEXT_SCREEN);
+            SetTimer(g_panel, kToolTimer, 250, nullptr);
+            SetStatus("Pressed keys in " + name + "... (Stop ends the wait)");
+            UpdateButtons();
+            return false;
+        }
     }
     return true;
 }
 
-void Answered(ToolResult result) {
-    g_results.push_back(std::move(result));
-    ++g_callAt;
+// The screen has settled after keys were pressed (or the wait ended): it goes back.
+void FinishKeys(const StateOf& st, const std::string& note) {
+    KillTimer(g_panel, kToolTimer);
+    const Running run = g_running;
+    g_running = Running();
+    int masked = 0;
+    ToolResult result;
+    result.id = g_calls[g_callAt].id;
+    result.name = g_calls[g_callAt].name;
+    if (!note.empty()) result.content = note + "\n";
+    result.content += st.found ? "The screen now:\n" + ScreenForModel(run.session, masked) : std::string("The session has closed.");
+    Note("Pressed" + (note.empty() ? std::string() : " (" + note + ")") + "; the screen was sent back" +
+         (masked ? ", " + std::to_string(masked) + (masked == 1 ? " secret" : " secrets") + " masked" : std::string()) + ".");
+    Answered(std::move(result));
+    NextCall();
 }
 
 // Works through the calls left: refuses what can't be run, asks about the rest, and starts the next one; when all have
@@ -1432,6 +1603,11 @@ void NextCall() {
         while (!command.empty() && (command.back() == ' ' || command.back() == '\t')) command.pop_back();
         while (!command.empty() && (command.front() == ' ' || command.front() == '\t')) command.erase(0, 1);
         StateOf st = SessionStateOf(g_grant);
+        if (call.name == "send_keys" || call.name == "read_screen") {
+            if (!KeysCall(call, st, result)) return;  // under way, or waiting to ask
+            Answered(std::move(result));
+            continue;
+        }
         if (call.name != "run_command") {
             result.content = "There is no tool called " + call.name + ".";
         } else if (g_callsStopped) {
@@ -1556,6 +1732,19 @@ void OnToolTick() {
     }
     const StateOf st = SessionStateOf(g_running.session);
     const ULONGLONG now = GetTickCount64();
+    if (g_running.keys) {
+        if (!st.found || !st.alive) return FinishKeys(st, "The session ended.");
+        const std::string screen = TextOf(g_running.session, TN_TEXT_SCREEN);
+        if (screen != g_running.lastScreen) {
+            g_running.lastScreen = screen;
+            g_running.lastChange = now;
+        } else if (now - g_running.lastChange >= 1000 && now - g_running.started >= 500) {
+            return FinishKeys(st, "");
+        }
+        if (now - g_running.started >= g_running.waitMs)
+            FinishKeys(st, "The screen was still changing after " + std::to_string(g_running.waitMs / 1000) + " seconds.");
+        return;
+    }
     if (!st.found || !st.alive) return FinishRun(st, "The session ended.");
     if (g_running.integration && st.prompts > g_running.promptsBefore) return FinishRun(st, "");
     // No marks to go by: done once the screen has been still for 2 seconds. With marks but no prompt after 10 still
@@ -1580,7 +1769,8 @@ void StopCalls() {
     KillTimer(g_panel, kRetryTimer);
     if (g_running.active) {
         const StateOf st = SessionStateOf(g_running.session);
-        FinishRun(st, "The user stopped waiting for it; it may still be running.");
+        if (g_running.keys) FinishKeys(st, "The user stopped waiting.");
+        else FinishRun(st, "The user stopped waiting for it; it may still be running.");
     } else {
         NextCall();
     }
@@ -1607,7 +1797,7 @@ void ContinueAfterCalls() {
     Request r = NewRequest();
     r.system = ChatSystem();
     r.effort = "medium";
-    r.tools.push_back(RunCommandTool());
+    AddTools(r);
     r.turns = g_turns;
     if (g_job) {  // something else is being asked (such as a command suggested): carried on by the next message
         Note("Say what to do next, and the assistant carries on from here.");
