@@ -1,12 +1,13 @@
 # Live test of the tab bar scrolling when it has more sections than F keys (more than 12), in the running program
-# (see live_harness.py):
+# (see live_harness.py). Plugins are turned off and the user's profiles hidden, so the bar has 17 sections: Extra 01,
+# Command Prompt (the open session's), then Extra 02..Extra 16.
 #
-#   - 14 made-up sections come first (sectionOrder), so the bar has at least 17 and shows 10 at a time, on F2..F11;
-#   - F2 and F11 open the first and tenth shown;
-#   - F12 scrolls right one section and opens the one that came into view, again for the next;
-#   - F2 then opens the section two along from the start;
-#   - F1 scrolls back left one and opens the one that came into view;
-#   - the wheel over the tabs scrolls them too (F4 then opens the fifth).
+#   - at the far left, F1 opens the first section (no left arrow key) and F11 the eleventh;
+#   - F12 scrolls right and opens the section that came into view (the first step skips one, for the left arrow);
+#   - in the middle F2 opens the first section shown;
+#   - at the far right (reached with the wheel), F12 opens the last section and F2 the first shown;
+#   - F1 scrolls back left one and opens the section that came into view;
+#   - the wheel over the tabs scrolls them too (F4 then opens the fourth shown, after the left arrow).
 #
 # Each section has one profile: a copy of cmd.exe (named so its section is the profile's name) that writes a marker
 # file when started, which tells which section's menu the keys opened. The copy and the markers are in %TEMP%\tn-live
@@ -28,7 +29,9 @@ HOTKEY_SECTION = 100  # + 0 for F1 (TabBar.cpp's kHotkeySection)
 
 T = os.path.join(os.environ['TEMP'], 'tn-live', 'bar-scroll')
 EXE = os.path.join(T, 'tnsection.exe')
-COUNT = 14
+COUNT = 16
+PLUGINS = sorted(d for d in os.listdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugins'))
+                 if os.path.isdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugins', d)))
 
 
 def name(i):
@@ -57,8 +60,10 @@ user_window = user32.GetForegroundWindow()
 failures = 1
 try:
     with Live(tabs=[pane('Command Prompt')], start_wait=6,
-              settings=lambda s: {'profiles': list(s.get('profiles', [])) + profiles,
-                                  'sectionOrder': [name(i) for i in range(COUNT)],
+              settings=lambda s: {'profiles': [dict(p, hidden=True) for p in s.get('profiles', [])
+                                               if p.get('name') != 'Command Prompt'] + profiles,
+                                  'disabledPlugins': PLUGINS,
+                                  'sectionOrder': [name(0), 'Command Prompt'] + [name(i) for i in range(1, COUNT)],
                                   'tabSwitchFKeys': True}) as t:
 
         def give_back():
@@ -85,26 +90,31 @@ try:
             got = opened()
             t.check(got == [expect], what, 'opened %s, expected %s' % ([name(i) for i in got], name(expect)))
 
-        step([2], 0, 'F2 opens the first section shown')
-        step([11], 9, 'F11 opens the tenth')
-        t.shot('bar-scroll-start', whole_monitor=True)
-        step([12], 10, 'F12 scrolls right one and opens the section that came into view')
-        step([12], 11, 'and again for the next')
-        step([2], 2, 'F2 then opens the third section (the bar is two along)')
-        step([1], 1, 'F1 scrolls left one and opens the section that came into view')
-        t.shot('bar-scroll-left', whole_monitor=True)
+        def wheel(times):
+            bar = t.bar()
+            r = wintypes.RECT()
+            user32.GetWindowRect(bar, ctypes.byref(r))
+            x, y = (r.left + r.right) // 2, r.top + 12
+            for _ in range(times):
+                user32.PostMessageW(bar, WM_MOUSEWHEEL, ctypes.c_uint32((-120 & 0xFFFF) << 16).value,
+                                    ((y & 0xFFFF) << 16) | (x & 0xFFFF))
+                time.sleep(0.5)
 
-        # The wheel over the tabs: down scrolls right, so the bar starts at the third.
-        bar = t.bar()
-        r = wintypes.RECT()
-        user32.GetWindowRect(bar, ctypes.byref(r))
-        x, y = (r.left + r.right) // 2, r.top + 12
-        user32.PostMessageW(bar, WM_MOUSEWHEEL, ctypes.c_uint32((-120 & 0xFFFF) << 16).value,
-                            ((y & 0xFFFF) << 16) | (x & 0xFFFF))
-        time.sleep(0.8)
+        step([1], 0, 'far left: F1 opens the first section')
+        step([11], 9, 'far left: F11 opens the eleventh (Extra 10)')
+        t.shot('bar-scroll-far-left', whole_monitor=True)
+        step([12], 10, 'F12 scrolls right and opens the section that came into view (Extra 11)')
+        step([12], 11, 'and again for the next (Extra 12)')
+        step([2], 2, 'F2 then opens the first shown (Extra 03)')
+        wheel(5)
+        t.shot('bar-scroll-far-right', whole_monitor=True)
+        step([12], 15, 'far right: F12 opens the last section (Extra 16)')
+        step([2], 5, 'far right: F2 opens the first shown (Extra 06), so F12 did not scroll')
+        step([1], 4, 'F1 scrolls left one and opens the section that came into view (Extra 05)')
+        step([1, 1, 1, 1, 1, 3], 1, 'back at the far left, F3 opens the third section (Extra 02)')
+        wheel(1)
         t.shot('bar-scroll-wheel', whole_monitor=True)
-        # (A section with a session would offer that first, so this one has none yet.)
-        step([4], 4, 'the wheel over the tabs scrolls them (F4 then opens the fifth)')
+        step([4], 3, 'the wheel over the tabs scrolls them (F4 then opens Extra 04)')
         failures = t.failures
 finally:
     time.sleep(1.0)  # the copies of cmd.exe have closed with Termi-nous

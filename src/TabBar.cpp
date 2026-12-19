@@ -655,7 +655,8 @@ bool AppWindow::OpenSectionMenu(size_t sectionIndex) {
     return true;
 }
 
-// While the bar scrolls (more sections than F keys), F1 and F12 scroll it and the rest open the sections shown.
+// While the bar scrolls (more sections than F keys), F1 and F12 scroll it, unless it is at that end, and the rest
+// open the sections shown.
 bool AppWindow::PressSectionKey(size_t key) {
     RefreshSections();
     const BarKey action = BarKeyAction(key, renderState_.sections.size(), renderState_.sectionScroll);
@@ -672,13 +673,12 @@ void AppWindow::ScrollBar(int direction, bool openMenu) {
     const size_t count = renderState_.sections.size();
     if (!BarScrolls(count)) return;
     size_t& scroll = renderState_.sectionScroll;
-    scroll = ClampBarScroll(scroll, count);
-    if (direction < 0 && scroll > 0) --scroll;
-    else if (direction > 0) scroll = ClampBarScroll(scroll + 1, count);
+    scroll = BarScrollStep(scroll, count, direction);
     InvalidateBar();
     PlacePanel();
     if (!openMenu && renderState_.overlay != OverlayMode::SectionMenu) return;
-    const size_t edge = direction < 0 ? scroll : scroll + kBarWindow - 1;
+    const BarView view = BarShown(scroll, count);
+    const size_t edge = direction < 0 ? view.first : view.last - 1;
     if (renderState_.overlay == OverlayMode::SectionMenu && renderState_.menuSection == edge) return;
     OpenSectionMenu(edge);
 }

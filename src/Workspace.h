@@ -103,14 +103,24 @@ std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
                                           const std::vector<std::string>& hidden = {},
                                           const std::vector<SessionSection>& extra = {});  // from plugins, after the built-in ones
 
-// The tab bar shows every section while there are at most kBarFKeys, one on each F key. With more it scrolls: it shows
-// kBarWindow sections, from the `scroll`th, on F2..F11, between arrows on F1 and F12 that scroll it one at a time.
-constexpr size_t kBarFKeys = 12, kBarWindow = 10;
+// The tab bar shows every section while there are at most kBarFKeys, one on each F key. With more it scrolls, from the
+// `scroll`th section, between arrows on F1 and F12 that scroll it one at a time. An arrow only takes its F key while
+// it can scroll: at the far left F1 is the first section, and at the far right F12 is the last.
+constexpr size_t kBarFKeys = 12;
 inline bool BarScrolls(size_t sectionCount) { return sectionCount > kBarFKeys; }
 size_t ClampBarScroll(size_t scroll, size_t sectionCount);
+// The sections shown, [first, last), and whether each arrow can scroll (and so has its F key).
+struct BarView {
+    size_t first = 0, last = 0;
+    bool left = false, right = false;
+};
+BarView BarShown(size_t scroll, size_t sectionCount);
+// The scroll after one step left (direction < 0) or right: the step that brings one more section into view.
+size_t BarScrollStep(size_t scroll, size_t sectionCount, int direction);
 // The scroll nearest `scroll` that shows `section`.
 size_t BarScrollShowing(size_t scroll, size_t sectionCount, size_t section);
-// What the F key `key` (0 for F1) does: scrolls the bar (scroll -1 left, +1 right) or opens `section`.
+// What the F key `key` (0 for F1) does: scrolls the bar (scroll -1 left, +1 right) or opens `section`. A key with
+// nothing on it gives section == sectionCount.
 struct BarKey {
     int scroll = 0;
     size_t section = 0;

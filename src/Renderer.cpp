@@ -490,12 +490,13 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
 
     // Too many sections for the F keys: show some of them, between arrows on F1 and F12.
     const bool scrolls = BarScrolls(count);
-    state.sectionScroll = ClampBarScroll(state.sectionScroll, count);
-    const size_t firstShown = state.sectionScroll, lastShown = scrolls ? firstShown + kBarWindow : count;
+    const BarView view = BarShown(state.sectionScroll, count);
+    state.sectionScroll = view.first;
+    const size_t firstShown = view.first, lastShown = view.last;
     const bool fkeys = state.settings->tabSwitchFKeys;
     auto keyOf = [&](size_t i) -> int {  // 0 for F1, or -1 for none
         if (!fkeys || i < firstShown || i >= lastShown) return -1;
-        if (scrolls) return static_cast<int>(i - firstShown + 1);
+        if (scrolls) return static_cast<int>(i - firstShown + (view.left ? 1 : 0));
         return i < kBarFKeys && !state.sections[i].hidden ? static_cast<int>(i) : -1;
     };
     std::wstring arrowShort[2];
@@ -506,7 +507,9 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
         for (int a = 0; a < 2; ++a) {
             const unsigned vk = a == 0 ? VK_F1 : VK_F12;
             float longText = 0.0f, shortText = 0.0f;
-            if (fkeys) {
+            arrows[a]->badge.clear();
+            arrowShort[a].clear();
+            if (fkeys && (a == 0 ? view.left : view.right)) {  // At its end, an arrow's key goes to a section.
                 arrows[a]->badge = Utf8ToWide(KeyChordToString(KeyChord{state.settings->tabSwitchMods, vk}));
                 arrowShort[a] = Utf8ToWide(KeyChordToString(KeyChord{0, vk}));
                 longText = MeasureText(arrows[a]->badge, uiSmallFormat_.Get());
@@ -517,8 +520,8 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
             longTotal += arrowLongW[a] + arrowGlyphW + kPadding + kGap;
             shortTotal += arrowShortW[a] + arrowGlyphW + kPadding + kGap;
         }
-        state.scrollLeft.enabled = firstShown > 0;
-        state.scrollRight.enabled = lastShown < count;
+        state.scrollLeft.enabled = view.left;
+        state.scrollRight.enabled = view.right;
     }
 
     for (size_t i = 0; i < count; ++i) {

@@ -158,7 +158,7 @@ Two switches at the end of the tab bar change how the panel behaves, and are sav
 
 When the bar is short of room they shorten to *Pin* and *Stay open*.
 
-With more than 12 tabs, more than there are F keys, the bar shows 10 at a time, on `Ctrl+Alt+F2` to `F11`, between arrows on `Ctrl+Alt+F1` and `F12`. The arrows scroll the tabs one at a time, left and right, and open the submenu of the tab that came into view (so the bar comes down to show it). Clicking an arrow, or the mouse wheel over the tabs, scrolls them too, and opening a tab's submenu some other way (such as with the arrow keys in a submenu) scrolls it into view. An arrow shows a dot when a tab beyond it rings or has new output.
+With more than 12 tabs, more than there are F keys, the bar scrolls, between arrows on `Ctrl+Alt+F1` and `F12`. An arrow only has its key while it can scroll: scrolled to the far left, `Ctrl+Alt+F1` to `F11` are the first 11 tabs and `F12` the right arrow; scrolled to the far right, `Ctrl+Alt+F1` is the left arrow and `F2` to `F12` the last 11 tabs; in between, the 10 tabs shown are on `F2` to `F11`. The arrows scroll the tabs one at a time, left and right, and open the submenu of the tab that came into view (so the bar comes down to show it). Clicking an arrow, or the mouse wheel over the tabs, scrolls them too, and opening a tab's submenu some other way (such as with the arrow keys in a submenu) scrolls it into view. An arrow shows a dot when a tab beyond it rings or has new output.
 
 Drag the sides, the bottom edge or the bottom corners of the panel to resize it.
 

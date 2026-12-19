@@ -86,22 +86,48 @@ std::vector<SessionSection> BuildSections(const std::vector<Profile>& profiles,
 }
 
 size_t ClampBarScroll(size_t scroll, size_t sectionCount) {
-    return BarScrolls(sectionCount) ? std::min(scroll, sectionCount - kBarWindow) : 0;
+    // At the far right the left arrow is on F1 and the last sections on F2..F12.
+    return BarScrolls(sectionCount) ? std::min(scroll, sectionCount - (kBarFKeys - 1)) : 0;
+}
+
+BarView BarShown(size_t scroll, size_t sectionCount) {
+    if (!BarScrolls(sectionCount)) return {0, sectionCount, false, false};
+    BarView view;
+    view.first = ClampBarScroll(scroll, sectionCount);
+    view.left = view.first > 0;
+    size_t room = kBarFKeys - (view.left ? 1 : 0);
+    view.right = view.first + room < sectionCount;
+    if (view.right) --room;
+    view.last = view.first + room;
+    return view;
+}
+
+size_t BarScrollStep(size_t scroll, size_t sectionCount, int direction) {
+    const BarView view = BarShown(scroll, sectionCount);
+    if (direction < 0) return view.left ? view.first - 1 : view.first;
+    if (!view.right) return view.first;
+    // Leaving the far left puts the left arrow on F1, so the first step may move two sections.
+    size_t next = view.first + 1;
+    while (BarShown(next, sectionCount).last <= view.last && next < ClampBarScroll(next + 1, sectionCount)) ++next;
+    return next;
 }
 
 size_t BarScrollShowing(size_t scroll, size_t sectionCount, size_t section) {
-    scroll = ClampBarScroll(scroll, sectionCount);
-    if (!BarScrolls(sectionCount) || section >= sectionCount) return scroll;
-    if (section < scroll) return section;
-    if (section >= scroll + kBarWindow) return section - kBarWindow + 1;
-    return scroll;
+    BarView view = BarShown(scroll, sectionCount);
+    if (!BarScrolls(sectionCount) || section >= sectionCount) return view.first;
+    if (section < view.first) return section;
+    size_t next = view.first;
+    while (section >= BarShown(next, sectionCount).last) ++next;
+    return next;
 }
 
 BarKey BarKeyAction(size_t key, size_t sectionCount, size_t scroll) {
     if (!BarScrolls(sectionCount)) return {0, key};
-    if (key == 0) return {-1, 0};
-    if (key == kBarFKeys - 1) return {1, 0};
-    return {0, ClampBarScroll(scroll, sectionCount) + key - 1};
+    const BarView view = BarShown(scroll, sectionCount);
+    if (view.left && key == 0) return {-1, 0};
+    if (view.right && key == kBarFKeys - 1) return {1, 0};
+    const size_t section = view.first + key - (view.left ? 1 : 0);
+    return {0, section < view.last ? section : sectionCount};
 }
 
 std::string WslDistroName(const Profile& profile) {

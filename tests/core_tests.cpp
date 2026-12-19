@@ -7214,7 +7214,7 @@ static void TestDetachAndMerge() {
     CHECK(ReorderSectionNames(secs, 0, 99).empty());
 }
 
-// More sections than F keys: 10 show, F1 and F12 scroll one at a time.
+// More sections than F keys: F1 and F12 scroll one at a time, except at the far left and right, where they are tabs.
 static void TestBarScroll() {
     using namespace tn;
     CHECK(!BarScrolls(12) && BarScrolls(13));
@@ -7224,19 +7224,60 @@ static void TestBarScroll() {
         const BarKey a = BarKeyAction(k, 12, 3);
         CHECK(a.scroll == 0 && a.section == k);
     }
-    // 15 sections: scroll runs from 0 to 5.
-    CHECK(ClampBarScroll(9, 15) == 5);
+    // 15 sections: scroll runs from 0 to 4.
+    CHECK(ClampBarScroll(9, 15) == 4);
+    // Far left: F1..F11 are the first 11 sections, F12 scrolls right.
+    BarView v = BarShown(0, 15);
+    CHECK(v.first == 0 && v.last == 11 && !v.left && v.right);
+    for (size_t k = 0; k < 11; ++k) CHECK(BarKeyAction(k, 15, 0).scroll == 0 && BarKeyAction(k, 15, 0).section == k);
+    CHECK(BarKeyAction(11, 15, 0).scroll == 1);
+    // In the middle: F1 and F12 scroll, F2..F11 are 10 sections.
+    v = BarShown(2, 15);
+    CHECK(v.first == 2 && v.last == 12 && v.left && v.right);
     CHECK(BarKeyAction(0, 15, 2).scroll == -1);
     CHECK(BarKeyAction(11, 15, 2).scroll == 1);
     BarKey f2 = BarKeyAction(1, 15, 2), f11 = BarKeyAction(10, 15, 2);
     CHECK(f2.scroll == 0 && f2.section == 2);
     CHECK(f11.scroll == 0 && f11.section == 11);
-    CHECK(BarKeyAction(10, 15, 99).section == 14);  // clamped scroll: F11 is the last section
+    // Far right: F1 scrolls left, F2..F12 are the last 11 sections.
+    v = BarShown(99, 15);
+    CHECK(v.first == 4 && v.last == 15 && v.left && !v.right);
+    CHECK(BarKeyAction(0, 15, 99).scroll == -1);
+    CHECK(BarKeyAction(1, 15, 99).section == 4);
+    CHECK(BarKeyAction(11, 15, 99).scroll == 0 && BarKeyAction(11, 15, 99).section == 14);
+    // 13 sections: the far left and far right are next to each other's view.
+    CHECK(BarShown(0, 13).last == 11 && BarShown(2, 13).first == 2 && BarShown(2, 13).last == 13);
+    // Each step right brings one more section into view; leaving the far left skips one, for the left arrow.
+    CHECK(BarScrollStep(0, 15, 1) == 2);
+    CHECK(BarScrollStep(2, 15, 1) == 3);
+    CHECK(BarScrollStep(4, 15, 1) == 4);
+    CHECK(BarScrollStep(4, 15, -1) == 3);
+    CHECK(BarScrollStep(1, 15, -1) == 0);
+    CHECK(BarScrollStep(0, 15, -1) == 0);
+    CHECK(BarScrollStep(0, 13, 1) == 2);
+    for (size_t count = 13; count < 30; ++count) {
+        for (size_t s = 0; s <= ClampBarScroll(99, count); ++s) {
+            const BarView here = BarShown(s, count);
+            if (here.right) CHECK(BarShown(BarScrollStep(s, count, 1), count).last == here.last + 1 ||
+                                  BarShown(BarScrollStep(s, count, 1), count).last == count);
+            if (here.left) CHECK(BarShown(BarScrollStep(s, count, -1), count).first == here.first - 1);
+            // Every key does something, and every section shown has a key.
+            size_t sections = 0;
+            for (size_t k = 0; k < 12; ++k) {
+                const BarKey key = BarKeyAction(k, count, s);
+                CHECK(key.scroll != 0 || (key.section >= here.first && key.section < here.last));
+                if (key.scroll == 0) ++sections;
+            }
+            CHECK(sections == here.last - here.first);
+        }
+    }
     // Bringing a section into view moves as little as it can.
     CHECK(BarScrollShowing(2, 15, 5) == 2);
     CHECK(BarScrollShowing(2, 15, 0) == 0);
     CHECK(BarScrollShowing(2, 15, 13) == 4);
-    CHECK(BarScrollShowing(0, 15, 14) == 5);
+    CHECK(BarScrollShowing(0, 15, 14) == 4);
+    CHECK(BarScrollShowing(0, 15, 10) == 0);
+    CHECK(BarScrollShowing(0, 15, 11) == 2);
     CHECK(BarScrollShowing(3, 12, 11) == 0);
 }
 
