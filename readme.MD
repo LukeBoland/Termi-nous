@@ -1,6 +1,6 @@
 # Termi-nous
 
-A drop-down terminal for Windows. A bar of tabs and a terminal slide down from the top of the screen when you need them and back up when you don't. Each tab holds one kind of session: PowerShell, Command Prompt and WSL are built in, and 18 plugins add Git Bash, SSH, SFTP, FTP, TFTP, Telnet, Serial, RDP, VNC, Cloud & VMs, Containers, AI Agents, AI Assistant, DOSBox, RCON, Web Consoles, Output Inspector, Everything Search and Password Managers — all loadable and unloadable while Termi-nous runs.
+A drop-down terminal for Windows. A bar of tabs and a terminal slide down from the top of the screen when you need them and back up when you don't. Each tab holds one kind of session: PowerShell, Command Prompt and WSL are built in, and 19 plugins add Git Bash, Python, SSH, SFTP, FTP, TFTP, Telnet, Serial, RDP, VNC, Cloud & VMs, Containers, AI Agents, AI Assistant, DOSBox, RCON, Web Consoles, Output Inspector, Everything Search and Password Managers — all loadable and unloadable while Termi-nous runs.
 
 Termi-nous is a native C++20 program built on ConPTY, Direct2D and DirectWrite. It uses no third-party libraries; next to the program it ships Microsoft's own build of ConPTY (`conpty.dll` and `OpenConsole.exe`, MIT-licensed, as Windows Terminal uses it; see [third_party/conpty](third_party/conpty/README.md)), and uses the older one built into Windows if they are missing.
 
@@ -700,6 +700,7 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 | [Everything Search](plugins/everything/README.MD) | `everything.dll` | Find Files searching all drives with Everything, while it runs, instead of the built-in Windows Search |
 | [Output Inspector](plugins/inspector/README.MD) | `inspector.dll` | JSON, YAML, CSV, column tables and Markdown from a session, as a tree or a table |
 | [Git Bash](plugins/gitbash/README.MD) | `gitbash.dll` | The Git Bash tab, and Git Bash as administrator |
+| [Python](plugins/python/README.MD) | `python.dll` | The Python tab: Python's interactive prompt for each version installed in Windows (python.org, Microsoft Store, conda, pyenv-win, uv, Scoop, the PATH) and in WSL |
 | [AI Assistant](plugins/assistant/README.MD) | `assistant.dll` | The AI Assistant panel, suggested commands, and the assistant's settings |
 | [VNC](plugins/vnc/README.MD) | `vnc.dll` | The VNC tab: VNC sessions with a client of its own, in their panes, and the VNC Hosts window |
 | [Remote Desktop](plugins/rdp/README.MD) | `rdp.dll` | The RDP tab: Remote Desktop sessions through Windows' own Remote Desktop control, in their panes, and the Remote Desktop Hosts window |
@@ -714,7 +715,7 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 
 Each plugin's name links to its full reference: what it adds, its windows, commands and settings, the files and programs it uses, its security checks, troubleshooting, and how it is tested.
 
-**Settings > Plugins** lists all 18 plugins with their icons. Untick one to unload it at once, and tick it to load it again; Termi-nous remembers which are off. Each loaded plugin also appears as its own vertical tab on the left side of the Settings dialog. Unloading a plugin takes away its tab, menus, commands and windows. Sessions it runs itself, such as serial, telnet, VNC and Remote Desktop, are closed after asking; sessions it only started, such as Git Bash or SSH in a terminal, keep running. Unloading the SSH plugin stops its tunnels. The TFTP server won't unload while a transfer is under way.
+**Settings > Plugins** lists all 19 plugins with their icons. Untick one to unload it at once, and tick it to load it again; Termi-nous remembers which are off. Each loaded plugin also appears as its own vertical tab on the left side of the Settings dialog. Unloading a plugin takes away its tab, menus, commands and windows. Sessions it runs itself, such as serial, telnet, VNC and Remote Desktop, are closed after asking; sessions it only started, such as Git Bash or SSH in a terminal, keep running. Unloading the SSH plugin stops its tunnels. The TFTP server won't unload while a transfer is under way.
 
 ### Writing a plugin
 

@@ -36,6 +36,7 @@ inline constexpr unsigned kIconIdPluginTelnet = 124;
 inline constexpr unsigned kIconIdPluginTftp = 125;
 inline constexpr unsigned kIconIdPluginVault = 126;
 inline constexpr unsigned kIconIdPluginVnc = 127;
+inline constexpr unsigned kIconIdPluginPython = 128;
 
 inline unsigned PluginIconResourceId(const std::string& pluginId) {
     if (pluginId == "agents") return kIconIdPluginAgents;
@@ -56,6 +57,7 @@ inline unsigned PluginIconResourceId(const std::string& pluginId) {
     if (pluginId == "tftp") return kIconIdPluginTftp;
     if (pluginId == "vault") return kIconIdPluginVault;
     if (pluginId == "vnc") return kIconIdPluginVnc;
+    if (pluginId == "python") return kIconIdPluginPython;
     return kIconIdTabPlugins;  // generic fallback icon for third-party plugins
 }
 
@@ -84,6 +86,7 @@ inline unsigned SectionIconResourceId(const std::string& sectionName) {
     if (lower == "tftp") return kIconIdPluginTftp;
     if (lower == "vault") return kIconIdPluginVault;
     if (lower == "vnc") return kIconIdPluginVnc;
+    if (lower == "python") return kIconIdPluginPython;
     return kIconIdApp;  // crisp Termi-nous terminal icon for custom sections
 }
 

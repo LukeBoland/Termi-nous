@@ -61,6 +61,7 @@
 #include "Theme.h"
 #include "Updater.h"
 #include "WtImport.h"
+#include "../plugins/python/Pythons.h"
 
 namespace tn::fuzz {
 
@@ -597,6 +598,40 @@ inline void PrSync(const uint8_t* data, size_t size) {
     (void)tn::prsync::ValidatePrSource(text);
 }
 
+// What the Python plugin reads from outside: a WSL distribution's answer to its probe, conda's list of environments,
+// and versions; each found install named and its command line made, checking that a WSL one is never anything but
+// "wsl.exe -d <name> --cd ~ -- <path>" with a safe name and path.
+inline void Pythons(const uint8_t* data, size_t size) {
+    const std::string text = Str(data, size);
+    const size_t split = SplitPoint(data, size);
+    std::vector<tn::python::Install> installs;
+    for (const auto& [version, path] : tn::python::ParseWslProbe(text)) {
+        tn::python::Install i;
+        i.source = tn::python::Source::Wsl;
+        i.version = version;
+        i.exe = path;
+        i.detail = text.substr(0, split);
+        installs.push_back(i);
+    }
+    for (const std::string& env : tn::python::ParseCondaEnvironments(text)) {
+        tn::python::Install i;
+        i.source = tn::python::Source::Conda;
+        i.version = tn::python::VersionIn(env);
+        i.exe = env + "\\python.exe";
+        i.envRoot = env;
+        i.detail = text.substr(split);
+        installs.push_back(i);
+    }
+    (void)tn::python::CompareVersions(text.substr(0, split), text.substr(split));
+    (void)tn::python::StoreFamily(text);
+    tn::python::Finish(installs);
+    for (const tn::python::Install& i : installs) {
+        if (i.source != tn::python::Source::Wsl) continue;
+        const std::string head = "wsl.exe -d " + i.detail + " --cd ~ -- ";
+        if (i.commandLine != head + i.exe || !tn::python::IsDistroName(i.detail) || !tn::python::IsWslPath(i.exe)) std::abort();
+    }
+}
+
 inline const std::vector<Target>& Targets() {
     static const std::vector<Target> targets = {
         {"terminal", Terminal,
@@ -705,6 +740,10 @@ inline const std::vector<Target>& Targets() {
           "{\"InstanceInformationList\":[{\"InstanceId\":\"i-1\",\"PingStatus\":\"Online\",\"ComputerName\":\"c\"}]}",
           "[{\"name\":\"b\",\"resourceGroup\":\"g\",\"id\":\"/s/1\"}]", "[{\"name\":\"i\",\"zone\":\"z/us\",\"status\":\"RUNNING\"}]",
           "abc123\tweb\tnginx\tUp 5 minutes\tdocker\n", "claude /usr/bin/claude\ncodex\n"}},
+        {"pythons", Pythons,
+         {"Ubuntu\ntn-python 3.12.3 /usr/bin/python3.12\r\ntn-python 3.10.12 /usr/local/bin/python3.10\n",
+          "C:\\ProgramData\\miniconda3\r\n# c\nC:\\Users\\me\\.conda\\envs\\py-3.11.5\n",
+          "PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0"}},
         {"agent-stubs", AgentStubs,
          {Bytes("MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff\x00\x00\xb8\x00\x00\x00\x00\x00\x00\x00\x40\x00"
                 "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"

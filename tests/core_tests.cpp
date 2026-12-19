@@ -59,6 +59,7 @@
 #include "../plugins/assistant/Markdown.h"
 #include "../plugins/rcon/RconCore.h"
 #include "../plugins/webconsoles/WcCore.h"
+#include "../plugins/python/Pythons.h"
 #include "../plugins/ssh/PrSync.h"
 #include "../src/BannerLayout.h"
 #include "../src/Autostart.h"
@@ -4429,6 +4430,119 @@ static void TestKittyGraphics() {
 // The output inspector's readers: JSON, YAML, delimited and column tables, and picking which a text is.
 // The inspector's text view: Markdown with GitHub's extensions (CommonMark itself is checked against its
 // specification's examples by markdown_spec), syntax highlighting, and the RTF the rich edit control is given.
+// The Python plugin's logic: versions, the Store's alias, WSL's probe, conda's command line, names and order.
+static void TestPython() {
+    using namespace tn::python;
+    CHECK(CompareVersions("3.12.10", "3.12.9") > 0);
+    CHECK(CompareVersions("3.9", "3.10") < 0);
+    CHECK(CompareVersions("3.12", "3.12.0") < 0);
+    CHECK(CompareVersions("3.12.1", "3.12.1") == 0);
+    CHECK(CompareVersions("", "2.7") < 0);
+    CHECK(CompareVersions("3.13.0rc1", "3.13.0") == 0);
+    CHECK(VersionIn("Python 3.12.3") == "3.12.3");
+    CHECK(VersionIn("cpython-3.12.10-windows-x86_64-none") == "3.12.10");
+    CHECK(VersionIn("python-3.11.5-h955ad1f_0.json") == "3.11.5");
+    CHECK(VersionIn("3.13t") == "3.13");  // a free-threaded build's tag
+    CHECK(VersionIn("python312") == "");  // no dot: not a version
+    CHECK(VersionIn("x86_64") == "");
+    CHECK(VersionIn("3.12.") == "3.12");
+    CHECK(StoreFamily("PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0") ==
+          "PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0");
+    CHECK(StoreFamily("Python312") == "");
+    CHECK(StoreFamily("a_b__c\\d") == "");
+    CHECK(IsDistroName("Ubuntu-24.04") && IsDistroName("FedoraLinux-45"));
+    CHECK(!IsDistroName("") && !IsDistroName("a b") && !IsDistroName("a;b") && !IsDistroName(std::string(65, 'a')));
+    CHECK(IsWslPath("/usr/bin/python3.12") && IsWslPath("/home/me/.pyenv/versions/3.12.10/bin/python3"));
+    CHECK(!IsWslPath("python3") && !IsWslPath("/usr/bin/python3; rm -rf /") && !IsWslPath("/a/../b") &&
+          !IsWslPath("/usr/bin/py thon") && !IsWslPath("/usr/bin/$(x)") && !IsWslPath("/usr/bin/`x`"));
+    // The probe has no single quote, as it goes inside sh -lc '...'.
+    CHECK(WslProbeCommand().find('\'') == std::string::npos);
+    CHECK(WslProbeCommand().find("tn-python") != std::string::npos);
+    const auto probe = ParseWslProbe("Welcome to Ubuntu\r\ntn-python 3.12.3 /usr/bin/python3.12\r\n"
+                                     "tn-python 3.10.12 /usr/local/bin/python3.10\n"
+                                     "tn-python 3.12.3 /usr/bin/python3.12\n"            // twice: once
+                                     "tn-python 3.9.1 /usr/bin/python3; echo x\n"        // unsafe: left out
+                                     "tn-python 3.9.1 /usr/bin/python3 extra\n"          // more words: left out
+                                     "tn-python nope /usr/bin/python3\n"                 // no version: left out
+                                     "tn-python 3.11.4\n");                              // no path: left out
+    CHECK(probe.size() == 2);
+    CHECK(probe.size() == 2 && probe[0].first == "3.12.3" && probe[0].second == "/usr/bin/python3.12");
+    CHECK(probe.size() == 2 && probe[1].first == "3.10.12" && probe[1].second == "/usr/local/bin/python3.10");
+    const auto envs = ParseCondaEnvironments("C:\\ProgramData\\miniconda3\r\n\r\n# comment\nC:\\Users\\me\\.conda\\envs\\Whisper\n"
+                                             "C:\\ProgramData\\miniconda3\n");
+    CHECK(envs.size() == 2 && envs[0] == "C:\\ProgramData\\miniconda3" && envs[1] == "C:\\Users\\me\\.conda\\envs\\Whisper");
+    const std::string conda = CondaCommandLine("C:\\e\\W", "W", "C:\\e\\W\\python.exe");
+    CHECK(conda.rfind("cmd.exe /d /s /c \"set \"PATH=C:\\e\\W;C:\\e\\W\\Library\\mingw-w64\\bin;", 0) == 0);
+    CHECK(conda.find("C:\\e\\W\\Library\\bin;C:\\e\\W\\Scripts;C:\\e\\W\\bin;%PATH%\"") != std::string::npos);
+    CHECK(conda.find("set \"CONDA_DEFAULT_ENV=W\"") != std::string::npos);
+    const std::string tail = "&& \"C:\\e\\W\\python.exe\"\"";
+    CHECK(conda.size() > tail.size() && conda.compare(conda.size() - tail.size(), tail.size(), tail) == 0);
+    CHECK(CondaCommandLine("C:\\a&b", "x", "C:\\a&b\\python.exe").empty());  // can't go on cmd.exe's line safely
+    CHECK(CondaCommandLine("C:\\100%", "x", "C:\\100%\\python.exe").empty());
+    // A conda environment whose folder can't go through cmd.exe starts as a plain Python.
+    Install unsafe;
+    unsafe.source = Source::Conda;
+    unsafe.exe = "C:\\a&b\\python.exe";
+    unsafe.envRoot = "C:\\a&b";
+    CHECK(CommandLine(unsafe) == "\"C:\\a&b\\python.exe\"");
+    Install bad;
+    bad.exe = "C:\\x\"y\\python.exe";
+    CHECK(CommandLine(bad).empty());
+
+    std::vector<Install> list;
+    auto add = [&](Source source, const std::string& version, const std::string& exe, const std::string& detail = {}) {
+        Install i;
+        i.source = source;
+        i.version = version;
+        i.exe = exe;
+        i.detail = detail;
+        if (source == Source::Conda) i.envRoot = exe.substr(0, exe.rfind('\\'));
+        list.push_back(i);
+    };
+    add(Source::Wsl, "3.12.3", "/usr/bin/python3.12", "Ubuntu");
+    add(Source::Store, "3.12.10", "C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\python3.12.exe");
+    add(Source::PythonOrg, "3.9.13", "C:\\Python39\\python.exe");
+    add(Source::Conda, "3.11.5", "C:\\Users\\me\\.conda\\envs\\Whisper\\python.exe", "Whisper");
+    add(Source::PythonOrg, "3.13.1", "C:\\Python313\\python.exe");
+    add(Source::Path, "3.13.1", "C:\\tools\\py\\python.exe");
+    add(Source::Wsl, "3.13.0", "/usr/bin/python3.13", "Fedora");
+    add(Source::Wsl, "3.10.1", "/usr/bin/python3; x", "Ubuntu");  // unsafe: left out
+    add(Source::Path, "", "C:\\odd\\python.exe");
+    Finish(list);
+    CHECK(list.size() == 8);
+    if (list.size() == 8) {
+        CHECK(list[0].name == "Python 3.13.1" && list[0].commandLine == "\"C:\\Python313\\python.exe\"");
+        CHECK(list[1].name == "Python 3.13.1 (on PATH)");
+        CHECK(list[2].name == "Python 3.12.10 (Microsoft Store)");
+        CHECK(list[3].name == "Python 3.11.5 (conda: Whisper)" && list[3].commandLine.rfind("cmd.exe /d /s /c ", 0) == 0);
+        CHECK(list[4].name == "Python 3.9.13" && list[4].sessionName == "Python 3.9");
+        CHECK(list[5].name == "Python (on PATH)" && list[5].sessionName == "Python");
+        CHECK(list[6].name == "Python 3.13.0 (WSL: Fedora)" && list[6].commandLine == "wsl.exe -d Fedora --cd ~ -- /usr/bin/python3.13");
+        CHECK(list[7].name == "Python 3.12.3 (WSL: Ubuntu)" && list[7].sessionName == "Python 3.12 (Ubuntu)");
+        CHECK(list[0].id.rfind("win-", 0) == 0 && list[6].id.rfind("wsl-", 0) == 0 && list[0].id != list[1].id);
+        // The id doesn't change with case, and stays the same from one look to the next.
+        CHECK(list[0].id == "win-" + Hash("c:\\python313\\python.exe"));
+    }
+    // Alike names: told apart by folder. 32-bit and free-threaded say so.
+    std::vector<Install> twins;
+    Install t1;
+    t1.source = Source::Path;
+    t1.version = "3.12.1";
+    t1.exe = "C:\\a\\python.exe";
+    Install t2 = t1;
+    t2.exe = "C:\\b\\python.exe";
+    Install t3 = t1;
+    t3.exe = "C:\\c\\python3.12t.exe";
+    t3.freeThreaded = true;
+    t3.bits32 = true;
+    t3.source = Source::PythonOrg;
+    twins = {t1, t2, t3};
+    Finish(twins);
+    CHECK(twins.size() == 3 && twins[0].name == "Python 3.12.1 (free-threaded, 32-bit)");
+    CHECK(twins.size() == 3 && twins[1].name == "Python 3.12.1 (on PATH) [C:\\a]" && twins[2].name == "Python 3.12.1 (on PATH) [C:\\b]");
+    CHECK(Hash("x") != Hash("y") && Hash("x").size() == 16);
+}
+
 static void TestInspectorText() {
     using namespace tn::inspect;
     constexpr size_t npos = std::string::npos;
@@ -7960,6 +8074,7 @@ int main() {
     TestKittyGraphics();
     TestInspector();
     TestInspectorText();
+    TestPython();
     TestFileTransfer();
     TestFolds();
     TestRdp();

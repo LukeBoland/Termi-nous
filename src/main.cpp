@@ -8,6 +8,10 @@
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    // Ctrl+C handled as usual by the programs in its sessions, which inherit this from it. Started by a program that
+    // ignores Ctrl+C (some launchers and task runners do), it would ignore it too, and pass that on: Ctrl+C would then
+    // do nothing in Python's prompt and other console programs.
+    SetConsoleCtrlHandler(nullptr, FALSE);
     int argc = 0;
     bool atLogin = false;
     tn::LaunchRequest request;
