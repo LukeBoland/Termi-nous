@@ -3935,9 +3935,11 @@ static void TestAgentFiles() {
 
 static void TestAgents() {
     using namespace tn::agents;
-    CHECK(KnownAgents().size() == 16 && FindAgent("claude") && FindAgent("codex") && FindAgent("openclaw") &&
+    CHECK(KnownAgents().size() == 17 && FindAgent("claude") && FindAgent("codex") && FindAgent("openclaw") &&
           FindAgent("goose") && FindAgent("openhands") && FindAgent("crush") && FindAgent("amp") &&
           FindAgent("kimi") && FindAgent("qwen") && FindAgent("deepseek") && !FindAgent("nonsense"));
+    CHECK(FindAgent("omniroute") && std::string(FindAgent("omniroute")->command) == "omniroute" &&
+          ParseProbe("tn-agent:omniroute\n") == std::vector<std::string>{"omniroute"});
     CHECK(FindAgent("antigravity") && std::string(FindAgent("antigravity")->command) == "agy" &&
           WslProbeCommand().find(" agy ") != std::string::npos &&
           ParseProbe("tn-agent:agy\n") == std::vector<std::string>{"antigravity"});

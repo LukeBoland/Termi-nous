@@ -907,7 +907,7 @@ const TnPlugin kPlugin = {
     "agents",
     "AI Agents",
     "AI coding agents that run in a terminal (Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, Aider, OpenCode, "
-    "Hermes, OpenClaw, Goose, OpenHands, Crush, Amp, Kimi CLI, Qwen Code and DeepSeek), installed in Windows or in WSL, each "
+    "Hermes, OpenClaw, Goose, OpenHands, Crush, Amp, Kimi CLI, Qwen Code, DeepSeek and the OmniRoute router), installed in Windows or in WSL, each "
     "started in the project folder you choose; and chats with the local models Ollama and llama.cpp have, and llama.cpp's "
     "server for the AI Assistant.",
     "1.0",

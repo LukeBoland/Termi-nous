@@ -16,7 +16,7 @@ struct Agent {
 };
 
 // Claude Code, OpenAI Codex CLI, Gemini CLI, Google's Antigravity CLI, GitHub Copilot CLI, Aider, OpenCode, Hermes,
-// OpenClaw and other terminal AI harnesses.
+// OpenClaw and other terminal AI harnesses, and the OmniRoute router.
 const std::vector<Agent>& KnownAgents();
 const Agent* FindAgent(const std::string& id);
 

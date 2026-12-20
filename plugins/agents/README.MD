@@ -34,8 +34,11 @@ It is the plugin `agents.dll`, listed as *AI Agents* in **Settings > Plugins**. 
 | Kimi CLI | `kimi` | `kimi` |
 | Qwen Code | `qwen` | `qwen` |
 | DeepSeek | `deepseek` | `deepseek` |
+| OmniRoute | `omniroute` | `omniroute` |
 
 Each has its own colour in the tab's menu.
+
+OmniRoute isn't a chat agent but an AI router: plain `omniroute` starts its server (`omniroute serve`), which keeps running in the session and serves its dashboard and an OpenAI-compatible endpoint, by default at `http://localhost:20128`, and opens the dashboard in your browser. Close the session, or run `omniroute stop`, to stop it. Its command line can be changed like the others', such as to `omniroute serve --no-open` (no browser) or `omniroute serve --port 20129`.
 
 ### Where agents are found in Windows
 

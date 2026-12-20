@@ -26,6 +26,7 @@ const std::vector<Agent>& KnownAgents() {
         {"kimi", "Kimi CLI", "kimi", 0x06B6D4},
         {"qwen", "Qwen Code", "qwen", 0xF97316},
         {"deepseek", "DeepSeek", "deepseek", 0x4F46E5},
+        {"omniroute", "OmniRoute", "omniroute", 0x0EA5E9},  // an AI router: plain `omniroute` starts its server
     };
     return agents;
 }
