@@ -4801,6 +4801,43 @@ static void TestInspector() {
     CHECK(Pretty(p) == "{\n  \"a\": 1\n}\n{\n  \"a\": 2\n}\n{\n  \"a\": 3\n}\n");
     CHECK(Pretty(Detect("{\"b\":[1,2.50],\"c\":null}")) == "{\n  \"b\": [\n    1,\n    2.50\n  ],\n  \"c\": null\n}");
     CHECK(Pretty(Detect("a,b\n1,2\n")).empty());
+
+    // Variable dumps: Python, Node and PHP, read and laid out.
+    {
+        std::string lang;
+        const std::string py = "{'name': 'web', 'ports': [80, 443], 'env': {'DEBUG': True, 'PATH': '/usr/bin:/bin'}, 'owner': None, 'tags': ['a', 'b']}";
+        CHECK(ReadDump(py, lang) && lang == "python");
+        CHECK(PrettyDump(py, lang) ==
+              "{\n  'name': 'web',\n  'ports': [80, 443],\n  'env': {'DEBUG': True, 'PATH': '/usr/bin:/bin'},\n  'owner': None,\n  'tags': ['a', 'b']\n}");
+        p = Detect("print(d)\n" + py + "\n");
+        CHECK(p.format == Format::Dump && p.language == "python" && p.skippedBefore == 1 && Pretty(p) == PrettyDump(py, "python"));
+        CHECK(ReadDump("Counter({'a': 2, 'b': 1})", lang) && lang == "python");
+        CHECK(ReadDump("['it''s', \"Bob's\"]", lang) && lang == "python");
+
+        const std::string js = "{ name: 'web', ports: [ 80, 443 ], env: { DEBUG: true, PATH: '/usr/bin:/bin' }, owner: undefined, fn: [Function: run] }";
+        CHECK(ReadDump(js, lang) && lang == "js");
+        CHECK(PrettyDump(js, lang) ==
+              "{\n  name: 'web',\n  ports: [ 80, 443 ],\n  env: { DEBUG: true, PATH: '/usr/bin:/bin' },\n  owner: undefined,\n  fn: [Function: run]\n}");
+        CHECK(ReadDump("Map(2) { 'a' => 1, 'b' => 2 }", lang) && lang == "js");
+        CHECK(ReadDump("Server { port: 80 }", lang) && lang == "js");
+
+        const std::string printR = "Array ( [name] => web [ports] => Array ( [0] => 80 [1] => 443 ) [owner] => O'Brien [env] => Array ( [DEBUG] => 1 ) )";
+        CHECK(ReadDump(printR, lang) && lang == "php");
+        CHECK(PrettyDump(printR, lang) ==
+              "Array (\n  [name] => web\n  [ports] => Array ( [0] => 80 [1] => 443 )\n  [owner] => O'Brien\n  [env] => Array ( [DEBUG] => 1 )\n)");
+        const std::string varDump = "array(3) {\n  [\"name\"]=>\n  string(3) \"web\"\n  [\"port\"]=>\n  int(80)\n  [\"tags\"]=>\n  array(2) {\n    [0]=>\n    string(1) \"a\"\n    [1]=>\n    string(1) \"b\"\n  }\n}\n";
+        CHECK(ReadDump(varDump, lang) && lang == "php");
+        CHECK(PrettyDump(varDump, lang) ==
+              "array(3) {\n  [\"name\"]=> string(3) \"web\"\n  [\"port\"]=> int(80)\n  [\"tags\"]=> array(2) { [0]=> string(1) \"a\" [1]=> string(1) \"b\" }\n}");
+        const std::string varExport = "array (\n  'name' => 'web',\n  'ports' => \n  array (\n    0 => 80,\n    1 => 443,\n  ),\n)";
+        CHECK(ReadDump(varExport, lang) && lang == "php");
+        CHECK(PrettyDump(varExport, lang) == "array ( 'name' => 'web', 'ports' => array ( 0 => 80, 1 => 443, ), )");
+
+        // Not dumps: plain text with brackets, unbalanced brackets, JSON (read as JSON first).
+        CHECK(!ReadDump("hello (world)", lang) && !ReadDump("{'a': [1, 2}", lang) && !ReadDump("(1, 2)", lang));
+        CHECK(Detect("{\"a\": null}").format == Format::Json);
+        CHECK(Detect(std::string(300, '[')).format != Format::Dump);
+    }
     p = Detect("a,b\n1,2\n");
     CHECK(p.format == Format::Delimited && p.delimiter == ',');
     p = Detect("a\tb\tc\n1\t2\t3\n");

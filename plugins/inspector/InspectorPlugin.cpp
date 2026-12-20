@@ -46,7 +46,8 @@ const struct {
     const wchar_t* label;
     Format format;
 } kFormats[] = {{L"Any format", Format::None}, {L"JSON", Format::Json}, {L"YAML", Format::Yaml},
-                {L"CSV", Format::Delimited}, {L"Columns", Format::Columns}, {L"Markdown", Format::Markdown}};
+                {L"CSV", Format::Delimited}, {L"Columns", Format::Columns}, {L"Markdown", Format::Markdown},
+                {L"Variable dump", Format::Dump}};
 
 HWND g_panel, g_source, g_format, g_view, g_refresh, g_close, g_filter, g_tree, g_list, g_status, g_text_;
 HMODULE g_richEdit;  // msftedit.dll, for the text view
@@ -371,6 +372,7 @@ std::string CodeLanguage() {
         case Format::JsonLines: return "json";
         case Format::Yaml: return "yaml";
         case Format::Delimited: return g_parsed.delimiter == '\t' ? "tsv" : g_parsed.delimiter == ',' ? "csv" : "";
+        case Format::Dump: return g_parsed.language;
         default: return "";
     }
 }
@@ -449,7 +451,7 @@ void MarkMatches() {
     if (first >= 0) SendMessageW(g_text_, EM_SCROLLCARET, 0, 0);  // the first match in view, even without the focus
 }
 
-bool g_pretty = false;  // the text view's Pretty-print, for JSON; kept while Termi-nous runs
+bool g_pretty = false;  // the text view's Pretty-print, for JSON and variable dumps; kept while Termi-nous runs
 
 void FillText() {
     const rtf::Style style = TextStyle();
@@ -520,9 +522,11 @@ LRESULT CALLBACK TextProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UIN
 void ShowStatus() {
     std::string s;
     if (g_parsed.format == Format::None) {
-        s = "Nothing in " + std::string(kSourceNames[g_which]) + " reads as JSON, YAML, CSV, columns or Markdown.";
+        s = "Nothing in " + std::string(kSourceNames[g_which]) + " reads as JSON, YAML, CSV, columns, Markdown or a variable dump.";
     } else {
         s = FormatName(g_parsed.format);
+        if (g_parsed.format == Format::Dump)
+            s += g_parsed.language == "python" ? " (Python)" : g_parsed.language == "js" ? " (JavaScript)" : " (PHP)";
         if (g_mode == View::Text) {
             if (!FilterText().empty())
                 s += ": " + (g_matches >= static_cast<size_t>(kMaxMatches) ? std::string("over ") + std::to_string(kMaxMatches) : std::to_string(g_matches)) +
@@ -678,7 +682,7 @@ void ShowTextMenu(POINT at) {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     if (g_parsed.format == Format::Markdown) AppendMenuW(menu, MF_STRING, kCopyHtml, L"Copy as HTML");
     AppendMenuW(menu, MF_STRING, kCopySource, g_parsed.format == Format::Markdown ? L"Copy Markdown" : L"Copy all text");
-    if (g_parsed.format == Format::Json || g_parsed.format == Format::JsonLines) {
+    if (g_parsed.format == Format::Json || g_parsed.format == Format::JsonLines || g_parsed.format == Format::Dump) {
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING | (g_pretty ? MF_CHECKED : 0), kPretty, L"Pretty-print");
     }

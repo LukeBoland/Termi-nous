@@ -1114,6 +1114,266 @@ bool TableFromArray(const Node& array, Table& out) {
     return true;
 }
 
+// --- Variable dumps: Python's repr, Node's util.inspect (console.log) and PHP's print_r, var_dump and var_export.
+namespace {
+
+bool IsWordChar(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '$'; }
+bool IsSpace(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+bool IsOpener(char c) { return c == '{' || c == '[' || c == '('; }
+char CloserOf(char c) { return c == '{' ? '}' : c == '[' ? ']' : ')'; }
+
+// print_r's "Array (" or "Foo Object (": it writes strings without quotes, so a quote in it is only text.
+bool PrintR(std::string_view t) {
+    size_t i = 0;
+    while (i < t.size() && (IsWordChar(t[i]) || t[i] == '\\')) ++i;
+    if (i == 0) return false;
+    size_t j = i;
+    if (t.substr(0, i) != "Array") {
+        if (t.substr(j, 7) != " Object") return false;
+        j += 7;
+    }
+    while (j < t.size() && IsSpace(t[j])) ++j;
+    return j < t.size() && t[j] == '(' && t.find("=>") != npos;
+}
+
+// Just after the closing quote of the string starting at t[i], or npos.
+// shortcut: var_dump doesn't escape quotes inside its strings, so one holding a quote isn't read; count its length if that matters.
+size_t StringEnd(std::string_view t, size_t i) {
+    for (size_t k = i + 1; k < t.size(); ++k) {
+        if (t[k] == '\\') ++k;
+        else if (t[k] == t[i]) return k + 1;
+    }
+    return npos;
+}
+
+struct DumpGroup;
+struct DumpPart {
+    std::string text;
+    std::vector<DumpGroup> group;  // one group, or none for text
+    size_t at = 0;                 // where it starts in the text
+};
+struct DumpItem {
+    std::vector<DumpPart> parts;
+    bool comma = false;  // a comma after it
+};
+struct DumpGroup {
+    char open = 0, close = 0;
+    bool padded = false;  // a space inside the brackets, as Node writes { a: 1 }
+    std::vector<DumpItem> items;
+};
+
+bool Empty(const DumpItem& item) { return item.parts.empty(); }
+
+// Reads a dump into groups of items: items are split at commas, and before PHP's "[key] =>".
+struct DumpReader {
+    std::string_view t;
+    bool strings = true;
+    size_t i = 0;
+    bool ok = true;
+
+    // Text, with each run of whitespace made one space (`raw` keeps a string or key as it is).
+    static void Add(DumpItem& item, std::string_view s, bool raw, size_t at) {
+        if (item.parts.empty() || !item.parts.back().group.empty()) {
+            if (!raw && IsSpace(s[0]) && item.parts.empty()) return;
+            item.parts.emplace_back();
+            item.parts.back().at = at;
+        }
+        std::string& text = item.parts.back().text;
+        if (raw) {
+            text.append(s);
+        } else if (!IsSpace(s[0])) {
+            text += s[0];
+        } else if (text.empty() || text.back() != ' ') {
+            text += ' ';
+        }
+    }
+
+    // Just after the "]" of a PHP key, "[name] =>" or ["name"]=>, starting at t[at]; npos if it isn't one.
+    size_t KeyEnd(size_t at) const {
+        size_t k = at + 1;
+        while (k < t.size() && t[k] != ']' && t[k] != '\n' && !IsOpener(t[k])) {
+            if (strings && (t[k] == '"' || t[k] == '\'')) {
+                k = StringEnd(t, k);
+                if (k == npos) return npos;
+            } else {
+                ++k;
+            }
+        }
+        if (k >= t.size() || t[k] != ']') return npos;
+        size_t m = k + 1;
+        while (m < t.size() && IsSpace(t[m])) ++m;
+        return t.substr(m, 2) == "=>" ? k + 1 : npos;
+    }
+
+    std::vector<DumpItem> Items(char close, int depth) {
+        if (depth > kMaxDepth) {
+            ok = false;
+            return {};
+        }
+        std::vector<DumpItem> items(1);
+        bool closed = false;
+        while (ok && i < t.size()) {
+            const char c = t[i];
+            if (close && c == close) {
+                ++i;
+                closed = true;
+                break;
+            }
+            if (c == ')' || c == ']' || c == '}') {
+                ok = false;  // a closing bracket that doesn't match
+                break;
+            }
+            if (strings && (c == '\'' || c == '"')) {
+                const size_t end = StringEnd(t, i);
+                if (end == npos) {
+                    ok = false;
+                    break;
+                }
+                Add(items.back(), t.substr(i, end - i), true, i);
+                i = end;
+            } else if (c == ',' && close) {
+                items.back().comma = true;
+                items.emplace_back();
+                ++i;
+            } else if (const size_t key = c == '[' ? KeyEnd(i) : npos; key != npos) {
+                if (!Empty(items.back())) items.emplace_back();
+                Add(items.back(), t.substr(i, key - i), true, i);
+                i = key;
+            } else if (IsOpener(c)) {
+                DumpGroup g;
+                const size_t at = i;
+                g.open = c;
+                g.close = CloserOf(c);
+                ++i;
+                g.padded = i < t.size() && IsSpace(t[i]);
+                g.items = Items(g.close, depth + 1);
+                items.back().parts.push_back(DumpPart{{}, {std::move(g)}, at});
+            } else {
+                Add(items.back(), t.substr(i, 1), false, i);
+                ++i;
+            }
+        }
+        if (close && !closed) ok = false;
+        while (!items.empty() && Empty(items.back())) items.pop_back();  // after a trailing comma
+        return items;
+    }
+};
+
+std::string TrimEnd(std::string s) {
+    while (!s.empty() && s.back() == ' ') s.pop_back();
+    return s;
+}
+
+std::string Flat(const DumpGroup& g);
+std::string FlatItem(const DumpItem& item) {
+    std::string s;
+    for (const DumpPart& p : item.parts) s += p.group.empty() ? p.text : Flat(p.group[0]);
+    return TrimEnd(std::move(s));
+}
+
+std::string Flat(const DumpGroup& g) {
+    if (g.items.empty()) return std::string{g.open, g.close};
+    std::string s(1, g.open);
+    if (g.padded) s += ' ';
+    for (size_t k = 0; k < g.items.size(); ++k) {
+        s += FlatItem(g.items[k]);
+        if (g.items[k].comma) s += k + 1 < g.items.size() ? ", " : ",";
+        else if (k + 1 < g.items.size()) s += ' ';
+    }
+    if (g.padded) s += ' ';
+    return s + g.close;
+}
+
+constexpr size_t kDumpWidth = 72;  // a group that fits stays on one line, as Python's pprint keeps them
+
+std::string RenderGroup(const DumpGroup& g, size_t indent);
+std::string RenderItem(const DumpItem& item, size_t indent) {
+    std::string s;
+    for (const DumpPart& p : item.parts) s += p.group.empty() ? p.text : RenderGroup(p.group[0], indent);
+    return TrimEnd(std::move(s));
+}
+
+std::string RenderGroup(const DumpGroup& g, size_t indent) {
+    std::string flat = Flat(g);
+    if (indent + flat.size() <= kDumpWidth) return flat;
+    std::string s(1, g.open);
+    s += '\n';
+    for (const DumpItem& item : g.items) {
+        s += std::string(indent + 2, ' ') + RenderItem(item, indent + 2);
+        if (item.comma) s += ',';
+        s += '\n';
+    }
+    return s + std::string(indent, ' ') + g.close;
+}
+
+bool StartsWith(std::string_view s, std::string_view prefix) { return s.substr(0, prefix.size()) == prefix; }
+
+}  // namespace
+
+bool ReadDump(std::string_view text, std::string& language) {
+    const std::string t = Trim(text);
+    if (t.empty()) return false;
+    const bool printR = PrintR(t);
+    DumpReader reader{t, !printR};
+    const std::vector<DumpItem> root = reader.Items(0, 0);
+    // One value: a little text (a class name, a count) and then brackets, ending the text.
+    if (!reader.ok || root.size() != 1 || root[0].parts.back().group.empty()) return false;
+    size_t lead = 0;
+    for (const DumpPart& p : root[0].parts) lead += p.text.size();
+    // and the brackets start on its first line (print_r's "Array" has its own), so a command before isn't read too
+    if (lead > 40 || (!printR && t.find('\n') < root[0].parts.back().at)) return false;
+    const DumpGroup& main = root[0].parts.back().group[0];  // the main brackets, after Map(2) or array(3)
+    if (printR || StartsWith(t, "array(") || StartsWith(t, "array (") || StartsWith(t, "object(") ||
+        StartsWith(t, "(object) array(") || t.find("::__set_state(") != npos) {
+        language = "php";
+        return true;
+    }
+    // What Python and Node write that JSON doesn't. Strong signs settle it; else single quotes are Python's.
+    bool python = false, js = main.padded, quotes = false;
+    char before = 0;  // the last character outside strings, for Node's unquoted keys
+    for (size_t k = 0; k < t.size();) {
+        const char c = t[k];
+        if (c == '\'' || c == '"') {
+            quotes = quotes || c == '\'';
+            k = StringEnd(t, k);
+            before = c;
+            continue;
+        }
+        if (IsWordChar(c)) {
+            size_t e = k;
+            while (e < t.size() && IsWordChar(t[e])) ++e;
+            const std::string_view word(t.data() + k, e - k);
+            if (word == "None" || word == "True" || word == "False") python = true;
+            if (word == "undefined" || word == "null" || word == "true" || word == "false") js = true;
+            if (e < t.size() && t[e] == ':' && (before == '{' || before == ',') && !std::isdigit(static_cast<unsigned char>(c))) js = true;
+            k = e;
+            before = 'a';
+            continue;
+        }
+        const std::string_view rest = std::string_view(t).substr(k);
+        if (StartsWith(rest, "[Object]") || StartsWith(rest, "[Array]") || StartsWith(rest, "[Function") ||
+            StartsWith(rest, "[Circular") || StartsWith(rest, "[class") || StartsWith(rest, "[Getter"))
+            js = true;
+        if (!IsSpace(c)) before = c;
+        ++k;
+    }
+    if (!python && !js) python = quotes;
+    if (python && js) python = !main.padded;  // Node pads its brackets: { a: 1 }, Python doesn't
+    if (!python && !js) return false;
+    language = python ? "python" : "js";
+    return true;
+}
+
+std::string PrettyDump(std::string_view text, const std::string& language) {
+    const std::string t = Trim(text);
+    DumpReader reader{t, !(language == "php" && PrintR(t))};
+    const std::vector<DumpItem> root = reader.Items(0, 0);
+    if (!reader.ok) return t;
+    std::string out;
+    for (const DumpItem& item : root) out += (out.empty() ? "" : "\n") + RenderItem(item, 0);
+    return out;
+}
+
 namespace {
 // Text that is one fenced code block and nothing else: "```yaml", the code, and "```" (left off when the selection
 // stops short of it). Gives the code inside and the fence's language, in lower case.
@@ -1273,6 +1533,33 @@ Parsed Detect(std::string_view text, Format forced) {
         }
         return false;
     };
+    auto tryDump = [&](std::string_view text) {
+        if (!ReadDump(text, r.language)) return false;
+        r.source = Trim(text);
+        r.format = Format::Dump;
+        return true;
+    };
+    // As around(), but a dump is often one line, after a prompt and the command that printed it.
+    auto aroundDump = [&] {
+        if (tryDump(trimmed)) return true;
+        if (allLines.size() > 50000) return false;
+        for (size_t front = 0; front <= 3; ++front) {
+            for (size_t back = 0; back <= 3; ++back) {
+                if (front + back == 0 || front + back >= allLines.size()) continue;
+                std::string part;
+                for (size_t k = front; k < allLines.size() - back; ++k) {
+                    part.append(allLines[k]);
+                    part += '\n';
+                }
+                if (tryDump(part)) {
+                    r.skippedBefore = front;
+                    r.skippedAfter = back;
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
     auto tryDelimited = [&](std::string_view text) {
         size_t bestColumns = 0;
         for (char d : {',', '\t', ';', '|'}) {
@@ -1340,8 +1627,9 @@ Parsed Detect(std::string_view text, Format forced) {
         case Format::Delimited: around(tryDelimited); break;
         case Format::Columns: around(tryColumns); break;
         case Format::Markdown: tryMarkdown(trimmed, false, true); break;
+        case Format::Dump: aroundDump(); break;
         default:
-            tryJson() || around(tryDelimited) || tryMarkdown(trimmed, true) ||
+            tryJson() || aroundDump() || around(tryDelimited) || tryMarkdown(trimmed, true) ||
                 around([&](std::string_view t) { return tryYaml(t, true); }) || tryMarkdown(trimmed, false) ||
                 around(tryColumns);
     }
@@ -1368,6 +1656,7 @@ std::string ToJson(const Node& node, int indent) {
 
 std::string Pretty(const Parsed& parsed) {
     if (parsed.format == Format::Json) return ToJson(parsed.tree, 2);
+    if (parsed.format == Format::Dump) return PrettyDump(parsed.source, parsed.language);
     if (parsed.format != Format::JsonLines) return {};
     std::string out;
     for (const Node& line : parsed.tree.children) out += ToJson(line, 2) + "\n";
@@ -1399,6 +1688,7 @@ const char* FormatName(Format f) {
         case Format::Yaml: return "YAML";
         case Format::Delimited: return "CSV";
         case Format::Columns: return "Columns";
+        case Format::Dump: return "Variable dump";
         case Format::Markdown: return "Markdown";
         default: return "Nothing recognised";
     }

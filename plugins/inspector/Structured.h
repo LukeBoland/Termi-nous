@@ -25,7 +25,7 @@ struct Table {
     std::vector<std::vector<std::string>> rows;  // each as long as the header
 };
 
-enum class Format { None, Json, JsonLines, Yaml, Delimited, Columns, Markdown };
+enum class Format { None, Json, JsonLines, Yaml, Delimited, Columns, Markdown, Dump };
 
 struct Parsed {
     Format format = Format::None;
@@ -37,6 +37,7 @@ struct Parsed {
     size_t skippedBefore = 0, skippedAfter = 0;  // lines of other text around the JSON found
     std::string fence;  // read from inside one fenced code block: its language, or "code"
     std::string source;  // the text read as the format (without other text around it, or the fence)
+    std::string language;  // a variable dump's: "python", "js" or "php"
 };
 
 // Strict JSON. `consumed` is where the value ends (after it, only whitespace is checked by ParseJson's callers).
@@ -62,14 +63,22 @@ bool ParseMarkdown(std::string_view text, Node& out, MarkdownSigns* signs = null
 // An array of objects as a table: a column for each key, in the order first seen.
 bool TableFromArray(const Node& array, Table& out);
 
-// What the text is, trying JSON, JSON Lines, delimited tables, YAML and then column tables, or `forced` only.
+// A variable dump: Python's repr, Node's console.log (util.inspect), or PHP's print_r, var_dump or var_export.
+// One value that JSON doesn't read, with something only those write (None, undefined, unquoted keys, =>...).
+bool ReadDump(std::string_view text, std::string& language);
+// A dump laid out: each bracket that doesn't fit in 72 columns opens a line per item, indented by two spaces.
+std::string PrettyDump(std::string_view text, const std::string& language);
+
+// What the text is, trying JSON, JSON Lines, variable dumps, delimited tables, YAML and then column tables, or
+// `forced` only.
 Parsed Detect(std::string_view text, Format forced = Format::None);
 
 // jq's path to a node from the top: ".items[2].name", with ."odd key" where needed.
 std::string PathStep(const Node& parent, size_t index);
 // A node as JSON: compact, or indented by `indent` spaces.
 std::string ToJson(const Node& node, int indent = 2);
-// JSON indented by two spaces (JSON Lines: each line's value, one after another); "" for other formats.
+// JSON indented by two spaces (JSON Lines: each line's value, one after another), or a dump laid out; "" for
+// other formats.
 std::string Pretty(const Parsed& parsed);
 // A scalar's text, or a container as JSON.
 std::string ValueText(const Node& node);
