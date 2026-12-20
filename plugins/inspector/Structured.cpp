@@ -1286,16 +1286,24 @@ std::string Flat(const DumpGroup& g) {
 
 constexpr size_t kDumpWidth = 72;  // a group that fits stays on one line, as Python's pprint keeps them
 
-std::string RenderGroup(const DumpGroup& g, size_t indent);
+// `column`: where the group starts on its line, after the key or name before it.
+std::string RenderGroup(const DumpGroup& g, size_t indent, size_t column);
 std::string RenderItem(const DumpItem& item, size_t indent) {
     std::string s;
-    for (const DumpPart& p : item.parts) s += p.group.empty() ? p.text : RenderGroup(p.group[0], indent);
+    for (const DumpPart& p : item.parts) {
+        if (p.group.empty()) {
+            s += p.text;
+            continue;
+        }
+        const size_t lineStart = s.rfind('\n');
+        s += RenderGroup(p.group[0], indent, lineStart == npos ? indent + s.size() : s.size() - lineStart - 1);
+    }
     return TrimEnd(std::move(s));
 }
 
-std::string RenderGroup(const DumpGroup& g, size_t indent) {
+std::string RenderGroup(const DumpGroup& g, size_t indent, size_t column) {
     std::string flat = Flat(g);
-    if (indent + flat.size() <= kDumpWidth) return flat;
+    if (column + flat.size() + 1 <= kDumpWidth) return flat;  // + 1 for a comma after it
     std::string s(1, g.open);
     s += '\n';
     for (const DumpItem& item : g.items) {
@@ -1447,11 +1455,14 @@ Parsed Detect(std::string_view text, Format forced) {
         if (!r.hasTable) look(r.tree, "", 0);
         return true;
     };
-    auto tryJson = [&] {
+    // `among`: also JSON among other text. Under Any format that is tried after dumps, whose lines (print_r's
+    // "[1] => 443") would read as JSON arrays.
+    auto tryJson = [&](bool among) {
         if (ParseJson(trimmed, r.tree)) {
             r.source = trimmed;
             return finishTree(Format::Json);
         }
+        if (!among) return false;
         // JSON found among other text, such as a prompt before it: the biggest value starting a line.
         const auto lines = SplitLines(trimmed);
         size_t offset = 0, bestStart = 0, bestEnd = 0, coveredTo = 0;
@@ -1534,7 +1545,8 @@ Parsed Detect(std::string_view text, Format forced) {
         return false;
     };
     auto tryDump = [&](std::string_view text) {
-        if (!ReadDump(text, r.language)) return false;
+        Node json;
+        if (ParseJson(Trim(text), json) || !ReadDump(text, r.language)) return false;  // JSON with true or null in it
         r.source = Trim(text);
         r.format = Format::Dump;
         return true;
@@ -1622,14 +1634,14 @@ Parsed Detect(std::string_view text, Format forced) {
     };
     switch (forced) {
         case Format::Json:
-        case Format::JsonLines: tryJson(); break;
+        case Format::JsonLines: tryJson(true); break;
         case Format::Yaml: around([&](std::string_view t) { return tryYaml(t, false); }); break;
         case Format::Delimited: around(tryDelimited); break;
         case Format::Columns: around(tryColumns); break;
         case Format::Markdown: tryMarkdown(trimmed, false, true); break;
         case Format::Dump: aroundDump(); break;
         default:
-            tryJson() || aroundDump() || around(tryDelimited) || tryMarkdown(trimmed, true) ||
+            tryJson(false) || aroundDump() || tryJson(true) || around(tryDelimited) || tryMarkdown(trimmed, true) ||
                 around([&](std::string_view t) { return tryYaml(t, true); }) || tryMarkdown(trimmed, false) ||
                 around(tryColumns);
     }

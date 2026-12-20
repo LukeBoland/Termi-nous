@@ -4837,6 +4837,16 @@ static void TestInspector() {
         CHECK(!ReadDump("hello (world)", lang) && !ReadDump("{'a': [1, 2}", lang) && !ReadDump("(1, 2)", lang));
         CHECK(Detect("{\"a\": null}").format == Format::Json);
         CHECK(Detect(std::string(300, '[')).format != Format::Dump);
+        // PHP's lines such as "[1] => 443" aren't taken for JSON; JSON with true in it, after a prompt, stays JSON.
+        p = Detect("C:\\> php -r \"print_r($a);\"\nArray\n(\n    [name] => web\n    [ports] => Array\n        (\n            [0] => 80\n            [1] => 443\n        )\n\n)\nC:\\>");
+        CHECK(p.format == Format::Dump && p.language == "php" && p.skippedBefore == 1 && p.skippedAfter == 1);
+        p = Detect(varDump);
+        CHECK(p.format == Format::Dump && p.language == "php");
+        // A bracket that would fit alone, but not after its key, opens lines.
+        CHECK(PrettyDump("{'a-rather-long-key-name-here': {'DEBUG': True, 'PATH': '/usr/bin:/bin:/usr/local'}}", "python") ==
+              "{\n  'a-rather-long-key-name-here': {\n    'DEBUG': True,\n    'PATH': '/usr/bin:/bin:/usr/local'\n  }\n}");
+        p = Detect("PS C:\\> get-thing\n{\"a\": true, \"b\": [1, 2]}\nPS C:\\> ");
+        CHECK(p.format == Format::Json && p.skippedBefore == 1);
     }
     p = Detect("a,b\n1,2\n");
     CHECK(p.format == Format::Delimited && p.delimiter == ',');
