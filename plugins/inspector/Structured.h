@@ -69,6 +69,8 @@ Parsed Detect(std::string_view text, Format forced = Format::None);
 std::string PathStep(const Node& parent, size_t index);
 // A node as JSON: compact, or indented by `indent` spaces.
 std::string ToJson(const Node& node, int indent = 2);
+// JSON indented by two spaces (JSON Lines: each line's value, one after another); "" for other formats.
+std::string Pretty(const Parsed& parsed);
 // A scalar's text, or a container as JSON.
 std::string ValueText(const Node& node);
 // One line for a tree: "name: "web"", "count: 3", "spec {4}", "items [12]", "[0] {3}".

@@ -144,6 +144,8 @@ In the text:
 - Select with the mouse or `Shift` and the arrows; `Ctrl+C` copies what is selected, and `Ctrl+A` selects it all.
 - Right-click (or press `Shift+F10` or the menu key, for the menu at the caret) for *Copy*, *Select all*, *Copy as HTML* (Markdown only: the text turned into HTML as the CommonMark specification writes it, to paste into a page or a mail) and *Copy Markdown* (the Markdown as it was read), or *Copy all text* for other formats (the code as it was read).
 
+For JSON and JSON Lines the text menu also has *Pretty-print*: it shows the JSON indented by two spaces, one value or item a line (each JSON Lines value on its own), with keys in their order and numbers as written. Choose it again to see the text as it was read. It stays on for other JSON until Termi-nous closes. *Copy all text* still copies the text as it was read; select all and copy for the indented text.
+
 ### Closing and reading again
 
 *Refresh* (or `Alt+R`) reads the text again. `Esc`, the close button (`✕`) or *Close the Output Inspector* in the command palette puts the panel away and gives the keyboard back to the terminal. `Tab` moves between the panel's controls. The mouse wheel scrolls the tree or table under the pointer.

@@ -34,7 +34,7 @@ constexpr size_t kMaxChildrenShown = 20000;  // in one level of the tree; the re
 constexpr size_t kMaxFilteredItems = 5000;
 
 enum : int { kIdSource = 100, kIdFormat, kIdView, kIdRefresh, kIdClose, kIdFilter, kIdTree, kIdList, kIdStatus, kIdText };
-enum : UINT { kCopyValue = 1, kCopyPath, kCopyJson, kCopyRows, kCopyRowsCsv, kCopySelection, kSelectAll, kCopyHtml, kCopySource };
+enum : UINT { kCopyValue = 1, kCopyPath, kCopyJson, kCopyRows, kCopyRowsCsv, kCopySelection, kSelectAll, kCopyHtml, kCopySource, kPretty };
 
 enum class View { Tree, Table, Text };
 const wchar_t* const kViewNames[] = {L"Tree", L"Table", L"Text"};
@@ -449,10 +449,13 @@ void MarkMatches() {
     if (first >= 0) SendMessageW(g_text_, EM_SCROLLCARET, 0, 0);  // the first match in view, even without the focus
 }
 
+bool g_pretty = false;  // the text view's Pretty-print, for JSON; kept while Termi-nous runs
+
 void FillText() {
     const rtf::Style style = TextStyle();
+    const std::string pretty = g_pretty ? Pretty(g_parsed) : std::string();
     const std::string text = g_parsed.format == Format::Markdown ? rtf::FromMarkdown(md::Parse(g_parsed.source), style)
-                                                                  : rtf::FromCode(g_parsed.source, CodeLanguage(), style);
+                                                                  : rtf::FromCode(pretty.empty() ? g_parsed.source : pretty, CodeLanguage(), style);
     const LRESULT firstLine = SendMessageW(g_text_, EM_GETFIRSTVISIBLELINE, 0, 0);
     SendMessageW(g_text_, WM_SETREDRAW, FALSE, 0);
     // Markdown wraps to the panel; code keeps its lines, with a scroll bar across.
@@ -675,6 +678,10 @@ void ShowTextMenu(POINT at) {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     if (g_parsed.format == Format::Markdown) AppendMenuW(menu, MF_STRING, kCopyHtml, L"Copy as HTML");
     AppendMenuW(menu, MF_STRING, kCopySource, g_parsed.format == Format::Markdown ? L"Copy Markdown" : L"Copy all text");
+    if (g_parsed.format == Format::Json || g_parsed.format == Format::JsonLines) {
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING | (g_pretty ? MF_CHECKED : 0), kPretty, L"Pretty-print");
+    }
     const UINT chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, g_panel, nullptr);
     DestroyMenu(menu);
     switch (chosen) {
@@ -686,6 +693,10 @@ void ShowTextMenu(POINT at) {
         }
         case kCopyHtml: CopyText(md::ToHtml(md::Parse(g_parsed.source))); break;
         case kCopySource: CopyText(g_parsed.source); break;
+        case kPretty:
+            g_pretty = !g_pretty;
+            FillText();
+            break;
         default: break;
     }
 }

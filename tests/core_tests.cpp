@@ -4798,6 +4798,9 @@ static void TestInspector() {
     CHECK(p.format == Format::Json && p.hasTable && p.table.header.size() == 3 && p.table.rows.size() == 2 && p.table.rows[1][2] == "true");
     p = Detect("{\"a\": 1}\n{\"a\": 2}\n{\"a\": 3}\n");
     CHECK(p.format == Format::JsonLines && p.tree.children.size() == 3 && p.hasTable);
+    CHECK(Pretty(p) == "{\n  \"a\": 1\n}\n{\n  \"a\": 2\n}\n{\n  \"a\": 3\n}\n");
+    CHECK(Pretty(Detect("{\"b\":[1,2.50],\"c\":null}")) == "{\n  \"b\": [\n    1,\n    2.50\n  ],\n  \"c\": null\n}");
+    CHECK(Pretty(Detect("a,b\n1,2\n")).empty());
     p = Detect("a,b\n1,2\n");
     CHECK(p.format == Format::Delimited && p.delimiter == ',');
     p = Detect("a\tb\tc\n1\t2\t3\n");

@@ -1366,6 +1366,14 @@ std::string ToJson(const Node& node, int indent) {
     return out;
 }
 
+std::string Pretty(const Parsed& parsed) {
+    if (parsed.format == Format::Json) return ToJson(parsed.tree, 2);
+    if (parsed.format != Format::JsonLines) return {};
+    std::string out;
+    for (const Node& line : parsed.tree.children) out += ToJson(line, 2) + "\n";
+    return out;
+}
+
 std::string ValueText(const Node& node) { return node.IsContainer() ? ToJson(node, 0) : node.kind == Node::Null ? "null" : node.value; }
 
 std::string Label(const Node& node, const std::string& name) {
