@@ -7,10 +7,12 @@
 #   - focus reports (mode 1004) in a detached window: in as it comes to the front, out as it leaves it. This takes the
 #     focus for a second or two, once the PC has been idle for 3 s (skipped if it isn't within a minute);
 #   - files dropped (WM_DROPFILES, as Explorer's drop arrives): in Command Prompt, two with spaces, one with a path of
-#     over 260 characters; in the same detached window; and in WSL, translated to /mnt/c, one with a $ in its name.
+#     over 260 characters; in the same detached window; and in WSL, translated to /mnt/c, one with a $ in its name, there
+#     and in a detached window; and names with a $ and quotes, straight and curly, in PowerShell and Git Bash.
 #
 #   python tests\live_programs_drops_test.py
 import ctypes
+import functools
 import os
 import shutil
 import struct
@@ -77,6 +79,22 @@ def main():
     def read(path, seconds=6.0):
         return (wait_until(lambda: os.path.exists(path) and open(path, 'rb').read(), seconds) or b'')
 
+    def post_text(window, text):
+        for ch in text.rstrip('\r'):
+            user32.PostMessageW(window, WM_CHAR, ord(ch), 1)
+            time.sleep(0.005)
+        if text.endswith('\r'):
+            user32.PostMessageW(window, WM_KEYDOWN, VK_RETURN, 0x001C0001)
+            user32.PostMessageW(window, WM_KEYUP, VK_RETURN, 0xC01C0001)
+            time.sleep(0.8)
+
+    def dropped(hwnd, paths, name, type_text):
+        out = os.path.join(OUT, name)
+        type_text('echo ')
+        drop(hwnd, paths)
+        type_text(' > "%s"\r' % out)
+        return read(out).decode('utf-8', 'replace').strip()
+
     me = os.path.abspath(__file__)
     shutil.rmtree(OUT, ignore_errors=True)
     os.makedirs(OUT)
@@ -124,13 +142,6 @@ def main():
             t.press(0x51, [], 1.0)
 
             # Dropped files. The names needn't exist: what is typed is checked.
-            def dropped(hwnd, paths, name, type_text):
-                out = os.path.join(OUT, name)
-                type_text('echo ')
-                drop(hwnd, paths)
-                type_text(' > "%s"\r' % out)
-                return read(out).decode('utf-8', 'replace').strip()
-
             def typed(text):
                 t.send_text(text.rstrip('\r'))
                 if text.endswith('\r'):
@@ -152,15 +163,7 @@ def main():
             if windows:
                 window = windows[0]
 
-                def there(text):
-                    for ch in text.rstrip('\r'):
-                        user32.PostMessageW(window, WM_CHAR, ord(ch), 1)
-                        time.sleep(0.005)
-                    if text.endswith('\r'):
-                        user32.PostMessageW(window, WM_KEYDOWN, VK_RETURN, 0x001C0001)
-                        user32.PostMessageW(window, WM_KEYUP, VK_RETURN, 0xC01C0001)
-                        time.sleep(0.8)
-
+                there = functools.partial(post_text, window)
                 got = dropped(window, two, 'detached.txt', there)
                 t.check(got == '"%s" "%s"' % tuple(two), 'files dropped on a detached window', repr(got))
                 if wait_until(lambda: idle_seconds() > 3, 60.0):
@@ -205,6 +208,33 @@ def main():
             got = wsl([r'C:\cost $HOME.txt'], 'wsl-dollar.txt')
             t.check(got == ['/mnt/c/cost $HOME.txt'], 'WSL: a $ in a dropped name is kept, not expanded by the shell',
                     repr(got))
+            run_palette(t, 'Split Pane Right', wait=4.0)
+            run_palette(t, 'Detach Active Pane into New Window', wait=1.5)
+            windows = wait_until(find_detached_windows, 6.0)
+            t.check(bool(windows), 'WSL: a detached window opened')
+            if windows:
+                got = dropped(windows[0], [r'C:\cost $HOME.txt'], 'wsl-detached.txt',
+                              lambda text: post_text(windows[0], text.replace(OUT + '\\', mnt + '/')))
+                t.check(got == '/mnt/c/cost $HOME.txt', 'and in a detached window', repr(got))
+        failures += t.failures
+
+        names = ['C:\\cost $HOME.txt', "C:\\it's $HOME.txt", 'C:\\it\u2019s $HOME.txt']
+        with Live(tabs=[pane('Windows PowerShell')], start_wait=6) as t:
+            for i, name in enumerate(names):
+                out = os.path.join(OUT, 'ps%d.txt' % i)
+                t.send_text("Set-Content -Encoding UTF8 -LiteralPath '%s' -Value " % out)
+                drop(t.hwnd, [name])
+                t.run('', wait=1.0)
+                got = read(out).decode('utf-8-sig', 'replace').strip()
+                t.check(got == name, 'PowerShell: %s dropped is typed as it is' % ascii(name), ascii(got))
+        failures += t.failures
+        with Live(tabs=[pane('Git Bash')], start_wait=6) as t:
+            for i, name in enumerate(names):
+                t.send_text("printf '%s\\n' ")
+                drop(t.hwnd, [name])
+                t.run(' > "/c%s/bash%d.txt"' % (OUT[2:].replace('\\', '/'), i), wait=1.0)
+                got = read(os.path.join(OUT, 'bash%d.txt' % i)).decode('utf-8', 'replace').strip()
+                t.check(got == '/c/' + name[3:], 'Git Bash: %s dropped is typed as a /c path' % ascii(name), ascii(got))
         return failures + t.failures
     finally:
         time.sleep(0.5)

@@ -745,8 +745,8 @@ void AppWindow::CreateElevatedTab(ElevatedShell shell, const std::string& target
     profile.name = name;
     profile.type = ProfileType::Local;
     profile.kind = "local";
-    // What runs elevated is fixed by Elevated.cpp; this only decides the section.
-    profile.commandLine = choice ? choice->program : fromPlugin->plugin.empty() ? "pwsh.exe" : "";
+    // What runs elevated is fixed by Elevated.cpp; this only decides the section and how paths are typed.
+    profile.commandLine = choice ? choice->program : fromPlugin->plugin.empty() ? "pwsh.exe" : fromPlugin->commandLine;
     profile.section = choice ? "" : fromPlugin->section;
     profile.plugin.clear();
     profile.startupCommand.clear();
@@ -3185,6 +3185,7 @@ void AppWindow::ShowToastNotification(const std::string& title, const std::strin
 
 void AppWindow::HandleFileDrop(HDROP hDrop) {
     PaneSession* p = ActivePane();
+    const auto shell = p ? filesearch::ShellOf(p->profile().kind, p->profile().commandLine) : filesearch::ShellKind::Other;
     UINT count = DragQueryFileW(hDrop, 0xFFFFFFFF, nullptr, 0);
     std::string combined;
     for (UINT i = 0; i < count; ++i) {
@@ -3193,8 +3194,7 @@ void AppWindow::HandleFileDrop(HDROP hDrop) {
         if (path.empty()) continue;
         const std::string utf8 = WideToUtf8(path);
         if (!combined.empty()) combined += ' ';
-        if (p && p->profile().kind == "wsl") combined += filesearch::PathForShell(utf8, filesearch::ShellKind::Wsl);
-        else combined += "\"" + utf8 + "\"";
+        combined += filesearch::DroppedPath(utf8, shell);
     }
     DragFinish(hDrop);
     if (!combined.empty()) SendToActiveOrBroadcast(combined);

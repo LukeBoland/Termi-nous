@@ -27,12 +27,15 @@ std::string PosixPath(const std::string& windowsPath, const std::string& prefix)
     return out + rest;
 }
 
-// Single quotes for POSIX shells and PowerShell, with the quote itself escaped as each wants.
+// Single quotes for POSIX shells and PowerShell, with the quote itself escaped as each wants. PowerShell takes the
+// curly ones (U+2018 to U+201B) for quotes too.
 std::string SingleQuoted(const std::string& s, bool powerShell) {
     std::string out = "'";
-    for (char c : s) {
-        if (c == '\'') out += powerShell ? "''" : "'\\''";
-        else out += c;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '\'') out += powerShell ? "''" : "'\\''";
+        else out += s[i];
+        if (powerShell && i >= 2 && s[i - 2] == '\xE2' && s[i - 1] == '\x80' && s[i] >= '\x98' && s[i] <= '\x9B')
+            out += s.substr(i - 2, 3);
     }
     return out + "'";
 }
@@ -71,6 +74,12 @@ std::string PathForShell(const std::string& windowsPath, ShellKind shell) {
             return plain ? windowsPath : "\"" + windowsPath + "\"";
         }
     }
+}
+
+std::string DroppedPath(const std::string& windowsPath, ShellKind shell) {
+    // cmd and programs that aren't shells: always in double quotes, which cmd also needs round names it would act on.
+    if (shell == ShellKind::Cmd || shell == ShellKind::Other) return "\"" + windowsPath + "\"";
+    return PathForShell(windowsPath, shell);
 }
 
 std::string CdCommand(const std::string& windowsFolder, ShellKind shell) {

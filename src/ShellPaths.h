@@ -14,6 +14,9 @@ ShellKind ShellOf(const std::string& kind, const std::string& commandLine);
 // Bash, and quoted if it has spaces or characters the shell would act on.
 std::string PathForShell(const std::string& windowsPath, ShellKind shell);
 
+// The same for a file dropped on the session, which cmd and anything unknown get in double quotes whatever its name.
+std::string DroppedPath(const std::string& windowsPath, ShellKind shell);
+
 // The command that changes to `windowsFolder` in that shell.
 std::string CdCommand(const std::string& windowsFolder, ShellKind shell);
 

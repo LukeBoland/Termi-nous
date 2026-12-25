@@ -6611,6 +6611,10 @@ static void TestShellPaths() {
     CHECK(PathForShell("C:\\work\\a.txt", ShellKind::Cmd) == "C:\\work\\a.txt");
     CHECK(PathForShell("C:\\A & B\\x", ShellKind::Cmd) == "\"C:\\A & B\\x\"");
     CHECK(PathForShell("\\\\server\\share\\x", ShellKind::Wsl) == "//server/share/x");
+    CHECK(PathForShell("C:\\it\xE2\x80\x99s", ShellKind::PowerShell) == "'C:\\it\xE2\x80\x99\xE2\x80\x99s'");
+    CHECK(DroppedPath("C:\\cost $HOME.txt", ShellKind::PowerShell) == "'C:\\cost $HOME.txt'");
+    CHECK(DroppedPath("C:\\cost $HOME.txt", ShellKind::GitBash) == "'/c/cost $HOME.txt'");
+    CHECK(DroppedPath("C:\\two.txt", ShellKind::Cmd) == "\"C:\\two.txt\"" && DroppedPath("C:\\two.txt", ShellKind::Other) == "\"C:\\two.txt\"");
     CHECK(CdCommand("D:\\src", ShellKind::Cmd) == "cd /d D:\\src");
     CHECK(CdCommand("D:\\my src", ShellKind::Wsl) == "cd '/mnt/d/my src'");
     CHECK(CdCommand("D:\\src", ShellKind::PowerShell) == "cd D:\\src");

@@ -628,7 +628,7 @@ void DetachedWindow::HandleFileDrop(HDROP hDrop) {
         DragFinish(hDrop);
         return;
     }
-    const bool isWsl = (pane->profile().kind == "wsl");
+    const auto shell = filesearch::ShellOf(pane->profile().kind, pane->profile().commandLine);
     const UINT count = DragQueryFileW(hDrop, 0xFFFFFFFF, nullptr, 0);
     std::string combined;
     for (UINT i = 0; i < count; ++i) {
@@ -638,7 +638,7 @@ void DetachedWindow::HandleFileDrop(HDROP hDrop) {
         buf.resize(len);
         const std::string utf8 = WideToUtf8(buf);
         if (!combined.empty()) combined += ' ';
-        combined += isWsl ? filesearch::PathForShell(utf8, filesearch::ShellKind::Wsl) : ("\"" + utf8 + "\"");
+        combined += filesearch::DroppedPath(utf8, shell);
     }
     DragFinish(hDrop);
     if (!combined.empty()) {

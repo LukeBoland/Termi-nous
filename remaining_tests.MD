@@ -6,8 +6,6 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 
 ## Found on 2026-12-25, still open
 
-- [ ] **To decide:** a `$` in the name of a file dropped on a PowerShell or Git Bash session is expanded by the shell too (by the code, not tried): only WSL's names go in single quotes. `PathForShell` already quotes for both, but would drop the quotes round plain names and give Git Bash `/c/...` paths.
-- [ ] **A `$` in the name of a file dropped on a WSL session in a detached window:** the same code as the main panel's, which passes live; not tried there.
 - [ ] **To decide:** a timezone such as `Nowhere/Atall` is accepted in the Web Consoles editor, as anything shaped like an IANA name is.
 - [ ] **On the test PC only:** `out/build/windows-x64-asan/plugins/homeassistant.dll`, left from before Web Consoles, makes `plugin_contract_tests` fail there. Without it: 7417 checks, 0 failed.
 
