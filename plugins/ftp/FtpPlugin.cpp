@@ -723,7 +723,7 @@ bool EditSite(int index) {
                     MessageBoxW(hwnd, Utf8ToWide(bad).c_str(), L"FTP Site", MB_OK | MB_ICONINFORMATION);
                     return TRUE;
                 }
-                if (!ValidateTimezone(s.timezone)) {
+                if (!TypedTimezoneError(s.timezone).empty()) {
                     MessageBoxW(hwnd,
                                 L"Enter an IANA timezone (such as America/New_York or UTC), a UTC offset (such as UTC+09:30), "
                                 L"or leave empty for default.",

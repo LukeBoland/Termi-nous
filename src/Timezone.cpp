@@ -353,6 +353,23 @@ bool IsPlausibleIanaName(const std::string& s) {
     return std::isalpha(static_cast<unsigned char>(s[0])) != 0;
 }
 
+#ifdef _WIN32
+// Whether Windows' own ICU has this IANA name. True without that ICU (Windows 10 before 1903), as nothing can tell.
+bool WindowsKnowsIana(const std::string& name) {
+    using Canonical = int32_t(__cdecl*)(const wchar_t*, int32_t, wchar_t*, int32_t, signed char*, int*);
+    static const auto canonical = [] {
+        const HMODULE icu = LoadLibraryExW(L"icu.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        return icu ? reinterpret_cast<Canonical>(GetProcAddress(icu, "ucal_getCanonicalTimeZoneID")) : nullptr;
+    }();
+    if (!canonical) return true;
+    wchar_t buf[128];
+    signed char known = 0;
+    int error = 0;
+    canonical(Utf8ToWide(name).c_str(), -1, buf, 128, &known, &error);
+    return error <= 0 && known;
+}
+#endif
+
 }  // namespace
 
 bool IsRemoteKind(const std::string& kind) {
@@ -444,6 +461,15 @@ bool ValidateTimezone(const std::string& tz) {
     if (LoadWindowsDynamicTz(s, dtzi)) return true;
 #endif
     return false;
+}
+
+std::string TypedTimezoneError(const std::string& tz) {
+    const std::string s = Trim(tz);
+    bool ok = ValidateTimezone(s);
+#ifdef _WIN32
+    if (ok && IsPlausibleIanaName(s) && !FindIana(s)) ok = WindowsKnowsIana(s);
+#endif
+    return ok ? "" : "The timezone must be an IANA name (such as America/New_York or UTC) or a UTC offset.";
 }
 
 std::string EffectiveTimezone(const std::string& hostTz, const std::string& defaultRemoteTz) {

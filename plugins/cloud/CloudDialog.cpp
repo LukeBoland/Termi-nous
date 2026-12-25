@@ -164,6 +164,7 @@ struct HostEditor {
         h.production = IsDlgButtonChecked(hwnd, kIdProduction) == BST_CHECKED;
         if (h.name.empty()) h.name = h.target;
         std::string error = ValidateCloudHost(h);
+        if (error.empty()) error = TypedTimezoneError(h.timezone);
         for (size_t i = 0; error.empty() && all && i < all->size(); ++i) {
             if (static_cast<int>(i) != index && (*all)[i].provider == h.provider && (*all)[i].name == h.name)
                 error = "There is already a saved host called \"" + h.name + "\" for " + ProviderLabel(h.provider) + ".";
@@ -271,7 +272,8 @@ struct ScopeEditor {
         s.region = GetText(hwnd, kIdRegion);
         s.timezone = GetText(hwnd, kIdTimezone);
         s.production = IsDlgButtonChecked(hwnd, kIdProduction) == BST_CHECKED;
-        const std::string err = ValidateCloudScope(s);
+        std::string err = ValidateCloudScope(s);
+        if (err.empty()) err = TypedTimezoneError(s.timezone);
         if (!err.empty()) {
             MessageBoxW(hwnd, Utf8ToWide(err).c_str(), L"Cloud & VMs", MB_ICONWARNING);
             return;

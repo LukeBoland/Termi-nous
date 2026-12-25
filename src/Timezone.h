@@ -17,6 +17,10 @@ bool IsRemoteKind(const std::string& kind);
 // Rejects control characters and shell/CLI metacharacters.
 bool ValidateTimezone(const std::string& tz);
 
+// For the editors, what is wrong with a timezone typed there, or "": as ValidateTimezone, but an IANA name must also be
+// one Windows knows. Not for loading, which would then drop a saved host for a zone newer than this Windows.
+std::string TypedTimezoneError(const std::string& tz);
+
 // Parses "UTC", "GMT", "Z", "UTC+9:30", "+09:30", "-05:00", "GMT-4" into signed minutes from UTC.
 bool ParseFixedOffsetMinutes(const std::string& tz, int& offsetMinutesOut);
 

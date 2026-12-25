@@ -116,6 +116,8 @@ def web_consoles(t, page):
     tick(editor, 142, True)
     fill(editor, 143, 'Not a timezone!')
     refused(t, editor, 'Termi-nous', 'a timezone that is not one is refused', 'timezone')
+    fill(editor, 143, 'Nowhere/Atall')
+    refused(t, editor, 'Termi-nous', 'and a made-up one that looks like one', 'timezone')
     fill(editor, 143, 'Australia/Darwin')
     tick(editor, 144, True)
     shot_window('editors-web-console', editor)

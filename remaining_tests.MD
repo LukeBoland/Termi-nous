@@ -4,10 +4,6 @@ Tests that haven't been done yet, in the running program unless it says otherwis
 
 Live tests may use every monitor and the real keyboard, mouse and clipboard (allowed since 2026-12-04); the clipboard's text is put back afterwards. Each needs only Termi-nous's own test copy running, and restores `settings.json`, `workspace.json` and `known_hosts` afterwards.
 
-## Found on 2026-12-25, still open
-
-- [ ] **To decide:** a timezone such as `Nowhere/Atall` is accepted in the Web Consoles editor, as anything shaped like an IANA name is.
-
 ## Waiting for permission
 
 - [ ] **Monitors with different scaling:** moving the panel between them, and a plugin window in a pane at 150% or more. All three monitors here are at 100%; testing it means changing Windows' display scaling.
@@ -36,6 +32,7 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **Remote Desktop with a Windows computer:** Windows' sign-in before connecting (NLA: the password box, and the password saved), the administrative session, a Remote Desktop Gateway, full screen from the popped-out window, zooming a pane, and a computer that can't be reached. Tested with xrdp only, as Windows Home can't be connected to.
 
 ## Can be done here
+- [ ] **A made-up timezone (`Nowhere/Atall`) refused in the SSH, Telnet, RDP, VNC, FTP, RCON and Cloud & VMs editors:** the same check as the Web Consoles editor's, which passes live.
 - [ ] **OmniRoute in WSL:** the Windows install passes live (see progress.MD); an OmniRoute installed in a WSL distribution is untried (none is installed in WSL here).
 - [ ] **AI Assistant pressing keys, the rest:** a real local model (Qwen4-35B) starting python, typing at its prompt and leaving it passes live (see progress.MD). Still untried: Claude and Gemini choosing the keys; a program using the Kitty keyboard protocol.
 - [ ] **Updates, the rest of installing:** refusals and failures are tested live (tests/live_update_failures_test.py, see progress.MD), and real upgrades 0.1.4 to 0.1.5 and 0.1.5 to 0.1.6 passed, from an elevated terminal. Still untried: Windows' permission prompt refused (Termi-nous should start again, unchanged) and approved, from an unelevated Termi-nous (not testable on the development PC, where UAC is off: needs another PC with it on); an installer that fails for another reason (holding Windows Installer's `_MSIExecute` mutex doesn't do it: the install went ahead); the banner's download progress seen (4 MB downloads too fast to catch).

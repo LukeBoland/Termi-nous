@@ -96,6 +96,7 @@ struct PageEditor {
         p.production = IsDlgButtonChecked(hwnd, kIdProduction) == BST_CHECKED;
         if (p.name.empty()) p.name = p.url;
         std::string error = ValidateWebConsole(p);
+        if (error.empty()) error = TypedTimezoneError(p.timezone);
         for (size_t i = 0; error.empty() && i < all->size(); ++i) {
             if (static_cast<int>(i) != index && (*all)[i].name == p.name)
                 error = "There is already a web console called \"" + p.name + "\".";

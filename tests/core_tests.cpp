@@ -7547,6 +7547,15 @@ static void TestTunnelLaunch() {
 }
 
 static void TestTimezones() {
+    // Typed in an editor: real names only. Loading takes any that look like one.
+    for (const char* tz : {"", "local", "UTC+09:30", "America/New_York", "america/new_york", "America/Boise", "US/Eastern", "Etc/GMT+5"})
+        CHECK(TypedTimezoneError(tz).empty());
+#ifdef _WIN32
+    CHECK(TypedTimezoneError("AUS Central Standard Time").empty());
+    CHECK(!TypedTimezoneError("Nowhere/Atall").empty() && !TypedTimezoneError("Etc/Unknown").empty());
+#endif
+    CHECK(!TypedTimezoneError("Not a timezone!").empty());
+    CHECK(ValidateTimezone("Nowhere/Atall"));
     // Validation: empty, local/system, UTC/GMT, fixed offsets, IANA names, and rejecting unsafe characters/ranges.
     CHECK(ValidateTimezone(""));
     CHECK(ValidateTimezone("local"));
