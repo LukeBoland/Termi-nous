@@ -250,7 +250,7 @@ Untick *Output Inspector* in **Settings > Plugins** to unload it at once. If the
 - **The status line says *CSV*** for tab-, semicolon- and pipe-delimited text too.
 - **The panel's width** is set when it opens (45% of the window, at most 640 pixels at 100% scaling); it can't be dragged wider.
 - **Copying rows** keeps the original column order, even after columns are dragged to another place.
-- **Not yet tested** (from [remaining_tests.MD](../../remaining_tests.MD)): Markdown from a real tool (an AI agent's answer, `gh` or `glow` output) and long documents; numbered lists and lists with paragraphs between items; *Copy rows as CSV* from the right-click menu; *Selection* and *Last command's output* as the source (the latter in a shell with OSC 133 shell integration); *Whole session* and the automatic fall back to it; JSON Lines, several YAML documents and a Markdown table in the running program; a large output (thousands of rows, a tree level over 20,000 items); the panel beside the remote files sidebar, each coming back when the other closes; `Tab` between its controls, and the mouse wheel over it; the light and high contrast themes; the plugin unloaded while the panel is open.
+- **Not yet tested** (from [remaining_tests.MD](../../remaining_tests.MD)): Markdown from a real tool (an AI agent's answer, `gh` or `glow` output) and long documents; numbered lists and lists with paragraphs between items; *Last command's output* chosen as the source in a shell with OSC 133 shell integration; the panel beside the remote files sidebar, each coming back when the other closes; `Tab` between its controls, and the mouse wheel over it; the plugin unloaded while the panel is open.
 
 ## For developers
 
