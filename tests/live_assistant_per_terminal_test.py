@@ -33,7 +33,6 @@ user32.IsWindowVisible.argtypes = [wintypes.HWND]
 user32.IsWindowEnabled.argtypes = [wintypes.HWND]
 user32.SendMessageW.restype = ctypes.c_ssize_t
 user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, ctypes.c_void_p]
-EnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
 
 posts = []
 lock = threading.Lock()
@@ -107,16 +106,7 @@ def wait_until(cond, seconds=20.0, step=0.2):
 
 
 def find_panel(parent):
-    found = []
-
-    def each(h, _):
-        name = ctypes.create_unicode_buffer(64)
-        user32.GetClassNameW(ctypes.c_void_p(h), name, 64)
-        if name.value == 'TermiNousAssistantPanel':
-            found.append(h)
-        return True
-
-    user32.EnumChildWindows(ctypes.c_void_p(parent), EnumProc(each), None)
+    found = [h for h in dlg.children(parent) if dlg.class_of(h) == 'TermiNousAssistantPanel']
     return found[0] if found else 0
 
 
