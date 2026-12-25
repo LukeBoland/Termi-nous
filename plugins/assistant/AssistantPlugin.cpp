@@ -5,6 +5,7 @@
 // kept in Windows Credential Manager.
 #include <algorithm>
 #include <filesystem>
+#include <map>
 #include <fstream>
 #include <memory>
 #include <mutex>
@@ -50,8 +51,8 @@ constexpr size_t kMaxLocalContext = 8000;
 constexpr size_t kMaxToolOutput = 12000, kMaxLocalToolOutput = 4000;
 constexpr ULONGLONG kCommandTimeout = 120000;
 constexpr int kMaxSteps = 25;
+// Follows the active terminal and moves every chat along: commands and keys being waited on, answers arriving.
 constexpr UINT_PTR kToolTimer = 61;
-constexpr UINT_PTR kRetryTimer = 62;  // asking again later, when another window was modal
 
 enum : int {
     kIdTranscript = 100, kIdInput, kIdSend, kIdStop, kIdNew, kIdType, kIdSettings, kIdClose, kIdContext, kIdStatus, kIdModel,
@@ -167,6 +168,12 @@ int g_width = 0;
 
 std::vector<Turn> g_turns;  // the conversation
 std::string g_command;      // the last command suggested, for "Type it"
+bool g_retry = false;        // a call waits to ask: another window was modal, or the chat's terminal isn't shown
+std::string g_statusText;    // the status line
+std::wstring g_draft;        // what is typed in the input box, kept while another terminal's chat is shown
+bool g_withOutput = false;   // "Include the session's output", likewise
+bool g_open = false;         // the panel is open beside this chat's terminal
+bool g_headless = false;     // a chat moved along while another is shown: nothing is drawn, nothing asked
 
 // The session the user lets the assistant run commands in (0: none), by the host's number for it, and its name.
 uint64_t g_grant = 0;
@@ -700,7 +707,10 @@ LRESULT CALLBACK TranscriptProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
-void SetStatus(const std::string& text) { SetWindowTextW(g_status, Utf8ToWide(text).c_str()); }
+void SetStatus(const std::string& text) {
+    g_statusText = text;
+    SetWindowTextW(g_status, Utf8ToWide(text).c_str());
+}
 
 bool CallsUnderWay() { return g_running.active || g_callAt < g_calls.size(); }
 
@@ -842,6 +852,7 @@ void Place(bool show) {
 }
 
 void ClosePanel() {
+    g_open = false;
     Place(false);
     if (plugin::MainWindow()) SetFocus(plugin::MainWindow());
 }
@@ -1480,6 +1491,12 @@ void Answered(ToolResult result) {
 
 void NextCall();
 
+void WaitToAsk() {
+    if (g_headless && !g_retry)
+        plugin::Banner("The AI Assistant in " + g_grantName + " wants to run something: go to that terminal to approve it.", 6000);
+    g_retry = true;
+}
+
 // The screen of the granted session for the model: secrets masked, the end of it if long.
 std::string ScreenForModel(uint64_t session, int& masked) {
     std::string screen = RedactSecrets(TextOf(session, TN_TEXT_SCREEN), &masked);
@@ -1517,8 +1534,8 @@ bool KeysCall(const ToolCall& call, StateOf& st, ToolResult& result) {
         result.content = "This version of Termi-nous can't press keys; use run_command.";
     } else if (!ParseKeys(call.input["keys"], keys, error)) {
         result.content = error;
-    } else if (!IsWindowEnabled(plugin::MainWindow())) {
-        SetTimer(g_panel, kRetryTimer, 500, nullptr);  // asked once the other window has gone
+    } else if (g_headless || !IsWindowEnabled(plugin::MainWindow())) {
+        WaitToAsk();  // asked once the other window has gone, or the chat's terminal is shown
         return false;
     } else {
         const std::string shown = KeysShown(keys), why = call.input["why"].asString();
@@ -1563,7 +1580,6 @@ bool KeysCall(const ToolCall& call, StateOf& st, ToolResult& result) {
             g_running.waitMs = static_cast<ULONGLONG>(wait * 1000);
             g_running.started = g_running.lastChange = GetTickCount64();
             g_running.lastScreen = TextOf(g_grant, TN_TEXT_SCREEN);
-            SetTimer(g_panel, kToolTimer, 250, nullptr);
             SetStatus("Pressed keys in " + name + "... (Stop ends the wait)");
             UpdateButtons();
             return false;
@@ -1574,7 +1590,6 @@ bool KeysCall(const ToolCall& call, StateOf& st, ToolResult& result) {
 
 // The screen has settled after keys were pressed (or the wait ended): it goes back.
 void FinishKeys(const StateOf& st, const std::string& note) {
-    KillTimer(g_panel, kToolTimer);
     const Running run = g_running;
     g_running = Running();
     int masked = 0;
@@ -1629,9 +1644,9 @@ void NextCall() {
         } else if (st.atPrompt == 0) {
             result.content = "The session isn't at an empty prompt: a command is still running there, or something is typed "
                              "at it. Ask the user to finish it, then try again.";
-        } else if (!IsWindowEnabled(plugin::MainWindow())) {
-            // Another window is modal (a dialog, a menu): asked once it has gone.
-            SetTimer(g_panel, kRetryTimer, 500, nullptr);
+        } else if (g_headless || !IsWindowEnabled(plugin::MainWindow())) {
+            // Another window is modal (a dialog, a menu), or the chat's terminal isn't shown: asked once that changes.
+            WaitToAsk();
             return;
         } else {
             Action("Wants to run in **" + g_grantName + "**:\n````\n" + command + "\n````\n" + (why.empty() ? "" : "Why: " + why));
@@ -1666,7 +1681,6 @@ void NextCall() {
                 g_running.promptsBefore = st.prompts;
                 g_running.integration = st.integration;
                 g_running.started = g_running.lastChange = GetTickCount64();
-                SetTimer(g_panel, kToolTimer, 250, nullptr);
                 SetStatus("Running in " + g_grantName + "... (Stop ends the wait)");
                 UpdateButtons();
                 return;
@@ -1689,7 +1703,6 @@ void BeginCalls(const std::vector<ToolCall>& calls) {
 
 // The command under way has finished (or the wait has ended): its output, the end of it with secrets masked, goes back.
 void FinishRun(const StateOf& st, const std::string& note) {
-    KillTimer(g_panel, kToolTimer);
     const Running run = g_running;
     g_running = Running();
     std::string output;
@@ -1726,10 +1739,7 @@ void FinishRun(const StateOf& st, const std::string& note) {
 }
 
 void OnToolTick() {
-    if (!g_running.active) {
-        KillTimer(g_panel, kToolTimer);
-        return;
-    }
+    if (!g_running.active) return;
     const StateOf st = SessionStateOf(g_running.session);
     const ULONGLONG now = GetTickCount64();
     if (g_running.keys) {
@@ -1766,7 +1776,7 @@ void OnToolTick() {
 // Stop: the command under way is left running, and the calls left aren't run.
 void StopCalls() {
     g_callsStopped = true;
-    KillTimer(g_panel, kRetryTimer);
+    g_retry = false;
     if (g_running.active) {
         const StateOf st = SessionStateOf(g_running.session);
         if (g_running.keys) FinishKeys(st, "The user stopped waiting.");
@@ -2229,6 +2239,147 @@ LRESULT CALLBACK InputProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UI
     return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
+// --- A chat for each terminal
+
+// The rest of a chat's state, kept here while another terminal's chat is in the globals above. The chat in the globals
+// is g_loaded's, or none (0), when they hold an empty one; its own place in g_chats then holds an empty one.
+struct Chat {
+    std::vector<Turn> turns;
+    std::string command, grantName, status;
+    uint64_t grant = 0;
+    bool noAsk = false, ranAny = false, callsStopped = false, retry = false, withOutput = false, open = false;
+    int steps = 0;
+    std::vector<ToolCall> calls;
+    size_t callAt = 0;
+    std::vector<ToolResult> results;
+    Running running;
+    std::unique_ptr<Job> job;
+    std::vector<Entry> log;
+    Provider turnsProvider = Provider::Anthropic;
+    std::wstring draft;
+};
+std::map<uint64_t, Chat> g_chats;  // by the host's number for the session it was opened beside
+uint64_t g_loaded = 0;             // the chat in the globals
+uint64_t g_active = 0;             // the active session, as last seen
+
+void SwapChat(Chat& c) {
+    using std::swap;
+    swap(g_turns, c.turns);
+    swap(g_command, c.command);
+    swap(g_grantName, c.grantName);
+    swap(g_statusText, c.status);
+    swap(g_grant, c.grant);
+    swap(g_noAsk, c.noAsk);
+    swap(g_ranAny, c.ranAny);
+    swap(g_callsStopped, c.callsStopped);
+    swap(g_retry, c.retry);
+    swap(g_withOutput, c.withOutput);
+    swap(g_open, c.open);
+    swap(g_steps, c.steps);
+    swap(g_calls, c.calls);
+    swap(g_callAt, c.callAt);
+    swap(g_results, c.results);
+    swap(g_running, c.running);
+    swap(g_job, c.job);
+    swap(g_log, c.log);
+    swap(g_turnsProvider, c.turnsProvider);
+    swap(g_draft, c.draft);
+}
+
+// Puts session `id`'s chat in the panel (none: the panel is hidden), keeping what is typed in the one it replaces.
+void ShowChat(uint64_t id) {
+    if (id == g_loaded) return;
+    if (g_loaded) {
+        const int n = GetWindowTextLengthW(g_input);
+        g_draft.assign(static_cast<size_t>(n) + 1, L'\0');
+        GetWindowTextW(g_input, g_draft.data(), n + 1);
+        g_draft.resize(static_cast<size_t>(n));
+        g_withOutput = Button_GetCheck(g_context) == BST_CHECKED;
+        SwapChat(g_chats[g_loaded]);
+    }
+    g_loaded = 0;
+    const auto it = g_chats.find(id);
+    if (it != g_chats.end()) {
+        SwapChat(it->second);
+        g_loaded = id;
+    }
+    SetWindowTextW(g_input, g_draft.c_str());
+    Button_SetCheck(g_context, g_withOutput ? BST_CHECKED : BST_UNCHECKED);
+    SetWindowTextW(g_status, Utf8ToWide(g_statusText).c_str());
+    RenderAll();
+    SendMessageW(g_transcript, WM_VSCROLL, SB_BOTTOM, 0);
+    UpdateButtons();
+    ShowGrant();
+    const HWND focus = GetFocus();
+    const bool inside = focus && IsChild(g_panel, focus);
+    Place(g_loaded && g_open);
+    if (inside && !g_width && plugin::MainWindow()) SetFocus(plugin::MainWindow());
+}
+
+// Moves a chat not shown along: nothing is drawn or asked (a call that has to ask waits until its terminal is shown).
+template <typename F>
+void RunHidden(Chat& c, F work) {
+    Chat shown;
+    SwapChat(shown);  // the loaded chat out of the way, the globals empty
+    SwapChat(c);
+    HWND* const controls[] = {&g_model, &g_new, &g_settingsButton, &g_close, &g_transcript, &g_type, &g_context,
+                              &g_input, &g_status, &g_stop, &g_send, &g_grantBox};
+    HWND saved[std::size(controls)];
+    for (size_t i = 0; i < std::size(controls); ++i) {
+        saved[i] = *controls[i];
+        *controls[i] = nullptr;
+    }
+    const bool dirty = g_liveDirty;  // the shown chat's answer, still to be drawn
+    g_liveDirty = false;
+    g_headless = true;
+    work();
+    g_headless = false;
+    g_liveDirty = dirty;
+    if (dirty) SetTimer(g_panel, kRenderTimer, static_cast<UINT>(kRenderEvery), nullptr);
+    for (size_t i = 0; i < std::size(controls); ++i) *controls[i] = saved[i];
+    SwapChat(c);
+    SwapChat(shown);
+}
+
+void DropChat(uint64_t id) {
+    if (id == g_loaded) ShowChat(0);
+    const auto it = g_chats.find(id);
+    if (it == g_chats.end()) return;
+    if (it->second.job) {
+        it->second.job->http.Stop();
+        if (it->second.job->thread.joinable()) it->second.job->thread.join();
+    }
+    g_chats.erase(it);
+}
+
+// shortcut: the active terminal is looked at on a timer (a switch shows within 150 ms), as plugins get no event for
+// it; add one to the plugin API at its next version.
+void Tick() {
+    // A dialog is up, perhaps one of a chat's questions, with that chat's work waiting on it: nothing changes meanwhile.
+    if (!g_panel || !IsWindowEnabled(plugin::MainWindow())) return;
+    std::vector<uint64_t> gone;
+    for (const auto& [id, chat] : g_chats)
+        if (plugin::Host()->GetSessionState && !SessionStateOf(id).found) gone.push_back(id);
+    for (uint64_t id : gone) DropChat(id);
+    const uint64_t active = ActiveSession().id;
+    if (active != g_active) {
+        g_active = active;
+        ShowChat(g_chats.count(active) ? active : 0);
+    }
+    if (g_retry && !g_running.active && g_callAt < g_calls.size()) {
+        g_retry = false;
+        NextCall();
+    }
+    if (g_running.active) OnToolTick();
+    for (auto& [id, chat] : g_chats) {
+        if (id == g_loaded || !(chat.job || chat.running.active)) continue;
+        RunHidden(chat, [] {
+            if (g_job) OnUpdate();
+            if (g_running.active) OnToolTick();
+        });
+    }
+}
+
 LRESULT CALLBACK PanelProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_SIZE: Layout(); return 0;
@@ -2268,14 +2419,8 @@ LRESULT CALLBACK PanelProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         case WM_TIMER:
-            if (wParam == kToolTimer) {
-                OnToolTick();
-            } else if (wParam == kRenderTimer) {
-                RenderLive();
-            } else if (wParam == kRetryTimer) {
-                KillTimer(hwnd, kRetryTimer);
-                if (!g_running.active && g_callAt < g_calls.size()) NextCall();
-            }
+            if (wParam == kToolTimer) Tick();
+            else if (wParam == kRenderTimer) RenderLive();
             return 0;
         case kMsgUpdate: OnUpdate(); return 0;
         case WM_MOUSEWHEEL: {
@@ -2338,15 +2483,27 @@ bool MakePanel() {
     ShowModel();
     UpdateButtons();
     plugin::Host()->AddDialog(plugin::Host()->host, g_panel);
+    SetTimer(g_panel, kToolTimer, 150, nullptr);
     return true;
 }
 
-void OpenPanel() {
-    if (!MakePanel()) return;
+// Opens the panel beside the active terminal, with that terminal's chat (a new one the first time).
+bool OpenPanel() {
+    if (!MakePanel()) return false;
+    const uint64_t id = ActiveSession().id;
+    if (!id) {
+        plugin::Banner("The AI Assistant opens beside a terminal: open one first.", 4000);
+        return false;
+    }
+    g_active = id;
+    g_chats[id];
+    ShowChat(id);
+    g_open = true;
     ShowModel();
     Place(true);
     Layout();
     SetFocus(g_input);
+    return true;
 }
 
 void SuggestCommand() {
@@ -2360,13 +2517,11 @@ void SuggestCommand() {
     if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), plugin::MainWindow(), DescribeBox::Proc,
                                 reinterpret_cast<LPARAM>(&box)) != IDOK)
         return;
-    OpenPanel();
-    Suggest(box.text, box.withOutput);
+    if (OpenPanel()) Suggest(box.text, box.withOutput);
 }
 
 void ExplainOutput() {
-    OpenPanel();
-    if (g_job || CallsUnderWay()) return;
+    if (!OpenPanel() || g_job || CallsUnderWay()) return;
     Send("Explain this output. If there is an error, say what caused it and how to fix it.", true);
 }
 
@@ -2378,10 +2533,17 @@ int Load(const TnHostApi* host, char*, size_t) {
 }
 
 void Unload() {
-    if (g_panel) {
-        KillTimer(g_panel, kToolTimer);
-        KillTimer(g_panel, kRetryTimer);
+    if (g_panel) KillTimer(g_panel, kToolTimer);
+    for (auto& [id, chat] : g_chats) {
+        if (!chat.job) continue;
+        chat.job->http.Stop();
+        if (chat.job->thread.joinable()) chat.job->thread.join();
     }
+    g_chats.clear();
+    g_loaded = g_active = 0;
+    g_retry = g_open = g_withOutput = false;
+    g_statusText.clear();
+    g_draft.clear();
     g_running = Running();
     g_calls.clear();
     g_results.clear();
@@ -2447,8 +2609,7 @@ void RunCommand(const char* id) {
     } else if (c == "settings") {
         EditSettings();
     } else if (c == "grant") {
-        OpenPanel();
-        Grant(true);
+        if (OpenPanel()) Grant(true);
     } else if (c == "revoke") {
         Grant(false);
     }

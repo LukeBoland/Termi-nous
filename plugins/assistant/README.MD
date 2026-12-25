@@ -23,6 +23,8 @@ It can also turn a description into one command and type it at the prompt for yo
 
 Press `Ctrl+Shift+X`, or choose *AI Assistant* in the command palette. The panel opens beside the terminal, 42% of the window's width at most 560 pixels (at 100% scaling), and the keyboard goes to its question box. Press `Ctrl+Shift+X` again while the panel has the keyboard, click **✕**, or press `Esc` in the panel to close it; the keyboard goes back to the terminal. Closing the panel keeps the chat: open it again and it is still there.
 
+**Each terminal has its own chat.** The panel belongs to the terminal (the tab or pane) it was opened in, and shows only while that terminal is the active one. Go to another terminal and the panel goes away, or shows that terminal's own chat if one was opened there. Each chat keeps its conversation, its granted session, its question box (what is typed but not sent) and whether its panel is open or closed. An answer or a command under way in one terminal's chat goes on while you work in another. If it needs your approval meanwhile (a command to run, keys to press), a banner says so, naming the session, and the question comes when you go back to that terminal. A chat is forgotten when its terminal closes. Opening the panel needs a terminal: with none open, a banner says *The AI Assistant opens beside a terminal: open one first.*
+
 The panel follows Termi-nous's theme (dark, light or high contrast) and the monitor's scaling, and redraws the chat when either changes.
 
 ### Asking a question
@@ -308,7 +310,7 @@ Unticking the plugin under **Settings > Plugins** (or closing Termi-nous):
 - stops waiting for a command the assistant was running (the command is left running in its session) and drops the commands left;
 - takes back any granted session;
 - removes the panel and its window class, and frees its fonts, brushes and the rich edit library;
-- forgets the chat, the conversation and the last command suggested.
+- forgets every terminal's chat, conversation and last command suggested.
 
 Settings, saved keys and `assistant.log` stay. Loading the plugin again starts with an empty chat and no session granted.
 
@@ -357,7 +359,8 @@ To send more session output to Ollama than its default context holds, raise it w
 
 ## Limitations
 
-- One request at a time. *New chat*, *Send* and the other commands wait until it finishes, or until you click *Stop*.
+- One request at a time in each terminal's chat. *New chat*, *Send* and the other commands wait until it finishes, or until you click *Stop*.
+- The panel notices a switch to another terminal within about 150 ms, as Termi-nous doesn't tell plugins when the active terminal changes.
 - The chat and conversation are kept only while the plugin is loaded; they aren't saved.
 - Changing provider starts the conversation over.
 - At most 24,000 characters of session output go with a question (8,000 to a local model), and 12,000 bytes of a command's output go back (4,000 for a local model): the end of it.
