@@ -7,7 +7,6 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 ## Found on 2026-12-25, still open
 
 - [ ] **To decide:** a timezone such as `Nowhere/Atall` is accepted in the Web Consoles editor, as anything shaped like an IANA name is.
-- [ ] **On the test PC only:** `out/build/windows-x64-asan/plugins/homeassistant.dll`, left from before Web Consoles, makes `plugin_contract_tests` fail there. Without it: 7417 checks, 0 failed.
 
 ## Waiting for permission
 
