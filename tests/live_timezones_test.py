@@ -1,99 +1,99 @@
-# Live test of the hosts' timezone list (see live_harness.py):
+# Live test of the timezone box in the host editors, in the running program (see live_harness.py): SSH, Telnet, Remote
+# Desktop, VNC, FTP, RCON, and Cloud & VMs' hosts and scopes. (Web Consoles is live_editors_test.py's.)
 #
-#   - SSH Hosts and Tunnels > Add...: the Timezone list has every Windows time zone's IANA names (over 200), UTC first,
-#     Australia/Darwin among them; chosen, it is saved on the host;
-#   - a profile with Australia/Darwin shows its clock, at Darwin's time (UTC+9:30, no daylight saving).
+# In each, what isn't a timezone, and a made-up one that looks like one, are refused with a message that says what is
+# taken, and the editor stays open; then a real one is taken and is in settings.json.
 #
-# Keys are posted; nothing is typed for real.
+# Only messages are posted; nothing connects (192.0.2.1 is an address for documentation). settings.json is put back by
+# the harness.
 #
 #   python tests\live_timezones_test.py
-import ctypes
-import datetime
 import json
-import os
-import time
-from ctypes import wintypes
 
-from live_dialogs import click_button, dialogs_of, shot_window, wait_until
-from live_harness import Live, VK_CONTROL, VK_SHIFT, pane, user32
+from live_dialogs import IDOK, dismiss_box, message_boxes, shot_window, wait_until
+from live_editors_test import TAG, WM_CLOSE, click, closed, fill, palette, saved, window
+from live_harness import Live, pane, user32
 
-VK_P, VK_RETURN = 0x50, 0x0D
-WM_SETTEXT, CB_GETCOUNT, CB_GETLBTEXT, CB_GETLBTEXTLEN, CB_FINDSTRINGEXACT, CB_SETCURSEL = (
-    0x000C, 0x0146, 0x0148, 0x0149, 0x0158, 0x014E)
-ID_NAME, ID_HOST, ID_PORT, ID_TIMEZONE = 140, 141, 142, 154
-NAME = 'TN Live Darwin'
-DARWIN = {'name': 'TN Clock Darwin', 'guid': 'tn-live-clock-darwin', 'commandline': 'cmd.exe', 'kind': 'ssh',
-          'timezone': 'Australia/Darwin'}
+GOOD = 'Australia/Darwin'
 
-user32.GetDlgItem.restype = wintypes.HWND
-user32.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
-user32.SendMessageW.restype = ctypes.c_ssize_t
-user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, ctypes.c_void_p]
-
-
-def items(box):
-    out = []
-    for i in range(user32.SendMessageW(box, CB_GETCOUNT, 0, None)):
-        n = user32.SendMessageW(box, CB_GETLBTEXTLEN, i, None)
-        buf = ctypes.create_unicode_buffer(max(n, 0) + 1)
-        user32.SendMessageW(box, CB_GETLBTEXT, i, buf)
-        out.append(buf.value)
-    return out
+# What, its command, its list's title and Add button, the editor's title, name, address and timezone boxes, the title
+# of its message boxes, the key in settings.json.
+EDITORS = [
+    ('SSH', 'SSH Hosts and Tunnels', 'SSH Hosts and Tunnels', 301, 'Add Host', 140, 141, 154, 'Termi-nous', 'hosts'),
+    ('Telnet', 'Telnet Hosts', 'Telnet Hosts', 301, 'Add Telnet Host', 140, 141, 144, 'Termi-nous', 'telnetHosts'),
+    ('Remote Desktop', 'Remote Desktop Hosts', 'Remote Desktop Hosts', 301, 'Add Remote Desktop Host', 140, 141, 150,
+     'Termi-nous', 'rdpHosts'),
+    ('VNC', 'VNC Hosts', 'VNC Hosts', 301, 'Add VNC Host', 140, 141, 151, 'Termi-nous', 'vncHosts'),
+    ('FTP', 'FTP Sites', 'FTP', 103, 'New FTP Site', 200, 201, 209, 'FTP Site', 'ftpSites'),
+    ('RCON', 'RCON Servers', 'RCON Game Servers', 301, 'Add RCON Server', 140, 141, 147, 'Termi-nous', 'rconServers'),
+    ('Cloud host', 'Cloud Hosts, Profiles', 'Cloud & VMs', 301, 'Add Cloud / VM Host', 141, 142, 147, 'Cloud & VMs',
+     'cloud'),
+    ('Cloud scope', 'Cloud Hosts, Profiles', 'Cloud & VMs', 321, 'Add Cloud Profile / Region Scope', 143, 144, 147,
+     'Cloud & VMs', 'cloud'),
+]
 
 
-def part_dialog():
-    with Live(tabs=[pane('Command Prompt')], start_wait=6, settings={'hosts': []}) as t:
-        t.press(VK_P, [VK_CONTROL, VK_SHIFT], 0.45)
-        t.send_text('SSH Hosts and Tunnels')
-        time.sleep(0.35)
-        t.press(VK_RETURN, wait=1.5)
-        window = wait_until(lambda: next((d for d in dialogs_of(t.proc.pid) if 'Add...' in d[2]), None), 6)
-        t.check(bool(window), 'the SSH Hosts and Tunnels window opened')
-        if not window:
-            return t.failures
-        hosts_window = window[0]
-        click_button(hosts_window, 'Add...')
-        add = wait_until(lambda: next((d[0] for d in dialogs_of(t.proc.pid) if d[1] == 'Add Host'), None), 6)
-        t.check(bool(add), 'the Add Host dialog opened')
-        if not add:
-            return t.failures
-        box = user32.GetDlgItem(add, ID_TIMEZONE)
-        listed = items(box)
-        print('  %d timezones listed, first %r' % (len(listed), listed[:3]))
-        t.check(len(listed) > 200 and listed[0] == 'UTC', 'over 200 timezones listed, UTC first', '%d' % len(listed))
-        t.check('Australia/Darwin' in listed, 'Australia/Darwin is offered')
-        for name, value in ((ID_NAME, NAME), (ID_HOST, '127.0.0.1'), (ID_PORT, '9')):
-            user32.SendMessageW(user32.GetDlgItem(add, name), WM_SETTEXT, 0, ctypes.create_unicode_buffer(value))
-        at = user32.SendMessageW(box, CB_FINDSTRINGEXACT, -1, ctypes.create_unicode_buffer('Australia/Darwin'))
-        user32.SendMessageW(box, CB_SETCURSEL, at, None)
-        time.sleep(0.6)
-        shot_window('timezones-dialog', add)
-        click_button(add, 'OK')
-        t.check(bool(wait_until(lambda: not user32.IsWindow(add), 5)), 'the host was saved')
-        time.sleep(0.5)
-        click_button(hosts_window, 'OK') or click_button(hosts_window, 'Close')
-        wait_until(lambda: not user32.IsWindow(hosts_window), 5)
-        time.sleep(1.0)
-        settings = json.load(open(os.path.join(os.environ['APPDATA'], 'Termi-nous', 'settings.json'), encoding='utf-8'))
-        host = next((h for h in settings.get('hosts', []) if h.get('name') == NAME), {})
-        t.check(host.get('timezone') == 'Australia/Darwin', 'its timezone was saved as Australia/Darwin', repr(host))
-        return t.failures
+def entries(t, what, key):
+    value = saved(t, key) or []
+    if key == 'cloud':
+        value = (value or {}).get('scopes' if what == 'Cloud scope' else 'hosts') or []
+    return value
 
 
-def part_clock():
-    def settings(current):
-        profiles = [p for p in current.get('profiles', []) if p.get('guid') != DARWIN['guid']]
-        return {'profiles': profiles + [DARWIN]}
+def refused(t, dialog, editor, title, what, says):
+    """OK pressed on an editor that should answer with a message box and stay open. (Cloud & VMs' list has the same
+    title as its message boxes.)"""
+    def boxes():
+        return [b for b in message_boxes(t.proc.pid, title) if b[0] != dialog]
+    click(editor, IDOK)
+    found = wait_until(boxes, 5.0) or []
+    t.check(len(found) == 1 and says in found[0][1] and user32.IsWindow(editor), what, repr(found))
+    for box, _ in found:
+        dismiss_box(box)
+    wait_until(lambda: not boxes(), 3.0)
 
-    with Live(tabs=[pane(DARWIN['name'])], start_wait=6, settings=settings) as t:
-        darwin = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=9, minutes=30)
-        t.run('echo Darwin is %s now' % darwin.strftime('%H:%M'), wait=1.5)
-        t.shot('timezones-darwin-clock')
-        print('  expected clock: %s Australia/Darwin (check the screenshot)' % darwin.strftime('%H:%M'))
+
+def main():
+    with Live(tabs=[pane('Command Prompt')], start_wait=5,
+              settings={'hosts': [], 'tunnels': [], 'telnetHosts': [], 'rdpHosts': [], 'vncHosts': [], 'ftpSites': [],
+                        'rconServers': [],
+                        'cloud': {'hyperv': False, 'awsSsm': False, 'azure': False, 'gcp': False}}) as t:
+        for what, command, list_title, add, editor_title, name_id, host_id, zone_id, box_title, key in EDITORS:
+            palette(t, command)
+            dialog = window(list_title)
+            t.check(bool(dialog), what + ': the list opened')
+            if not dialog:
+                continue
+            wait_until(lambda: user32.GetDlgItem(dialog, add), 3.0)
+            click(dialog, add)
+            editor = window(editor_title)
+            t.check(bool(editor), what + ': the editor opened')
+            if not editor:
+                user32.PostMessageW(dialog, WM_CLOSE, 0, 0)
+                continue
+            wait_until(lambda: user32.GetDlgItem(editor, zone_id), 3.0)
+            wait_until(lambda: False, 0.3)
+            name = what.replace(' ', '-').lower() + '-' + TAG
+            fill(editor, name_id, name)
+            fill(editor, host_id, {'Cloud scope': 'us-east-1', 'Cloud host': 'i-0123456789abcdef0'}.get(what, '192.0.2.1'))
+            for bad in ('Not a timezone!', 'Nowhere/Atall'):
+                fill(editor, zone_id, bad)
+                refused(t, dialog, editor, box_title, '%s: "%s" is refused' % (what, bad), 'America/New_York')
+            shot_window('timezone-' + what.lower().replace(' ', '-'), editor)
+            fill(editor, zone_id, GOOD)
+            click(editor, IDOK)
+            t.check(closed(editor), '%s: %s is taken' % (what, GOOD))
+            if key == 'ftpSites':  # its window saves as each site is entered
+                user32.PostMessageW(dialog, WM_CLOSE, 0, 0)
+            else:
+                click(dialog, IDOK)
+            closed(dialog)
+            wait_until(lambda: any(e.get('timezone') == GOOD for e in entries(t, what, key)), 6.0)
+            t.check([e.get('timezone') for e in entries(t, what, key)] == [GOOD], what + ': and saved',
+                    json.dumps(entries(t, what, key)))
+            t.give_back_foreground()
         return t.failures
 
 
 if __name__ == '__main__':
-    failures = part_dialog() + part_clock()
-    print('parts failed: %d' % failures)
-    raise SystemExit(1 if failures else 0)
+    raise SystemExit(1 if main() else 0)
