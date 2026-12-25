@@ -164,6 +164,9 @@ def main():
                 got = dropped(window, two, 'detached.txt', there)
                 t.check(got == '"%s" "%s"' % tuple(two), 'files dropped on a detached window', repr(got))
                 if wait_until(lambda: idle_seconds() > 3, 60.0):
+                    if user32.GetForegroundWindow() == window:  # it opened in front: coming to the front must be seen
+                        to_front(t.hwnd)
+                        time.sleep(0.5)
                     before = user32.GetForegroundWindow()
                     os.remove(KEYS)
                     there('"%s" "%s" --child focus\r' % (sys.executable, me))

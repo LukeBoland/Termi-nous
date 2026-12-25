@@ -167,6 +167,7 @@ def web_page(t, page, asked):
         t.check(bool(dialog), "and from the tab's menu")
     if not dialog:
         return
+    time.sleep(0.5)  # found before its controls are made
     fill(dialog, 145, 'file:///C:/Windows/win.ini')
     refused(t, dialog, 'Termi-nous', 'a file:// address is refused', 'http')
     fill(dialog, 145, page)
@@ -244,7 +245,15 @@ def main():
                 click(dialog, 103)
                 password_from(t, 'FTP', dialog, 'New FTP Site', 200, 201, 206, 'FTP Site', 'ftpSites')
                 user32.PostMessageW(dialog, WM_CLOSE, 0, 0)
-        return t.failures
+        failures = t.failures
+        with Live(tabs=[pane('Command Prompt')], start_wait=2, args=['--profile', 'Web Page']) as t:
+            user32.PostMessageW(t.bar(), 0x0102, ord('1'), 0)
+            dialog = window('Open a Web Page')
+            t.check(bool(dialog), 'and when Termi-nous itself starts with --profile "Web Page"')
+            if dialog:
+                click(dialog, IDCANCEL)
+            t.give_back_foreground()
+        return failures + t.failures
     finally:
         advapi32.CredDeleteW(CRED, 1, 0)
         server.shutdown()

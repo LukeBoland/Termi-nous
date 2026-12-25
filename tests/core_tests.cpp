@@ -4435,6 +4435,17 @@ static void TestKittyGraphics() {
     CHECK(t.images().size() == 1 && t.images()[0].image->kittyId == 2);
     t.Feed("\x1b_Ga=d\x1b\\");
     CHECK(t.images().empty());
+    // 256 are kept: past that the oldest goes, whatever its id, and one sent again counts as new.
+    t.Feed("\x1b_Ga=d,d=A\x1b\\");
+    auto send = [&](int id) { t.Feed("\x1b_Ga=t,f=24,s=1,v=1,i=" + std::to_string(id) + ";AAAA\x1b\\"); };
+    for (int id = 1000; id < 1256; ++id) send(id);
+    send(1000);
+    send(1);
+    replies.clear();
+    t.Feed("\x1b_Ga=p,i=1\x1b\\\x1b_Ga=p,i=1000\x1b\\\x1b_Ga=p,i=1001\x1b\\\x1b_Ga=p,i=1002\x1b\\");
+    CHECK(replies.find("i=1;OK") != std::string::npos && replies.find("i=1000;OK") != std::string::npos &&
+          replies.find("i=1001;ENOENT") != std::string::npos && replies.find("i=1002;OK") != std::string::npos);
+    t.Feed("\x1b_Ga=d\x1b\\\x1b[H");
     // Other APC strings are ignored and don't print.
     t.Feed("\x1b_Xhello\x1b\\");
     CHECK(t.images().empty() && t.cursorX() == 0);
@@ -6593,6 +6604,7 @@ static void TestShellPaths() {
     CHECK(PathForShell("C:\\work\\a.txt", ShellKind::Wsl) == "/mnt/c/work/a.txt");
     CHECK(PathForShell("D:\\My Files\\it's.txt", ShellKind::Wsl) == "'/mnt/d/My Files/it'\\''s.txt'");
     CHECK(PathForShell("C:\\", ShellKind::Wsl) == "/mnt/c/");
+    CHECK(PathForShell("C:\\cost $HOME.txt", ShellKind::Wsl) == "'/mnt/c/cost $HOME.txt'");
     CHECK(PathForShell("C:\\work", ShellKind::GitBash) == "/c/work");
     CHECK(PathForShell("C:\\work\\a.txt", ShellKind::PowerShell) == "C:\\work\\a.txt");
     CHECK(PathForShell("C:\\My Files\\it's", ShellKind::PowerShell) == "'C:\\My Files\\it''s'");

@@ -1,7 +1,6 @@
 #include "DetachedWindow.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <ctime>
 #include <dwmapi.h>
@@ -10,6 +9,7 @@
 #include "Paste.h"
 #include "KittyKeys.h"
 #include "PaneGrid.h"
+#include "ShellPaths.h"
 #include "Utf.h"
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
@@ -32,17 +32,6 @@ uint8_t DetachedModifiers() {
     if (GetKeyState(VK_SHIFT) & 0x8000) m |= kModShift;
     if ((GetKeyState(VK_LWIN) & 0x8000) || (GetKeyState(VK_RWIN) & 0x8000)) m |= kModWin;
     return m;
-}
-
-std::string WinPathToWsl(const std::string& winPath) {
-    if (winPath.size() >= 3 && std::isalpha(static_cast<unsigned char>(winPath[0])) && winPath[1] == ':' &&
-        (winPath[2] == '\\' || winPath[2] == '/')) {
-        std::string out = "/mnt/";
-        out += static_cast<char>(std::tolower(static_cast<unsigned char>(winPath[0])));
-        for (size_t i = 2; i < winPath.size(); ++i) out += (winPath[i] == '\\') ? '/' : winPath[i];
-        return "\"" + out + "\"";
-    }
-    return "\"" + winPath + "\"";
 }
 
 }  // namespace
@@ -649,7 +638,7 @@ void DetachedWindow::HandleFileDrop(HDROP hDrop) {
         buf.resize(len);
         const std::string utf8 = WideToUtf8(buf);
         if (!combined.empty()) combined += ' ';
-        combined += isWsl ? WinPathToWsl(utf8) : ("\"" + utf8 + "\"");
+        combined += isWsl ? filesearch::PathForShell(utf8, filesearch::ShellKind::Wsl) : ("\"" + utf8 + "\"");
     }
     DragFinish(hDrop);
     if (!combined.empty()) {

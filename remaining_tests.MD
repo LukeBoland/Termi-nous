@@ -4,14 +4,10 @@ Tests that haven't been done yet, in the running program unless it says otherwis
 
 Live tests may use every monitor and the real keyboard, mouse and clipboard (allowed since 2026-12-04); the clipboard's text is put back afterwards. Each needs only Termi-nous's own test copy running, and restores `settings.json`, `workspace.json` and `known_hosts` afterwards.
 
-## Bugs found on 2026-12-25, not fixed yet
+## Found on 2026-12-25, still open
 
-The tests named fail until these are fixed.
-
-- [ ] **A long path dropped on the panel is cut** at 259 characters (`AppWindow::HandleFileDrop` has a `MAX_PATH` buffer; a detached window takes it whole): tests/live_programs_drops_test.py.
-- [ ] **A `$` in the name of a file dropped on a WSL session is expanded by the shell** (`cost $HOME.txt` arrives as `cost /home/<user>.txt`), as the path goes in double quotes: tests/live_programs_drops_test.py.
-- [ ] **`Termi-nous.exe --profile "Web Page"` shows nothing:** `OpenLaunchRequest` opens the menu that asks, then `SummonPanel` takes the focus from it, which closes it. By the code, serial ports too, which ask the same way. From the tab's menu it works: tests/live_editors_test.py.
-- [ ] **Kitty graphics: an image just sent can be dropped at once.** With 256 kept, the one with the lowest id goes, not the oldest (`Terminal.cpp`): tests/live_images_more_test.py.
+- [ ] **To decide:** a `$` in the name of a file dropped on a PowerShell or Git Bash session is expanded by the shell too (by the code, not tried): only WSL's names go in single quotes. `PathForShell` already quotes for both, but would drop the quotes round plain names and give Git Bash `/c/...` paths.
+- [ ] **A `$` in the name of a file dropped on a WSL session in a detached window:** the same code as the main panel's, which passes live; not tried there.
 - [ ] **To decide:** a timezone such as `Nowhere/Atall` is accepted in the Web Consoles editor, as anything shaped like an IANA name is.
 - [ ] **On the test PC only:** `out/build/windows-x64-asan/plugins/homeassistant.dll`, left from before Web Consoles, makes `plugin_contract_tests` fail there. Without it: 7417 checks, 0 failed.
 

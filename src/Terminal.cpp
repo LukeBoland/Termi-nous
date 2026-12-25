@@ -86,10 +86,14 @@ void Terminal::DropImagesAt(int64_t line, int col) {
                   images_.end());
 }
 
+static uint64_t NextImageId() {
+    static uint64_t nextId = 1;
+    return nextId++;
+}
+
 // The image goes at the cursor, over blank cells, and the cursor goes to the start of the line under it.
 void Terminal::ShowImage(std::shared_ptr<InlineImage> image, float width, float height) {
-    static uint64_t nextId = 1;
-    image->id = nextId++;
+    image->id = NextImageId();
     ImagePlacement p;
     p.image = image;
     p.width = width;
@@ -228,8 +232,12 @@ void Terminal::KittyGraphics(const std::string& command) {
         }
         if (action == "q") return reply("OK");  // only asked whether it would work
         if (id) {
+            image->id = NextImageId();
             kittyImages_[id] = image;
-            if (kittyImages_.size() > 256) kittyImages_.erase(kittyImages_.begin());
+            if (kittyImages_.size() > 256)  // the oldest goes
+                kittyImages_.erase(std::min_element(kittyImages_.begin(), kittyImages_.end(), [](const auto& a, const auto& b) {
+                    return a.second->id < b.second->id;
+                }));
         }
         if (action == "t") return reply("OK");
     } else if (action == "p") {

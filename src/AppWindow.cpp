@@ -19,6 +19,7 @@
 
 #include "BannerLayout.h"
 #include "SearchAll.h"
+#include "ShellPaths.h"
 #include "PaneGrid.h"
 #include "Autostart.h"
 #include "ShellIntegration.h"
@@ -62,20 +63,6 @@ std::wstring WorkspaceStatePath() {
 
 std::wstring WorkspaceBookPath() {
     return SettingsDirectory() + L"\\workspaces.json";
-}
-
-// Convert C:\Users\foo\bar.txt -> /mnt/c/Users/foo/bar.txt for WSL panes.
-std::string WindowsPathToWsl(const std::string& winPath) {
-    if (winPath.size() >= 3 && std::isalpha(static_cast<unsigned char>(winPath[0])) && winPath[1] == ':' &&
-        (winPath[2] == '\\' || winPath[2] == '/')) {
-        std::string out = "/mnt/";
-        out += static_cast<char>(std::tolower(static_cast<unsigned char>(winPath[0])));
-        for (size_t i = 2; i < winPath.size(); ++i) {
-            out += (winPath[i] == '\\') ? '/' : winPath[i];
-        }
-        return "\"" + out + "\"";
-    }
-    return "\"" + winPath + "\"";
 }
 
 struct ElevatedChoice {
@@ -233,7 +220,7 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const La
     if (atLogin && request.empty()) {
         dismissed_ = true;
         tuck_ = 1.0f;
-    } else {
+    } else if (renderState_.overlay != OverlayMode::SectionMenu) {  // a menu the request opened keeps the focus
         SummonPanel();
     }
     ResizeAllPanesToLayout();
@@ -716,8 +703,8 @@ void AppWindow::OpenLaunchRequest(const LaunchRequest& request) {
         if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY)) profile.startingDirectory = request.dir;
         else ShowStatusBanner("No such folder: " + request.dir, 5000);
     }
+    SummonPanel();  // first: one that asks opens a menu, which closes when the panel takes the focus
     CreateNewTab(profile);
-    SummonPanel();
 }
 
 void AppWindow::CreateNewTab(const Profile& profile, const std::string& contextTitle) {
@@ -3201,16 +3188,13 @@ void AppWindow::HandleFileDrop(HDROP hDrop) {
     UINT count = DragQueryFileW(hDrop, 0xFFFFFFFF, nullptr, 0);
     std::string combined;
     for (UINT i = 0; i < count; ++i) {
-        wchar_t path[MAX_PATH];
-        if (DragQueryFileW(hDrop, i, path, MAX_PATH)) {
-            std::string utf8 = WideToUtf8(path);
-            if (i > 0) combined += ' ';
-            if (p && p->profile().kind == "wsl") {
-                combined += WindowsPathToWsl(utf8);
-            } else {
-                combined += "\"" + utf8 + "\"";
-            }
-        }
+        std::wstring path(DragQueryFileW(hDrop, i, nullptr, 0) + 1, L'\0');
+        path.resize(DragQueryFileW(hDrop, i, path.data(), static_cast<UINT>(path.size())));
+        if (path.empty()) continue;
+        const std::string utf8 = WideToUtf8(path);
+        if (!combined.empty()) combined += ' ';
+        if (p && p->profile().kind == "wsl") combined += filesearch::PathForShell(utf8, filesearch::ShellKind::Wsl);
+        else combined += "\"" + utf8 + "\"";
     }
     DragFinish(hDrop);
     if (!combined.empty()) SendToActiveOrBroadcast(combined);
