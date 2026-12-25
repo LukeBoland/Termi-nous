@@ -176,22 +176,28 @@ def find_files_test(t, folder, token):
     close_dialog(dialog)
 
 
-parts = sys.argv[1:] or ['cycle', 'refuse', 'findfiles']
-token = 'tnreload%d' % os.getpid()
-folder = tempfile.mkdtemp(prefix=token + '_')
-for name in ('a.txt', 'b.log'):
-    with open(os.path.join(folder, token + '_' + name), 'w') as f:
-        f.write(name)
-try:
-    with Live(tabs=[pane('Command Prompt', cwd=folder)], start_wait=6) as t:
-        time.sleep(1.0)  # Command Prompt's folder reported (OSC 9;9)
-        if 'cycle' in parts:
-            cycle_test(t)
-        if 'refuse' in parts:
-            refuse_test(t)
-        if 'findfiles' in parts:
-            find_files_test(t, folder, token)
-        failures = t.failures
-finally:
-    shutil.rmtree(folder, ignore_errors=True)
-raise SystemExit(1 if failures else 0)
+def main():
+    parts = sys.argv[1:] or ['cycle', 'refuse', 'findfiles']
+    token = 'tnreload%d' % os.getpid()
+    folder = tempfile.mkdtemp(prefix=token + '_')
+    for name in ('a.txt', 'b.log'):
+        with open(os.path.join(folder, token + '_' + name), 'w') as f:
+            f.write(name)
+    failures = 1
+    try:
+        with Live(tabs=[pane('Command Prompt', cwd=folder)], start_wait=6) as t:
+            time.sleep(1.0)  # Command Prompt's folder reported (OSC 9;9)
+            if 'cycle' in parts:
+                cycle_test(t)
+            if 'refuse' in parts:
+                refuse_test(t)
+            if 'findfiles' in parts:
+                find_files_test(t, folder, token)
+            failures = t.failures
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return failures
+
+
+if __name__ == '__main__':
+    raise SystemExit(1 if main() else 0)

@@ -253,10 +253,39 @@ def test_run():
     return failures
 
 
+def test_other_kinds():
+    """Flags for a native agent (claude.exe) and a script one (gemini.cmd), both stand-ins first on the PATH; an agent
+    added that is wsl.exe with a distribution in its options; and one that takes a project folder, started in it."""
+    folder = os.path.join(WORK, 'a project')
+    os.makedirs(folder, exist_ok=True)
+    shutil.copyfile(TOOL, os.path.join(TOOLS, 'claude.exe'))
+    for name, first in (('gemini.cmd', ''), ('foldertool.cmd', '@cd > "%s"\n' % os.path.join(WORK, 'cwd.txt'))):
+        with open(os.path.join(TOOLS, name), 'w', newline='\r\n') as f:
+            f.write(first + '@"%~dp0my tool.exe" ' + name + ' %*\n')
+    from_wsl = os.path.join(WORK, 'wsl.txt')
+    there = '/mnt/' + from_wsl[0].lower() + from_wsl[2:].replace('\\', '/')
+    settings = {'aiAgents': {
+        'custom': [{'id': 'in-wsl', 'name': 'In WSL', 'path': 'wsl.exe', 'projectFolder': False,
+                    'options': '-d Ubuntu -- bash -c "uname -s > \'%s\'; sleep 30"' % there},
+                   {'id': 'folder', 'name': 'Folder Tool', 'path': 'foldertool'}],
+        'flags': {'claude': '--live-one', 'gemini': '--live-two "2 words"'}}}
+    expected = [('native:claude', lambda: 'fake-ollama: --live-one\n' in read(LOG), 'flags reach a native agent (claude.exe)'),
+                ('native:gemini', lambda: 'fake-ollama: gemini.cmd --live-two 2 words\n' in read(LOG),
+                 'and a script one (gemini.cmd)'),
+                ('custom:in-wsl', lambda: read(from_wsl).strip() == 'Linux', 'wsl.exe with a distribution runs there'),
+                ('custom:folder', lambda: read(os.path.join(WORK, 'cwd.txt')).strip().lower() == folder.lower(),
+                 'one that takes a project folder starts in it')]
+    open(LOG, 'w').close()
+    with Live(tabs=[pane('plugin:agents:' + e[0], folder) for e in expected], start_wait=8, settings=settings) as t:
+        for profile, done, what in expected:
+            t.check(wait_until(done, 15.0), what, ascii(read(LOG)))
+    return t.failures
+
+
 def main():
     setup()
     try:
-        failures = test_add_and_manage() + test_run()
+        failures = test_add_and_manage() + test_run() + test_other_kinds()
     finally:
         shutil.rmtree(WORK, ignore_errors=True)
     print('custom agents: %d failed' % failures)

@@ -108,6 +108,7 @@ try:
 
         # Type user name.
         t.send_text('>"%s" echo ' % os.path.join(OUT, 'user.txt'))
+        time.sleep(1.0)  # taken before Ctrl+Shift go down: a space with Ctrl held is dropped
         t.check(use(ID_USER), 'Type user name: the window closes')
         t.press(VK_RETURN, wait=1.2)
         t.check(wait_until(lambda: read('user.txt'), 8.0) == USER, 'and the user name was typed',

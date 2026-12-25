@@ -124,6 +124,7 @@ def main():
             # 3. Open the Vault Test CMD profile in the running Termi-nous and verify env injection.
             subprocess.run([DEFAULT_EXE, '--profile', 'Vault Test CMD'], timeout=10, check=False)
             time.sleep(2.5)
+            t.give_back_foreground()  # --profile brought it to the front
             t.run('echo %TN_VAULT_LIVE% > "' + out_file + '"', wait=1.5)
             raw = open(out_file, 'rb').read() if os.path.isfile(out_file) else b''
             got = (raw.decode('utf-16', 'replace') if raw[:2] in (b'\xff\xfe', b'\xfe\xff')

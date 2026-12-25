@@ -195,6 +195,7 @@ with Live(tabs=[pane('Command Prompt', OUT)], start_wait=6, settings=settings) a
     t.check(read('pw.txt') == MAIL_PW, 'and the prompt got the password, whole', ascii(read('pw.txt')))
 
     t.send_text('>"%s" echo ' % os.path.join(OUT, 'user.txt'))
+    time.sleep(1.0)  # taken before Ctrl+Shift go down: a space with Ctrl held is dropped
     t.check(use('Mail server', ID_USER), 'Type user name: the window closes')
     t.press(VK_RETURN, wait=1.2)
     t.check(read('user.txt') == MAIL_USER, 'and the user name was typed', read('user.txt') or 'nothing written')

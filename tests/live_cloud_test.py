@@ -155,6 +155,7 @@ def main():
                 '{"name":"gce-worker-2","zone":"https://www.googleapis.com/compute/v1/projects/demo-proj/zones/europe-west1-b","status":"RUNNING"}'
                 ']'
             ))
+            t.give_back_foreground()  # --profile brought it to the front
             t.press(VK_P, [VK_CONTROL, VK_SHIFT], 0.5)
             t.send_text('Look for Hyper-V VMs and Cloud Targets')
             time.sleep(0.4)

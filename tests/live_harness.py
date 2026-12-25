@@ -147,6 +147,19 @@ def termi_nous_running():
     return 'Termi-nous.exe' in out
 
 
+def to_front(hwnd):
+    """Brings a window to the front. Windows refuses once a program just started has had its moment (a slow build is
+    past it), but not for a thread whose input is attached to that of the window in front."""
+    user32.SetForegroundWindow(hwnd)
+    front = user32.GetForegroundWindow()
+    if front and front != hwnd:
+        me, thread = kernel32.GetCurrentThreadId(), user32.GetWindowThreadProcessId(front, None)
+        if user32.AttachThreadInput(me, thread, True):
+            user32.SetForegroundWindow(hwnd)
+            user32.AttachThreadInput(me, thread, False)
+    return user32.GetForegroundWindow() == hwnd
+
+
 def press_button(box, button_id):
     """Presses a dialog's button by posting its WM_COMMAND, once the dialog is shown. A dialog can be found (by
     FindWindow) as soon as it is made, before it is shown, and a click posted then is lost."""
@@ -287,7 +300,7 @@ class Live:
         if self.monitor_of(self.hwnd) != self.monitor:
             raise RuntimeError('the panel is on %s, not %s' % (self.monitor_of(self.hwnd), self.monitor))
         if self.keyboard:
-            user32.SetForegroundWindow(self.hwnd)
+            to_front(self.hwnd)
             time.sleep(0.5)
             self.assert_in_front()
         else:
@@ -377,7 +390,8 @@ class Live:
     # --- Keys --------------------------------------------------------------------------------------------------------
     def assert_in_front(self):
         if user32.GetForegroundWindow() != self.hwnd:
-            raise RuntimeError('Another window came to the front (the PC is in use?): stopping before typing into it.')
+            raise RuntimeError('Another window (%s) came to the front (the PC is in use?): stopping before typing into it.'
+                               % (ascii(_window_title(user32.GetForegroundWindow()))))
 
     def assert_not_in_front(self):
         if user32.GetForegroundWindow() == self.hwnd:
@@ -451,6 +465,22 @@ class Live:
             finally:
                 self._set_mods(mods, False)
         time.sleep(wait)
+
+    def press_until(self, vk, mods, condition, wait=2.0, seconds=6.0):
+        """A chord that opens something, pressed again (twice at most, and said so) if `condition` stays false: the
+        modifiers of a posted chord are lost when the real keyboard is used at that moment."""
+        for n in range(3):
+            if n:
+                print('       (chord pressed again)', flush=True)
+                self.press(VK_ESCAPE)  # what the lost chord typed
+            self.press(vk, mods, wait)
+            end = time.time() + seconds
+            while time.time() < end:
+                value = condition()
+                if value:
+                    return value
+                time.sleep(0.2)
+        return None
 
     def run(self, command, wait=1.5):
         """A command typed at the prompt and Enter pressed."""
