@@ -1,4 +1,5 @@
 #include "AppWindow.h"
+#include "ErrorLog.h"
 #include "FindFiles.h"
 #include "AuditLog.h"
 #include "ConnectionBook.h"
@@ -199,6 +200,10 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const La
                              });
         applyingPlugins_ = false;
         ApplyPluginContributions();
+        // One that can't be used is said, not just missing.
+        for (const auto& e : plugins_->plugins())
+            if (!e.loaded && !e.problem.empty() && !disabled.count(e.id))
+                settings_.warnings.push_back("The " + e.name + " plugin isn't loaded: " + e.problem);
     }
 
     if ((!settings_.restoreSession || !RestoreWorkspaceState()) && request.empty()) {
@@ -209,7 +214,10 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const La
     loading.Close();
 
     if (!settings_.warnings.empty()) {
-        ShowStatusBanner(settings_.warnings.front(), 6000);
+        const size_t more = settings_.warnings.size() - 1;
+        ShowStatusBanner(settings_.warnings.front() +
+                             (more ? " (and " + std::to_string(more) + " more: Open Error Log in the command palette)" : ""),
+                         6000);
     }
     ApplyHotkeys();
 
@@ -230,21 +238,23 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const La
 int AppWindow::MessageLoop() {
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0)) {
-        if (settingsDialog_.hwnd() &&
-            (settingsDialog_.TranslateKey(msg) || IsDialogMessageW(settingsDialog_.hwnd(), &msg)))
-            continue;
-        if (HWND find = FindFilesWindow(); find && IsDialogMessageW(find, &msg)) continue;
-        if (plugins_) {
-            bool handled = false;
-            for (HWND dialog : plugins_->dialogs())
-                if (IsDialogMessageW(dialog, &msg)) {
-                    handled = true;
-                    break;
-                }
-            if (handled) continue;
-        }
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
+        Guarded("An unexpected error", [&] {
+            if (settingsDialog_.hwnd() &&
+                (settingsDialog_.TranslateKey(msg) || IsDialogMessageW(settingsDialog_.hwnd(), &msg)))
+                return;
+            if (HWND find = FindFilesWindow(); find && IsDialogMessageW(find, &msg)) return;
+            if (plugins_) {
+                bool handled = false;
+                for (HWND dialog : plugins_->dialogs())
+                    if (IsDialogMessageW(dialog, &msg)) {
+                        handled = true;
+                        break;
+                    }
+                if (handled) return;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        });
     }
     return static_cast<int>(msg.wParam);
 }
@@ -259,8 +269,19 @@ LRESULT CALLBACK AppWindow::StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
     } else {
         self = reinterpret_cast<AppWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     }
-    if (self) return self->WndProc(msg, wParam, lParam);
-    return DefWindowProcW(hwnd, msg, wParam, lParam);
+    if (!self) return DefWindowProcW(hwnd, msg, wParam, lParam);
+    try {
+        return self->WndProc(msg, wParam, lParam);
+    } catch (...) {
+        const std::string why = CurrentExceptionText();
+        if (msg == WM_PAINT) ValidateRect(hwnd, nullptr);  // or it is asked to paint again at once, for ever
+        // Said once, not each time something that comes by itself (painting, a timer) fails again.
+        if (LogError("An unexpected error in the terminal's window (message " + std::to_string(msg) + ")", why))
+            Guarded("Telling about an error", [&] {
+                self->ShowStatusBanner("Something went wrong: " + why + " Termi-nous goes on. Open Error Log in the command palette has more.", 8000);
+            });
+        return 0;
+    }
 }
 
 LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -682,7 +703,7 @@ std::shared_ptr<PaneSession> AppWindow::CreatePaneSession(const Profile& profile
                                               settings_.triggers, settings_.logDirectory, settings_.auditLogging);
     std::string err;
     if (!pane->Start(hwnd_, &err)) {
-        ShowStatusBanner("Failed to start " + effective.name + ": " + err, 5000);
+        ShowErrorBanner("Failed to start " + effective.name + ": " + err, 6000);
     }
     return pane;
 }
@@ -896,7 +917,7 @@ void AppWindow::DetachActiveTab() {
     if (!extracted) return;
     auto win = std::make_unique<DetachedWindow>();
     if (!win->Create(hInstance_, MakeDetachedHost(), std::move(extracted))) {
-        ShowStatusBanner("Could not open detached window", 5000);
+        ShowErrorBanner("Could not open detached window", 5000);
         return;
     }
     detached_.push_back(std::move(win));
@@ -926,7 +947,7 @@ void AppWindow::DetachActivePane() {
     if (!extracted) return;
     auto win = std::make_unique<DetachedWindow>();
     if (!win->Create(hInstance_, MakeDetachedHost(), std::move(extracted))) {
-        ShowStatusBanner("Could not open detached window", 5000);
+        ShowErrorBanner("Could not open detached window", 5000);
         return;
     }
     detached_.push_back(std::move(win));
@@ -1102,7 +1123,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "toggleTabBar") {
         settings_.tabBarAutoHide = !settings_.tabBarAutoHide;
         std::string error;
-        if (!UpdateSettingsFile({{"tabBarAutoHide", settings_.tabBarAutoHide}}, &error)) ShowStatusBanner(error, 5000);
+        if (!UpdateSettingsFile({{"tabBarAutoHide", settings_.tabBarAutoHide}}, &error)) ShowErrorBanner(error, 5000);
         else ShowStatusBanner(settings_.tabBarAutoHide ? "The panel slides away when not in use" : "The panel stays open and on top");
         InvalidateBar();
         return true;
@@ -1137,7 +1158,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
         const bool pinned = settings_.tabBarMonitor == BarMonitor::Terminal;
         std::string error;
         if (!UpdateSettingsFile({{"tabBarMonitor", BarMonitorName(settings_.tabBarMonitor)}}, &error))
-            ShowStatusBanner(error, 5000);
+            ShowErrorBanner(error, 5000);
         else ShowStatusBanner(pinned ? "The panel stays on this monitor" : "The panel follows the monitor in use");
         InvalidateBar();
         return true;
@@ -1258,6 +1279,14 @@ bool AppWindow::ExecuteAction(const std::string& action) {
         ShellExecuteW(hwnd_, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         return true;
     }
+    if (action == "openErrorLog") {
+        const std::wstring path = ErrorLogPath();
+        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
+            ShowStatusBanner("Nothing has gone wrong yet: there is no error log", 4000);
+        else if (reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd_, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+            ShowErrorBanner("Windows couldn't open " + WideToUtf8(path), 6000);
+        return true;
+    }
     if (action == "reloadSettings") {
         settings_ = LoadSettings();
         renderer_.ForgetBackgroundImages();
@@ -1270,7 +1299,8 @@ bool AppWindow::ExecuteAction(const std::string& action) {
         ApplyWindowBackdrop();
         PlacePanel();  // panelWidthPercent and panelHeightPercent as they now are
         ResizeAllPanesToLayout();
-        ShowStatusBanner("Reloaded settings.json");
+        ShowStatusBanner(settings_.warnings.empty() ? "Reloaded settings.json" : settings_.warnings.front(),
+                         settings_.warnings.empty() ? 3000 : 8000);
         ApplyHotkeys();
         for (auto& win : detached_) win->ApplySettings();
         InvalidateBar();
@@ -1288,7 +1318,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
         Json wt;
         std::string error;
         if (!Json::Parse(text, wt, &error)) {
-            ShowStatusBanner("Windows Terminal's settings couldn't be read: " + error, 6000);
+            ShowErrorBanner("Windows Terminal's settings couldn't be read: " + error, 6000);
             return true;
         }
         const WtImport got = ImportWindowsTerminal(wt, settings_.profiles, settings_.schemes);
@@ -1307,7 +1337,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
         for (size_t i = 0; i < profiles; ++i) profilesNow.push(got.profiles.at(i));
         for (size_t i = 0; i < schemes; ++i) schemesNow.push(got.schemes.at(i));
         if (!UpdateSettingsFile({{"profiles", profilesNow}, {"schemes", schemesNow}}, &error)) {
-            ShowStatusBanner("The settings could not be saved: " + error, 6000);
+            ShowErrorBanner("The settings could not be saved: " + error, 6000);
             return true;
         }
         ExecuteAction("reloadSettings");
@@ -1320,7 +1350,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "removeBackgroundImage") {
         std::string error;
         if (!UpdateSettingsFile({{"backgroundImage", ""}}, &error)) {
-            ShowStatusBanner("The settings could not be saved: " + error, 6000);
+            ShowErrorBanner("The settings could not be saved: " + error, 6000);
             return true;
         }
         ExecuteAction("reloadSettings");
@@ -1434,6 +1464,7 @@ void AppWindow::RebuildOverlayItems() {
             {"About Termi-nous...", "about"},
             {"Open settings.json in Editor", "openSettings"},
             {"Reload settings.json", "reloadSettings"},
+            {"Open Error Log", "openErrorLog"},
             {"Import Profiles and Colour Schemes from Windows Terminal", "importWindowsTerminal"},
             {"Choose a Background Picture...", "chooseBackgroundImage"},
             {"Remove the Background Picture", "removeBackgroundImage"},
@@ -1819,7 +1850,7 @@ void AppWindow::ActivateOverlaySelection() {
     } else if (chosen.actionId == "windowsSettings") {
         const auto opened = reinterpret_cast<INT_PTR>(
             ShellExecuteW(hwnd_, L"open", Utf8ToWide(chosen.detail).c_str(), nullptr, nullptr, SW_SHOWNORMAL));
-        if (opened <= 32) ShowStatusBanner("Windows couldn't open " + chosen.detail, 5000);
+        if (opened <= 32) ShowErrorBanner("Windows couldn't open " + chosen.detail, 5000);
     } else if (chosen.actionId == "newElevatedTab") {
         CreateElevatedTab(static_cast<ElevatedShell>(chosen.indexPayload), chosen.detail);
     } else if (chosen.actionId == "newProfileTab") {
@@ -1834,7 +1865,7 @@ void AppWindow::ActivateOverlaySelection() {
         const std::string packName = chosen.actionId.substr(12);
         std::string error;
         if (!UpdateSettingsFile({{"iconPack", Json(packName)}}, &error)) {
-            ShowStatusBanner("Couldn't save iconPack: " + error, 6000);
+            ShowErrorBanner("Couldn't save iconPack: " + error, 6000);
         } else {
             ExecuteAction("reloadSettings");
             InvalidateBar();
@@ -2480,7 +2511,7 @@ bool AppWindow::TryOpenSmartLink(PaneSession* pane, int64_t absLine, int col) {
     // Match path:line (e.g. src/main.cpp:42).
     static const std::regex kFileLineRe(R"(^([A-Za-z0-9_./\\:-]+\.[A-Za-z0-9]+):(\d+))");
     std::smatch m;
-    if (std::regex_search(token, m, kFileLineRe)) {
+    if (token.size() < 1024 && std::regex_search(token, m, kFileLineRe)) {  // a longer one can be too much for it
         std::string cmd = settings_.editorCommand;
         size_t pPos = cmd.find("{path}");
         if (pPos != std::string::npos) cmd.replace(pPos, 6, m[1].str());
@@ -2506,7 +2537,7 @@ void AppWindow::ToggleSessionRecording() {
     }
     std::string err;
     if (!p->StartRecording(&err)) {
-        ShowStatusBanner("Couldn't start recording: " + err, 5000);
+        ShowErrorBanner("Couldn't start recording: " + err, 5000);
         return;
     }
     ShowStatusBanner("Recording session to " + p->recordingPath(), 5000);
@@ -2534,7 +2565,7 @@ void AppWindow::ExportConnectionBook() {
     size_t count = 0;
     std::string error;
     if (!ExportConnectionBookFile(fileBuf, "", count, error)) {
-        ShowStatusBanner("Couldn't export connection book: " + error, 6000);
+        ShowErrorBanner("Couldn't export connection book: " + error, 6000);
         return;
     }
     ShowStatusBanner("Exported " + std::to_string(count) + (count == 1 ? " entry to " : " entries to ") +
@@ -2556,7 +2587,7 @@ void AppWindow::ImportConnectionBook() {
     ConnectionBookSummary summary;
     std::string error;
     if (!ImportConnectionBookFile(fileBuf, false, summary, error)) {
-        ShowStatusBanner("Couldn't import connection book: " + error, 6000);
+        ShowErrorBanner("Couldn't import connection book: " + error, 6000);
         return;
     }
     if (summary.changed()) ExecuteAction("reloadSettings");
@@ -2593,14 +2624,14 @@ void AppWindow::ImportIconPack() {
     if (!GetOpenFileNameW(&ofn)) return;
     std::ifstream in(std::filesystem::path(fileBuf), std::ios::binary);
     if (!in) {
-        ShowStatusBanner("Couldn't open that icon pack file", 5000);
+        ShowErrorBanner("Couldn't open that icon pack file", 5000);
         return;
     }
     std::string text((std::istreambuf_iterator<char>(in)), {});
     Json doc;
     std::string err;
     if (!Json::Parse(text, doc, &err)) {
-        ShowStatusBanner("Couldn't parse icon pack: " + err, 6000);
+        ShowErrorBanner("Couldn't parse icon pack: " + err, 6000);
         return;
     }
     const std::vector<IconPack> imported = ParseIconPacksJson(doc, &err);
@@ -2624,7 +2655,7 @@ void AppWindow::ImportIconPack() {
     Json arr = Json::MakeArray();
     for (const IconPack& p : saved) arr.push(IconPackToJson(p));
     if (!UpdateSettingsFile({{"iconPacks", arr}, {"iconPack", Json(imported.front().name)}}, &err)) {
-        ShowStatusBanner("Couldn't save icon pack: " + err, 6000);
+        ShowErrorBanner("Couldn't save icon pack: " + err, 6000);
         return;
     }
     ExecuteAction("reloadSettings");
@@ -2686,7 +2717,7 @@ void AppWindow::ExportSessionText(bool allSessions, bool redact) {
     std::ofstream out(fileBuf, std::ios::binary | std::ios::trunc);
     out << text;
     if (!out) {
-        ShowStatusBanner("Couldn't write " + WideToUtf8(fileBuf), 6000);
+        ShowErrorBanner("Couldn't write " + WideToUtf8(fileBuf), 6000);
         return;
     }
     std::string what = saved == 1 ? "Saved the session's text to " : "Saved " + std::to_string(saved) + " sessions' text to ";
@@ -2807,7 +2838,7 @@ void AppWindow::SaveNamedWorkspace(const std::string& typed) {
     const Json book = LoadWorkspaceBook();
     const bool replacing = FindWorkspace(book, name) != nullptr;
     if (!WriteWorkspaceBook(PutWorkspace(book, name, SerializeWorkspace(tabs_, activeTab_)))) {
-        ShowStatusBanner("Couldn't write " + WideToUtf8(WorkspaceBookPath()), 6000);
+        ShowErrorBanner("Couldn't write " + WideToUtf8(WorkspaceBookPath()), 6000);
         return;
     }
     const size_t n = tabs_.size();
@@ -2838,7 +2869,7 @@ void AppWindow::DeleteNamedWorkspace(const std::string& name) {
     const Json book = LoadWorkspaceBook();
     if (!FindWorkspace(book, name)) return;
     if (!WriteWorkspaceBook(RemoveWorkspace(book, name))) {
-        ShowStatusBanner("Couldn't write " + WideToUtf8(WorkspaceBookPath()), 6000);
+        ShowErrorBanner("Couldn't write " + WideToUtf8(WorkspaceBookPath()), 6000);
         return;
     }
     ShowStatusBanner("Deleted the workspace " + name + " (its sessions, if open, stay open)", 5000);
@@ -2945,7 +2976,7 @@ void AppWindow::ChooseBackgroundImage() {
     if (!GetOpenFileNameW(&ofn)) return;
     std::string error;
     if (!UpdateSettingsFile({{"backgroundImage", WideToUtf8(fileBuf)}}, &error)) {
-        ShowStatusBanner("The settings could not be saved: " + error, 6000);
+        ShowErrorBanner("The settings could not be saved: " + error, 6000);
         return;
     }
     ExecuteAction("reloadSettings");
@@ -2974,7 +3005,7 @@ void AppWindow::ExportColorScheme() {
     std::ofstream out(fileBuf, std::ios::binary | std::ios::trunc);
     out << SchemeToJson(scheme).Dump(2) << "\n";
     if (!out) {
-        ShowStatusBanner("Couldn't write " + WideToUtf8(fileBuf), 6000);
+        ShowErrorBanner("Couldn't write " + WideToUtf8(fileBuf), 6000);
         return;
     }
     ShowStatusBanner("Exported the colour scheme " + scheme.name + " to " + WideToUtf8(fileBuf) +
@@ -3025,7 +3056,7 @@ void AppWindow::ImportColorSchemes() {
         return;
     }
     if (!UpdateSettingsFile({{"schemes", schemesNow}}, &error)) {
-        ShowStatusBanner("The settings could not be saved: " + error, 6000);
+        ShowErrorBanner("The settings could not be saved: " + error, 6000);
         return;
     }
     ExecuteAction("reloadSettings");
@@ -3082,6 +3113,11 @@ void AppWindow::CycleTab(int direction) {
     if (it == order.end()) return;
     size_t pos = static_cast<size_t>(it - order.begin());
     SwitchToTab(order[(pos + (direction > 0 ? 1 : order.size() - 1)) % order.size()]);
+}
+
+void AppWindow::ShowErrorBanner(const std::string& msg, UINT durationMs) {
+    LogError(msg, "");
+    ShowStatusBanner(msg, durationMs);
 }
 
 void AppWindow::ShowStatusBanner(const std::string& msg, UINT durationMs, std::function<void()> onClick) {

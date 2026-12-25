@@ -3,7 +3,9 @@
 #pragma once
 
 #include "../include/TermiNousPlugin.h"
+#include "ErrorLog.h"
 #include "Json.h"
+#include "Utf.h"
 #include "Win32Common.h"
 
 #include <string>
@@ -37,11 +39,27 @@ inline void Banner(const std::string& text, int milliseconds = 5000) {
     if (Host()) Host()->ShowBanner(Host()->host, text.c_str(), milliseconds);
 }
 
+// Something that went wrong: shown, and in the error log.
+inline void ErrorBanner(const std::string& text, int milliseconds = 6000) {
+    LogError(text, "");
+    Banner(text, milliseconds);
+}
+
+// What is wrong with the settings: the first is shown, and all of them are in the error log.
+inline void Warn(const std::vector<std::string>& warnings) {
+    for (const std::string& w : warnings) LogError("Reading settings.json", w);
+    if (!warnings.empty())
+        Banner(warnings.front() + (warnings.size() > 1 ? " (and " + std::to_string(warnings.size() - 1) +
+                                                             " more: Open Error Log in the command palette)"
+                                                       : ""),
+               6000);
+}
+
 // A top-level key of settings.json; null if it isn't there.
 // Opens a page of Windows' settings ("ms-settings:..."), or a tool such as "devmgmt.msc", for a section's menu row.
 inline void OpenWindowsSettings(const wchar_t* target, const std::string& name) {
     const auto opened = reinterpret_cast<INT_PTR>(ShellExecuteW(MainWindow(), L"open", target, nullptr, nullptr, SW_SHOWNORMAL));
-    if (opened <= 32) Banner("Windows couldn't open " + name);
+    if (opened <= 32) ErrorBanner("Windows couldn't open " + name);
 }
 
 inline Json Setting(const char* key) {
@@ -103,12 +121,20 @@ inline void CopyOut(const std::string& text, char* buffer, size_t size) {
 // Runs a command without a window and collects what it prints to standard output, giving up (and ending it) after
 // `timeoutMs`. With a `job`, the process is put in it, so that closing the job ends it early. True if it finished in
 // time; `exitCode` says how. With `withErrors`, what it prints to standard error is collected too (for a reason to show).
+// Not starting, taking too long and, for a caller that asks for `exitCode`, failing are written to the error log, with
+// what it printed to standard error.
 inline bool RunAndRead(const std::wstring& commandLine, unsigned long timeoutMs, std::string& output,
                        HANDLE job = nullptr, unsigned long* exitCode = nullptr, bool withErrors = false) {
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE readEnd = nullptr, writeEnd = nullptr;
     if (!CreatePipe(&readEnd, &writeEnd, &sa, 0)) return false;
     SetHandleInformation(readEnd, HANDLE_FLAG_INHERIT, 0);
+    // The program alone: its arguments can hold what doesn't belong in a log.
+    const std::string program = WideToUtf8(commandLine.empty() || commandLine[0] != L'"'
+                                               ? commandLine.substr(0, commandLine.find(L' '))
+                                               : commandLine.substr(1, commandLine.find(L'"', 1) - 1));
+    HANDLE errorsRead = nullptr, errorsWrite = nullptr;
+    if (!withErrors && CreatePipe(&errorsRead, &errorsWrite, &sa, 0)) SetHandleInformation(errorsRead, HANDLE_FLAG_INHERIT, 0);
     HANDLE nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
                              OPEN_EXISTING, 0, nullptr);
     STARTUPINFOW si{};
@@ -116,15 +142,18 @@ inline bool RunAndRead(const std::wstring& commandLine, unsigned long timeoutMs,
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = nul;
     si.hStdOutput = writeEnd;
-    si.hStdError = withErrors ? writeEnd : nul;
+    si.hStdError = withErrors ? writeEnd : errorsWrite ? errorsWrite : nul;
     PROCESS_INFORMATION pi{};
     std::wstring cmd = commandLine;
     const BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED,
                                    nullptr, nullptr, &si, &pi);
+    if (!ok) LogError("Running " + program, WideToUtf8(LastErrorMessage()));
     CloseHandle(writeEnd);
+    if (errorsWrite) CloseHandle(errorsWrite);
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
     if (!ok) {
         CloseHandle(readEnd);
+        if (errorsRead) CloseHandle(errorsRead);
         return false;
     }
     if (job) AssignProcessToJobObject(job, pi.hProcess);
@@ -134,14 +163,32 @@ inline bool RunAndRead(const std::wstring& commandLine, unsigned long timeoutMs,
     std::thread reader([&] {
         char buf[4096];
         DWORD got = 0;
-        while (ReadFile(readEnd, buf, sizeof(buf), &got, nullptr) && got > 0) output.append(buf, got);
+        while (ReadFile(readEnd, buf, sizeof(buf), &got, nullptr) && got > 0)
+            Guarded("Reading what a program printed", [&] { output.append(buf, got); });
+    });
+    std::string errors;
+    std::thread errorReader([&] {
+        char buf[1024];
+        DWORD got = 0;
+        while (errorsRead && ReadFile(errorsRead, buf, sizeof(buf), &got, nullptr) && got > 0)
+            if (errors.size() < 4096) errors.append(buf, got);
     });
     const bool finished = WaitForSingleObject(pi.hProcess, timeoutMs) == WAIT_OBJECT_0;
     if (!finished) TerminateProcess(pi.hProcess, 1);
     reader.join();  // ends once nothing holds the pipe open
+    // Unlike standard output, a service that the program started may keep this one: not waited for.
+    while (WaitForSingleObject(errorReader.native_handle(), 500) == WAIT_TIMEOUT)
+        CancelSynchronousIo(errorReader.native_handle());
+    errorReader.join();
+    if (errorsRead) CloseHandle(errorsRead);
     DWORD code = 1;
     GetExitCodeProcess(pi.hProcess, &code);
     if (exitCode) *exitCode = code;
+    // One ended with its job was stopped from here.
+    if (!finished) LogError("Running " + program, "it didn't finish within " + std::to_string(timeoutMs / 1000) + " seconds");
+    else if (exitCode && code != 0)
+        LogError("Running " + program, "it ended with code " + std::to_string(static_cast<long>(code)) + ": " +
+                                           (withErrors ? output.substr(0, 4096) : errors));
     CloseHandle(readEnd);
     CloseHandle(pi.hProcess);
     return finished;
@@ -208,7 +255,9 @@ public:
         wc.lpfnWndProc = [](HWND hwnd, UINT msg, WPARAM w, LPARAM l) -> LRESULT {
             auto* self = reinterpret_cast<Mailbox*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
             if (msg == WM_APP && self && self->handler_) {
-                self->handler_(w, l);
+                std::string why;
+                if (!Guarded("An unexpected error", [&] { self->handler_(w, l); }, &why))
+                    Banner("Something went wrong: " + why + " Open Error Log in the command palette has more.", 8000);
                 return 0;
             }
             return DefWindowProcW(hwnd, msg, w, l);

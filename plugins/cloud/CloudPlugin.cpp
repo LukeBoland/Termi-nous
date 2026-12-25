@@ -182,144 +182,147 @@ void Look() {
 
     g_worker = std::thread([tools = g_tools, settings = g_settings, job] {
         DiscoveryResult res;
+        Guarded("Looking for virtual machines and cloud instances", [&] {
 
-        // 1. Hyper-V VMs
-        if (!g_cancel && settings.hyperv && tools.hypervInstalled && !tools.powershell.empty()) {
-            res.hyperv.probed = true;
-            std::string output;
-            unsigned long code = 1;
-            const std::string psExe = WideToUtf8(tools.powershell);
-            const std::string vmcExe = WideToUtf8(tools.vmconnect);
-            const std::wstring cmd = Utf8ToWide(HyperVListCommand(psExe));
-            if (plugin::RunAndRead(cmd, kProbeTimeoutMs, output, job, &code) && code == 0) {
-                res.hyperv.answered = true;
-                for (const HyperVVm& vm : ParseHyperVVms(output)) {
-                    CloudTarget t = MakeHyperVTarget(psExe, vmcExe, vm, settings);
-                    ApplyCloudMarkings(t, settings, nullptr);
-                    res.hyperv.targets.push_back(std::move(t));
-                }
-            }
-        }
-
-        // 2. AWS SSM (across configured scopes, or legacy single profile/region)
-        if (!g_cancel && settings.awsSsm && !tools.aws.empty()) {
-            res.aws.probed = true;
-            const std::string awsExe = WideToUtf8(tools.aws);
-            const std::vector<CloudScope> scopes = ScopesFor(settings, Provider::AwsSsm);
-            if (scopes.empty()) {
+            // 1. Hyper-V VMs
+            if (!g_cancel && settings.hyperv && tools.hypervInstalled && !tools.powershell.empty()) {
+                res.hyperv.probed = true;
                 std::string output;
                 unsigned long code = 1;
-                const std::wstring cmd = Utf8ToWide(AwsSsmListCommand(awsExe, settings));
+                const std::string psExe = WideToUtf8(tools.powershell);
+                const std::string vmcExe = WideToUtf8(tools.vmconnect);
+                const std::wstring cmd = Utf8ToWide(HyperVListCommand(psExe));
                 if (plugin::RunAndRead(cmd, kProbeTimeoutMs, output, job, &code) && code == 0) {
-                    res.aws.answered = true;
-                    for (const AwsSsmInstance& inst : ParseAwsSsmInstances(output)) {
-                        CloudTarget t = MakeAwsSsmTarget(awsExe, inst, settings, false);
+                    res.hyperv.answered = true;
+                    for (const HyperVVm& vm : ParseHyperVVms(output)) {
+                        CloudTarget t = MakeHyperVTarget(psExe, vmcExe, vm, settings);
                         ApplyCloudMarkings(t, settings, nullptr);
-                        res.aws.targets.push_back(std::move(t));
+                        res.hyperv.targets.push_back(std::move(t));
                     }
                 }
-            } else {
-                for (const CloudScope& sc : scopes) {
-                    if (g_cancel) break;
-                    const CloudSettings eff = ScopedSettings(settings, sc);
+            }
+
+            // 2. AWS SSM (across configured scopes, or legacy single profile/region)
+            if (!g_cancel && settings.awsSsm && !tools.aws.empty()) {
+                res.aws.probed = true;
+                const std::string awsExe = WideToUtf8(tools.aws);
+                const std::vector<CloudScope> scopes = ScopesFor(settings, Provider::AwsSsm);
+                if (scopes.empty()) {
                     std::string output;
                     unsigned long code = 1;
-                    const std::wstring cmd = Utf8ToWide(AwsSsmListCommand(awsExe, eff));
+                    const std::wstring cmd = Utf8ToWide(AwsSsmListCommand(awsExe, settings));
                     if (plugin::RunAndRead(cmd, kProbeTimeoutMs, output, job, &code) && code == 0) {
                         res.aws.answered = true;
                         for (const AwsSsmInstance& inst : ParseAwsSsmInstances(output)) {
-                            CloudTarget t = MakeAwsSsmTarget(awsExe, inst, eff, true);
-                            ApplyCloudMarkings(t, settings, &sc);
+                            CloudTarget t = MakeAwsSsmTarget(awsExe, inst, settings, false);
+                            ApplyCloudMarkings(t, settings, nullptr);
                             res.aws.targets.push_back(std::move(t));
                         }
                     }
-                }
-            }
-        }
-
-        // 3. Azure Bastion / Azure CLI (across configured scopes, or active default subscription)
-        if (!g_cancel && settings.azure && !tools.az.empty()) {
-            res.azure.probed = true;
-            const std::string azExe = WideToUtf8(tools.az);
-            const std::vector<CloudScope> scopes = ScopesFor(settings, Provider::Azure);
-            auto probeAzure = [&](const CloudScope* sc, bool tagScope) {
-                const std::string sub = sc ? sc->profile : std::string();
-                const std::string locFilter = sc ? LowerAscii(sc->region) : std::string();
-                std::string vmOutput;
-                unsigned long code = 1;
-                const std::wstring vmCmd = Utf8ToWide(AzureVmListCommand(azExe, sub));
-                if (plugin::RunAndRead(vmCmd, kProbeTimeoutMs, vmOutput, job, &code) && code == 0) {
-                    res.azure.answered = true;
-                    const std::vector<AzureVm> vms = ParseAzureVms(vmOutput);
-                    std::vector<AzureBastionHost> bastions;
-                    if (!vms.empty() && settings.azureBastion.empty() && !g_cancel) {
-                        std::string bOutput;
-                        unsigned long bCode = 1;
-                        const std::wstring bCmd = Utf8ToWide(AzureBastionListCommand(azExe, sub));
-                        if (plugin::RunAndRead(bCmd, kProbeTimeoutMs, bOutput, job, &bCode) && bCode == 0) {
-                            bastions = ParseAzureBastions(bOutput);
+                } else {
+                    for (const CloudScope& sc : scopes) {
+                        if (g_cancel) break;
+                        const CloudSettings eff = ScopedSettings(settings, sc);
+                        std::string output;
+                        unsigned long code = 1;
+                        const std::wstring cmd = Utf8ToWide(AwsSsmListCommand(awsExe, eff));
+                        if (plugin::RunAndRead(cmd, kProbeTimeoutMs, output, job, &code) && code == 0) {
+                            res.aws.answered = true;
+                            for (const AwsSsmInstance& inst : ParseAwsSsmInstances(output)) {
+                                CloudTarget t = MakeAwsSsmTarget(awsExe, inst, eff, true);
+                                ApplyCloudMarkings(t, settings, &sc);
+                                res.aws.targets.push_back(std::move(t));
+                            }
                         }
                     }
-                    for (const AzureVm& vm : vms) {
-                        if (!locFilter.empty() && LowerAscii(vm.location) != locFilter) continue;
-                        CloudTarget t = MakeAzureTarget(azExe, vm, bastions, settings, sub, tagScope);
-                        ApplyCloudMarkings(t, settings, sc);
-                        res.azure.targets.push_back(std::move(t));
-                    }
-                }
-            };
-            if (scopes.empty()) {
-                probeAzure(nullptr, false);
-            } else {
-                for (const CloudScope& sc : scopes) {
-                    if (g_cancel) break;
-                    probeAzure(&sc, true);
                 }
             }
-        }
 
-        // 4. GCP IAP (across configured project/zone scopes, or legacy single project)
-        if (!g_cancel && settings.gcp && !tools.gcloud.empty()) {
-            res.gcp.probed = true;
-            const std::string gcloudExe = WideToUtf8(tools.gcloud);
-            const std::vector<CloudScope> scopes = ScopesFor(settings, Provider::GcpIap);
-            if (scopes.empty()) {
-                std::string output;
-                unsigned long code = 1;
-                // gcpZone, a zone (us-central1-a) or a region (us-central1), narrows the list as a scope's does.
-                const std::string zoneFilter = LowerAscii(settings.gcpZone);
-                const std::wstring cmd = Utf8ToWide(GcpInstancesListCommand(gcloudExe, settings));
-                if (plugin::RunAndRead(cmd, kProbeTimeoutMs, output, job, &code) && code == 0) {
-                    res.gcp.answered = true;
-                    for (const GcpInstance& inst : ParseGcpInstances(output)) {
-                        const std::string z = LowerAscii(inst.zone);
-                        if (!zoneFilter.empty() && z != zoneFilter && z.rfind(zoneFilter + "-", 0) != 0) continue;
-                        CloudTarget t = MakeGcpIapTarget(gcloudExe, inst, settings, false);
-                        ApplyCloudMarkings(t, settings, nullptr);
-                        res.gcp.targets.push_back(std::move(t));
+            // 3. Azure Bastion / Azure CLI (across configured scopes, or active default subscription)
+            if (!g_cancel && settings.azure && !tools.az.empty()) {
+                res.azure.probed = true;
+                const std::string azExe = WideToUtf8(tools.az);
+                const std::vector<CloudScope> scopes = ScopesFor(settings, Provider::Azure);
+                auto probeAzure = [&](const CloudScope* sc, bool tagScope) {
+                    const std::string sub = sc ? sc->profile : std::string();
+                    const std::string locFilter = sc ? LowerAscii(sc->region) : std::string();
+                    std::string vmOutput;
+                    unsigned long code = 1;
+                    const std::wstring vmCmd = Utf8ToWide(AzureVmListCommand(azExe, sub));
+                    if (plugin::RunAndRead(vmCmd, kProbeTimeoutMs, vmOutput, job, &code) && code == 0) {
+                        res.azure.answered = true;
+                        const std::vector<AzureVm> vms = ParseAzureVms(vmOutput);
+                        std::vector<AzureBastionHost> bastions;
+                        if (!vms.empty() && settings.azureBastion.empty() && !g_cancel) {
+                            std::string bOutput;
+                            unsigned long bCode = 1;
+                            const std::wstring bCmd = Utf8ToWide(AzureBastionListCommand(azExe, sub));
+                            if (plugin::RunAndRead(bCmd, kProbeTimeoutMs, bOutput, job, &bCode) && bCode == 0) {
+                                bastions = ParseAzureBastions(bOutput);
+                            }
+                        }
+                        for (const AzureVm& vm : vms) {
+                            if (!locFilter.empty() && LowerAscii(vm.location) != locFilter) continue;
+                            CloudTarget t = MakeAzureTarget(azExe, vm, bastions, settings, sub, tagScope);
+                            ApplyCloudMarkings(t, settings, sc);
+                            res.azure.targets.push_back(std::move(t));
+                        }
+                    }
+                };
+                if (scopes.empty()) {
+                    probeAzure(nullptr, false);
+                } else {
+                    for (const CloudScope& sc : scopes) {
+                        if (g_cancel) break;
+                        probeAzure(&sc, true);
                     }
                 }
-            } else {
-                for (const CloudScope& sc : scopes) {
-                    if (g_cancel) break;
-                    const CloudSettings eff = ScopedSettings(settings, sc);
-                    const std::string regFilter = LowerAscii(sc.region);
+            }
+
+            // 4. GCP IAP (across configured project/zone scopes, or legacy single project)
+            if (!g_cancel && settings.gcp && !tools.gcloud.empty()) {
+                res.gcp.probed = true;
+                const std::string gcloudExe = WideToUtf8(tools.gcloud);
+                const std::vector<CloudScope> scopes = ScopesFor(settings, Provider::GcpIap);
+                if (scopes.empty()) {
                     std::string output;
                     unsigned long code = 1;
-                    const std::wstring cmd = Utf8ToWide(GcpInstancesListCommand(gcloudExe, eff));
+                    // gcpZone, a zone (us-central1-a) or a region (us-central1), narrows the list as a scope's does.
+                    const std::string zoneFilter = LowerAscii(settings.gcpZone);
+                    const std::wstring cmd = Utf8ToWide(GcpInstancesListCommand(gcloudExe, settings));
                     if (plugin::RunAndRead(cmd, kProbeTimeoutMs, output, job, &code) && code == 0) {
                         res.gcp.answered = true;
                         for (const GcpInstance& inst : ParseGcpInstances(output)) {
                             const std::string z = LowerAscii(inst.zone);
-                            if (!regFilter.empty() && z != regFilter && z.rfind(regFilter + "-", 0) != 0) continue;
-                            CloudTarget t = MakeGcpIapTarget(gcloudExe, inst, eff, true);
-                            ApplyCloudMarkings(t, settings, &sc);
+                            if (!zoneFilter.empty() && z != zoneFilter && z.rfind(zoneFilter + "-", 0) != 0) continue;
+                            CloudTarget t = MakeGcpIapTarget(gcloudExe, inst, settings, false);
+                            ApplyCloudMarkings(t, settings, nullptr);
                             res.gcp.targets.push_back(std::move(t));
+                        }
+                    }
+                } else {
+                    for (const CloudScope& sc : scopes) {
+                        if (g_cancel) break;
+                        const CloudSettings eff = ScopedSettings(settings, sc);
+                        const std::string regFilter = LowerAscii(sc.region);
+                        std::string output;
+                        unsigned long code = 1;
+                        const std::wstring cmd = Utf8ToWide(GcpInstancesListCommand(gcloudExe, eff));
+                        if (plugin::RunAndRead(cmd, kProbeTimeoutMs, output, job, &code) && code == 0) {
+                            res.gcp.answered = true;
+                            for (const GcpInstance& inst : ParseGcpInstances(output)) {
+                                const std::string z = LowerAscii(inst.zone);
+                                if (!regFilter.empty() && z != regFilter && z.rfind(regFilter + "-", 0) != 0) continue;
+                                CloudTarget t = MakeGcpIapTarget(gcloudExe, inst, eff, true);
+                                ApplyCloudMarkings(t, settings, &sc);
+                                res.gcp.targets.push_back(std::move(t));
+                            }
                         }
                     }
                 }
             }
-        }
+
+        });
 
         if (!g_cancel) {
             g_result = std::move(res);
@@ -351,7 +354,7 @@ void ShowSettings(void* owner) {
     if (!ShowCloudSettingsDialog(hwndOwner, edited, g_shown)) return;
     std::string err;
     if (!plugin::SaveSetting("cloud", CloudSettingsToJson(edited), &err)) {
-        plugin::Banner("Couldn't save Cloud & VMs settings: " + err, 5000);
+        plugin::ErrorBanner("Couldn't save Cloud & VMs settings: " + err, 5000);
         return;
     }
     g_settings = std::move(edited);

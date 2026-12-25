@@ -2,6 +2,8 @@
 
 The Cloud & VMs plugin adds a *Cloud & VMs* tab to Termi-nous. It lists the Hyper-V virtual machines running on this PC and the machines you can reach through your cloud command-line tools: AWS Systems Manager (SSM), Azure (through Azure Bastion or the Azure CLI's own SSH) and Google Cloud (through IAP). Choosing one opens a terminal session on it, run by the matching tool. You can also save hosts of your own, mark hosts or whole regions as Production, and give them a timezone, so that the session shows a red warning and the remote clock.
 
+New to it? [HELP.MD](HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+
 It is `cloud.dll`, in the `plugins` folder next to `Termi-nous.exe`, and appears in **Settings > Plugins** as *Cloud & VMs* (version 1.1). It looks for machines in the background, so the tab fills in a little after Termi-nous starts.
 
 ## Requirements
@@ -294,6 +296,8 @@ Untick *Cloud & VMs* in **Settings > Plugins** to unload it. It can always unloa
 
 ## Troubleshooting
 
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
+
 | Message | What it means and what to do |
 |---|---|
 | *Hyper-V didn't answer (check permissions)* | Listing the machines failed or took over 15 seconds. `Get-VM` needs Hyper-V administrator rights: add your account to *Hyper-V Administrators*, sign out and in, then choose the row to look again |
@@ -330,7 +334,7 @@ The host and scope editors refuse a value with one of these:
 - **Most settings are in the file only:** turning providers on and off, `hypervMode`, the default AWS profile and region, the GCP project and zone, and the global Azure Bastion, auth type and user have no fields in the Cloud & VMs window (a saved host's own Bastion and resource ID do).
 - **Azure scopes** don't change the Bastion host, resource group or user; those come from the saved host or the global settings.
 - **Each provider waits for the one before it:** looking goes through Hyper-V, AWS, Azure and GCP in turn, and through each scope in turn, up to 15 seconds each.
-- **Errors aren't shown:** a CLI that fails is only reported as *didn't answer*; its own error message isn't read.
+- **Errors are only in the log:** the menu says no more than *didn't answer*. What the CLI itself said is in the error log (*Open Error Log* in the command palette).
 - **Untested** (see [remaining_tests.MD](../../remaining_tests.MD)): real AWS, Azure and GCP accounts, and a running Hyper-V VM through PowerShell Direct and `vmconnect`. The live test uses stand-in `aws.cmd`, `az.cmd` and `gcloud.cmd` scripts. No automated test opens the Cloud & VMs window or its editors, or uses scopes or saved hosts in the running program; those are covered by unit tests of the settings and command lines only.
 
 ## For developers

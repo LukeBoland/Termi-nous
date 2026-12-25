@@ -28,7 +28,7 @@ std::vector<std::string> g_ids, g_names;  // kept alive for Profiles
 void Reload(bool tell) {
     std::vector<std::string> warnings;
     g_servers = LoadRconServers(plugin::Setting("rconServers"), &warnings);
-    if (tell && !warnings.empty()) plugin::Banner(warnings.front(), 6000);
+    if (tell) plugin::Warn(warnings);
 }
 
 void EditServers(bool addOne) {
@@ -38,7 +38,7 @@ void EditServers(bool addOne) {
     for (const RconServer& s : servers) list.push(RconServerToJson(s));
     std::string error;
     if (!plugin::SaveSetting("rconServers", list, &error)) {
-        plugin::Banner("The RCON servers couldn't be saved: " + error, 6000);
+        plugin::ErrorBanner("The RCON servers couldn't be saved: " + error, 6000);
         return;
     }
     g_servers = std::move(servers);

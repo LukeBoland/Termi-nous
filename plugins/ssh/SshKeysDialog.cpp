@@ -14,6 +14,7 @@
 #include "DialogKit.h"
 #include "SshKeys.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "comdlg32.lib")
@@ -100,7 +101,7 @@ struct GenerateKeyDialog {
               kNoId, SS_LEFT, 10, 108, 230, 20);
         t.Add(kButton, L"&Generate", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 128, 134, 54, 15);
         t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 186, 134, 54, 15);
-        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
+        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<Proc>,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
 
@@ -237,7 +238,7 @@ struct KeysDialog {
         t.Add(kStatic, L"", kIdStatus, SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 10, 274, 316, 10);
         t.Add(kButton, L"Close", IDCANCEL, WS_TABSTOP | BS_DEFPUSHBUTTON, 332, 271, 54, 15);
 
-        DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc, reinterpret_cast<LPARAM>(this));
+        DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<Proc>, reinterpret_cast<LPARAM>(this));
     }
 
     int SelectedKey() const {

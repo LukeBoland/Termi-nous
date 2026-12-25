@@ -205,6 +205,9 @@ bool Wanted(const char* name, int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    _putenv_s("TN_ERROR_LOG", "NUL");  // not the user's error log
+#endif
 #ifdef _DEBUG
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);

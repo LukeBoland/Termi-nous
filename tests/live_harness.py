@@ -33,6 +33,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # (out\build\windows-x64-asan\Termi-nous.exe), with ASAN_OPTIONS=log_path='C:/some/folder/asan' to keep its
 # reports, as the program has no console. The quotes matter: ASAN_OPTIONS separates options with colons. From Git
 # Bash, also set MSYS2_ENV_CONV_EXCL=ASAN_OPTIONS, or the path is rewritten.
+# Not the user's error log. Emptied when a test starts.
+ERROR_LOG = os.environ.setdefault('TN_ERROR_LOG', os.path.join(os.environ['TEMP'], 'tn-live-errors.log'))
+if os.path.exists(ERROR_LOG):
+    os.remove(ERROR_LOG)
 DEFAULT_EXE = os.environ.get('TN_LIVE_EXE') or os.path.join(HERE, '..', 'out', 'build', 'windows-x64-release',
                                                             'Termi-nous.exe')
 # How long posted keys' modifiers stay down (seconds): Termi-nous reads them with GetKeyState as it takes the key from

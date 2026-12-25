@@ -6,6 +6,7 @@
 #include "../PluginKit.h"
 #include "SecretVault.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 #include <bcrypt.h>
 
@@ -111,7 +112,7 @@ LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 bool OpenBroker() {
     if (g_broker) return true;
     WNDCLASSW wc{};
-    wc.lpfnWndProc = Proc;
+    wc.lpfnWndProc = GuardedWindowProc<Proc>;
     wc.hInstance = plugin::Module();
     wc.lpszClassName = kClass;
     RegisterClassW(&wc);

@@ -19,6 +19,7 @@
 #include "SecretVault.h"
 #include "Timezone.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -147,7 +148,9 @@ void Run(std::function<void()> job) {
     {
         std::lock_guard<std::mutex> lock(g_lock);
         g_jobs.push_back([job = std::move(job)] {
-            job();
+            std::string why;
+            if (!Guarded("An unexpected error", job, &why))
+                Hand([why] { SetStatus("That stopped because of an unexpected error: " + why); });
             Hand([] { --g_busy; UpdateButtons(); });
         });
     }
@@ -193,6 +196,11 @@ HWND Item(int id) { return GetDlgItem(g_window, id); }
 
 void SetStatus(const std::string& text) {
     if (g_window) SetDlgItemTextW(g_window, kIdStatus, Utf8ToWide(text).c_str());
+}
+
+// Why something failed, in the error log too, unless the user stopped it.
+void LogFailure(const std::string& doing, const std::string& why) {
+    if (!g_cancel) LogError(doing, why);
 }
 
 std::string FormatSize(uint64_t bytes) {
@@ -328,6 +336,7 @@ void Open(const std::string& folder, const std::string& after = std::string()) {
         SecureZeroMemory(password.data(), password.size());
         Hand([ok, folder, entries = std::move(entries), error, after] {
             if (!ok) {
+                LogFailure("Reading the folder " + folder, error);
                 SetStatus(after.empty() ? error : after + " " + error);
                 return;
             }
@@ -373,7 +382,7 @@ bool Ask(const std::wstring& title, const std::wstring& label, bool secret, std:
           WS_EX_CLIENTEDGE);
     t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 44, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 44, 54, 15);
-    const INT_PTR r = DialogBoxIndirectParamW(plugin::Module(), t.get(), g_window, Box::Proc, reinterpret_cast<LPARAM>(&box));
+    const INT_PTR r = DialogBoxIndirectParamW(plugin::Module(), t.get(), g_window, GuardedDialogProc<Box::Proc>, reinterpret_cast<LPARAM>(&box));
     if (r != IDOK) {
         SecureZeroMemory(box.value.data(), box.value.size());
         return false;
@@ -449,6 +458,7 @@ void Connect(const std::string& passwordGiven = std::string(), bool asked = fals
                 SetStatus("The password from " + site.passwordFrom + " was refused.");
                 Connect(std::string(), false, true);  // ask instead
             } else {
+                LogFailure("Connecting to " + site.name + " (" + site.host + ":" + std::to_string(site.port) + ")", error);
                 SetStatus(error);
             }
             SecureZeroMemory(password.data(), password.size());
@@ -528,6 +538,7 @@ void Download() {
                                (folders ? " and " + std::to_string(folders) + (folders == 1 ? " folder" : " folders") : "") +
                                " downloaded to " + WideToUtf8(folder) +
                                (skipped ? " (" + std::to_string(skipped) + " links left out)" : "");
+            if (!ok) LogFailure("Downloading to " + WideToUtf8(folder), error);
             SetStatus(ok ? text : error + ". " + text);
         });
     });
@@ -573,6 +584,7 @@ void Upload(const std::vector<std::wstring>& paths) {
             std::string text = std::to_string(files) + (files == 1 ? " file" : " files") +
                                (folders ? " and " + std::to_string(folders) + (folders == 1 ? " folder" : " folders") : "") +
                                " uploaded" + (skipped ? " (" + std::to_string(skipped) + " links and others left out)" : "");
+            if (!ok) LogFailure("Uploading to " + to, error);
             Open(to, ok ? text : error + ". " + text);
         });
     });
@@ -602,11 +614,14 @@ void ChooseUploads() {
 void Change(const std::string& doing, std::function<bool(std::string& error)> what) {
     if (g_site < 0) return;
     SetStatus(doing + "...");
-    Run([site = g_sites[static_cast<size_t>(g_site)], password = g_password, what, folder = g_folder]() mutable {
+    Run([site = g_sites[static_cast<size_t>(g_site)], password = g_password, what, folder = g_folder, doing]() mutable {
         std::string error;
         const bool ok = Ready(site, password, error) && what(error);
         SecureZeroMemory(password.data(), password.size());
-        Hand([ok, error, folder] { Open(folder, ok ? std::string() : error); });
+        Hand([ok, error, folder, doing] {
+            if (!ok) LogFailure(doing, error);
+            Open(folder, ok ? std::string() : error);
+        });
     });
 }
 
@@ -778,7 +793,7 @@ bool EditSite(int index) {
           fx, 178, fw, 11);
     t.Add(kButton, L"Save", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 132, 196, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 190, 196, 54, 15);
-    if (DialogBoxIndirectParamW(plugin::Module(), t.get(), g_window, Box::Proc, reinterpret_cast<LPARAM>(&box)) != IDOK)
+    if (DialogBoxIndirectParamW(plugin::Module(), t.get(), g_window, GuardedDialogProc<Box::Proc>, reinterpret_cast<LPARAM>(&box)) != IDOK)
         return false;
     if (index >= 0) g_sites[static_cast<size_t>(index)] = box.site;
     else g_sites.push_back(box.site);
@@ -1013,7 +1028,7 @@ void Show() {
     t.Add(kButton, L"De&lete", kIdDelete, WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 10, 10);
     t.Add(kButton, L"Cancel", kIdCancel, WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 10, 10);
     t.Add(kStatic, L"", kIdStatus, SS_LEFT | SS_NOPREFIX, 0, 0, 10, 10);
-    g_window = CreateDialogIndirectParamW(plugin::Module(), t.get(), nullptr, DialogProc, 0);
+    g_window = CreateDialogIndirectParamW(plugin::Module(), t.get(), nullptr, GuardedDialogProc<DialogProc>, 0);
     if (!g_window) return;
     plugin::Host()->AddDialog(plugin::Host()->host, g_window);
     SetColumns(Item(kIdList), {{L"Name", 55}, {L"Size", 18}, {L"Modified", 27}});  // widths set by Layout

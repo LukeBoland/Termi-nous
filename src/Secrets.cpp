@@ -37,19 +37,28 @@ std::string RedactSecrets(const std::string& text, int* count) {
         ecma);
     static const regex authorization(R"(((?:authorization|proxy-authorization)\s*[:=]\s*(?:bearer|basic|token|digest)?\s*)[^\s"',;]+)", icase);
     static const regex bearer(R"((\bbearer\s+)[A-Za-z0-9._~+/=\-]{12,})", icase);
-    static const regex urlPassword(R"(([a-z][a-z0-9+.\-]*://[^\s:/@]+:)[^\s@/]+@)", icase);
+    static const regex urlPassword(R"(([a-z0-9+.\-]://[^\s:/@]+:)[^\s@/]+@)", icase);
     static const regex option(R"((--?(?:password|passwd|pass|token|secret|api-?key|access-?key|client-?secret)(?:=|\s+))(?!\[REDACTED\])("[^"\n]*"|'[^'\n]*'|[^\s"']+))", icase);
+    // What comes before the word, such as DB_ (or a URL's scheme, above), isn't matched: looking for it would make a long unbroken run of letters
+    // (such as base64) take time that grows with its square, until the search gives up by throwing.
     static const regex setting(
-        R"(([\w.\-]*(?:password|passwd|pwd|secret|token|api[_\-]?key|apikey|access[_\-]?key|private[_\-]?key|credential)s?[\w.\-]*["']?\s*[:=]\s*)(?!\[REDACTED\])("[^"\n]*"|'[^'\n]*'|[^\s;,"'<>]+))",
+        R"(((?:password|passwd|pwd|secret|token|api[_\-]?key|apikey|access[_\-]?key|private[_\-]?key|credential)s?[\w.\-]{0,64}["']?\s*[:=]\s*)(?!\[REDACTED\])("[^"\n]*"|'[^'\n]*'|[^\s;,"'<>]+))",
         icase);
     int n = 0;
-    std::string out = Replace(text, privateKey, 0, "[REDACTED PRIVATE KEY]", n);
-    out = Replace(out, tokens, 0, "[REDACTED]", n);
-    out = Replace(out, authorization, 1, "[REDACTED]", n);
-    out = Replace(out, bearer, 1, "[REDACTED]", n);
-    out = Replace(out, urlPassword, 1, "[REDACTED]@", n);
-    out = Replace(out, option, 1, "[REDACTED]", n);
-    out = Replace(out, setting, 1, "[REDACTED]", n);
+    std::string out;
+    try {
+        out = Replace(text, privateKey, 0, "[REDACTED PRIVATE KEY]", n);
+        out = Replace(out, tokens, 0, "[REDACTED]", n);
+        out = Replace(out, authorization, 1, "[REDACTED]", n);
+        out = Replace(out, bearer, 1, "[REDACTED]", n);
+        out = Replace(out, urlPassword, 1, "[REDACTED]@", n);
+        out = Replace(out, option, 1, "[REDACTED]", n);
+        out = Replace(out, setting, 1, "[REDACTED]", n);
+    } catch (const std::regex_error&) {
+        // Text that can't be searched isn't passed on unsearched.
+        out = "[REDACTED: this text couldn't be checked for secrets]";
+        n = 1;
+    }
     if (count) *count = n;
     return out;
 }

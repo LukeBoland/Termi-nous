@@ -27,7 +27,7 @@ std::vector<std::string> g_ids, g_names;  // kept alive for Profiles
 void Reload(bool tell) {
     std::vector<std::string> warnings;
     g_hosts = LoadVncHosts(plugin::Setting("vncHosts"), &warnings);
-    if (tell && !warnings.empty()) plugin::Banner(warnings.front(), 6000);
+    if (tell) plugin::Warn(warnings);
 }
 
 void EditHosts(bool addOne) {
@@ -37,7 +37,7 @@ void EditHosts(bool addOne) {
     for (const VncHost& h : hosts) list.push(VncHostToJson(h));
     std::string error;
     if (!plugin::SaveSetting("vncHosts", list, &error)) {
-        plugin::Banner("The VNC hosts couldn't be saved: " + error, 6000);
+        plugin::ErrorBanner("The VNC hosts couldn't be saved: " + error, 6000);
         return;
     }
     g_hosts = hosts;

@@ -9,6 +9,7 @@
 // place after each key and each resize.
 //
 // Build and run:  cmake --build out/build/windows-x64-release --target visual_tests && ctest -R visual_tests
+#include <cstdlib>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -813,6 +814,9 @@ static void TestConPtyAgentThroughTextSizes() {
 #endif
 
 int main() {
+#ifdef _WIN32
+    _putenv_s("TN_ERROR_LOG", "NUL");  // not the user's error log
+#endif
     TestDrawnRows();
     TestFindDrawnCursor();
     TestPlaceDrawnCursor();

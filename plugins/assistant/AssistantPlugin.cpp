@@ -19,6 +19,7 @@
 #include "Markdown.h"
 #include "DialogKit.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 #include <commctrl.h>
 #include <richedit.h>
@@ -94,7 +95,7 @@ bool SaveSettings(const Settings& s) {
     if (!s.localServer.empty()) j.set("localServer", s.localServer);
     std::string error;
     if (plugin::SaveSetting("assistant", j, &error)) return true;
-    plugin::Banner("The assistant's settings couldn't be saved: " + error, 6000);
+    plugin::ErrorBanner("The assistant's settings couldn't be saved: " + error, 6000);
     return false;
 }
 
@@ -1324,7 +1325,15 @@ bool StartJob(Request request, bool suggestion) {
     job->suggestion = suggestion;
     Job* raw = job.get();
     g_job = std::move(job);
-    raw->thread = std::thread([raw] { RunJob(raw); });
+    raw->thread = std::thread([raw] {
+        std::string why;
+        if (Guarded("Asking a model", [&] { RunJob(raw); }, &why)) return;
+        std::lock_guard<std::mutex> hold(raw->lock);
+        raw->error = "It stopped because of an unexpected error: " + why;
+        raw->finished = true;
+        SecureZeroMemory(raw->key.data(), raw->key.size());
+        PostMessageW(g_panel, kMsgUpdate, 0, 0);
+    });
     UpdateButtons();
     return true;
 }
@@ -1841,6 +1850,7 @@ void Finished() {
     const bool refused = a.stopReason == "refusal" || a.stopReason == "SAFETY" || a.stopReason == "PROHIBITED_CONTENT" ||
                          a.stopReason == "BLOCKLIST";
     if (!ok) {
+        if (!job->http.stopped()) LogError("Asking " + (job->request.model.empty() ? "a model" : job->request.model), job->error);
         Note(job->error);
     } else if (refused) {
         ok = false;
@@ -1929,7 +1939,7 @@ void SendCommand(const std::string& command) {
             return;
     }
     if (!plugin::Host()->TypeIntoActiveSession(plugin::Host()->host, command.c_str(), 0)) {
-        plugin::Banner("It couldn't be typed into the active session.", 4000);
+        plugin::ErrorBanner("It couldn't be typed into the active session.", 4000);
         return;
     }
     g_command = command;
@@ -2192,7 +2202,7 @@ void EditSettings() {
           kNoId, SS_LEFT, 10, 125, 250, 45);
     t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 148, 174, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 206, 174, 54, 15);
-    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), plugin::MainWindow(), SettingsDialog::Proc,
+    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), plugin::MainWindow(), GuardedDialogProc<SettingsDialog::Proc>,
                                 reinterpret_cast<LPARAM>(&d)) != IDOK)
         return;
     SaveSettings(d.settings);
@@ -2447,7 +2457,7 @@ bool MakePanel() {
     if (g_panel) return true;
     if (!g_classRegistered) {
         WNDCLASSW wc{};
-        wc.lpfnWndProc = PanelProc;
+        wc.lpfnWndProc = GuardedWindowProc<PanelProc>;
         wc.hInstance = plugin::Module();
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         wc.lpszClassName = kClassName;
@@ -2467,14 +2477,14 @@ bool MakePanel() {
                         kIdTranscript, WS_EX_CLIENTEDGE);
     SendMessageW(g_transcript, EM_EXLIMITTEXT, 0, 0x7FFFFFFE);
     SendMessageW(g_transcript, EM_SETUNDOLIMIT, 0, 0);
-    SetWindowSubclass(g_transcript, TranscriptProc, 2, 0);
+    SetWindowSubclass(g_transcript, GuardedSubclassProc<TranscriptProc>, 2, 0);
     g_type = Make(WC_BUTTONW, L"T&ype it", BS_PUSHBUTTON | WS_TABSTOP, kIdType);
     g_context = Make(WC_BUTTONW, L"&Include the session's output (secrets masked)", BS_AUTOCHECKBOX | WS_TABSTOP, kIdContext);
     g_grantBox = Make(WC_BUTTONW, L"", BS_AUTOCHECKBOX | WS_TABSTOP, kIdGrant);
     ShowGrant();
     g_input = Make(WC_EDITW, L"", ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL | WS_TABSTOP, kIdInput, WS_EX_CLIENTEDGE);
     SendMessageW(g_input, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Ask about your terminal work (Enter sends, Shift+Enter for a new line)"));
-    SetWindowSubclass(g_input, InputProc, 1, 0);
+    SetWindowSubclass(g_input, GuardedSubclassProc<InputProc>, 1, 0);
     g_status = Make(WC_STATICW, L"", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, kIdStatus);
     g_stop = Make(WC_BUTTONW, L"Sto&p", BS_PUSHBUTTON | WS_TABSTOP, kIdStop);
     g_send = Make(WC_BUTTONW, L"&Send", BS_PUSHBUTTON | WS_TABSTOP, kIdSend);
@@ -2514,7 +2524,7 @@ void SuggestCommand() {
     t.Add(kButton, L"&Include the session's output (secrets masked)", 301, WS_TABSTOP | BS_AUTOCHECKBOX, 10, 40, 240, 11);
     t.Add(kButton, L"Suggest", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 138, 62, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 196, 62, 54, 15);
-    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), plugin::MainWindow(), DescribeBox::Proc,
+    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), plugin::MainWindow(), GuardedDialogProc<DescribeBox::Proc>,
                                 reinterpret_cast<LPARAM>(&box)) != IDOK)
         return;
     if (OpenPanel()) Suggest(box.text, box.withOutput);
@@ -2558,8 +2568,8 @@ void Unload() {
     if (g_panel) {
         if (g_width) plugin::Host()->SetSidePanel(plugin::Host()->host, "assistant", nullptr, 0);
         plugin::Host()->RemoveDialog(plugin::Host()->host, g_panel);
-        RemoveWindowSubclass(g_input, InputProc, 1);
-        RemoveWindowSubclass(g_transcript, TranscriptProc, 2);
+        RemoveWindowSubclass(g_input, GuardedSubclassProc<InputProc>, 1);
+        RemoveWindowSubclass(g_transcript, GuardedSubclassProc<TranscriptProc>, 2);
         DestroyWindow(g_panel);
     }
     g_panel = g_model = g_new = g_settingsButton = g_close = g_transcript = g_type = g_context = g_input = g_status = g_stop =

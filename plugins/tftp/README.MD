@@ -2,6 +2,8 @@
 
 The TFTP Server plugin serves a folder over TFTP, for switches, routers, phones and other devices that load firmware and configurations that way, or save them back. Devices can download files from the folder, and, if you let them, upload files into it.
 
+New to it? [HELP.MD](HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+
 It is `tftp.dll`, in the `plugins` folder, and shows as **TFTP Server** in **Settings > Plugins**. It adds *TFTP Server...* and *Stop TFTP Server* to the command palette, a **TFTP Server** tab to the Settings dialog, and, while the server runs, a green **TFTP** mark at the end of the tab bar. Everything is set up in the *TFTP Server* window.
 
 ## Requirements
@@ -173,6 +175,8 @@ Untick **TFTP Server** in **Settings > Plugins** to unload it. Unloading closes 
 While a transfer is running, unloading is refused: *1 transfer is still running. Wait for it to finish, or stop the server first.* (or *N transfers are still running...*). Stopping the server ends them, and then it unloads.
 
 ## Troubleshooting
+
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
 
 ### Starting
 

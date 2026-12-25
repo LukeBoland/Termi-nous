@@ -1,6 +1,7 @@
 #include "Config.h"
 #include "Timezone.h"
 
+#include <regex>
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -12,6 +13,7 @@
 #include <fstream>
 #include <sstream>
 #include "Utf.h"
+#include "ErrorLog.h"
 #endif
 
 namespace tn {
@@ -96,6 +98,7 @@ const ShortcutInfo kShortcuts[] = {
     {"copyLastOutput", "none", "Copy the last command's output"},
     {"copyLastCommand", "none", "Copy the last command"},
     {"openSettings", "ctrl+,", "Open settings.json"},
+    {"openErrorLog", "none", "Open the error log"},
 };
 
 Profile ProfileFromJson(const Json& j) {
@@ -596,6 +599,13 @@ Settings ParseSettings(const Json& root) {
         Trigger tr;
         tr.pattern = t["pattern"].asString();
         if (tr.pattern.empty()) continue;
+        try {
+            (void)std::regex(tr.pattern);
+        } catch (const std::regex_error& e) {
+            s.warnings.push_back("The trigger pattern \"" + tr.pattern + "\" isn't a valid regular expression, so it is left out (" +
+                                 e.what() + ")");
+            continue;
+        }
         if (t["color"].isString()) { tr.color = ParseColor(t["color"].asString(), 0xFF5555); tr.hasColor = true; }
         tr.notify = t["notify"].asBool(false);
         tr.caseSensitive = t["caseSensitive"].asBool(false);
@@ -701,12 +711,33 @@ std::wstring SettingsDirectory() {
 
 std::wstring SettingsPath() { return SettingsDirectory() + L"\\settings.json"; }
 
+namespace {
+
+// The text of settings.json: empty if there is none yet. False if there is one that can't be read, which must not be
+// taken for an empty one: that would put the defaults over the user's settings.
+bool ReadSettingsText(const std::wstring& path, std::string& text) {
+    text.clear();
+    for (int tries = 0; tries < 5; ++tries) {
+        std::ifstream in(path, std::ios::binary);
+        if (in) {
+            std::ostringstream ss;
+            ss << in.rdbuf();
+            text = ss.str();
+            if (!in.bad()) return true;
+        } else if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND) {
+            return true;
+        }
+        Sleep(50);  // a program that is saving it or checking it for viruses lets go of it soon
+    }
+    return false;
+}
+
+}  // namespace
+
 Json ReadSettingsValue(const std::string& key) {
-    std::ifstream in(SettingsPath(), std::ios::binary);
-    std::ostringstream ss;
-    ss << in.rdbuf();
+    std::string text;
     Json root;
-    if (!Json::Parse(ss.str(), root) || !root.isObject()) return {};
+    if (!ReadSettingsText(SettingsPath(), text) || !Json::Parse(text, root) || !root.isObject()) return {};
     return root[key];
 }
 
@@ -868,23 +899,22 @@ std::vector<Profile> DiscoverProfiles() {
 bool UpdateSettingsFile(const std::vector<std::pair<std::string, Json>>& values, std::string* error) {
     const std::wstring path = SettingsPath();
     std::string text;
-    {
-        std::ifstream in(path, std::ios::binary);
-        std::ostringstream ss;
-        if (in) ss << in.rdbuf();
-        text = ss.str();
-    }
+    const auto fail = [&](const std::string& why) {
+        LogError("Saving settings.json", why);
+        if (error) *error = why;
+        return false;
+    };
+    if (!ReadSettingsText(path, text))
+        return fail("settings.json couldn't be read, so it was left as it is. Another program may have it open");
     if (text.empty()) text = DefaultSettingsJson().Dump(2);
     Json parsed;
     std::string parseError;
     if (!Json::Parse(text, parsed, &parseError)) {
-        if (error) *error = "settings.json has an error (" + parseError + ")";
-        return false;
+        return fail("settings.json has an error (" + parseError + "): correct it first");
     }
     for (const auto& [key, value] : values) text = SetTopLevelJson(text, key, value);
     if (!Json::Parse(text, parsed, &parseError)) {
-        if (error) *error = "the result would not be valid (" + parseError + ")";
-        return false;
+        return fail("the result would not be valid (" + parseError + ")");
     }
     // Replace the file in one step, so that a failure can't leave it half written.
     const std::wstring temp = path + L".tmp";
@@ -892,15 +922,12 @@ bool UpdateSettingsFile(const std::vector<std::pair<std::string, Json>>& values,
         std::ofstream out(temp, std::ios::binary | std::ios::trunc);
         out << text;
         out.flush();
-        if (!out) {
-            if (error) *error = "settings.json.tmp could not be written";
-            return false;
-        }
+        if (!out) return fail("settings.json.tmp could not be written. The disk may be full, or the folder read-only");
     }
     if (!MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        if (error) *error = WideToUtf8(LastErrorMessage());
+        const std::string why = WideToUtf8(LastErrorMessage());
         DeleteFileW(temp.c_str());
-        return false;
+        return fail(why);
     }
     return true;
 }
@@ -909,17 +936,12 @@ Settings LoadSettings() {
     std::wstring path = SettingsPath();
     Json root;
     std::string text;
-    {
-        std::ifstream in(path, std::ios::binary);
-        if (in) {
-            std::ostringstream ss;
-            ss << in.rdbuf();
-            text = ss.str();
-        }
-    }
     std::string parseError;
     bool parsed = false;
-    if (text.empty()) {
+    const bool readable = ReadSettingsText(path, text);
+    if (!readable) {
+        root = DefaultSettingsJson();
+    } else if (text.empty()) {
         root = DefaultSettingsJson();
         std::ofstream out(path, std::ios::binary);
         out << root.Dump(2);
@@ -929,7 +951,11 @@ Settings LoadSettings() {
         if (!parsed) root = DefaultSettingsJson();
     }
     Settings s = ParseSettings(root);
-    if (!parsed) s.warnings.insert(s.warnings.begin(), "settings.json could not be parsed (" + parseError + "); using defaults");
+    if (!readable)
+        s.warnings.insert(s.warnings.begin(), "settings.json couldn't be read, so the defaults are used for now. Another program may have it open: close it, then Reload settings.json");
+    else if (!parsed)
+        s.warnings.insert(s.warnings.begin(), "settings.json could not be parsed (" + parseError + "); using defaults");
+    for (const std::string& w : s.warnings) LogError("Reading settings.json", w);
 
     // Append discovered profiles that the user hasn't defined explicitly.
     for (Profile& p : DiscoverProfiles()) {

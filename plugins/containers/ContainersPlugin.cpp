@@ -120,17 +120,19 @@ void Look() {
     g_job = plugin::MakeKillJob();
     g_worker = std::thread([engines = g_engines] {
         std::map<std::string, Found> result;
-        for (const Engine& e : engines) {
-            std::string output;
-            unsigned long code = 1;
-            const std::wstring cmd = L"\"" + e.exe + L"\" ps -a --no-trunc --format \"" + Utf8ToWide(PsFormat()) + L"\"";
-            Found f;
-            if (plugin::RunAndRead(cmd, 15000, output, g_job, &code) && code == 0) {
-                f.answered = true;
-                f.containers = ParsePs(output);
+        Guarded("Looking for containers", [&] {
+            for (const Engine& e : engines) {
+                std::string output;
+                unsigned long code = 1;
+                const std::wstring cmd = L"\"" + e.exe + L"\" ps -a --no-trunc --format \"" + Utf8ToWide(PsFormat()) + L"\"";
+                Found f;
+                if (plugin::RunAndRead(cmd, 15000, output, g_job, &code) && code == 0) {
+                    f.answered = true;
+                    f.containers = ParsePs(output);
+                }
+                result[e.id] = f;
             }
-            result[e.id] = f;
-        }
+        });
         g_result = std::move(result);
         g_mailbox.Post(kLooked);
     });
@@ -265,15 +267,19 @@ void Act(const std::string& label, const std::string& done, const std::string& c
     g_actJob = !engine.empty() ? nullptr : plugin::MakeKillJob();
     plugin::Host()->ContributionsChanged(plugin::Host()->host, "containers");  // the menu shows it under way
     g_actor = std::thread([cmd = Utf8ToWide(commandLine), engine = !engine.empty()] {
-        std::string output;
-        unsigned long code = 1;
-        const bool ran =
-            engine ? RunDetached(cmd, 240000, code, &output)
-                   : plugin::RunAndRead(cmd, 240000, output, g_actJob, &code, true);  // with its error output: the reason
-        g_actOk = ran && code == 0;
-        // The engine's own reason, such as Podman's "podman-machine-default: VM does not exist (code 125)", or
-        // docker's "Error response from daemon: No such container: web (code 1)".
-        g_actOutput = !g_actOk ? (ran ? EngineFailure(output, code) : "it took too long") : output;
+        g_actOk = false;
+        if (!Guarded("Managing a container", [&] {
+            std::string output;
+            unsigned long code = 1;
+            const bool ran =
+                engine ? RunDetached(cmd, 240000, code, &output)
+                       : plugin::RunAndRead(cmd, 240000, output, g_actJob, &code, true);  // with its error output: the reason
+            g_actOk = ran && code == 0;
+            // The engine's own reason, such as Podman's "podman-machine-default: VM does not exist (code 125)", or
+            // docker's "Error response from daemon: No such container: web (code 1)".
+            g_actOutput = !g_actOk ? (ran ? EngineFailure(output, code) : "it took too long") : output;
+        }, &g_actOutput))
+            g_actOutput = "an unexpected error: " + g_actOutput;
         g_mailbox.Post(kActed);
     });
 }
@@ -291,7 +297,7 @@ void Acted() {
         // Still under way until the engine answers (or stops answering).
         g_waitEngine = g_actEngine;
         g_waitUntil = GetTickCount64() + kWaitForEngineMs;
-        SetTimer(g_mailbox.hwnd(), kWaitTimer, 3000, [](HWND, UINT, UINT_PTR, DWORD) { Look(); });
+        SetTimer(g_mailbox.hwnd(), kWaitTimer, 3000, [](HWND, UINT, UINT_PTR, DWORD) { Guarded("Looking for containers", Look); });
         Look();
         return;
     }
@@ -302,7 +308,7 @@ void Acted() {
         std::string why = g_actOutput;
         while (!why.empty() && (why.back() == '\n' || why.back() == '\r' || why.back() == ' ')) why.pop_back();
         if (why.size() > 300) why = why.substr(why.size() - 300);
-        plugin::Banner(g_actLabel.substr(0, g_actLabel.size() - 3) + " didn't work" + (why.empty() ? "." : ": " + why), 8000);
+        plugin::ErrorBanner(g_actLabel.substr(0, g_actLabel.size() - 3) + " didn't work" + (why.empty() ? "." : ": " + why), 8000);
     }
     g_actLabel.clear();
     Look();

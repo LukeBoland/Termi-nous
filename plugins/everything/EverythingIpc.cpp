@@ -1,4 +1,5 @@
 #include "EverythingIpc.h"
+#include "GuardedProc.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -109,7 +110,7 @@ bool EverythingSearch(const std::wstring& query, unsigned maxResults, std::vecto
         return false;
     }
     WNDCLASSW wc{};
-    wc.lpfnWndProc = ReplyProc;
+    wc.lpfnWndProc = GuardedWindowProc<ReplyProc>;
     wc.hInstance = ThisModule();
     wc.lpszClassName = kReplyClass;
     RegisterClassW(&wc);  // fails harmlessly once it is registered

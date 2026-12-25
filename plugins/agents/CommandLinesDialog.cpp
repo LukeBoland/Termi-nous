@@ -5,6 +5,7 @@
 #include "Agents.h"
 #include "DialogKit.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 #pragma comment(lib, "comctl32.lib")
 
@@ -162,7 +163,7 @@ bool EditCommandLines(HWND owner, const std::vector<CommandLineEntry>& entries, 
     HMODULE module = nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                        reinterpret_cast<LPCWSTR>(&EditCommandLines), &module);
-    if (DialogBoxIndirectParamW(module, t.get(), owner, Window::Proc, reinterpret_cast<LPARAM>(&w)) != IDOK) return false;
+    if (DialogBoxIndirectParamW(module, t.get(), owner, GuardedDialogProc<Window::Proc>, reinterpret_cast<LPARAM>(&w)) != IDOK) return false;
     flags = w.flags;
     lines = w.lines;
     return true;

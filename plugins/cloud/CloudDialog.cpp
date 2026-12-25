@@ -6,6 +6,7 @@
 #include "DialogKit.h"
 #include "Timezone.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 #pragma comment(lib, "comctl32.lib")
 
@@ -66,7 +67,7 @@ struct HostEditor {
               10, 194, 240, 11);
         t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 138, 224, 54, 15);
         t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 196, 224, 54, 15);
-        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
+        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<Proc>,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
 
@@ -201,7 +202,7 @@ struct ScopeEditor {
               WS_TABSTOP | BS_AUTOCHECKBOX, 10, 88, 240, 11);
         t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 138, 128, 54, 15);
         t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 196, 128, 54, 15);
-        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
+        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<Proc>,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
 
@@ -458,7 +459,7 @@ struct SettingsDialog {
               8, 24, 244, 96);
         t.Add(kButton, L"Mark...", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 140, 128, 54, 15);
         t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 198, 128, 54, 15);
-        if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), hwnd, DiscoveredPicker::Proc,
+        if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), hwnd, GuardedDialogProc<DiscoveredPicker::Proc>,
                                     reinterpret_cast<LPARAM>(&picker)) != IDOK)
             return;
         if (picker.chosen < 0 || picker.chosen >= static_cast<int>(discovered->size())) return;
@@ -543,7 +544,7 @@ bool ShowCloudSettingsDialog(HWND owner, CloudSettings& settings, const std::vec
     t.Add(kButton, L"Save", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 256, 236, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 316, 236, 54, 15);
 
-    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, SettingsDialog::Proc,
+    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<SettingsDialog::Proc>,
                                 reinterpret_cast<LPARAM>(&dlg)) != IDOK)
         return false;
     settings = dlg.settings;

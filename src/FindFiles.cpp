@@ -6,10 +6,12 @@
 #include <mutex>
 #include <thread>
 
+#include "ErrorLog.h"
 #include "DialogKit.h"
 #include "FileSearch.h"
 #include "ShellPaths.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 #include <commctrl.h>
 #include <shellapi.h>
@@ -142,7 +144,10 @@ void EnsureWorker() {
             std::vector<Hit> hits;
             FallbackSource source = FallbackSource::None;
             std::wstring error;
-            const bool ok = FallbackSearch(query, root, kMaxResults, hits, source, error, &g_cancel);
+            bool ok = false;
+            std::string why;
+            if (!Guarded("Finding files", [&] { ok = FallbackSearch(query, root, kMaxResults, hits, source, error, &g_cancel); }, &why))
+                error = L"The search stopped because of an unexpected error: " + Utf8ToWide(why);
             if (g_cancel.load() || gen != g_generation.load()) continue;
             {
                 std::lock_guard<std::mutex> lock(g_resultLock);
@@ -413,9 +418,9 @@ void ShowFindFiles(FindFilesHost host) {
     t.Add(kButton, L"Co&py path", kIdCopy, WS_TABSTOP | BS_PUSHBUTTON, 150, 214, 66, 15);
     t.Add(kButton, L"Upload to S&FTP", kIdUpload, WS_TABSTOP | BS_PUSHBUTTON, 220, 214, 74, 15);
     t.Add(kButton, L"Close", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 298, 214, 54, 15);
-    g_window = CreateDialogIndirectParamW(GetModuleHandleW(nullptr), t.get(), g_host.owner, DialogProc, 0);
+    g_window = CreateDialogIndirectParamW(GetModuleHandleW(nullptr), t.get(), g_host.owner, GuardedDialogProc<DialogProc>, 0);
     if (!g_window) return;
-    SetWindowSubclass(Item(kIdQuery), QueryProc, 1, 0);
+    SetWindowSubclass(Item(kIdQuery), GuardedSubclassProc<QueryProc>, 1, 0);
     SetColumns(Item(kIdResults), {{L"Name", 36}, {L"Folder", 64}});
     SendMessageW(Item(kIdResults), LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_FULLROWSELECT, LVS_EX_FULLROWSELECT);
     // In the middle of the monitor in use, a third of the way down.

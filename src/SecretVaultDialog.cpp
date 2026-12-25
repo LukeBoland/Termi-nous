@@ -8,6 +8,7 @@
 #include "DialogKit.h"
 #include "SecretVault.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 #pragma comment(lib, "comctl32.lib")
 
@@ -59,7 +60,7 @@ struct SaveSecretDialog {
               kNoId, SS_LEFT, 10, 50, 220, 20);
         t.Add(kButton, L"&Save", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 118, 84, 54, 15);
         t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 176, 84, 54, 15);
-        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
+        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<Proc>,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
 
@@ -122,7 +123,7 @@ struct VaultDialog {
         t.Add(kButton, L"Re&fresh", kIdVaultRefresh, WS_TABSTOP | BS_PUSHBUTTON, 216, 160, 50, 15);
         t.Add(kStatic, L"", kIdVaultStatus, SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 10, 198, 264, 10);
         t.Add(kButton, L"Close", IDCANCEL, WS_TABSTOP | BS_DEFPUSHBUTTON, 280, 195, 54, 15);
-        DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc, reinterpret_cast<LPARAM>(this));
+        DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<Proc>, reinterpret_cast<LPARAM>(this));
     }
 
     int Selected() const {

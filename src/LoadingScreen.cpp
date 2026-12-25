@@ -1,4 +1,5 @@
 #include "LoadingScreen.h"
+#include "GuardedProc.h"
 
 #include <dwmapi.h>
 
@@ -42,7 +43,7 @@ void LoadingScreen::Show(HMONITOR monitor, const UiPalette& ui) {
     static bool registered = false;
     if (!registered) {
         WNDCLASSW wc{};
-        wc.lpfnWndProc = Proc;
+        wc.lpfnWndProc = GuardedWindowProc<Proc>;
         wc.hInstance = GetModuleHandleW(nullptr);
         wc.hCursor = LoadCursorW(nullptr, IDC_WAIT);
         wc.lpszClassName = kClass;

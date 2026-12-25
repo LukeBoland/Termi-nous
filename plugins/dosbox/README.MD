@@ -2,6 +2,8 @@
 
 The DOSBox plugin adds a *DOSBox* tab to Termi-nous. It offers each of DOSBox Staging, DOSBox-X and the original DOSBox that it finds installed, and the games you have saved. Starting one mounts a folder as `C:` and, for a saved game, runs the DOS commands that start it. DOSBox's window is shown in the session's pane in place of a terminal, and can be popped out into a window of its own and put back.
 
+New to it? [HELP.MD](HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+
 It is the plugin `dosbox.dll`, listed as *DOSBox* in **Settings > Plugins**. It adds the *DOSBox* tab (with *Add a game...* in its menu), the command *Add a DOSBox Game...*, a page in Settings, and the `dosbox` key in `settings.json`.
 
 ## Requirements
@@ -194,6 +196,8 @@ Buttons:
 Untick *DOSBox* in **Settings > Plugins** to unload it at once. Termi-nous closes the DOSBox sessions first; any DOSBox still running then is ended. The *DOSBox* tab, the *Add a DOSBox Game...* command and the Settings page go away. Saved games and recent folders stay in `settings.json`. Tick it again to load it; it looks for DOSBox again.
 
 ## Troubleshooting
+
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
 
 | What you see | What it means | What to do |
 |---|---|---|

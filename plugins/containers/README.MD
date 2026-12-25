@@ -2,6 +2,8 @@
 
 The Containers plugin adds a *Containers* tab to Termi-nous. It lists your Docker and Podman containers. Each running one can be opened as a shell inside it (bash if the container has it, sh if not), and each can be started or stopped from the tab's menu. It can also start and stop the engines themselves: Docker Desktop, and Podman's machine.
 
+New to it? [HELP.MD](HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+
 It is `containers.dll`, in the `plugins` folder next to `Termi-nous.exe`, and appears in **Settings > Plugins** as *Containers* (version 1.0). It has no settings of its own.
 
 ## Requirements
@@ -121,6 +123,8 @@ Its button, ***Refresh Containers***, looks for the engines' programs again and 
 Untick *Containers* in **Settings > Plugins** to unload it. It can always unload at once: a look or a container's start or stop under way is ended, and an engine command is no longer waited for (it carries on by itself, and Docker Desktop or the Podman machine keeps starting or stopping). The tab, its menu, command and Settings page go. Shells open in containers keep running, as they are ordinary terminal sessions of `docker exec` or `podman exec`.
 
 ## Troubleshooting
+
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
 
 | Message | What it means and what to do |
 |---|---|

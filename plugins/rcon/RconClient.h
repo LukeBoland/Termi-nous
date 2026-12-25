@@ -28,6 +28,7 @@ public:
 
 private:
     void Run();
+    void EmitError(const std::string& text);  // in red, and in the error log
     void Emit(const std::string& text);
     void EmitPrompt();
     void SendCommand(const std::string& cmd);

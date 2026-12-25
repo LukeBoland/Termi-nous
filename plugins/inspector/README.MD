@@ -2,6 +2,8 @@
 
 The Output Inspector reads structured text out of the session you are in and shows it in a panel on the right of the window. It understands JSON (also JSON Lines), YAML, CSV and other delimited text, tables lined up in columns (as `docker ps`, `kubectl get` and PowerShell's `Format-Table` print them), and Markdown. You see it as a tree that opens a level at a time, as a table you can sort, or as text: Markdown laid out as the CommonMark specification says (with GitHub's tables, task lists and strikethrough), and code coloured by its language. There is a filter, and you can copy values, jq paths, JSON, rows, text and HTML.
 
+New to it? [HELP.MD](HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+
 It is the plugin `inspector.dll`, listed as *Output Inspector* in **Settings > Plugins**. It adds two commands to the command palette, the shortcut `Ctrl+Shift+I`, and a page of its own in Settings. It has no tab, no sessions and no settings of its own in `settings.json`.
 
 ## Requirements
@@ -226,6 +228,8 @@ The Output Inspector reads no files and writes no files. It reads the session's 
 Untick *Output Inspector* in **Settings > Plugins** to unload it at once. If the panel is open, it is closed (the side panel under it, if any, comes back), and the panel, its fonts and its window class are destroyed. Its commands and Settings page go. Tick it again to load it; the panel opens empty the next time you press `Ctrl+Shift+I`.
 
 ## Troubleshooting
+
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
 
 | What you see | What it means | What to do |
 |---|---|---|

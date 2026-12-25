@@ -107,9 +107,9 @@ def handle_names(pid, kinds=('Section', 'Mutant', 'Event', 'Semaphore')):
 
 
 # Named objects that other software in the process opens and doesn't close. NVIDIA's capture module (nvspcap64.dll,
-# for its overlay and ShadowPlay) hooks Direct3D in every process and opens this section and its mutex again for
+# for its overlay and ShadowPlay) hooks Direct3D in every process and opens these sections and their mutexes again for
 # each Direct3D device: one for each detached window's render target.
-FOREIGN = ['{2627E361-24E2-4F14-99ED-A20D0685D8DD}']
+FOREIGN = ['{2627E361-24E2-4F14-99ED-A20D0685D8DD}', '{1ABAC973-1361-4C7B-B9CE-6A084DB70189}']
 
 user32 = ctypes.WinDLL('user32', use_last_error=True)
 user32.GetGuiResources.argtypes = [wintypes.HANDLE, wintypes.DWORD]

@@ -11,6 +11,7 @@
 #include "SecretVault.h"
 #include "Timezone.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 #pragma comment(lib, "comdlg32.lib")
 
@@ -70,7 +71,7 @@ struct HostEditor {
               kIdNote, SS_LEFT, 10, 188, 212, 72);
         t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 267, 54, 15);
         t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 267, 54, 15);
-        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
+        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<Proc>,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
 
@@ -191,7 +192,7 @@ struct TunnelEditor {
         t.Add(kStatic, L"", kIdNote, SS_LEFT, 10, 120, 232, 44);
         t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 134, 168, 54, 15);
         t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 192, 168, 54, 15);
-        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
+        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<Proc>,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
 
@@ -508,7 +509,7 @@ bool EditSshSettings(HWND owner, SshSettings& settings, SshDialogStart start) {
           kNoId, SS_LEFT, 8, 225, 254, 20);
     t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 150, 252, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 208, 252, 54, 15);
-    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, ListDialog::Proc,
+    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<ListDialog::Proc>,
                                 reinterpret_cast<LPARAM>(&d)) != IDOK)
         return false;
     settings = d.values;

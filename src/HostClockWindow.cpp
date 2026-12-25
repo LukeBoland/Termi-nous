@@ -6,6 +6,7 @@
 #include "BannerLayout.h"
 #include "Timezone.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 namespace tn {
 
@@ -40,7 +41,7 @@ void HostClockWindow::Show(HWND parent, const RECT& content, const std::string& 
     static bool registered = false;
     if (!registered) {
         WNDCLASSW wc{};
-        wc.lpfnWndProc = Proc;
+        wc.lpfnWndProc = GuardedWindowProc<Proc>;
         wc.hInstance = GetModuleHandleW(nullptr);
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         wc.lpszClassName = kClass;

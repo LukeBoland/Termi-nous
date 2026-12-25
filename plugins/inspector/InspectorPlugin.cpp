@@ -12,6 +12,7 @@
 #include "Rtf.h"
 #include "Structured.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -868,7 +869,7 @@ bool MakePanel() {
     if (g_panel) return true;
     if (!g_classRegistered) {
         WNDCLASSW wc{};
-        wc.lpfnWndProc = PanelProc;
+        wc.lpfnWndProc = GuardedWindowProc<PanelProc>;
         wc.hInstance = plugin::Module();
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         wc.lpszClassName = kClassName;
@@ -894,7 +895,7 @@ bool MakePanel() {
     TreeView_SetExtendedStyle(g_tree, TVS_EX_DOUBLEBUFFER, TVS_EX_DOUBLEBUFFER);
     g_list = Make(WC_LISTVIEWW, L"", LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS | WS_TABSTOP, kIdList);
     ListView_SetExtendedListViewStyle(g_list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_HEADERDRAGDROP);
-    SetWindowSubclass(g_list, ListProc, 1, 0);
+    SetWindowSubclass(g_list, GuardedSubclassProc<ListProc>, 1, 0);
     g_status = Make(WC_STATICW, L"", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, kIdStatus);
     if (!g_richEdit) g_richEdit = LoadLibraryW(L"msftedit.dll");
     g_text_ = Make(MSFTEDIT_CLASS, L"", ES_MULTILINE | ES_READONLY | ES_NOHIDESEL | WS_VSCROLL | WS_HSCROLL | ES_AUTOHSCROLL | WS_TABSTOP, kIdText);
@@ -903,7 +904,7 @@ bool MakePanel() {
         SendMessageW(g_text_, EM_EXLIMITTEXT, 0, 0x7FFFFFFE);
         SendMessageW(g_text_, EM_SETEVENTMASK, 0, ENM_LINK);
         SendMessageW(g_text_, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(Px(6), Px(6)));
-        SetWindowSubclass(g_text_, TextProc, 1, 0);
+        SetWindowSubclass(g_text_, GuardedSubclassProc<TextProc>, 1, 0);
         ShowWindow(g_text_, SW_HIDE);
     }
     ShowWindow(g_list, SW_HIDE);
@@ -939,8 +940,8 @@ void Unload() {
     if (g_panel) {
         if (g_width) plugin::Host()->SetSidePanel(plugin::Host()->host, "inspector", nullptr, 0);
         plugin::Host()->RemoveDialog(plugin::Host()->host, g_panel);
-        RemoveWindowSubclass(g_list, ListProc, 1);
-        if (g_text_) RemoveWindowSubclass(g_text_, TextProc, 1);
+        RemoveWindowSubclass(g_list, GuardedSubclassProc<ListProc>, 1);
+        if (g_text_) RemoveWindowSubclass(g_text_, GuardedSubclassProc<TextProc>, 1);
         DestroyWindow(g_panel);
     }
     g_panel = g_source = g_format = g_view = g_refresh = g_close = g_filter = g_tree = g_list = g_status = g_text_ = nullptr;

@@ -63,7 +63,7 @@ const TelnetHost* FindHost(const std::string& profileId) {
 void Reload(bool tell) {
     std::vector<std::string> warnings;
     g_hosts = LoadTelnetHosts(plugin::Setting("telnetHosts"), plugin::Setting("hosts"), &warnings, &g_legacy);
-    if (tell && !warnings.empty()) plugin::Banner(warnings.front(), 6000);
+    if (tell) plugin::Warn(warnings);
 }
 
 bool Save(std::string& error) {
@@ -82,7 +82,7 @@ void EditHosts(HWND owner, bool addOne) {
     if (!EditTelnetHosts(owner, hosts, addOne)) return;
     g_hosts = hosts;
     std::string error;
-    if (!Save(error)) plugin::Banner("The telnet hosts couldn't be saved: " + error, 6000);
+    if (!Save(error)) plugin::ErrorBanner("The telnet hosts couldn't be saved: " + error, 6000);
     plugin::Host()->ContributionsChanged(plugin::Host()->host, "telnet");
 }
 

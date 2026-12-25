@@ -2,6 +2,8 @@
 
 The Git Bash plugin adds a *Git Bash* tab to Termi-nous, with sessions of Git for Windows' bash, and a way to open one as administrator.
 
+New to it? [HELP.MD](HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+
 It is `gitbash.dll`, in the `plugins` folder next to `Termi-nous.exe`, and appears in **Settings > Plugins** as *Git Bash* (version 1.0). It has no settings of its own.
 
 ## Requirements
@@ -77,6 +79,8 @@ Its button, ***Rescan Git Bash***, looks for Git for Windows again and updates t
 Untick *Git Bash* in **Settings > Plugins** to unload it. It can always unload at once, as it runs nothing itself. The tab, its menu, the command and the Settings page go; Git Bash sessions already open keep running, including administrator ones.
 
 ## Troubleshooting
+
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
 
 | Message | What it means and what to do |
 |---|---|

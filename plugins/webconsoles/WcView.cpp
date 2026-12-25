@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Utf.h"
+#include "GuardedProc.h"
 
 namespace tn::wc {
 
@@ -201,7 +202,9 @@ public:
         if (FAILED(args->get_RequestUri(&uri)) || !uri) return S_OK;
         const std::string address = WideToUtf8(uri);
         CoTaskMemFree(uri);
-        if (accept_(address)) args->put_Action(kCertificateActionAlwaysAllow);
+        bool accepted = false;
+        Guarded("Checking a web console's certificate", [&] { accepted = accept_(address); });
+        if (accepted) args->put_Action(kCertificateActionAlwaysAllow);
         return S_OK;
     }
 
@@ -261,7 +264,7 @@ public:
         return n;
     }
     STDMETHODIMP Invoke(Args... args) override {
-        if (alive_ && alive_->load() && cb_) cb_(args...);
+        if (alive_ && alive_->load() && cb_) Guarded("A web console", [&] { cb_(args...); });
         return S_OK;
     }
 
@@ -271,6 +274,37 @@ private:
     std::shared_ptr<std::atomic<bool>> alive_;
     std::function<void(Args...)> cb_;
 };
+
+struct ICoreWebView2NavigationCompletedEventArgs : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE get_IsSuccess(BOOL* isSuccess) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_WebErrorStatus(int* status) = 0;
+};
+struct ICoreWebView2NavigationCompletedEventHandler : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2* sender, ICoreWebView2NavigationCompletedEventArgs* args) = 0;
+};
+constexpr GUID kIidNavigationCompletedHandler = {
+    0xd33a35bf, 0x1c49, 0x4f98, {0x93, 0xab, 0x00, 0x6e, 0x05, 0x33, 0xfe, 0x1c}};
+
+// What a COREWEBVIEW2_WEB_ERROR_STATUS means; null for one that isn't a failure to reach the page.
+const char* NavigationProblem(int status) {
+    switch (status) {
+        case 1: return "its certificate is for another address.";
+        case 2: return "its certificate has expired.";
+        case 3: return "it didn't accept this computer's certificate.";
+        case 4: return "its certificate has been withdrawn.";
+        case 5: return "its certificate isn't trusted.";
+        case 6: return "the server can't be reached.";
+        case 7: return "the server didn't answer in time.";
+        case 8: return "the server's answer wasn't a web page. Check http or https, and the port.";
+        case 9:
+        case 10:
+        case 11: return "the connection was refused or cut off. Check the port, and that the server is running.";
+        case 12: return "nothing accepts connections there. Check the port, and that the server is running.";
+        case 13: return "the server's name wasn't found. Check its spelling.";
+        case 15: return "the server sent the browser round in circles.";
+        default: return nullptr;
+    }
+}
 
 constexpr GUID kIidEnvHandler = {
     0x4e8a3389, 0xc9d8, 0x4bd2, {0xb6, 0xb5, 0x12, 0x4f, 0xee, 0x6c, 0xc1, 0x4d}};
@@ -304,7 +338,7 @@ public:
         return n;
     }
     STDMETHODIMP Invoke(HRESULT errorCode, ICoreWebView2Environment* env) override {
-        if (alive_ && alive_->load() && cb_) cb_(errorCode, env);
+        if (alive_ && alive_->load() && cb_) Guarded("A web console", [&] { cb_(errorCode, env); });
         return S_OK;
     }
 
@@ -337,7 +371,7 @@ public:
         return n;
     }
     STDMETHODIMP Invoke(HRESULT errorCode, ICoreWebView2Controller* ctrl) override {
-        if (alive_ && alive_->load() && cb_) cb_(errorCode, ctrl);
+        if (alive_ && alive_->load() && cb_) Guarded("A web console", [&] { cb_(errorCode, ctrl); });
         return S_OK;
     }
 
@@ -507,7 +541,7 @@ bool WebConsoleView::Start(HWND owner, std::string& error) {
     if (!GetClassInfoExW(mod, kClass, &wc)) {
         wc = WNDCLASSEXW{sizeof(wc)};
         wc.style = CS_HREDRAW | CS_VREDRAW;
-        wc.lpfnWndProc = Proc;
+        wc.lpfnWndProc = GuardedWindowProc<Proc>;
         wc.hInstance = mod;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         wc.hbrBackground = nullptr;
@@ -631,6 +665,33 @@ void WebConsoleView::WatchFavicon() {
     wv_->webview15 = webview15;
 }
 
+// Says whether the page came, and why if it didn't.
+void WebConsoleView::WatchNavigation() {
+    auto* handler = new Callback<ICoreWebView2NavigationCompletedEventHandler, ICoreWebView2*,
+                                 ICoreWebView2NavigationCompletedEventArgs*>(
+        kIidNavigationCompletedHandler, alive_,
+        [this, opened = false](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs* args) mutable {
+            BOOL ok = FALSE;
+            int status = 0;
+            if (!args || FAILED(args->get_IsSuccess(&ok))) return;
+            if (!ok && SUCCEEDED(args->get_WebErrorStatus(&status))) {
+                if (const char* why = NavigationProblem(status)) {
+                    opened = false;
+                    const std::string text = "The page couldn't be opened: " + std::string(why);
+                    LogError("Web console " + page_.name + " (" + homeUrl_ + ")", text);
+                    SetStatusText(text);
+                    return;
+                }
+            }
+            // Anything else came from the server, such as its own "not found" page.
+            if (!opened) SetStatusText("Connected to " + homeUrl_);
+            opened = true;
+        });
+    int64_t token = 0;  // the handler does nothing once `alive_` is off
+    wv_->webview->add_NavigationCompleted(handler, &token);
+    handler->Release();
+}
+
 void WebConsoleView::FetchFavicon() {
     if (!wv_ || !wv_->webview15) return;
     auto* done = new Callback<ICoreWebView2GetFaviconCompletedHandler, HRESULT, IStream*>(
@@ -660,6 +721,14 @@ void WebConsoleView::SetStatusText(const std::string& text) {
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+void WebConsoleView::WebViewFailed(const std::string& text, long code) {
+    webViewFailed_ = true;
+    char number[32] = "";
+    if (code) std::snprintf(number, sizeof(number), " (error 0x%08lX)", static_cast<unsigned long>(code));
+    LogError("Web console " + page_.name, text + number);
+    SetStatusText(text);
+}
+
 void WebConsoleView::StartWebView() {
     SetStatusText("Loading " + homeUrl_ + "...");
     const HRESULT coHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -667,39 +736,34 @@ void WebConsoleView::StartWebView() {
 
     const std::wstring dllPath = FindEmbeddedWebViewDll();
     if (dllPath.empty()) {
-        webViewFailed_ = true;
-        SetStatusText("Microsoft Edge WebView2 Runtime not found. Install WebView2 or click 'Open in Browser'.");
+        WebViewFailed("Microsoft Edge WebView2 Runtime not found. Install WebView2 or click 'Open in Browser'.");
         return;
     }
 
     wv_->dll = LoadLibraryW(dllPath.c_str());
     if (!wv_->dll) {
-        webViewFailed_ = true;
-        SetStatusText("Could not load Edge WebView2 Runtime. Click 'Open in Browser' to view the page.");
+        WebViewFailed("Could not load Edge WebView2 Runtime. Click 'Open in Browser' to view the page.");
         return;
     }
 
     auto createEnv = reinterpret_cast<CreateEnvInternalFn>(
         GetProcAddress(wv_->dll, "CreateWebViewEnvironmentWithOptionsInternal"));
     if (!createEnv) {
-        webViewFailed_ = true;
-        SetStatusText("Installed WebView2 Runtime is missing expected entry point. Click 'Open in Browser'.");
+        WebViewFailed("Installed WebView2 Runtime is missing expected entry point. Click 'Open in Browser'.");
         return;
     }
 
     const std::wstring userData = WebViewUserDataDir();
     auto* envHandler = new EnvHandler(alive_, [this](HRESULT hr, ICoreWebView2Environment* env) {
         if (FAILED(hr) || !env || !hwnd_ || !hostPanel_) {
-            webViewFailed_ = true;
-            SetStatusText("WebView2 environment failed to start. Click 'Open in Browser' to open " + homeUrl_);
+            WebViewFailed("WebView2 environment failed to start. Click 'Open in Browser' to open " + homeUrl_, hr);
             return;
         }
         wv_->env = env;
         wv_->env->AddRef();
         auto* ctrlHandler = new CtrlHandler(alive_, [this](HRESULT chr, ICoreWebView2Controller* ctrl) {
             if (FAILED(chr) || !ctrl || !hwnd_ || !hostPanel_) {
-                webViewFailed_ = true;
-                SetStatusText("WebView2 controller failed to start. Click 'Open in Browser' to open " + homeUrl_);
+                WebViewFailed("WebView2 controller failed to start. Click 'Open in Browser' to open " + homeUrl_, chr);
                 return;
             }
             wv_->controller = ctrl;
@@ -713,30 +777,27 @@ void WebConsoleView::StartWebView() {
                 }
                 WatchCertificateErrors();
                 WatchFavicon();
+                WatchNavigation();
                 webViewReady_ = true;
                 ShowWindow(hostPanel_, SW_SHOW);
                 Layout();
                 wv_->controller->put_IsVisible(TRUE);
                 wv_->webview->Navigate(Utf8ToWide(homeUrl_).c_str());
-                SetStatusText("Connected to " + homeUrl_);
             } else {
-                webViewFailed_ = true;
-                SetStatusText("WebView2 core failed to initialize. Click 'Open in Browser'.");
+                WebViewFailed("WebView2 core failed to initialize. Click 'Open in Browser'.");
             }
         });
         const HRESULT cHr = wv_->env->CreateCoreWebView2Controller(hostPanel_, ctrlHandler);
         ctrlHandler->Release();
         if (FAILED(cHr)) {
-            webViewFailed_ = true;
-            SetStatusText("Could not create WebView2 controller. Click 'Open in Browser'.");
+            WebViewFailed("Could not create WebView2 controller. Click 'Open in Browser'.", cHr);
         }
     });
 
     const HRESULT hr = createEnv(true, 0, userData.empty() ? nullptr : userData.c_str(), nullptr, envHandler);
     envHandler->Release();
     if (FAILED(hr)) {
-        webViewFailed_ = true;
-        SetStatusText("Could not initialize Edge WebView2. Click 'Open in Browser' to open " + homeUrl_);
+        WebViewFailed("Could not initialize Edge WebView2. Click 'Open in Browser' to open " + homeUrl_, hr);
     }
 }
 

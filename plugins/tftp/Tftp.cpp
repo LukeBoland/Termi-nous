@@ -1,4 +1,5 @@
 #include "Tftp.h"
+#include "ErrorLog.h"
 
 #include <algorithm>
 #include <cctype>
@@ -298,6 +299,7 @@ struct TftpServer::Impl {
     bool wsa = false;
 
     void Listen();
+    void Abandon(const tftp::Request& r, const sockaddr_in& peer, const std::string& why);
     void Serve(tftp::Request request, sockaddr_in peer);
 
     uint64_t Add(const TftpTransfer& t) {
@@ -396,7 +398,9 @@ bool TftpServer::Start(const TftpSettings& settings, std::string& error) {
     m.settings = settings;
     m.stopping = false;
     m.running = true;
-    m.listenThread = std::thread([&m] { m.Listen(); });
+    m.listenThread = std::thread([&m] {
+        while (!m.stopping && !Guarded("The TFTP server", [&m] { m.Listen(); })) Sleep(200);  // it goes on listening
+    });
     if (m.wake) m.wake();
     return true;
 }
@@ -435,15 +439,24 @@ void TftpServer::Impl::Listen() {
         const int waited = select(0, &ready, nullptr, nullptr, &wait);
         if (stopping) return;
         if (waited == 0) continue;
-        if (waited == SOCKET_ERROR) return;
+        if (waited == SOCKET_ERROR) {
+            LogError("The TFTP server", "waiting for requests failed (error " + std::to_string(WSAGetLastError()) + ")");
+            Sleep(200);
+            continue;
+        }
         sockaddr_in peer{};
         int peerLen = sizeof(peer);
         const int n = recvfrom(listener, buf.data(), static_cast<int>(buf.size()), 0, reinterpret_cast<sockaddr*>(&peer),
                                &peerLen);
         if (stopping) return;
         if (n == SOCKET_ERROR) {
-            if (WSAGetLastError() == WSAECONNRESET) continue;  // an earlier reply's port was closed
-            return;
+            const int error = WSAGetLastError();
+            // An earlier reply's port was closed, or a packet too big to be a request. One bad packet, or the network
+            // going away for a moment, doesn't end the server.
+            if (error == WSAECONNRESET || error == WSAEMSGSIZE) continue;
+            LogError("The TFTP server", "receiving a request failed (error " + std::to_string(error) + ")");
+            Sleep(200);
+            continue;
         }
         tftp::Request request;
         if (!tftp::ParseRequest(buf.data(), static_cast<size_t>(n), request)) {
@@ -467,12 +480,27 @@ void TftpServer::Impl::Listen() {
         auto finished = std::make_shared<std::atomic<bool>>(false);
         ++active;
         workers.push_back({std::thread([this, request, peer, finished] {
-                               Serve(request, peer);
+                               std::string why;
+                               if (!Guarded("A TFTP transfer", [&] { Serve(request, peer); }, &why)) Abandon(request, peer, why);
                                --active;
                                *finished = true;
                            }),
                            finished});
     }
+}
+
+// One that an unexpected error ended isn't left as under way.
+void TftpServer::Impl::Abandon(const tftp::Request& r, const sockaddr_in& peer, const std::string& why) {
+    Guarded("Ending a TFTP transfer", [&] {
+        const std::string name = PeerName(peer);
+        std::lock_guard<std::mutex> lock(mutex);
+        for (auto& t : transfers) {
+            if (t.state != TftpTransfer::Running || t.peer != name || t.file != r.file) continue;
+            t.state = TftpTransfer::Failed;
+            t.message = "An unexpected error: " + why;
+        }
+    });
+    if (wake) wake();
 }
 
 void TftpServer::Impl::Serve(tftp::Request r, sockaddr_in peer) {

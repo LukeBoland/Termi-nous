@@ -53,6 +53,8 @@ private:
     void WatchFavicon();
     void FetchFavicon();
     void SetStatusText(const std::string& text);
+    void WebViewFailed(const std::string& text, long code = 0);  // said, and in the error log with Windows' code
+    void WatchNavigation();
 
     WebConsole page_;
     std::string homeUrl_;

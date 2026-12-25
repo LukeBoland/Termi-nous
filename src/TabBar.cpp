@@ -6,9 +6,11 @@
 #include <cmath>
 
 #include "AppWindow.h"
+#include "ErrorLog.h"
 #include "Autostart.h"
 #include "ShellIntegration.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 #pragma comment(lib, "shcore.lib")
 
@@ -50,7 +52,7 @@ bool IsFullscreenApp(HWND hwnd, const RECT& monitor) {
 bool AppWindow::CreateBar(HINSTANCE hInstance) {
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
-    wc.lpfnWndProc = StaticBarProc;
+    wc.lpfnWndProc = GuardedWindowProc<StaticBarProc>;
     wc.hInstance = hInstance;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.lpszClassName = kBarClass;
@@ -432,7 +434,7 @@ void AppWindow::OnPanelSized() {
     if (!UpdateSettingsFile({{"panelWidthPercent", settings_.panelWidthPercent},
                              {"panelHeightPercent", settings_.panelHeightPercent}},
                             &error)) {
-        ShowStatusBanner(error, 5000);
+        ShowErrorBanner(error, 5000);
     }
     PlacePanel();
 }
@@ -531,7 +533,7 @@ LRESULT AppWindow::BarProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                     Json arr = Json::MakeArray();
                     for (const std::string& name : settings_.sectionOrder) arr.push(name);
                     std::string error;
-                    if (!UpdateSettingsFile({{"sectionOrder", arr}}, &error)) ShowStatusBanner(error, 5000);
+                    if (!UpdateSettingsFile({{"sectionOrder", arr}}, &error)) ShowErrorBanner(error, 5000);
                 } else {
                     const bool menuOpen = renderState_.overlay == OverlayMode::SectionMenu;
                     if (menuOpen && idx == renderState_.menuSection) CancelSectionMenu();
@@ -746,7 +748,7 @@ void AppWindow::ApplyHotkeys() {
         }
     }
     if (!keyHook_.Start(hwnd_, taken)) {
-        ShowStatusBanner("Some shortcuts are unavailable: the keyboard hook could not be installed", 6000);
+        ShowErrorBanner("Some shortcuts are unavailable: the keyboard hook could not be installed", 6000);
     }
 }
 

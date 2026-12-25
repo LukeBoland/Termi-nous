@@ -13,6 +13,7 @@
 #include "SecretVault.h"
 #include "Utf.h"
 #include "VaultParse.h"
+#include "GuardedProc.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -28,7 +29,7 @@ using namespace tn;
 using namespace tn::vault;
 
 enum : WORD { kIdQuery = 100, kIdList, kIdStatus, kIdEnter, kIdUser, kIdUnlock, kIdPassword };
-enum : WPARAM { kListed = 1, kFetched, kUnlocked };
+enum : WPARAM { kListed = 1, kFetched, kUnlocked, kFailed };
 constexpr UINT_PTR kTimerFilter = 1;
 
 std::wstring g_op, g_bw, g_kp, g_dl, g_kc;  // the tools, where they are installed (g_kp: keepassxc-cli, g_dl: dcli, g_kc: keeper)
@@ -207,6 +208,11 @@ bool RunTool(const std::wstring& tool, const std::wstring& args, const std::vect
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(readEnd);
     CloseHandle(pi.hProcess);
+    // Never what it printed, which can hold passwords.
+    if (!finished || code != 0)
+        LogError("Asking " + WideToUtf8(tool.substr(tool.find_last_of(L'\\') + 1)),
+                 finished ? "it ended with code " + std::to_string(static_cast<long>(code))
+                          : "it didn't answer within " + std::to_string(timeoutMs / 1000) + " seconds");
     return finished && code == 0;
 }
 
@@ -325,7 +331,9 @@ bool StartJob(const std::wstring& doing, Job job) {
     g_job = plugin::MakeKillJob();
     SetStatus(doing);
     UpdateButtons();
-    g_worker = std::thread(std::move(job));
+    g_worker = std::thread([job = std::move(job)]() mutable {
+        if (!Guarded("Asking a password manager", job)) g_mailbox.Post(kFailed);
+    });
     return true;
 }
 
@@ -605,7 +613,7 @@ bool AskMasterPassword(const std::wstring& title, const std::wstring& label, std
     t.Add(kEditBox, L"", kIdPassword, WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD, 10, 22, 212, 13, WS_EX_CLIENTEDGE);
     t.Add(kButton, L"Unlock", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 44, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 44, 54, 15);
-    if (DialogBoxIndirectParamW(plugin::Module(), t.get(), owner ? owner : g_window, Box::Proc,
+    if (DialogBoxIndirectParamW(plugin::Module(), t.get(), owner ? owner : g_window, GuardedDialogProc<Box::Proc>,
                                 reinterpret_cast<LPARAM>(&box)) != IDOK) {
         Wipe(box.value);
         return false;
@@ -733,10 +741,10 @@ void Show() {
     t.Add(kButton, L"Type user &name", kIdUser, WS_TABSTOP | BS_PUSHBUTTON, 156, 192, 64, 15);
     t.Add(kButton, L"Close", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 258, 192, 54, 15);
     t.Add(kStatic, L"Typed into the session in use, and nowhere else.", kNoId, SS_LEFT, 8, 178, 304, 9);
-    g_window = CreateDialogIndirectParamW(plugin::Module(), t.get(), plugin::MainWindow(), DialogProc, 0);
+    g_window = CreateDialogIndirectParamW(plugin::Module(), t.get(), plugin::MainWindow(), GuardedDialogProc<DialogProc>, 0);
     if (!g_window) return;
     plugin::Host()->AddDialog(plugin::Host()->host, g_window);
-    SetWindowSubclass(Item(kIdQuery), QueryProc, 1, 0);
+    SetWindowSubclass(Item(kIdQuery), GuardedSubclassProc<QueryProc>, 1, 0);
     SetColumns(Item(kIdList), {{L"Name", 50}, {L"User", 32}, {L"From", 18}});
     SendMessageW(Item(kIdList), LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_FULLROWSELECT, LVS_EX_FULLROWSELECT);
     MONITORINFO mi{sizeof(mi)};
@@ -760,6 +768,11 @@ int Load(const TnHostApi* host, char* error, size_t errorSize) {
             if (what == kListed) Listed();
             else if (what == kFetched) Fetched();
             else if (what == kUnlocked) Unlocked();
+            else if (what == kFailed) {
+                JobDone();
+                SetStatus(L"That stopped because of an unexpected error: Open Error Log in the command palette has more.");
+                UpdateButtons();
+            }
         })) {
         plugin::CopyOut("Its window couldn't be made.", error, errorSize);
         plugin::Host() = nullptr;
@@ -814,7 +827,7 @@ void AddKeePass() {
     settings.set("keepassDatabases", list);
     std::string error;
     if (!plugin::SaveSetting("passwordManagers", settings, &error)) {
-        plugin::Banner("It couldn't be saved: " + error, 6000);
+        plugin::ErrorBanner("It couldn't be saved: " + error, 6000);
         return;
     }
     FindTools();
@@ -1261,7 +1274,7 @@ void SaveCredentialDialog(HWND owner) {
     t.Add(kButton, L"Save", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 154, 104, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 212, 104, 54, 15);
     if (!owner) owner = plugin::MainWindow();
-    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Box::Proc, reinterpret_cast<LPARAM>(&box)) == IDOK &&
+    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<Box::Proc>, reinterpret_cast<LPARAM>(&box)) == IDOK &&
         !box.savedRef.empty()) {
         plugin::Banner("Saved credential as " + box.savedRef, 5000);
     }

@@ -1,4 +1,5 @@
 #include "Telnet.h"
+#include "ErrorLog.h"
 
 #include <algorithm>
 
@@ -210,6 +211,12 @@ struct Connection {
         lineStart = true;
         onNotice(s.data(), s.size());
     }
+    // Something that went wrong, in the error log too. Not once it was closed here.
+    void Failure(const std::string& text) {
+        if (WaitForSingleObject(close.h, 0) == WAIT_OBJECT_0) return;
+        LogError("Telnet to " + host + ":" + std::to_string(port), text);
+        Notice(text);
+    }
     // What is typed, shown here when the other side doesn't echo it: like the notices, not from the other side.
     void Local(const std::string& s) {
         std::lock_guard<std::mutex> lock(callbackMutex);
@@ -269,7 +276,7 @@ bool Connect(Connection& c, Socket& out) {
     }
     if (list) FreeAddrInfoW(list);
     if (out.s != INVALID_SOCKET) return true;
-    c.Notice("Could not connect to " + c.host + ": " + SocketError(error));
+    c.Failure("Could not connect to " + c.host + ": " + SocketError(error));
     return false;
 }
 
@@ -319,7 +326,7 @@ int Relay(Connection& c, SOCKET s) {
             }
         }
         if (error) {
-            c.Notice("Connection lost: " + SocketError(error));
+            c.Failure("Connection lost: " + SocketError(error));
             return 1;
         }
         if (ended) {
@@ -329,7 +336,7 @@ int Relay(Connection& c, SOCKET s) {
     }
 }
 
-void Run(std::shared_ptr<Connection> c) {
+int Talk(const std::shared_ptr<Connection>& c) {
     int code = 1;
     WSADATA wsa{};
     if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0) {
@@ -342,6 +349,18 @@ void Run(std::shared_ptr<Connection> c) {
         c->connected = false;
         s.reset();
         WSACleanup();
+    } else {
+        c->Failure("Windows' networking couldn't be started.");
+    }
+    return code;
+}
+
+void Run(std::shared_ptr<Connection> c) {
+    int code = 1;
+    std::string why;
+    if (!Guarded("A telnet session", [&] { code = Talk(c); }, &why)) {
+        c->connected = false;
+        Guarded("Telling about an error", [&] { c->Notice("The session ended because of an unexpected error: " + why); });
     }
     c->exitCode = code;
     c->alive = false;

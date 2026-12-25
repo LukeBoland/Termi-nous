@@ -15,6 +15,7 @@
 #include <thread>
 #include <utility>
 
+#include "ErrorLog.h"
 #include "Utf.h"
 
 #pragma comment(lib, "bcrypt.lib")
@@ -385,7 +386,10 @@ public:
         // Detached, because a consent prompt can't be cancelled and may stay up after the session is closed.
         std::thread([link = link_]() {
             HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-            int code = RunLink(link);
+            int code = 1;
+            std::string why;
+            if (!Guarded("Running a session as administrator", [&] { code = RunLink(link); }, &why))
+                link->Notice("The elevated session ended because of an unexpected error: " + why);
             link->Finish(code);
             if (SUCCEEDED(com)) CoUninitialize();
         }).detach();

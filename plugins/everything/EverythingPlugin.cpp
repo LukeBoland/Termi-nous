@@ -111,7 +111,7 @@ int RunSettingsAction(const char* actionId, void*) {
         j.set("useEverything", !UseEverythingSetting());
         std::string err;
         if (!plugin::SaveSetting("everything", j, &err))
-            plugin::Banner("Could not save Everything settings: " + err, 5000);
+            plugin::ErrorBanner("Could not save Everything settings: " + err, 5000);
         return 1;
     }
     if (id == "start") {

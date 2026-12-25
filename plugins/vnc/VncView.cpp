@@ -10,6 +10,7 @@
 
 #include "SecretVault.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "advapi32.lib")
@@ -127,7 +128,7 @@ bool VncView::Start(HWND over, std::string& error) {
     if (!GetClassInfoExW(module, kClass, &wc)) {
         wc = WNDCLASSEXW{sizeof(wc)};
         wc.style = CS_DBLCLKS;
-        wc.lpfnWndProc = Proc;
+        wc.lpfnWndProc = GuardedWindowProc<Proc>;
         wc.hInstance = module;
         wc.hbrBackground = nullptr;  // painted whole
         wc.lpszClassName = kClass;
@@ -146,7 +147,18 @@ bool VncView::Start(HWND over, std::string& error) {
     }
     WSADATA wsa;
     wsaStarted_ = WSAStartup(MAKEWORD(2, 2), &wsa) == 0;
-    thread_ = std::thread([this] { Run(); });
+    thread_ = std::thread([this] {
+        std::string why;
+        if (Guarded("A VNC session", [&] { Run(); }, &why) || stopping_) return;
+        live_ = false;
+        CloseSocket();
+        Guarded("Telling about an error", [&] { Status("Disconnected because of an unexpected error: " + why); });
+        {
+            std::lock_guard<std::mutex> hold(lock_);
+            endCode_ = 1;
+        }
+        Post(kMsgWake);
+    });
     return true;
 }
 
@@ -364,6 +376,7 @@ void VncView::Run() {
     if (!finished && !stopping_ && error.empty()) error = "The password was refused " + std::to_string(kTries) + " times.";
     CloseSocket();
     if (!stopping_) {
+        if (code != 0 && !error.empty()) LogError("VNC to " + address, error);
         Status(error.empty() ? "Disconnected." : "Disconnected: " + error);
         std::lock_guard<std::mutex> hold(lock_);
         endCode_ = code;

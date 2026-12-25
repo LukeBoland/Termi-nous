@@ -17,6 +17,7 @@
 #include "Sftp.h"
 #include "SftpDrag.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 #include <commdlg.h>  // after windows.h
 #include <d2d1.h>
@@ -263,7 +264,7 @@ bool AskForText(HWND owner, const std::wstring& title, const std::wstring& promp
     t.Add(kEditBox, L"", kIdText, WS_TABSTOP | ES_AUTOHSCROLL, 10, 22, 212, 13, WS_EX_CLIENTEDGE);
     t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 44, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 44, 54, 15);
-    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Box::Proc, reinterpret_cast<LPARAM>(&box)) != IDOK)
+    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<Box::Proc>, reinterpret_cast<LPARAM>(&box)) != IDOK)
         return false;
     value = box.value;
     return true;
@@ -722,7 +723,13 @@ void StartDrag(RemoteBrowser& b, int row) {
         return;
     }
     static int drags = 0;
-    const std::filesystem::path temp = std::filesystem::temp_directory_path() / L"Termi-nous drags" /
+    std::error_code ec;
+    const std::filesystem::path tempFolder = std::filesystem::temp_directory_path(ec);
+    if (ec) {
+        Banner("There is no folder for temporary files to put it in: " + ec.message(), 6000);
+        return;
+    }
+    const std::filesystem::path temp = tempFolder / L"Termi-nous drags" /
                                        (std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++drags));
     SftpConnection* connection = b.connection.get();  // this browser stays while the drag lasts: the window waits
     IDataObject* data = CreateRemoteDataObject(
@@ -1061,7 +1068,7 @@ bool Open(std::function<void()> wake) {
     g_wake = std::move(wake);
     WNDCLASSW wc{};
     wc.style = CS_DBLCLKS;
-    wc.lpfnWndProc = WindowProc;
+    wc.lpfnWndProc = GuardedWindowProc<WindowProc>;
     wc.hInstance = plugin::Module();
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.lpszClassName = kClassName;

@@ -10,6 +10,7 @@
 #include <memory>
 #include <thread>
 
+#include "ErrorLog.h"
 #include "Json.h"
 
 #include "Updater.h"
@@ -104,7 +105,8 @@ void AppWindow::CheckForUpdates(bool asked) {
     std::thread([hwnd, asked] {
         auto* result = new UpdateResult;
         result->asked = asked;
-        result->ok = update::FetchLatestRelease(result->release, result->error);
+        Guarded("Checking for updates", [&] { result->ok = update::FetchLatestRelease(result->release, result->error); },
+                &result->error);
         PostResult(hwnd, kUpdateChecked, result);
     }).detach();
 }
@@ -120,7 +122,7 @@ void AppWindow::OnUpdateMessage(WPARAM what, LPARAM payload) {
     if (what == kUpdateDownloaded) {
         updateCancel_.reset();
         if (!result->ok) {
-            if (result->error != "Stopped.") ShowStatusBanner("The update couldn't be downloaded: " + result->error, 8000);
+            if (result->error != "Stopped.") ShowErrorBanner("The update couldn't be downloaded: " + result->error, 8000);
             return;
         }
         DismissStatusBanner();
@@ -129,7 +131,7 @@ void AppWindow::OnUpdateMessage(WPARAM what, LPARAM payload) {
     }
     if (what != kUpdateChecked) return;
     if (!result->ok) {  // not recorded: the next start tries again
-        if (result->asked) ShowStatusBanner("Couldn't check for updates: " + result->error, 8000);
+        if (result->asked) ShowErrorBanner("Couldn't check for updates: " + result->error, 8000);
         return;
     }
     RecordUpdateCheck();
@@ -161,7 +163,7 @@ void AppWindow::RecordUpdateCheck() {
     std::string error;
     // Only the one key is written; the rest of the file, its comments too, stays as it is.
     if (!UpdateSettingsFile({{"lastUpdateCheck", Json(settings_.lastUpdateCheck)}}, &error))
-        ShowStatusBanner("When updates were last looked for couldn't be saved: " + error, 6000);
+        ShowErrorBanner("When updates were last looked for couldn't be saved: " + error, 6000);
 }
 
 void AppWindow::OfferUpdate(const update::Release& release) {
@@ -212,16 +214,18 @@ void AppWindow::DownloadUpdate(const update::Release& release) {
         result->release = release;
         result->file = file;
         int last = -1;
-        result->ok = update::DownloadInstaller(
-            release, file,
-            [&](uint64_t done, uint64_t total) {
-                const int percent = total ? static_cast<int>(done * 100 / total) : 0;
-                if (percent / 5 != last / 5) {
-                    last = percent;
-                    PostMessageW(hwnd, WM_APP_UPDATE, kUpdateProgress, percent);
-                }
-            },
-            *cancel, result->error);
+        Guarded("Downloading an update", [&] {
+            result->ok = update::DownloadInstaller(
+                release, file,
+                [&](uint64_t done, uint64_t total) {
+                    const int percent = total ? static_cast<int>(done * 100 / total) : 0;
+                    if (percent / 5 != last / 5) {
+                        last = percent;
+                        PostMessageW(hwnd, WM_APP_UPDATE, kUpdateProgress, percent);
+                    }
+                },
+                *cancel, result->error);
+        }, &result->error);
         PostResult(hwnd, kUpdateDownloaded, result);
     }).detach();
 }
@@ -244,13 +248,13 @@ void AppWindow::OfferInstall(const update::Release& release, const std::wstring&
     std::string hash, error;
     if (!update::FileSha256(file, hash, error) || hash != release.sha256) {
         DeleteFileW(file.c_str());
-        ShowStatusBanner(error.empty() ? "The downloaded installer has changed since it was checked, so it was deleted."
+        ShowErrorBanner(error.empty() ? "The downloaded installer has changed since it was checked, so it was deleted."
                                        : "The downloaded installer couldn't be checked: " + error,
                          8000);
         return;
     }
     if (!update::StartInstaller(file, SelfPath(), error)) {
-        ShowStatusBanner(error, 8000);
+        ShowErrorBanner(error, 8000);
         return;
     }
     PostMessageW(hwnd_, WM_CLOSE, 0, 0);  // saves the open tabs, if they come back, and closes

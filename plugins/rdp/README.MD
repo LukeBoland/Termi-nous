@@ -2,6 +2,8 @@
 
 The Remote Desktop plugin adds an *RDP* tab to Termi-nous. Each Remote Desktop session opens in a pane, like a terminal, and shows the remote desktop there. It uses Windows' own Remote Desktop control (`mstscax.dll`, what Remote Desktop Connection itself is built on), so sessions behave as they do in Remote Desktop Connection: Windows asks for the password and can save it, and the certificate warning is Windows' own.
 
+New to it? [HELP.MD](HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+
 It is the file `rdp.dll` in the `plugins` folder next to `Termi-nous.exe`. It keeps saved hosts under `"rdpHosts"` in `settings.json`, edited in the *Remote Desktop Hosts* window, and adds a *Remote Desktop* page to the Settings dialog.
 
 ## Requirements
@@ -205,6 +207,8 @@ The plugin refuses to unload while a closed session is still waiting for one of 
 Unloading takes away the RDP tab, its menu, its command and its Settings page. Saved hosts stay in `settings.json`. Termi-nous remembers that the plugin is off. Tick it again to load it.
 
 ## Troubleshooting
+
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
 
 ### Messages in the pane
 

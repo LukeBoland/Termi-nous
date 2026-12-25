@@ -1,5 +1,6 @@
 // Modal Win32 dialog for diffing a PR file list against a remote SSH host and uploading only changed files over SFTP.
 #include "PrSyncDialog.h"
+#include "ErrorLog.h"
 
 #include <commdlg.h>
 #include <shobjidl.h>
@@ -22,6 +23,7 @@
 #include "PrSync.h"
 #include "Sftp.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 namespace tn::prsync {
 
@@ -127,12 +129,14 @@ bool RunProcessCapture(const std::wstring& cmdLine, const std::wstring& workDir,
     std::wstring mutableCmd = cmdLine;
     const BOOL ok = CreateProcessW(nullptr, mutableCmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
                                    workDir.empty() ? nullptr : workDir.c_str(), &si, &pi);
+    const DWORD startError = GetLastError();
     CloseHandle(outW);
     CloseHandle(errW);
     if (!ok) {
         CloseHandle(outR);
         CloseHandle(errR);
-        errorOut = "Could not start command (check that it is installed and on PATH).";
+        errorOut = "Could not start " + WideToUtf8(cmdLine.substr(0, cmdLine.find(L' '))) + ": " +
+                   WideToUtf8(LastErrorMessage(startError)) + " Check that it is installed and on PATH.";
         return false;
     }
 
@@ -500,7 +504,8 @@ struct PrSyncDialogState {
         const std::string sourceInput = GetText(hwnd, kIdPrInput);
         const bool useSha256 = IsDlgButtonChecked(hwnd, kIdUseSha256) == BST_CHECKED;
 
-        if (localDir.empty() || !std::filesystem::exists(Utf8ToWide(localDir))) {
+        std::error_code ec;
+        if (localDir.empty() || !std::filesystem::is_directory(Utf8ToWide(localDir), ec)) {
             MessageBoxW(hwnd, L"Choose an existing local repository folder.", L"Termi-nous", MB_ICONWARNING);
             return;
         }
@@ -529,146 +534,166 @@ struct PrSyncDialogState {
         UpdateBusyUi();
 
         worker = std::thread([this, target, sftpCmd, remoteDir, localDir, mode, sourceInput, useSha256]() {
-            std::string error;
-            std::vector<PrFileEntry> prFiles;
-            std::string resolvedBase = remoteDir.empty() ? "." : remoteDir;
-            // SFTP doesn't expand ~ (the folder is often filled in from a prompt's "~/src"): a path that isn't absolute
-            // is taken from the login's own folder, so ~ is the same as "." there.
-            if (resolvedBase == "~") resolvedBase = ".";
-            else if (resolvedBase.rfind("~/", 0) == 0) resolvedBase = resolvedBase.size() > 2 ? resolvedBase.substr(2) : ".";
+            std::string why;
+            if (Guarded("Comparing a pull request", [&] {
+                std::string error;
+                std::vector<PrFileEntry> prFiles;
+                std::string resolvedBase = remoteDir.empty() ? "." : remoteDir;
+                // SFTP doesn't expand ~ (the folder is often filled in from a prompt's "~/src"): a path that isn't absolute
+                // is taken from the login's own folder, so ~ is the same as "." there.
+                if (resolvedBase == "~") resolvedBase = ".";
+                else if (resolvedBase.rfind("~/", 0) == 0) resolvedBase = resolvedBase.size() > 2 ? resolvedBase.substr(2) : ".";
 
-            if (mode == 0) {
-                PostStatus("Fetching PR file list via gh pr view " + sourceInput + "...");
-                std::string out, err;
-                DWORD code = 0;
-                const std::string cmd = "gh pr view " + QuoteWinArg(sourceInput) + " --json files";
-                if (!RunProcessCapture(Utf8ToWide(cmd), Utf8ToWide(localDir), cancel, out, err, code, error)) {
-                    // error already set
-                } else if (code != 0) {
-                    error = "gh pr view failed: " + (err.empty() ? out : err);
-                } else {
-                    prFiles = ParseGhPrFilesJson(out, &error);
-                }
-            } else if (mode == 1) {
-                PostStatus("Running git diff --name-status " + sourceInput + "...HEAD...");
-                std::string out, err;
-                DWORD code = 0;
-                const std::string cmd = "git diff --name-status " + QuoteWinArg(sourceInput + "...HEAD");
-                if (!RunProcessCapture(Utf8ToWide(cmd), Utf8ToWide(localDir), cancel, out, err, code, error)) {
-                    // error already set
-                } else if (code != 0) {
-                    error = "git diff failed: " + (err.empty() ? out : err);
-                } else {
-                    prFiles = ParseGitNameStatus(out);
-                }
-            } else {
-                PostStatus("Reading PR file list from disk...");
-                std::ifstream in(Utf8ToWide(sourceInput), std::ios::binary);
-                if (!in) {
-                    error = "Could not open the selected file list.";
-                } else {
-                    std::ostringstream ss;
-                    ss << in.rdbuf();
-                    prFiles = ParsePrFileList(ss.str(), &error);
-                }
-            }
-
-            std::vector<PrDiffRow> computed;
-            if (error.empty() && prFiles.empty()) {
-                error = "No files were found in that PR / diff list.";
-            }
-
-            if (error.empty() && !cancel.load()) {
-                PostStatus("Inspecting " + std::to_string(prFiles.size()) + " local files...");
-                std::map<std::string, LocalFileInfo> localMap;
-                const std::filesystem::path baseLocal(Utf8ToWide(localDir));
-                for (const PrFileEntry& e : prFiles) {
-                    if (cancel.load()) break;
-                    if (e.status == PrFileStatus::Deleted) continue;
-                    const std::filesystem::path full = baseLocal / Utf8ToWide(e.path);
-                    LocalFileInfo info;
-                    std::error_code ec;
-                    if (std::filesystem::is_regular_file(full, ec)) {
-                        info.exists = true;
-                        info.size = std::filesystem::file_size(full, ec);
-                        info.mtime = FileWriteUnixSeconds(full);
-                        if (useSha256) {
-                            std::string hash;
-                            if (ComputeFileSha256Hex(full, hash)) info.sha256 = std::move(hash);
-                        }
+                if (mode == 0) {
+                    PostStatus("Fetching PR file list via gh pr view " + sourceInput + "...");
+                    std::string out, err;
+                    DWORD code = 0;
+                    const std::string cmd = "gh pr view " + QuoteWinArg(sourceInput) + " --json files";
+                    if (!RunProcessCapture(Utf8ToWide(cmd), Utf8ToWide(localDir), cancel, out, err, code, error)) {
+                        // error already set
+                    } else if (code != 0) {
+                        error = "gh pr view failed: " + (err.empty() ? out : err);
+                    } else {
+                        prFiles = ParseGhPrFilesJson(out, &error);
                     }
-                    localMap[e.path] = std::move(info);
+                } else if (mode == 1) {
+                    PostStatus("Running git diff --name-status " + sourceInput + "...HEAD...");
+                    std::string out, err;
+                    DWORD code = 0;
+                    const std::string cmd = "git diff --name-status " + QuoteWinArg(sourceInput + "...HEAD");
+                    if (!RunProcessCapture(Utf8ToWide(cmd), Utf8ToWide(localDir), cancel, out, err, code, error)) {
+                        // error already set
+                    } else if (code != 0) {
+                        error = "git diff failed: " + (err.empty() ? out : err);
+                    } else {
+                        prFiles = ParseGitNameStatus(out);
+                    }
+                } else {
+                    PostStatus("Reading PR file list from disk...");
+                    std::ifstream in(Utf8ToWide(sourceInput), std::ios::binary);
+                    if (!in) {
+                        error = "Could not open the selected file list.";
+                    } else {
+                        std::ostringstream ss;
+                        ss << in.rdbuf();
+                        prFiles = ParsePrFileList(ss.str(), &error);
+                    }
                 }
 
-                if (!cancel.load()) {
-                    PostStatus("Connecting via SFTP to " + target.name + "...");
-                    auto conn = std::make_shared<SftpConnection>(sftpCmd, [] {}, "PR Sync on " + target.name,
-                                                                 target.passwordFrom);
-                    {
-                        std::lock_guard<std::mutex> g(activeSftpLock);
-                        activeSftp = conn;
-                    }
+                std::vector<PrDiffRow> computed;
+                if (error.empty() && prFiles.empty()) {
+                    error = "No files were found in that PR / diff list.";
+                }
 
-                    std::map<std::string, RemoteFileInfo> remoteMap;
-                    std::vector<std::string> remoteExisting;
-                    std::string sftpErr;
-                    const bool ok = conn->RunAndWait(
-                        [&](SftpClient& client, std::string& jobErr) -> bool {
-                            std::string real;
-                            if (!client.RealPath(resolvedBase, real, jobErr)) return false;
-                            resolvedBase = real;
-                            for (size_t i = 0; i < prFiles.size(); ++i) {
-                                if (cancel.load()) {
-                                    jobErr = "Operation cancelled.";
-                                    return false;
-                                }
-                                PostStatus("Checking remote files (" + std::to_string(i + 1) + "/" +
-                                           std::to_string(prFiles.size()) + ")...");
-                                const std::string rpath = JoinRemotePath(resolvedBase, prFiles[i].path);
-                                SftpAttrs attrs{};
-                                std::string statErr;
-                                RemoteFileInfo ri;
-                                if (client.Stat(rpath, attrs, statErr) && !attrs.isDirectory()) {
-                                    ri.exists = true;
-                                    ri.size = attrs.size;
-                                    ri.mtime = attrs.mtime;
-                                    remoteExisting.push_back(prFiles[i].path);
-                                }
-                                remoteMap[prFiles[i].path] = ri;
-                            }
-                            return true;
-                        },
-                        sftpErr, 60000);
-
-                    {
-                        std::lock_guard<std::mutex> g(activeSftpLock);
-                        activeSftp.reset();
-                    }
-
-                    if (!ok) {
-                        error = sftpErr.empty() ? "SFTP comparison failed." : sftpErr;
-                    } else if (!cancel.load()) {
-                        if (useSha256 && !remoteExisting.empty()) {
-                            PostStatus("Computing remote SHA-256 digests on " + target.name + "...");
-                            auto remoteHashes = FetchRemoteSha256(target, resolvedBase, remoteExisting, cancel);
-                            for (const auto& kv : remoteHashes) {
-                                auto it = remoteMap.find(kv.first);
-                                if (it != remoteMap.end()) it->second.sha256 = kv.second;
+                if (error.empty() && !cancel.load()) {
+                    PostStatus("Inspecting " + std::to_string(prFiles.size()) + " local files...");
+                    std::map<std::string, LocalFileInfo> localMap;
+                    const std::filesystem::path baseLocal(Utf8ToWide(localDir));
+                    for (const PrFileEntry& e : prFiles) {
+                        if (cancel.load()) break;
+                        if (e.status == PrFileStatus::Deleted) continue;
+                        const std::filesystem::path full = baseLocal / Utf8ToWide(e.path);
+                        LocalFileInfo info;
+                        std::error_code ec;
+                        if (std::filesystem::is_regular_file(full, ec)) {
+                            info.exists = true;
+                            info.size = std::filesystem::file_size(full, ec);
+                            info.mtime = FileWriteUnixSeconds(full);
+                            if (useSha256) {
+                                std::string hash;
+                                if (ComputeFileSha256Hex(full, hash)) info.sha256 = std::move(hash);
                             }
                         }
-                        computed = ComputePrSshDiff(prFiles, localMap, remoteMap);
+                        localMap[e.path] = std::move(info);
+                    }
+
+                    if (!cancel.load()) {
+                        PostStatus("Connecting via SFTP to " + target.name + "...");
+                        auto conn = std::make_shared<SftpConnection>(sftpCmd, [] {}, "PR Sync on " + target.name,
+                                                                     target.passwordFrom);
+                        {
+                            std::lock_guard<std::mutex> g(activeSftpLock);
+                            activeSftp = conn;
+                        }
+
+                        std::map<std::string, RemoteFileInfo> remoteMap;
+                        std::vector<std::string> remoteExisting;
+                        std::string sftpErr;
+                        const bool ok = conn->RunAndWait(
+                            [&](SftpClient& client, std::string& jobErr) -> bool {
+                                std::string real;
+                                if (!client.RealPath(resolvedBase, real, jobErr)) return false;
+                                resolvedBase = real;
+                                for (size_t i = 0; i < prFiles.size(); ++i) {
+                                    if (cancel.load()) {
+                                        jobErr = "Operation cancelled.";
+                                        return false;
+                                    }
+                                    PostStatus("Checking remote files (" + std::to_string(i + 1) + "/" +
+                                               std::to_string(prFiles.size()) + ")...");
+                                    const std::string rpath = JoinRemotePath(resolvedBase, prFiles[i].path);
+                                    SftpAttrs attrs{};
+                                    std::string statErr;
+                                    RemoteFileInfo ri;
+                                    if (client.Stat(rpath, attrs, statErr) && !attrs.isDirectory()) {
+                                        ri.exists = true;
+                                        ri.size = attrs.size;
+                                        ri.mtime = attrs.mtime;
+                                        remoteExisting.push_back(prFiles[i].path);
+                                    }
+                                    remoteMap[prFiles[i].path] = ri;
+                                }
+                                return true;
+                            },
+                            sftpErr, 60000);
+
+                        {
+                            std::lock_guard<std::mutex> g(activeSftpLock);
+                            activeSftp.reset();
+                        }
+
+                        if (!ok) {
+                            error = sftpErr.empty() ? "SFTP comparison failed." : sftpErr;
+                        } else if (!cancel.load()) {
+                            if (useSha256 && !remoteExisting.empty()) {
+                                PostStatus("Computing remote SHA-256 digests on " + target.name + "...");
+                                auto remoteHashes = FetchRemoteSha256(target, resolvedBase, remoteExisting, cancel);
+                                for (const auto& kv : remoteHashes) {
+                                    auto it = remoteMap.find(kv.first);
+                                    if (it != remoteMap.end()) it->second.sha256 = kv.second;
+                                }
+                            }
+                            computed = ComputePrSshDiff(prFiles, localMap, remoteMap);
+                        }
                     }
                 }
-            }
 
-            {
-                std::lock_guard<std::mutex> g(msgLock);
-                pendingError = error;
-                pendingRows = std::move(computed);
-                pendingResolvedBase = resolvedBase;
-            }
-            if (hwnd) PostMessageW(hwnd, kMsgCompareDone, 0, 0);
+                {
+                    std::lock_guard<std::mutex> g(msgLock);
+                    pendingError = error;
+                    pendingRows = std::move(computed);
+                    pendingResolvedBase = resolvedBase;
+                }
+                if (hwnd) PostMessageW(hwnd, kMsgCompareDone, 0, 0);
+            }, &why))
+                return;
+            Stopped(why, kMsgCompareDone);
         });
+    }
+
+    // On the worker, when an unexpected error ended it: the dialog mustn't stay busy.
+    void Stopped(const std::string& why, UINT done) {
+        {
+            std::lock_guard<std::mutex> g(activeSftpLock);
+            activeSftp.reset();
+        }
+        {
+            std::lock_guard<std::mutex> g(msgLock);
+            pendingError = "It stopped because of an unexpected error: " + why;
+            pendingRows.clear();
+            uploadedCount = 0;
+        }
+        if (hwnd) PostMessageW(hwnd, done, 0, 0);
     }
 
     void OnCompareDone() {
@@ -685,6 +710,7 @@ struct PrSyncDialogState {
         }
         UpdateBusyUi();
         if (!err.empty()) {
+            if (!cancel.load()) LogError("Comparing a pull request", err);
             SetText(hwnd, kIdStatus, err);
             return;
         }
@@ -735,63 +761,68 @@ struct PrSyncDialogState {
         const std::string localDir = localRepoDir;
 
         worker = std::thread([this, target, sftpCmd, remoteBase, localDir, toUpload]() {
-            PostStatus("Connecting via SFTP to upload " + std::to_string(toUpload.size()) + " changed file(s)...");
-            auto conn = std::make_shared<SftpConnection>(sftpCmd, [] {}, "PR Upload to " + target.name,
-                                                         target.passwordFrom);
-            {
-                std::lock_guard<std::mutex> g(activeSftpLock);
-                activeSftp = conn;
-            }
+            std::string why;
+            if (Guarded("Uploading a pull request's files", [&] {
+                PostStatus("Connecting via SFTP to upload " + std::to_string(toUpload.size()) + " changed file(s)...");
+                auto conn = std::make_shared<SftpConnection>(sftpCmd, [] {}, "PR Upload to " + target.name,
+                                                             target.passwordFrom);
+                {
+                    std::lock_guard<std::mutex> g(activeSftpLock);
+                    activeSftp = conn;
+                }
 
-            int uploaded = 0;
-            std::string error;
-            const std::filesystem::path baseLocal(Utf8ToWide(localDir));
-            const bool ok = conn->RunAndWait(
-                [&](SftpClient& client, std::string& jobErr) -> bool {
-                    std::string base = remoteBase;
-                    if (base.empty() || base == ".") {
-                        if (!client.RealPath(".", base, jobErr)) return false;
-                    }
-                    for (size_t i = 0; i < toUpload.size(); ++i) {
-                        if (cancel.load()) {
-                            jobErr = "Upload cancelled.";
-                            return false;
+                int uploaded = 0;
+                std::string error;
+                const std::filesystem::path baseLocal(Utf8ToWide(localDir));
+                const bool ok = conn->RunAndWait(
+                    [&](SftpClient& client, std::string& jobErr) -> bool {
+                        std::string base = remoteBase;
+                        if (base.empty() || base == ".") {
+                            if (!client.RealPath(".", base, jobErr)) return false;
                         }
-                        const std::string& rel = toUpload[i];
-                        PostStatus("Uploading (" + std::to_string(i + 1) + "/" + std::to_string(toUpload.size()) +
-                                   "): " + rel);
-                        for (const std::string& dir : RemoteParentDirs(base, rel)) {
-                            SftpAttrs attrs{};
-                            std::string statErr;
-                            if (!client.Stat(dir, attrs, statErr)) {
-                                std::string mkErr;
-                                client.MakeFolder(dir, mkErr);  // ignore if created concurrently
+                        for (size_t i = 0; i < toUpload.size(); ++i) {
+                            if (cancel.load()) {
+                                jobErr = "Upload cancelled.";
+                                return false;
                             }
+                            const std::string& rel = toUpload[i];
+                            PostStatus("Uploading (" + std::to_string(i + 1) + "/" + std::to_string(toUpload.size()) +
+                                       "): " + rel);
+                            for (const std::string& dir : RemoteParentDirs(base, rel)) {
+                                SftpAttrs attrs{};
+                                std::string statErr;
+                                if (!client.Stat(dir, attrs, statErr)) {
+                                    std::string mkErr;
+                                    client.MakeFolder(dir, mkErr);  // ignore if created concurrently
+                                }
+                            }
+                            const std::filesystem::path localFile = baseLocal / Utf8ToWide(rel);
+                            const std::string remoteFile = JoinRemotePath(base, rel);
+                            const bool upOk = client.Upload(
+                                localFile, remoteFile,
+                                [this](uint64_t, uint64_t) -> bool { return !cancel.load(); }, jobErr);
+                            if (!upOk) return false;
+                            ++uploaded;
                         }
-                        const std::filesystem::path localFile = baseLocal / Utf8ToWide(rel);
-                        const std::string remoteFile = JoinRemotePath(base, rel);
-                        const bool upOk = client.Upload(
-                            localFile, remoteFile,
-                            [this](uint64_t, uint64_t) -> bool { return !cancel.load(); }, jobErr);
-                        if (!upOk) return false;
-                        ++uploaded;
-                    }
-                    return true;
-                },
-                error, 300000);
+                        return true;
+                    },
+                    error, 300000);
 
-            {
-                std::lock_guard<std::mutex> g(activeSftpLock);
-                activeSftp.reset();
-            }
+                {
+                    std::lock_guard<std::mutex> g(activeSftpLock);
+                    activeSftp.reset();
+                }
 
-            {
-                std::lock_guard<std::mutex> g(msgLock);
-                pendingError = ok ? std::string() : (error.empty() ? "SFTP upload failed." : error);
-                uploadedCount = uploaded;
-                skippedCount = static_cast<int>(rows.size()) - uploaded;
-            }
-            if (hwnd) PostMessageW(hwnd, kMsgUploadDone, 0, 0);
+                {
+                    std::lock_guard<std::mutex> g(msgLock);
+                    pendingError = ok ? std::string() : (error.empty() ? "SFTP upload failed." : error);
+                    uploadedCount = uploaded;
+                    skippedCount = static_cast<int>(rows.size()) - uploaded;
+                }
+                if (hwnd) PostMessageW(hwnd, kMsgUploadDone, 0, 0);
+            }, &why))
+                return;
+            Stopped(why, kMsgUploadDone);
         });
     }
 
@@ -807,6 +838,7 @@ struct PrSyncDialogState {
         }
         UpdateBusyUi();
         if (!err.empty()) {
+            if (!cancel.load()) LogError("Uploading a pull request's files", err);
             SetText(hwnd, kIdStatus,
                     "Uploaded " + std::to_string(uploaded) + " file(s) before stopping: " + err);
             return;
@@ -874,7 +906,7 @@ void ShowPrSyncDialog(HWND owner, const std::vector<Host>& savedHosts, const std
     t.Add(kButton, L"S&top", kIdCancelOp, WS_TABSTOP | BS_PUSHBUTTON, 206, 282, 44, 15);
     t.Add(kButton, L"Close", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 378, 282, 54, 15);
 
-    DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, PrSyncDialogState::Proc,
+    DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<PrSyncDialogState::Proc>,
                             reinterpret_cast<LPARAM>(&d));
 }
 

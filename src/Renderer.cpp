@@ -60,9 +60,13 @@ std::u32string MaskSensitiveLine(const std::u32string& in) {
     std::string utf8 = WideToUtf8(U32ToWide(in));
     static const std::regex kIpRe(R"(\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b)");
     static const std::regex kSecretRe(R"(((TOKEN|SECRET|PASSWORD|API_KEY|PASS)\s*[=:]\s*)(\S+))", std::regex::icase);
-    std::string masked = std::regex_replace(utf8, kIpRe, "***.***.***.***");
-    masked = std::regex_replace(masked, kSecretRe, "$1********");
-    return DecodeUtf8(masked);
+    try {
+        std::string masked = std::regex_replace(utf8, kIpRe, "***.***.***.***");
+        masked = std::regex_replace(masked, kSecretRe, "$1********");
+        return DecodeUtf8(masked);
+    } catch (const std::regex_error&) {
+        return std::u32string(in.size(), U'*');  // can't be searched: hidden as a whole
+    }
 }
 
 }  // namespace

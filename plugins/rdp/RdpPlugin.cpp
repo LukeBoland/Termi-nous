@@ -30,7 +30,7 @@ std::vector<std::string> g_ids, g_names;  // kept alive for Profiles
 void Reload(bool tell) {
     std::vector<std::string> warnings;
     g_hosts = LoadRdpHosts(plugin::Setting("rdpHosts"), &warnings);
-    if (tell && !warnings.empty()) plugin::Banner(warnings.front(), 6000);
+    if (tell) plugin::Warn(warnings);
 }
 
 void EditHosts(bool addOne) {
@@ -40,7 +40,7 @@ void EditHosts(bool addOne) {
     for (const RdpHost& h : hosts) list.push(RdpHostToJson(h));
     std::string error;
     if (!plugin::SaveSetting("rdpHosts", list, &error)) {
-        plugin::Banner("The Remote Desktop hosts couldn't be saved: " + error, 6000);
+        plugin::ErrorBanner("The Remote Desktop hosts couldn't be saved: " + error, 6000);
         return;
     }
     g_hosts = hosts;

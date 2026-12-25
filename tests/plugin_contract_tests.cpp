@@ -42,6 +42,7 @@
 #endif
 
 #include "../include/TermiNousPlugin.h"
+#include "ErrorLog.h"
 #include "Plugins.h"
 #include "SecretVault.h"
 
@@ -1110,6 +1111,53 @@ void TestAgentsBroken(const std::filesystem::path& folder) {
     std::printf("ok     agents: broken installs listed, explained, mended and chosen when stale, over 4 loads\n");
 }
 
+// A plugin that lets exceptions out: Termi-nous goes on, says so and logs it.
+void TestThrowingPlugin(const std::filesystem::path& probeFolder) {
+    const auto logged = [](const std::string& text) {
+        std::ifstream in(tn::ErrorLogPath(), std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()).find(text) != std::string::npos;
+    };
+    FakePluginHost fake;
+    {
+        SetEnvironmentVariableA("TN_PROBE_FAULT", "throw");
+        tn::PluginManager manager(fake);
+        manager.LoadFolder(probeFolder, {});
+        std::string why, ref;
+        tn::PluginManager::SettingsTab tab;
+        Check(manager.RunCommand("probe.anything"), "throwing plugin: RunCommand");
+        Check(!fake.said.empty() && fake.said.back().find("probe broke") != std::string::npos,
+              "throwing plugin: a command that broke is said, with why");
+        fake.said.clear();
+        Check(!manager.RunSettingsAction("probe", "refresh", nullptr) && fake.said.size() == 1, "throwing plugin: RunSettingsAction");
+        (void)manager.GetSettingsTab("probe", tab);
+        (void)manager.ListSaveTargets();
+        Check(!manager.SaveSecretToTarget("probe-target", "web", "ops", "pw", nullptr, ref, why) &&
+                  why.find("probe broke") != std::string::npos,
+              "throwing plugin: SaveSecretToTarget says why: " + why);
+        Check(manager.CanUnload("probe", why), "throwing plugin: one that can't say can still be unloaded");
+        Check(manager.Unload("probe", why) && !manager.Find("probe")->loaded, "throwing plugin: Unload");
+        Check(logged("The probe plugin had an unexpected error, running a command: probe broke"), "throwing plugin: in the error log");
+    }
+    SetEnvironmentVariableA("TN_PROBE_FAULT", "throw-load");
+    tn::PluginManager manager(fake);
+    manager.LoadFolder(probeFolder, {});
+    const auto* entry = manager.Find("probe");
+    Check(entry && !entry->loaded && entry->problem.find("probe broke") != std::string::npos, "throwing plugin: Load says why");
+    SetEnvironmentVariableA("TN_PROBE_FAULT", nullptr);
+
+    // A file that isn't a program at all.
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "tn_broken_plugins";
+    std::filesystem::create_directories(folder);
+    { std::ofstream(folder / "broken.dll") << "not a program"; }
+    tn::PluginManager other(fake);
+    other.LoadFolder(folder, {});
+    entry = other.Find("broken");
+    Check(entry && !entry->loaded && entry->problem.find("couldn't load broken.dll") != std::string::npos,
+          "a broken plugin file is listed, with why: " + (entry ? entry->problem : "(missing)"));
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
 // Runs this program on the probe plugin alone with TN_PROBE_FAULT set: its exit code, and what it printed.
 int RunFaulty(const std::filesystem::path& self, const std::filesystem::path& folder, const char* fault, std::string& out) {
     SetEnvironmentVariableA("TN_PROBE_FAULT", fault);
@@ -1192,6 +1240,13 @@ int main(int argc, char** argv) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX | SEM_NOGPFAULTERRORBOX);
     SetUnhandledExceptionFilter(ReportCrash);
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    // Not the user's error log.
+    const std::filesystem::path log = std::filesystem::temp_directory_path() / L"tn_contract_tests_errors.log";
+    if (GetEnvironmentVariableW(L"TN_ERROR_LOG", nullptr, 0) == 0) {
+        std::error_code none;
+        std::filesystem::remove(log, none);
+        SetEnvironmentVariableW(L"TN_ERROR_LOG", log.c_str());
+    }
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     const std::filesystem::path here = std::filesystem::path(self).parent_path();
@@ -1219,6 +1274,8 @@ int main(int argc, char** argv) {
     TestAgentsBroken(folder);
     TestHostSide(here / "test_plugins");
     std::printf("ok     host side (PluginManager, through the probe plugin)\n");
+    TestThrowingPlugin(here / "test_plugins");
+    std::printf("ok     plugins that throw or can't be loaded\n");
     DestroyWindow(g_main);
     std::printf("%d plugins, %d checks, %d failed\n", plugins, g_checks, g_failures);
     return g_failures ? 1 : 0;

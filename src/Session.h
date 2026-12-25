@@ -66,7 +66,7 @@ bool BundledConPtyInUse();
 struct CompiledTrigger {
     Trigger spec;
     std::regex regex;
-    bool valid = false;
+    mutable bool valid = false;  // turned off once it proves too complicated for a line of output
 };
 
 struct TriggerHighlight {
@@ -188,7 +188,8 @@ public:
     const std::vector<std::string>& commandHistory() const { return cmdHistory_; }
 
     // Regex trigger highlights for a given absolute line.
-    std::vector<TriggerHighlight> EvaluateTriggers(int64_t absLine, bool* notifyOut = nullptr) const;
+    std::vector<TriggerHighlight> EvaluateTriggers(int64_t absLine, bool* notifyOut = nullptr,
+                                                   std::string* problem = nullptr) const;
 
     // Asciicast v2 session recording (on demand or automatic via profile.logging).
     bool isRecording() const { return logStream_.is_open(); }

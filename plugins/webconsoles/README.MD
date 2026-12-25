@@ -2,6 +2,8 @@
 
 The Web Consoles plugin keeps the web pages you manage things with (a router, a NAS, Proxmox or ESXi, iLO or iDRAC, a printer, Home Assistant) one click away. Each page opens in a Termi-nous pane, in Windows' Edge WebView2, under a small toolbar with *Back*, *Reload*, *Home* and *Open in Browser*. Sign-ins are remembered between sessions.
 
+New to it? [HELP.MD](HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+
 It is `webconsoles.dll` in the `plugins` folder next to `Termi-nous.exe`, and adds the *Web Consoles* tab to the tab bar, two commands to the command palette, and a *Web Consoles* page to the Settings dialog. Its plugin id is `webconsoles`.
 
 ## Requirements
@@ -208,6 +210,8 @@ Your saved pages, the setting, the sign-in data and the favicons stay, and come 
 
 ## Troubleshooting
 
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
+
 | Message | Where | What it means and what to do |
 |---|---|---|
 | *Microsoft Edge WebView2 Runtime not found. Install WebView2 or click 'Open in Browser'.* | Pane | The 64-bit runtime wasn't found. Install the Evergreen WebView2 Runtime from Microsoft, then press *Reload* |
@@ -218,6 +222,7 @@ Your saved pages, the setting, the sign-in data and the favicons stay, and come 
 | *Couldn't watch for certificate errors, so an untrusted certificate will be refused.* | Pane's text | WebView2 wouldn't report certificate errors. Pages with untrusted certificates will be refused |
 | *Accepted the untrusted certificate of ...* | Pane's text | The page's own server's certificate was accepted because the page allows it |
 | The page shows WebView2's own certificate error | Pane | The certificate isn't excused: the server isn't on the local network by its name (or the local network rule is off), and the page doesn't allow its own certificate, or the request went to another host or port. Tick *Accept this server's certificate...* for the page, or use the server's local name |
+| *The page couldn't be opened: the connection was refused or cut off. ...* and the like | Pane's text | The page didn't open, and why: the port, the name, the time it took or the certificate. The error log has it too |
 | *That web console is no longer saved.* | Opening a tab | The page was renamed or removed since the tab was saved |
 | *The active pane isn't a web console.* | Banner | *Web Consoles: Reload Active Page* was used on another kind of session |
 | *The web consoles couldn't be saved: ...* | Banner | `settings.json` couldn't be written. Nothing was changed |

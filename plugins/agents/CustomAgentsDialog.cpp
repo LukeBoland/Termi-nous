@@ -5,6 +5,7 @@
 
 #include "DialogKit.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "comdlg32.lib")
@@ -235,7 +236,7 @@ bool EditCustomAgent(HWND owner, CustomAgent& a, const std::vector<CustomAgent>&
           WS_EX_CLIENTEDGE);
     t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 218, 154, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 276, 154, 54, 15);
-    return DialogBoxIndirectParamW(ThisModule(), t.get(), owner, EditWindow::Proc, reinterpret_cast<LPARAM>(&w)) == IDOK;
+    return DialogBoxIndirectParamW(ThisModule(), t.get(), owner, GuardedDialogProc<EditWindow::Proc>, reinterpret_cast<LPARAM>(&w)) == IDOK;
 }
 
 bool ManageCustomAgents(HWND owner, std::vector<CustomAgent>& agents, const AgentPreview& preview) {
@@ -251,7 +252,7 @@ bool ManageCustomAgents(HWND owner, std::vector<CustomAgent>& agents, const Agen
     t.Add(kButton, L"&Remove", kIdRemove, WS_TABSTOP | BS_PUSHBUTTON, 126, 156, 54, 15);
     t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 258, 182, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 316, 182, 54, 15);
-    if (DialogBoxIndirectParamW(ThisModule(), t.get(), owner, ListWindow::Proc, reinterpret_cast<LPARAM>(&w)) != IDOK)
+    if (DialogBoxIndirectParamW(ThisModule(), t.get(), owner, GuardedDialogProc<ListWindow::Proc>, reinterpret_cast<LPARAM>(&w)) != IDOK)
         return false;
     agents = w.agents;
     return true;

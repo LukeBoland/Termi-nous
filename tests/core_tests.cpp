@@ -13,9 +13,11 @@
 #include <memory>
 #include <cmath>
 #include <limits>
+#include <regex>
 #include <string>
 #include <thread>
 
+#include "ErrorLog.h"
 #include "../src/Config.h"
 #include "../src/Json.h"
 #include "../src/Session.h"
@@ -2388,6 +2390,10 @@ static void TestTftpServer() {
     CHECK(server.Start(settings, error) && server.running() && server.port() > 0);
     const int port = server.port();
 
+    {
+        TftpTestClient c(port);
+        c.Send(std::string(20000, 'x'));  // too big to be a request: the server goes on (the next one is answered)
+    }
     {
         TftpTestClient c(port);
         CHECK(c.Get("/sub/fw.bin", {}, error) == fw);  // plain, 512 bytes at a time
@@ -8179,7 +8185,253 @@ static void TestPrSshSync() {
     CHECK((uploads == std::vector<std::string>{"src/changed.cpp", "src/new.cpp", "src/size_changed.txt"}));
 }
 
+// The error log: a line for each thing, without secrets, not the same one over and over, and a new file once it is big.
+static void TestErrorLog() {
+    const std::filesystem::path log = ErrorLogPath();  // the tests' own: see main
+    CHECK(log.filename() == L"tn_core_tests_errors.log");
+    std::error_code ec;
+    std::filesystem::remove(log, ec);
+    const auto read = [&] {
+        std::ifstream in(log, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    CHECK(LogError("Saving \"x\"", "the disk\r\nis  full"));
+    const std::string first = read();
+    CHECK(std::regex_match(first, std::regex(R"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \[core_tests\] pid \d+: Saving "x": the disk is full\r\n)")));
+    CHECK(!LogError("Saving \"x\"", "the disk\r\nis  full") && read() == first);  // the same again
+    CHECK(LogError("Signing in", "--password=hunter2 was refused"));
+    CHECK(read().find("hunter2") == std::string::npos && read().find("--password=[REDACTED] was refused") != std::string::npos);
+
+    CHECK(ErrorLogText("a", "") == "a" && ErrorLogText("a", "b") == "a: b");
+    CHECK(ErrorLogText("a", std::string(100000, 'z')).size() <= 2003);
+    const std::string wide = ErrorLogText("", std::string(1999, ' ') + "\xE2\x82\xAC\xE2\x82\xAC");
+    CHECK(DecodeUtf8(wide).find(U'\uFFFD') == std::u32string::npos);  // not cut inside a character
+
+    std::string why;
+    CHECK(Guarded("Nothing wrong", [] {}, &why) && why.empty());
+    CHECK(!Guarded("Doing this", [] { throw std::runtime_error("it broke"); }, &why) && why == "it broke");
+    CHECK(read().find("Doing this: it broke\r\n") != std::string::npos);
+    CHECK(!Guarded("Doing that", [] { throw 7; }, &why) && !why.empty());
+    CHECK(!Guarded("Doing more", [] { throw std::bad_alloc(); }, &why) && why.find("memory") != std::string::npos);
+
+    // Many threads at once: whole lines, none lost.
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 8; ++t)
+        threads.emplace_back([t] {
+            for (int i = 0; i < 20; ++i) LogError("thread", std::to_string(t) + "-" + std::to_string(i) + "-end");
+        });
+    for (auto& t : threads) t.join();
+    const std::string all = read();
+    for (int t = 0; t < 8; ++t)
+        for (int i = 0; i < 20; ++i)
+            CHECK(all.find(": thread: " + std::to_string(t) + "-" + std::to_string(i) + "-end\r\n") != std::string::npos);
+
+    { std::ofstream(log, std::ios::binary | std::ios::app) << std::string(1024 * 1024, '.'); }
+    const std::filesystem::path old = log.parent_path() / L"tn_core_tests_errors.old.log";
+    std::filesystem::remove(old, ec);
+    CHECK(LogError("After", "the big one"));
+    CHECK(std::filesystem::exists(old) && read().find("After: the big one") != std::string::npos && read().size() < 200);
+    std::filesystem::remove(old, ec);
+
+    // A log that can't be written isn't an error of its own.
+    SetEnvironmentVariableW(L"TN_ERROR_LOG", L"Z:\\nowhere\\at all\\errors.log");
+    CHECK(!LogError("Nowhere", "to write"));
+    SetEnvironmentVariableW(L"TN_ERROR_LOG", log.c_str());
+}
+
+// Text that std::regex gives up on, by throwing: it ended Termi-nous when a session with a long unbroken run of
+// letters (such as base64) was saved, or given to the assistant.
+static void TestLongTextIsSearched() {
+    for (const size_t n : {1000u, 20000u, 300000u}) {
+        const std::string word(n, 'a');
+        int count = 0;
+        CHECK(RedactSecrets(word, &count) == word && count == 0);
+        const std::string mixed = RedactSecrets(word + "\nDB_PASSWORD=s3cr3t\n" + word, &count);
+        CHECK(count == 1 && mixed.find("s3cr3t") == std::string::npos && mixed.find("DB_PASSWORD=[REDACTED]") != std::string::npos);
+        // The secret itself being long.
+        CHECK(RedactSecrets("password=" + word).find("aaaa") == std::string::npos);
+    }
+    // The setting's name at the end of a long run.
+    CHECK(RedactSecrets(std::string(5000, 'x') + "_password=s3cr3t").find("s3cr3t") == std::string::npos);
+}
+
+static void TestTriggerProblems() {
+    Trigger slow, good;
+    slow.pattern = "(a+)+$";
+    good.pattern = "ERROR";
+    good.notify = good.hasColor = true;
+    Profile p;
+    PaneSession pane(1, p, 80, 24, 1000, std::vector<Trigger>{slow, good}, "");
+    pane.terminal().Feed("ERROR " + std::string(40, 'a') + "b");
+    bool notify = false;
+    std::string problem;
+    CHECK(pane.EvaluateTriggers(0, &notify, &problem).size() == 1 && notify);  // the other one still works
+    CHECK(problem.find("(a+)+$") != std::string::npos && problem.find("too complicated") != std::string::npos);
+    problem.clear();
+    CHECK(pane.EvaluateTriggers(0, &notify, &problem).size() == 1 && problem.empty());  // said once: it is off now
+
+    Json root;
+    std::string error;
+    CHECK(Json::Parse(R"({"triggers":[{"pattern":"(unclosed"},{"pattern":"fine"}]})", root, &error));
+    const Settings s = ParseSettings(root);
+    CHECK(s.triggers.size() == 1 && s.triggers[0].pattern == "fine");
+    CHECK(std::any_of(s.warnings.begin(), s.warnings.end(),
+                      [](const std::string& w) { return w.find("(unclosed") != std::string::npos; }));
+}
+
+Json ParsedJson(const std::string& text) {
+    Json j;
+    CHECK(Json::Parse(text, j));
+    return j;
+}
+
+// The plugins' HELP.MD: its settings examples are read without a complaint, and the values it calls correct and
+// incorrect are taken and refused.
+Json HelpExample(const char* plugin) {
+    std::ifstream in(std::string(TN_SOURCE_DIR "/plugins/") + plugin + "/HELP.MD", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::string fence = "```json";
+    const size_t start = text.find(fence);
+    const size_t end = start == std::string::npos ? start : text.find("```", start + fence.size());
+    if (end == std::string::npos) return {};
+    return ParsedJson("{" + text.substr(start + fence.size(), end - start - fence.size()) + "}");
+}
+
+void TestHelpFiles() {
+    using namespace std::string_literals;
+    std::vector<std::string> warnings;
+    auto read = [](const char* plugin, const char* key) { return HelpExample(plugin)[key]; };
+    bool legacy = false;
+    CHECK(LoadTelnetHosts(read("telnet", "telnetHosts"), Json(), &warnings, &legacy).size() == 2);
+    CHECK(LoadVncHosts(read("vnc", "vncHosts"), &warnings).size() == 2);
+    CHECK(LoadRdpHosts(read("rdp", "rdpHosts"), &warnings).size() == 2);
+    CHECK(rcon::LoadRconServers(read("rcon", "rconServers"), &warnings).size() == 2);
+    CHECK(LoadSerialPresets(HelpExample("serial"), &warnings).size() == 2);
+    CHECK(wc::LoadWebConsoles(read("webconsoles", "webConsoles"), &warnings).size() == 2);
+    CHECK(ftp::SitesFromJson(read("ftp", "ftpSites")).size() == 1);
+    const SshSettings ssh = LoadSshSettings(read("ssh", "hosts"), read("ssh", "tunnels"), &warnings);
+    CHECK(ssh.hosts.size() == 1 && ssh.tunnels.size() == 1);
+    const auto cloud = cloud::ParseCloudSettings(read("cloud", "cloud"));
+    CHECK(cloud.scopes.size() == 1 && cloud.hosts.size() == 1);
+    CHECK(dosbox::ParseGames(read("dosbox", "dosbox")["games"], &warnings).size() == 2);
+    for (const std::string& w : warnings) std::printf("help example: %s\n", w.c_str());
+    CHECK(warnings.empty());
+    for (const char* plugin : {"agents", "assistant", "everything", "gitbash", "python", "tftp", "vault"})
+        CHECK(HelpExample(plugin).isObject());
+
+    for (const char* zone : {"", "Europe/London", "America/New_York", "UTC+9", "UTC-05:30", "UTC+09:30", "UTC+10"})
+        CHECK(ValidateTimezone(zone));
+    for (const char* zone : {"Nowhere/Atall", "London", "eu-west-2"}) CHECK(!TypedTimezoneError(zone).empty());  // as the editors ask
+
+    auto telnet = [](const char* host, int port) { return ValidateTelnetHost({"n", host, port, false, ""}).empty(); };
+    CHECK(telnet("10.0.0.2", 23) && telnet("switch.lan", 2323) && telnet("fd00::12", 23));
+    CHECK(!telnet("telnet://10.0.0.2", 23) && !telnet("10.0.0.2 23", 23) && !telnet("-switch", 23) && !telnet("", 23));
+    CHECK(!telnet("a", 0) && !telnet("a", 70000));
+
+    auto serial = [](const char* json) {
+        std::vector<std::string> why;
+        return LoadSerialPresets(ParsedJson("{\"serialPorts\":[{\"name\":\"n\","s + json + "}]}"), &why).size() == 1;
+    };
+    for (const char* ok : {R"("port":"COM3")", R"("baudRate":9600)", R"("dataBits":7)", R"("parity":"mark")",
+                           R"("stopBits":"1.5")", R"("flowControl":"rtscts")", R"("newline":"crlf")", R"("lineDelayMs":100)"})
+        CHECK(serial(ok));
+    for (const char* bad : {R"("port":"COM 3")", R"("port":"\\\\.\\COM3")", R"("port":"3:")", R"("baudRate":0)", R"("dataBits":9)",
+                            R"("dataBits":4)", R"("parity":"N")", R"("stopBits":3)", R"("stopBits":0)", R"("flowControl":"hardware")",
+                            R"("flowControl":"rts/cts")", R"("newline":"enter")", R"("charDelayMs":-1)", R"("charDelayMs":5000)",
+                            R"("lineDelayMs":60000)"})
+        CHECK(!serial(bad));
+
+    std::string host;
+    int port = 0;
+    CHECK(ParseVncAddress("lab", host, port) && port == 5900);
+    CHECK(ParseVncAddress("lab:1", host, port) && port == 5901);
+    CHECK(ParseVncAddress("lab::5905", host, port) && port == 5905);
+    CHECK(ParseVncAddress("[fd00::20]:1", host, port) && port == 5901);
+    for (const char* bad : {"vnc://lab", "lab:100", "lab::99999", "[fd00::20"}) CHECK(!ParseVncAddress(bad, host, port));
+    CHECK(ParseRdpAddress("10.0.0.20:3390", host, port) && port == 3390);
+    CHECK(ParseRdpAddress("[fd00::20]:3390", host, port) && port == 3390);
+    for (const char* bad : {"rdp://build01", "\\\\build01", "10.0.0.20:99999", "fd00::20"}) CHECK(!ParseRdpAddress(bad, host, port));
+    auto computer = [](const char* name) {
+        VncHost vnc;
+        RdpHost rdp;
+        rcon::RconServer server;
+        vnc.name = rdp.name = server.name = "n";
+        vnc.host = rdp.host = server.host = name;
+        const bool ok = ValidateVncHost(vnc).empty();
+        CHECK(ValidateRdpHost(rdp).empty() == ok && rcon::ValidateRconServer(server).empty() == ok);
+        return ok;
+    };
+    CHECK(computer("kiosk.example.com") && computer("[fd00::20]"));
+    CHECK(!computer("kiosk:1") && !computer("http://kiosk") && !computer("my kiosk") && !computer("fd00::12"));
+
+    for (const char* ref : {"vault:lab", "cred:lab-vnc", "keepass:C:\\Me.kdbx|Lab/VNC", ""}) CHECK(ValidateCredentialRef(ref).empty());
+    for (const char* ref : {"hunter2", "lab-vnc", "web"}) CHECK(!ValidateCredentialRef(ref).empty());
+
+    wc::UrlParts url;
+    for (const char* ok : {"https://192.168.1.1", "https://nas.local:5001", "http://pve.lan:8006/", "https://[fe80::1]:8006/"})
+        CHECK(wc::ParseUrl(ok, url));
+    for (const char* bad : {"192.168.1.1", "ftp://nas.local", "https://fe80::1/", "https://admin:secret@router.lan/",
+                            "https://nas.local:99999", "https://my nas/"})
+        CHECK(!wc::ParseUrl(bad, url));
+
+    auto sshHost = [](auto change) {
+        Host h;
+        h.name = h.host = "web";
+        change(h);
+        return ValidateHost(h).empty();
+    };
+    CHECK(sshHost([](Host& h) { h.host = "fd00::12"; }) && sshHost([](Host& h) { h.user = "EXAMPLE\\me"; }));
+    CHECK(sshHost([](Host& h) { h.jumpHost = "me@bastion.example.com:22"; }) && sshHost([](Host& h) { h.jumpHost = "a.lan,b.lan"; }));
+    CHECK(!sshHost([](Host& h) { h.host = "deploy@web.example.com"; }) && !sshHost([](Host& h) { h.host = "ssh://web"; }));
+    CHECK(!sshHost([](Host& h) { h.user = "-deploy"; }) && !sshHost([](Host& h) { h.user = "my user"; }));
+    CHECK(!sshHost([](Host& h) { h.jumpHost = "a.lan, b.lan"; }));
+    CHECK(ValidateSshOption("ServerAliveInterval=30").empty());
+    CHECK(!ValidateSshOption("ServerAliveInterval 30").empty() && !ValidateSshOption("ProxyCommand=x").empty());
+
+    auto cloudHost = [](const char* json) {
+        return cloud::ParseCloudSettings(ParsedJson("{\"hosts\":[{"s + json + "}]}")).hosts.size() == 1;
+    };
+    CHECK(cloudHost(R"("provider":"aws","target":"i-0123456789abcdef0","region":"eu-west-2")"));
+    CHECK(cloudHost(R"("provider":"gcp","target":"api","region":"us-central1-a")"));
+    CHECK(!cloudHost(R"("provider":"amazon","target":"i-0123456789abcdef0")") && !cloudHost(R"("provider":"aws","target":"web-1")"));
+    CHECK(!cloudHost(R"("provider":"azure","target":"vm")") && !cloudHost(R"("provider":"gcp","target":"api")"));
+    CHECK(!cloudHost(R"("provider":"azure","target":"vm","resourceGroup":"rg","user":"ops@example.com")"));
+    CHECK(!cloudHost(R"("provider":"azure","target":"vm","resourceGroup":"rg","resourceId":"jump-vm")"));
+
+    auto agent = [](const char* name, const char* path) {
+        agents::CustomAgent a;
+        a.name = name;
+        a.path = path;
+        return agents::CheckCustomAgent(a, {}).empty();
+    };
+    CHECK(agent("My Tool", "C:\\Tools\\mytool.exe") && agent("My Tool", "wsl.exe"));
+    CHECK(!agent("Claude Code", "wsl.exe") && !agent("My Tool", "C:\\Tools\\mytool.py") && !agent("My Tool", "mytool.exe --fast"));
+    CHECK(agents::IsCustomAgentId("my-tool") && !agents::IsCustomAgentId("My Tool!"));
+
+    ai::Server server;
+    for (const char* ok : {"http://127.0.0.1:11434", "localhost:1234", "https://host/ollama", "[::1]:1234"}) CHECK(ai::ParseServer(ok, server));
+    for (const char* bad : {"ftp://host", "http://me:pw@host", "http://host?x=1", "::1:1234"}) CHECK(!ai::ParseServer(bad, server));
+
+    for (const char* ok : {"1", "2", "2:12345678"}) CHECK(vault::IsYubiKeySlot(ok));
+    for (const char* bad : {"3", "slot 2"}) CHECK(!vault::IsYubiKeySlot(bad));
+    CHECK(dosbox::IsEmulatorId("portable") && !dosbox::IsEmulatorId("my dosbox"));
+    auto game = [](const char* json) {
+        std::vector<std::string> why;
+        return dosbox::ParseGames(ParsedJson("[{\"name\":\"n\",\"folder\":\"D:\\\\DOS\","s + json + "}]"), &why).size() == 1;
+    };
+    CHECK(game(R"("mounts":[{"drive":"D","path":"D:\\a.iso","type":"iso"}])"));
+    CHECK(!game(R"("mounts":[{"drive":"C","path":"D:\\a"}])") && !game(R"("mounts":[{"drive":"D:","path":"D:\\a"}])"));
+    CHECK(!game(R"("mounts":[{"drive":"D","path":"D:\\a","type":"cd"}])"));
+}
+
 int main() {
+#ifdef _WIN32
+    // Not the user's error log.
+    SetEnvironmentVariableW(L"TN_ERROR_LOG", (std::filesystem::temp_directory_path() / L"tn_core_tests_errors.log").c_str());
+#endif
+    TestErrorLog();
+    TestLongTextIsSearched();
+    TestTriggerProblems();
     TestBarScroll();
     TestBasicPrint();
     TestLineUtf8Cells();
@@ -8259,6 +8511,7 @@ int main() {
     TestInspector();
     TestInspectorText();
     TestPython();
+    TestHelpFiles();
     TestFileTransfer();
     TestFolds();
     TestRdp();

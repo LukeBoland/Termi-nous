@@ -8,6 +8,7 @@
 
 #include "SerialPorts.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 namespace tn {
 
@@ -83,7 +84,7 @@ struct SerialEditor {
         t.Add(kButton, L"S&how what is typed (local echo)", kIdEcho, WS_TABSTOP | BS_AUTOCHECKBOX, 10, 128, 220, 11);
         t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 122, 150, 54, 15);
         t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 180, 150, 54, 15);
-        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
+        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<Proc>,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
 
@@ -277,7 +278,7 @@ bool EditSerialPresets(HWND owner, std::vector<SerialPreset>& presets, bool addO
     t.Add(kStatic, L"Without a fixed port, you choose one each time you open a session.", kNoId, SS_LEFT, 8, 162, 254, 9);
     t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 150, 176, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 208, 176, 54, 15);
-    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, ListDialog::Proc,
+    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<ListDialog::Proc>,
                                 reinterpret_cast<LPARAM>(&d)) != IDOK)
         return false;
     presets = d.presets;

@@ -2,6 +2,8 @@
 
 The Telnet plugin connects to telnet servers: switches, routers, embedded boards, old Unix machines and other equipment that doesn't speak SSH. It has a telnet client of its own, so nothing else needs to be installed. You save each host by name, with its address and port, and optionally a production warning and the host's timezone. In a session you can send and receive files with XMODEM, YMODEM and ZMODEM, and show the bytes that arrive in hex.
 
+New to it? [HELP.MD](HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+
 It is the plugin `telnet.dll`, listed as *Telnet* in **Settings > Plugins**. It adds the *Telnet* tab to the tab bar, the *Telnet Hosts* window, nine commands in the command palette, and a page of its own in Settings. Its hosts are kept under `telnetHosts` in `settings.json`.
 
 ## Requirements
@@ -244,6 +246,8 @@ Untick *Telnet* in **Settings > Plugins** to unload it. If telnet sessions are o
 A connection that is still looking up its host name when the plugin is unloaded keeps `telnet.dll` in memory until the lookup has finished; it shows nothing and calls nothing once closed.
 
 ## Troubleshooting
+
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
 
 | Message | Meaning and what to do |
 |---|---|

@@ -398,7 +398,7 @@ void SaveSettings() {
         if (o.objectSize() > 0) j.set(key, o);
     }
     std::string error;
-    if (!plugin::SaveSetting("aiAgents", j, &error)) plugin::Banner("The AI agents' settings couldn't be saved: " + error, 6000);
+    if (!plugin::SaveSetting("aiAgents", j, &error)) plugin::ErrorBanner("The AI agents' settings couldn't be saved: " + error, 6000);
 }
 
 // The file a custom agent's program is: its path (with %VARIABLES% expanded, and .exe, .com, .cmd or .bat tried after
@@ -542,17 +542,19 @@ void ScanWsl() {
     g_scanProblems.clear();
     g_scanJob = plugin::MakeKillJob();
     g_scanner = std::thread([distros] {
-        for (const std::string& d : distros) {
-            if (g_stopScan) return;
-            std::string output;
-            const std::wstring cmd = L"wsl.exe -d " + Utf8ToWide(d) + L" -- bash -lic '" + Utf8ToWide(WslProbeCommand()) + L"'";
-            if (!plugin::RunAndRead(cmd, 60000, output, g_scanJob)) {
-                g_scanProblems.push_back(d);
-                continue;
+        Guarded("Looking for AI agents in WSL", [&] {
+            for (const std::string& d : distros) {
+                if (g_stopScan) return;
+                std::string output;
+                const std::wstring cmd = L"wsl.exe -d " + Utf8ToWide(d) + L" -- bash -lic '" + Utf8ToWide(WslProbeCommand()) + L"'";
+                if (!plugin::RunAndRead(cmd, 60000, output, g_scanJob)) {
+                    g_scanProblems.push_back(d);
+                    continue;
+                }
+                g_scanned[d] = ParseProbe(output);
             }
-            g_scanned[d] = ParseProbe(output);
-        }
-        g_mailbox.Post();
+        });
+        if (!g_stopScan) g_mailbox.Post();
     });
     plugin::Host()->ContributionsChanged(plugin::Host()->host, "agents");
 }
@@ -781,11 +783,11 @@ void MenuItemChosen(const char* id) {
                                        " Put it right in settings.json, under aiAgents.custom.",
                                    10000);
                 else if (b.custom)
-                    plugin::Banner(b.name + " can't start: " + b.reason + ": " + b.path +
+                    plugin::ErrorBanner(b.name + " can't start: " + b.reason + ": " + b.path +
                                        ". Change its program in Your agents...",
                                    10000);
                 else
-                    plugin::Banner(b.name + " cannot start: " + b.path + " — " + b.reason +
+                    plugin::ErrorBanner(b.name + " cannot start: " + b.path + " — " + b.reason +
                                        ". Reinstall the agent or run its postinstall script.",
                                    10000);
                 return;

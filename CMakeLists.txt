@@ -64,6 +64,7 @@ add_library(terminous_core STATIC
     src/Secrets.cpp
     src/SecretVault.cpp
     src/AuditLog.cpp
+    src/ErrorLog.cpp
     src/ConnectionBook.cpp
     src/ShellIntegration.cpp
     src/WtImport.cpp
@@ -158,6 +159,7 @@ terminous_warnings(tn_inspector)
 
 add_library(tn_transfer STATIC plugins/transfer/FileTransfer.cpp)
 target_include_directories(tn_transfer PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/transfer)
+target_link_libraries(tn_transfer PRIVATE terminous_core)
 terminous_warnings(tn_transfer)
 
 add_library(tn_rdp STATIC plugins/rdp/RdpHosts.cpp)
@@ -313,6 +315,7 @@ endif()
 # Unit test suite.
 enable_testing()
 add_executable(core_tests tests/core_tests.cpp)
+target_compile_definitions(core_tests PRIVATE TN_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(core_tests PRIVATE terminous_core tn_tftp tn_serial tn_telnet tn_ssh tn_agents tn_containers tn_cloud tn_everything tn_vault tn_ftp tn_dosbox tn_inspector tn_transfer tn_rdp tn_vnc tn_ai tn_rcon tn_webconsoles tn_python)
 if(WIN32)
     # The assistant's HTTP, against a stand-in for a local model's server on loopback.

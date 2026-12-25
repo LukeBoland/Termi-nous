@@ -7,6 +7,7 @@
 #include <olectl.h>
 
 #include "Utf.h"
+#include "GuardedProc.h"
 
 // The control's interfaces, from its own type library (MSTSCLib, in mstscax.dll).
 #import "libid:8C11EFA1-92C3-11D1-BC1E-00C04FA31489" raw_interfaces_only no_smart_pointers named_guids rename_namespace("Rdp") exclude("wireHWND", "_RemotableHandle", "__MIDL_IWinTypes_0009")
@@ -313,7 +314,7 @@ bool RdpControl::Start(HWND over, std::string& error) {
     WNDCLASSEXW wc{sizeof(wc)};
     if (!GetClassInfoExW(module, kClass, &wc)) {
         wc = WNDCLASSEXW{sizeof(wc)};
-        wc.lpfnWndProc = Proc;
+        wc.lpfnWndProc = GuardedWindowProc<Proc>;
         wc.hInstance = module;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
@@ -502,11 +503,14 @@ void RdpControl::OnEvent(long dispid, DISPPARAMS* params) {
                 SysFreeString(text);
                 client->Release();
             }
+            if (!ending_ && !ordinary) LogError("Remote Desktop to " + connection_.host, why + " (reason " + std::to_string(reason) + ")");
             if (!ending_) status_(why.empty() ? "Disconnected." : "Disconnected: " + why);
             PostMessageW(hwnd_, kMsgEnded, static_cast<WPARAM>(ordinary ? 0 : reason), 0);
             break;
         }
-        case kOnFatalError: status_("Remote Desktop had an error it couldn't recover from."); break;
+        case kOnFatalError:
+            LogError("Remote Desktop to " + connection_.host, "it had an error it couldn't recover from");
+            status_("Remote Desktop had an error it couldn't recover from."); break;
         default: break;
     }
 }

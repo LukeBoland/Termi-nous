@@ -81,7 +81,7 @@ void Reload(bool tell) {
     std::vector<std::string> warnings;
     g_pages = LoadWebConsoles(plugin::Setting(kSettingsKey), &warnings);
     g_acceptLocalNetwork = plugin::Setting(kAcceptLocalNetworkKey).asBool(true);
-    if (tell && !warnings.empty()) plugin::Banner(warnings.front(), 6000);
+    if (tell) plugin::Warn(warnings);
 }
 
 void EditPages(bool addOne) {
@@ -90,12 +90,12 @@ void EditPages(bool addOne) {
     if (!EditWebConsoles(plugin::MainWindow(), list, acceptLocalNetwork, addOne)) return;
     std::string error;
     if (!SavePages(list, &error)) {
-        plugin::Banner("The web consoles couldn't be saved: " + error, 6000);
+        plugin::ErrorBanner("The web consoles couldn't be saved: " + error, 6000);
         return;
     }
     if (acceptLocalNetwork != g_acceptLocalNetwork &&
         !plugin::SaveSetting(kAcceptLocalNetworkKey, Json(acceptLocalNetwork), &error)) {
-        plugin::Banner("The web consoles' certificate setting couldn't be saved: " + error, 6000);
+        plugin::ErrorBanner("The web consoles' certificate setting couldn't be saved: " + error, 6000);
         return;
     }
     g_acceptLocalNetwork = acceptLocalNetwork;

@@ -9,6 +9,7 @@
 #include "SecretVault.h"
 #include "Timezone.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 namespace tn::rcon {
 
@@ -139,7 +140,7 @@ struct ServerEditor {
               kNoId, SS_LEFT, 10, 165, 230, 18);
         t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 128, 188, 54, 15);
         t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 186, 188, 54, 15);
-        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
+        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<Proc>,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
 
@@ -412,7 +413,7 @@ bool EditRconServers(HWND owner, std::vector<RconServer>& servers, bool addOne) 
     t.Add(kButton, L"&Remove", kIdRemove, WS_TABSTOP | BS_PUSHBUTTON, 246, 57, 56, 15);
     t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 190, 176, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 248, 176, 54, 15);
-    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, ListDialog::Proc,
+    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<ListDialog::Proc>,
                                 reinterpret_cast<LPARAM>(&d)) != IDOK)
         return false;
     servers = std::move(d.servers);
@@ -426,7 +427,7 @@ bool AskRconAddress(HWND owner, std::string& host, int& port) {
     t.Add(kEditBox, L"", kIdAddress, WS_TABSTOP | ES_AUTOHSCROLL, 10, 20, 218, 13, WS_EX_CLIENTEDGE);
     t.Add(kButton, L"Connect", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 116, 46, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 174, 46, 54, 15);
-    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, AddressBox::Proc,
+    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<AddressBox::Proc>,
                                 reinterpret_cast<LPARAM>(&box)) != IDOK)
         return false;
     host = std::move(box.host);
@@ -442,7 +443,7 @@ bool AskRconPassword(HWND owner, const std::string& label, std::string& password
     t.Add(kEditBox, L"", kIdPassword, WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD, 10, 24, 212, 13, WS_EX_CLIENTEDGE);
     t.Add(kButton, L"Connect", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 50, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 50, 54, 15);
-    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, PasswordBox::Proc,
+    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<PasswordBox::Proc>,
                                 reinterpret_cast<LPARAM>(&box)) != IDOK)
         return false;
     password = std::move(box.password);

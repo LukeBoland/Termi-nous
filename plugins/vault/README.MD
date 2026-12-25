@@ -2,6 +2,8 @@
 
 The Password Managers plugin types a password or user name from your password manager into the session you are in, such as at a login or `sudo` prompt. Press `Ctrl+Shift+U`, find the entry, and choose to type it. The entries come from Windows Credential Manager, 1Password, Bitwarden, KeePassXC databases, Dashlane and Keeper. It also saves new credentials into Termi-nous's Secret Vault, Windows Credential Manager, 1Password, Bitwarden, KeePassXC or Keeper, and it reads a password manager's entry when a saved host (SSH, RDP, VNC, RCON, FTP) names one as its password.
 
+New to it? [HELP.MD](HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+
 It is the plugin `vault.dll`, listed as *Password Managers* in **Settings > Plugins**. It adds four commands to the command palette, the shortcut `Ctrl+Shift+U`, a page of its own in Settings, and the `passwordManagers` key in `settings.json`. It has no tab and no sessions. Choosing an entry is the approval for that one use: what it gets is typed into that session alone and then wiped, never shown, logged, saved or put on the clipboard.
 
 ## Requirements
@@ -235,6 +237,8 @@ Bitwarden's session key, once unlocked, is given to each `bw` command in the `BW
 Untick *Password Managers* in **Settings > Plugins** to unload it. It unloads at any time: the *Type a Password* window closes, a tool still running is ended, and Bitwarden's session key, the KeePass master passwords and any password waiting to be typed are wiped. Its commands, shortcut and Settings page go. A host naming a password manager's entry can no longer read it: Termi-nous says *The password <reference> is a password manager's: the Password Managers plugin, which reads it, isn't loaded.* Secret Vault (`vault:`) and Credential Manager (`cred:`) references still work, as Termi-nous reads those itself.
 
 ## Troubleshooting
+
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
 
 | Message | What it means | What to do |
 |---|---|---|

@@ -694,27 +694,27 @@ Command Prompt, PowerShell, WSL and your own profiles are part of Termi-nous. Ev
 
 | Plugin | File | What it adds |
 |---|---|---|
-| [AI Agents](plugins/agents/README.MD) | `agents.dll` | The AI Agents tab: AI coding agents installed in Windows or WSL, each started in a folder you choose, and chats with Ollama's and llama.cpp's local models |
-| [DOSBox](plugins/dosbox/README.MD) | `dosbox.dll` | The DOSBox tab: DOSBox, DOSBox-X and DOSBox Staging, with a folder or a saved game as C: |
-| [Containers](plugins/containers/README.MD) | `containers.dll` | The Containers tab: a shell in each running Docker or Podman container, and starting and stopping the containers and the engine |
-| [Cloud & VMs](plugins/cloud/README.MD) | `cloud.dll` | The Cloud & VMs tab: running Hyper-V VMs, AWS SSM, Azure Bastion / Azure CLI and GCP IAP targets |
-| [Everything Search](plugins/everything/README.MD) | `everything.dll` | Find Files searching all drives with Everything, while it runs, instead of the built-in Windows Search |
-| [Output Inspector](plugins/inspector/README.MD) | `inspector.dll` | JSON, YAML, CSV, column tables and Markdown from a session, as a tree or a table |
-| [Git Bash](plugins/gitbash/README.MD) | `gitbash.dll` | The Git Bash tab, and Git Bash as administrator |
-| [Python](plugins/python/README.MD) | `python.dll` | The Python tab: Python's interactive prompt for each version installed in Windows (python.org, Microsoft Store, conda, pyenv-win, uv, Scoop, the PATH) and in WSL |
-| [AI Assistant](plugins/assistant/README.MD) | `assistant.dll` | The AI Assistant panel, suggested commands, and the assistant's settings |
-| [VNC](plugins/vnc/README.MD) | `vnc.dll` | The VNC tab: VNC sessions with a client of its own, in their panes, and the VNC Hosts window |
-| [Remote Desktop](plugins/rdp/README.MD) | `rdp.dll` | The RDP tab: Remote Desktop sessions through Windows' own Remote Desktop control, in their panes, and the Remote Desktop Hosts window |
-| [Password Managers](plugins/vault/README.MD) | `vault.dll` | Typing and saving passwords across Windows Credential Manager, Secret Vault, 1Password, Bitwarden, KeePassXC, Dashlane and Keeper |
-| [RCON](plugins/rcon/README.MD) | `rcon.dll` | The RCON tab: Source/Minecraft/Factorio/CS2/Ark game server RCON consoles and saved server manager |
-| [Web Consoles](plugins/webconsoles/README.MD) | `webconsoles.dll` | The Web Consoles tab: saved web pages for managing things, each in a WebView2 pane |
-| [Serial](plugins/serial/README.MD) | `serial.dll` | The Serial tab, saved serial configurations, the Serial Ports window, file transfers and the hex view |
-| [SSH](plugins/ssh/README.MD) | `ssh.dll` | The SSH tab, saved hosts and those in `~/.ssh/config`, tunnels, remote files sidebar and PR diff SFTP sync |
-| [Telnet](plugins/telnet/README.MD) | `telnet.dll` | The Telnet tab, its client, the Telnet Hosts window, file transfers and the hex view |
-| [FTP](plugins/ftp/README.MD) | `ftp.dll` | FTP sites and their files, over TLS or plain |
-| [TFTP Server](plugins/tftp/README.MD) | `tftp.dll` | The TFTP server and its window |
+| [AI Agents](plugins/agents/README.MD) ([help](plugins/agents/HELP.MD)) | `agents.dll` | The AI Agents tab: AI coding agents installed in Windows or WSL, each started in a folder you choose, and chats with Ollama's and llama.cpp's local models |
+| [DOSBox](plugins/dosbox/README.MD) ([help](plugins/dosbox/HELP.MD)) | `dosbox.dll` | The DOSBox tab: DOSBox, DOSBox-X and DOSBox Staging, with a folder or a saved game as C: |
+| [Containers](plugins/containers/README.MD) ([help](plugins/containers/HELP.MD)) | `containers.dll` | The Containers tab: a shell in each running Docker or Podman container, and starting and stopping the containers and the engine |
+| [Cloud & VMs](plugins/cloud/README.MD) ([help](plugins/cloud/HELP.MD)) | `cloud.dll` | The Cloud & VMs tab: running Hyper-V VMs, AWS SSM, Azure Bastion / Azure CLI and GCP IAP targets |
+| [Everything Search](plugins/everything/README.MD) ([help](plugins/everything/HELP.MD)) | `everything.dll` | Find Files searching all drives with Everything, while it runs, instead of the built-in Windows Search |
+| [Output Inspector](plugins/inspector/README.MD) ([help](plugins/inspector/HELP.MD)) | `inspector.dll` | JSON, YAML, CSV, column tables and Markdown from a session, as a tree or a table |
+| [Git Bash](plugins/gitbash/README.MD) ([help](plugins/gitbash/HELP.MD)) | `gitbash.dll` | The Git Bash tab, and Git Bash as administrator |
+| [Python](plugins/python/README.MD) ([help](plugins/python/HELP.MD)) | `python.dll` | The Python tab: Python's interactive prompt for each version installed in Windows (python.org, Microsoft Store, conda, pyenv-win, uv, Scoop, the PATH) and in WSL |
+| [AI Assistant](plugins/assistant/README.MD) ([help](plugins/assistant/HELP.MD)) | `assistant.dll` | The AI Assistant panel, suggested commands, and the assistant's settings |
+| [VNC](plugins/vnc/README.MD) ([help](plugins/vnc/HELP.MD)) | `vnc.dll` | The VNC tab: VNC sessions with a client of its own, in their panes, and the VNC Hosts window |
+| [Remote Desktop](plugins/rdp/README.MD) ([help](plugins/rdp/HELP.MD)) | `rdp.dll` | The RDP tab: Remote Desktop sessions through Windows' own Remote Desktop control, in their panes, and the Remote Desktop Hosts window |
+| [Password Managers](plugins/vault/README.MD) ([help](plugins/vault/HELP.MD)) | `vault.dll` | Typing and saving passwords across Windows Credential Manager, Secret Vault, 1Password, Bitwarden, KeePassXC, Dashlane and Keeper |
+| [RCON](plugins/rcon/README.MD) ([help](plugins/rcon/HELP.MD)) | `rcon.dll` | The RCON tab: Source/Minecraft/Factorio/CS2/Ark game server RCON consoles and saved server manager |
+| [Web Consoles](plugins/webconsoles/README.MD) ([help](plugins/webconsoles/HELP.MD)) | `webconsoles.dll` | The Web Consoles tab: saved web pages for managing things, each in a WebView2 pane |
+| [Serial](plugins/serial/README.MD) ([help](plugins/serial/HELP.MD)) | `serial.dll` | The Serial tab, saved serial configurations, the Serial Ports window, file transfers and the hex view |
+| [SSH](plugins/ssh/README.MD) ([help](plugins/ssh/HELP.MD)) | `ssh.dll` | The SSH tab, saved hosts and those in `~/.ssh/config`, tunnels, remote files sidebar and PR diff SFTP sync |
+| [Telnet](plugins/telnet/README.MD) ([help](plugins/telnet/HELP.MD)) | `telnet.dll` | The Telnet tab, its client, the Telnet Hosts window, file transfers and the hex view |
+| [FTP](plugins/ftp/README.MD) ([help](plugins/ftp/HELP.MD)) | `ftp.dll` | FTP sites and their files, over TLS or plain |
+| [TFTP Server](plugins/tftp/README.MD) ([help](plugins/tftp/HELP.MD)) | `tftp.dll` | The TFTP server and its window |
 
-Each plugin's name links to its full reference: what it adds, its windows, commands and settings, the files and programs it uses, its security checks, troubleshooting, and how it is tested.
+Each plugin's *help* says how to use each function, which values its settings take and which they don't, and what it is good for. Its name links to its full reference: what it adds, its windows, commands and settings, the files and programs it uses, its security checks, troubleshooting, and how it is tested.
 
 **Settings > Plugins** lists all 19 plugins with their icons. Untick one to unload it at once, and tick it to load it again; Termi-nous remembers which are off. Each loaded plugin also appears as its own vertical tab on the left side of the Settings dialog. Unloading a plugin takes away its tab, menus, commands and windows. Sessions it runs itself, such as serial, telnet, VNC and Remote Desktop, are closed after asking; sessions it only started, such as Git Bash or SSH in a terminal, keep running. Unloading the SSH plugin stops its tunnels. The TFTP server won't unload while a transfer is under way.
 
@@ -741,6 +741,20 @@ Before relying on this, know that:
 - Termi-nous's window isn't elevated, so another program running as you could send keystrokes to an administrator shell while it is open. A separate elevated window doesn't have this weakness.
 - Your PowerShell profile and `~/.bashrc` run with administrator rights, as in any elevated shell.
 - Broadcast input also types into administrator panes in the same tab.
+
+## Error log
+
+When something goes wrong, Termi-nous says so where you are, in a banner, a box or the pane, and writes the same with its reason to `%APPDATA%\Termi-nous\errors.log`. *Open Error Log* in the command palette opens it (the action `openErrorLog`, which has no shortcut until you give it one). Each line has the time (UTC), the part of Termi-nous it came from, the process, what was being done, and why it failed:
+
+```
+2026-12-25T12:33:50Z [containers] pid 50712: Running C:\...\docker.exe: it ended with code 1: failed to connect to the docker API ...
+```
+
+- **What is written:** settings that can't be read or saved, entries that were skipped, plugins that can't load or that fail, connections and programs that fail or don't answer, and Termi-nous ending unexpectedly.
+- **What isn't:** what you type and what sessions show. Anything that looks like a secret is masked, and what password managers print is never written.
+- **Size:** at 1 MB it becomes `errors.old.log`, replacing the one before. The same failure is written once in ten minutes.
+- **If `settings.json` can't be read,** Termi-nous starts with its defaults and doesn't save over the file, so you can correct it.
+- **If a plugin fails** in one of its functions, Termi-nous says so and carries on.
 
 ## Limitations
 

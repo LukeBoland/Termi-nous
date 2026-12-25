@@ -2,6 +2,8 @@
 
 The VNC plugin adds a *VNC* tab to Termi-nous. Each VNC session opens in a pane, like a terminal, and shows the remote computer's screen there. The keyboard, mouse and clipboard are shared with it. The plugin has a VNC client of its own (the RFB protocol, with its own zlib decompressor for ZRLE), so nothing else needs to be installed on your PC.
 
+New to it? [HELP.MD](HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+
 It is the file `vnc.dll` in the `plugins` folder next to `Termi-nous.exe`. It keeps saved hosts under `"vncHosts"` in `settings.json`, edited in the *VNC Hosts* window, and adds a *VNC* page to the Settings dialog.
 
 ## Requirements
@@ -203,6 +205,8 @@ Untick *VNC* in **Settings > Plugins** to unload it. If VNC sessions are open, T
 Unloading takes away the VNC tab, its menu, its commands and its Settings page. Saved hosts stay in `settings.json`, and remembered passwords stay in Credential Manager. Termi-nous remembers that the plugin is off. Tick it again to load it.
 
 ## Troubleshooting
+
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
 
 ### Messages in the pane
 

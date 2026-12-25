@@ -11,6 +11,7 @@
 #include "PaneGrid.h"
 #include "ShellPaths.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
@@ -53,7 +54,7 @@ bool DetachedWindow::Create(HINSTANCE hInstance, const DetachedHost& host, std::
         WNDCLASSEXW wc{};
         wc.cbSize = sizeof(wc);
         wc.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
-        wc.lpfnWndProc = StaticWndProc;
+        wc.lpfnWndProc = GuardedWindowProc<StaticWndProc>;
         wc.hInstance = hInstance;
         wc.hCursor = LoadCursorW(nullptr, IDC_IBEAM);
         wc.hIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(1));

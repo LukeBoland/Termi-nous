@@ -3,6 +3,7 @@
 #include "ShellIntegration.h"
 #include "Utf.h"
 #include "Elevated.h"
+#include "ErrorLog.h"
 #include "SettingsDialog.h"
 #include <objbase.h>
 
@@ -33,6 +34,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         request = tn::ParseLaunchArgs(words);
         LocalFree(argv);
     }
+
+    // Not in the elevated helper above, which must not write where a program without its rights could have put a link.
+    tn::LogCrashes();
 
     // One Termi-nous at a time: two would fight over the hotkeys and over settings.json. Starting it again shows the
     // one that is running instead. (The elevated helper and the password box above are parts of it, not copies.)
@@ -67,10 +71,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     int exitCode = 0;
     {
         tn::AppWindow app;
-        if (app.Create(hInstance, nCmdShow, atLogin, request)) {
+        bool made = false;
+        std::string why;
+        tn::Guarded("Starting Termi-nous", [&] {
+            made = app.Create(hInstance, nCmdShow, atLogin, request);
+            if (!made) why = tn::WideToUtf8(tn::LastErrorMessage());
+        }, &why);
+        if (made) {
             exitCode = app.MessageLoop();
         } else {
-            MessageBoxW(nullptr, L"Failed to initialize Termi-nous application window.", L"Termi-nous", MB_ICONERROR);
+            tn::LogError("Starting Termi-nous: its window couldn't be made", why);
+            MessageBoxW(nullptr, (L"Termi-nous couldn't start, because its window couldn't be made.\n\n" + tn::Utf8ToWide(why) +
+                                  L"\n\nUpdating the graphics driver, or restarting Windows, can help. The error log is\n" +
+                                  tn::ErrorLogPath()).c_str(), L"Termi-nous", MB_ICONERROR);
             exitCode = 1;
         }
     }

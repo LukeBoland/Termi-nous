@@ -12,6 +12,8 @@
 //   null      RunCommand reads the string it is given without checking for NULL
 //   untitled  GetSettingsTab gives a tab with no title
 //   refover   SaveSecret writes one byte past the ref buffer it is given
+//   throw-load  Load throws
+//   throw     everything but Load throws
 //
 // TN_PROBE_TAB, read on each GetSettingsTab call, chooses what the settings tab holds, so that the host side's
 // handling of it (PluginManager::GetSettingsTab) can be checked:
@@ -24,6 +26,7 @@
 #include <windows.h>
 
 #include <cstring>
+#include <stdexcept>
 
 #include "../include/TermiNousPlugin.h"
 
@@ -34,11 +37,16 @@ char g_fault[16] = "";
 
 bool Fault(const char* name) { return std::strcmp(g_fault, name) == 0; }
 
+void ThrowIfAsked() {
+    if (Fault("throw")) throw std::runtime_error("probe broke");
+}
+
 LRESULT CALLBACK ProbeWindowProc(HWND w, UINT m, WPARAM wp, LPARAM lp) { return DefWindowProcW(w, m, wp, lp); }
 
 int Load(const TnHostApi* host, char*, size_t) {
     g_host = host;
     if (!GetEnvironmentVariableA("TN_PROBE_FAULT", g_fault, sizeof(g_fault))) g_fault[0] = '\0';
+    if (Fault("throw-load")) throw std::runtime_error("probe broke");
     if (Fault("leak")) {
         volatile char* lost = new char[100];
         lost[0] = 1;
@@ -62,6 +70,7 @@ int Load(const TnHostApi* host, char*, size_t) {
 }
 
 int CanUnload(char* why, size_t size) {
+    ThrowIfAsked();
     if (why && size && Fault("overrun")) {
         std::memset(why, 'x', size + 1);
         return 1;
@@ -75,13 +84,17 @@ int CanUnload(char* why, size_t size) {
 }
 
 void RunCommand(const char* id) {
+    ThrowIfAsked();
     if (Fault("null")) {
         volatile size_t n = std::strlen(id);
         (void)n;
     }
 }
 
-void Unload() { g_host = nullptr; }
+void Unload() {
+    ThrowIfAsked();
+    g_host = nullptr;
+}
 
 // Copies `text` into `out` (of `size` bytes), cut short to fit, always ending in a NUL; nothing if there's no room.
 void CopyOut(const char* text, char* out, size_t size) {
@@ -94,6 +107,7 @@ void CopyOut(const char* text, char* out, size_t size) {
 
 void GetSettingsTab(void* context, void (*provide)(void* context, const TnSettingsTab* tab)) {
     if (!provide) return;
+    ThrowIfAsked();
     char mode[16] = "";
     if (!GetEnvironmentVariableA("TN_PROBE_TAB", mode, sizeof(mode))) mode[0] = '\0';
     if (std::strcmp(mode, "none") == 0) return;
@@ -112,14 +126,19 @@ void GetSettingsTab(void* context, void (*provide)(void* context, const TnSettin
     provide(context, &tab);
 }
 
-int RunSettingsAction(const char* actionId, void*) { return actionId && std::strcmp(actionId, "refresh") == 0 ? 1 : 0; }
+int RunSettingsAction(const char* actionId, void*) {
+    ThrowIfAsked();
+    return actionId && std::strcmp(actionId, "refresh") == 0 ? 1 : 0;
+}
 
 void ListSaveTargets(void* context, void (*add)(void* context, const char* targetId, const char* label)) {
+    ThrowIfAsked();
     if (add) add(context, "probe-target", "Probe Target");
 }
 
 int SaveSecret(const char* targetId, const char* title, const char*, const char*, void*, char* refOut,
                size_t refOutSize, char* error, size_t errorSize) {
+    ThrowIfAsked();
     if (refOut && refOutSize && Fault("refover")) {
         std::memset(refOut, 'x', refOutSize + 1);
         return 0;

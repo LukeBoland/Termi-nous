@@ -1,4 +1,5 @@
 #include "Sftp.h"
+#include "ErrorLog.h"
 
 #include <algorithm>
 #include <cctype>
@@ -929,7 +930,7 @@ bool SftpConnection::Impl::Launch(std::string& error) {
         std::string pending;
         char buf[1024];
         DWORD n = 0;
-        while (ReadFile(errors, buf, sizeof(buf), &n, nullptr) && n > 0) {
+        while (ReadFile(errors, buf, sizeof(buf), &n, nullptr) && n > 0) Guarded("Reading ssh's messages", [&] {
             pending.append(buf, n);
             for (size_t nl; (nl = pending.find('\n')) != std::string::npos; pending.erase(0, nl + 1)) {
                 const SshLogLine l = ClassifySshLine(pending.substr(0, nl));
@@ -938,7 +939,7 @@ bool SftpConnection::Impl::Launch(std::string& error) {
                     sshError = l.message;
                 }
             }
-        }
+        });
     });
     return true;
 }
@@ -963,7 +964,9 @@ SftpConnection::SftpConnection(std::string commandLine, std::function<void()> wa
         std::string connectError;
         std::unique_ptr<PipeTransport> transport;
         std::unique_ptr<SftpClient> client;
-        if (m.Launch(connectError)) {
+        std::string why;
+        const bool tried = Guarded("Connecting for files", [&] {
+            if (!m.Launch(connectError)) return;
             transport = std::make_unique<PipeTransport>(m.toSsh, m.fromSsh);
             client = std::make_unique<SftpClient>(*transport);
             std::string home;
@@ -977,7 +980,9 @@ SftpConnection::SftpConnection(std::string commandLine, std::function<void()> wa
             } else {
                 connectError = m.Failure(connectError);
             }
-        }
+        }, &why);
+        if (!tried) connectError = "An unexpected error: " + why;
+        if (!connectError.empty() && !m.stopping) LogError(m.purpose, connectError);
         if (m.wake) m.wake();
         for (;;) {
             std::pair<Job, Done> next;
@@ -993,7 +998,12 @@ SftpConnection::SftpConnection(std::string commandLine, std::function<void()> wa
             std::string error = connectError;
             bool ok = false;
             if (connectError.empty()) {
-                ok = next.first(*client, error);
+                if (!Guarded(m.purpose.c_str(), [&] { ok = next.first(*client, error); }, &why)) {
+                    ok = false;
+                    error = "It stopped because of an unexpected error: " + why;
+                } else if (!ok && !cancel_ && !m.stopping && error.find("ancelled") == std::string::npos) {
+                    LogError(m.purpose, error);
+                }
                 if (!ok && error == kClosed) {
                     connectError = m.Failure(kClosed);  // and so for every later job
                     error = connectError;

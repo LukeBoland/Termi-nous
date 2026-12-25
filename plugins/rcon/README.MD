@@ -2,6 +2,8 @@
 
 The RCON plugin connects to game servers' remote consoles over Source RCON, the protocol Minecraft (Java Edition), Counter-Strike 2 and other Source games, Factorio, Ark, Palworld and many others use. Each console opens in a Termi-nous terminal pane, with its own client (no other program is needed): type a command, press Enter, and the server's answer appears, with Minecraft's colour codes shown as colours.
 
+New to it? [HELP.MD](HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+
 It is `rcon.dll` in the `plugins` folder next to `Termi-nous.exe`, and adds the *RCON* tab to the tab bar, a command to the command palette, and an *RCON* page to the Settings dialog. Its plugin id is `rcon`.
 
 ## Requirements
@@ -210,12 +212,14 @@ Your saved servers stay in `settings.json` and come back when you tick it again.
 
 ## Troubleshooting
 
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
+
 | Message | Where | What it means and what to do |
 |---|---|---|
-| *Could not resolve host "...".* | Pane | The host name wasn't found. Check its spelling and DNS |
-| *Could not connect to host:port.* | Pane | Nothing answered on that port: the server is down, RCON is off, the port is wrong, or a firewall is in the way. It gives up after 10 seconds for each address the host name has |
+| *Could not resolve host "...". ...* | Pane | The host name wasn't found. Check its spelling and DNS |
+| *Could not connect to host:port: ...* | Pane | Windows' reason follows. Nothing answered on that port: the server is down, RCON is off, the port is wrong, or a firewall is in the way. It gives up after 10 seconds for each address the host name has |
 | *RCON authentication failed (wrong password).* | Pane | The server refused the password. Check it, and the entry *Password from* names |
-| *Failed to send RCON authentication.* | Pane | The connection broke while signing in |
+| *Failed to send RCON authentication: ...* | Pane | The connection broke while signing in |
 | *Failed to send command (connection closed).* | Pane | The connection broke; the command wasn't sent |
 | *The server didn't answer the sign-in within 15 seconds.* | Pane | The port takes connections but isn't speaking RCON, or the server is stuck. Check that the port is the RCON port |
 | *Invalid RCON packet length (N).* | Pane | The server sent something that isn't Source RCON. Check that the port is the RCON port, not the game's port |

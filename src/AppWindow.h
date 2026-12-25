@@ -184,6 +184,7 @@ private:
     }
     // onClick: what a click on it does, as well as closing it (a message offering something: "Click here to ...").
     void ShowStatusBanner(const std::string& msg, UINT durationMs = 3500, std::function<void()> onClick = nullptr);
+    void ShowErrorBanner(const std::string& msg, UINT durationMs);  // and in the error log
     std::function<void()> bannerAction_;
     void DismissStatusBanner();
     void TrackBannerHover(float x, float y);

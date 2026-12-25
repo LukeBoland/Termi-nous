@@ -5,10 +5,12 @@
 #include <fstream>
 #include <sstream>
 
+#include "ErrorLog.h"
 #include "DialogKit.h"
 #include "Json.h"
 #include "SecretVault.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 namespace tn {
 
@@ -28,6 +30,8 @@ void CopyOut(const std::string& text, char* buffer, size_t size) {
 
 std::string Str(const char* s) { return s ? s : ""; }
 
+constexpr const char* kOtherVersion = "It was made for another version of Termi-nous. Get the one that came with this version.";
+
 // Reads one top-level key of settings.json, as JSON text.
 std::string ReadSetting(const std::string& key) {
     const Json value = ReadSettingsValue(key);
@@ -35,6 +39,21 @@ std::string ReadSetting(const std::string& key) {
 }
 
 PluginManager* Self(void* host) { return static_cast<PluginManager*>(host); }
+
+// Every call into a plugin goes through here: an exception it lets out is logged, with the reason in `why`, instead of
+// ending Termi-nous.
+template <typename Call>
+bool CallPlugin(const std::string& id, const char* doing, Call&& call, std::string* why = nullptr) {
+    try {
+        call();
+        return true;
+    } catch (...) {
+        const std::string text = CurrentExceptionText();
+        LogError("The " + id + " plugin had an unexpected error, " + doing, text);
+        if (why) *why = "The " + id + " plugin had an unexpected error: " + text;
+        return false;
+    }
+}
 
 // A plugin's session, as PaneSession expects one.
 class PluginSession : public ISession {
@@ -61,7 +80,9 @@ public:
 
     bool Start(int cols, int rows, std::string* errorOut) override {
         if (!plugin_ || !plugin_->OpenSession) {
-            if (errorOut) *errorOut = "The plugin can't start sessions.";
+            if (errorOut)
+                *errorOut = plugin_ ? "The " + profile_.plugin + " plugin can't start sessions."
+                                    : "The " + profile_.plugin + " plugin isn't loaded. Turn it on in Settings > Plugins.";
             return false;
         }
         io_.context = this;
@@ -75,9 +96,14 @@ public:
             s->onExit_(code);
         };
         char error[512] = {};
-        if (!plugin_->OpenSession(profile_.pluginProfile.c_str(), profile_.variant.c_str(), cols, rows, &io_, &session_,
-                                  error, sizeof(error))) {
-            if (errorOut) *errorOut = error[0] ? error : "The plugin couldn't start it.";
+        int opened = 0;
+        std::string why;
+        CallPlugin(profile_.plugin, "starting a session", [&] {
+            opened = plugin_->OpenSession(profile_.pluginProfile.c_str(), profile_.variant.c_str(), cols, rows, &io_, &session_,
+                                          error, sizeof(error));
+        }, &why);
+        if (!opened) {
+            if (errorOut) *errorOut = !why.empty() ? why : error[0] ? error : "The " + profile_.plugin + " plugin didn't say why.";
             return false;
         }
         alive_ = true;
@@ -85,16 +111,18 @@ public:
         return true;
     }
     void Write(const std::string& data) override {
-        if (open_ && session_.Write) session_.Write(session_.self, data.data(), data.size());
+        if (open_ && session_.Write)
+            CallPlugin(profile_.plugin, "sending what was typed", [&] { session_.Write(session_.self, data.data(), data.size()); });
     }
     void Resize(int cols, int rows) override {
-        if (open_ && session_.Resize) session_.Resize(session_.self, cols, rows);
+        if (open_ && session_.Resize)
+            CallPlugin(profile_.plugin, "resizing a session", [&] { session_.Resize(session_.self, cols, rows); });
     }
     void Terminate() override {
         if (!open_) return;
         open_ = false;
         alive_ = false;
-        if (session_.Close) session_.Close(session_.self);
+        if (session_.Close) CallPlugin(profile_.plugin, "closing a session", [&] { session_.Close(session_.self); });
     }
     bool IsAlive() const override { return alive_; }
     int ExitCode() const override { return exitCode_; }
@@ -301,8 +329,20 @@ void PluginManager::LoadFolder(const std::filesystem::path& folder, const std::s
     for (const auto& path : dlls) {
         if (progress) progress(WideToUtf8(path.stem().wstring()), step++, steps);
         // Read what it is; keep it loaded only if it is wanted.
+        DWORD oldMode = 0;
+        SetThreadErrorMode(SEM_FAILCRITICALERRORS, &oldMode);  // the reason is given below, not in a box from Windows
         HMODULE library = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-        if (!library) continue;
+        const std::string loadError = library ? std::string() : WideToUtf8(LastErrorMessage());
+        SetThreadErrorMode(oldMode, nullptr);
+        if (!library) {
+            Entry e;
+            e.id = e.name = WideToUtf8(path.stem().wstring());
+            e.path = path.wstring();
+            e.problem = "Windows couldn't load " + WideToUtf8(path.filename().wstring()) + ": " + loadError;
+            LogError("Loading the " + e.id + " plugin", e.problem);
+            if (!Find(e.id)) entries_.push_back(e);
+            continue;
+        }
         auto get = reinterpret_cast<TnGetPluginFunction>(GetProcAddress(library, "TnGetPlugin"));
         const TnPlugin* plugin = get ? get() : nullptr;
         if (!plugin || !plugin->id || std::any_of(entries_.begin(), entries_.end(), [&](const Entry& e) { return e.id == plugin->id; })) {
@@ -316,7 +356,10 @@ void PluginManager::LoadFolder(const std::filesystem::path& folder, const std::s
         e.version = Str(plugin->version);
         e.path = path.wstring();
         e.hasSettings = plugin->ShowSettings != nullptr || plugin->GetSettingsTab != nullptr;
-        if (plugin->apiVersion != TN_PLUGIN_API_VERSION) e.problem = "It was made for another version of Termi-nous.";
+        if (plugin->apiVersion != TN_PLUGIN_API_VERSION) {
+            e.problem = kOtherVersion;
+            LogError("Loading the " + e.id + " plugin", e.problem);
+        }
         FreeLibrary(library);
         entries_.push_back(e);
     }
@@ -355,15 +398,23 @@ bool PluginManager::Load(const std::string& id, std::string& error) {
     auto get = library ? reinterpret_cast<TnGetPluginFunction>(GetProcAddress(library, "TnGetPlugin")) : nullptr;
     const TnPlugin* plugin = get ? get() : nullptr;
     if (!plugin || plugin->apiVersion != TN_PLUGIN_API_VERSION) {
+        error = entry->problem = plugin    ? kOtherVersion
+                                 : library ? "It isn't a Termi-nous plugin."
+                                           : "Windows couldn't load it: " + WideToUtf8(LastErrorMessage());
         if (library) FreeLibrary(library);
-        error = entry->problem = plugin ? "It was made for another version of Termi-nous." : "It isn't a Termi-nous plugin.";
+        LogError("Loading the " + id + " plugin", error);
         return false;
     }
     char problem[512] = {};
-    if (plugin->Load && !plugin->Load(&api_, problem, sizeof(problem))) {
+    int started = plugin->Load ? 0 : 1;
+    std::string why;
+    const bool answered = !plugin->Load || CallPlugin(id, "starting", [&] { started = plugin->Load(&api_, problem, sizeof(problem)); }, &why);
+    if (!started) {
         Forget(id);
-        FreeLibrary(library);
-        error = entry->problem = problem[0] ? problem : "It couldn't start.";
+        // One that stopped halfway may have left a thread or a window running its code, so that code stays.
+        if (answered) FreeLibrary(library);
+        error = entry->problem = !answered ? why : problem[0] ? problem : "It couldn't start, and didn't say why.";
+        if (answered) LogError("Loading the " + id + " plugin", error);
         return false;
     }
     auto module = std::make_unique<Module>();
@@ -380,7 +431,9 @@ bool PluginManager::CanUnload(const std::string& id, std::string& why) const {
     Module* m = LoadedModule(id);
     if (!m || !m->plugin->CanUnload) return true;
     char reason[512] = {};
-    if (m->plugin->CanUnload(reason, sizeof(reason))) return true;
+    int can = 1;  // one that can't even say isn't kept for it
+    CallPlugin(id, "saying whether it can stop", [&] { can = m->plugin->CanUnload(reason, sizeof(reason)); });
+    if (can) return true;
     why = reason[0] ? reason : "It is busy.";
     return false;
 }
@@ -388,14 +441,10 @@ bool PluginManager::CanUnload(const std::string& id, std::string& why) const {
 bool PluginManager::Unload(const std::string& id, std::string& why) {
     Module* m = LoadedModule(id);
     if (!m) return true;
-    char reason[512] = {};
-    if (m->plugin->CanUnload && !m->plugin->CanUnload(reason, sizeof(reason))) {
-        why = reason[0] ? reason : "It is busy.";
-        return false;
-    }
-    if (m->plugin->Unload) m->plugin->Unload();
+    if (!CanUnload(id, why)) return false;
+    const bool stopped = !m->plugin->Unload || CallPlugin(id, "stopping", [&] { m->plugin->Unload(); });
     Forget(id);
-    FreeLibrary(m->library);
+    if (stopped) FreeLibrary(m->library);  // else something of it may still be running
     modules_.erase(id);
     for (Entry& e : entries_)
         if (e.id == id) e.loaded = false;
@@ -406,8 +455,7 @@ bool PluginManager::Unload(const std::string& id, std::string& why) {
 
 void PluginManager::UnloadAll() {
     for (auto& [id, m] : modules_) {
-        if (m->plugin->Unload) m->plugin->Unload();
-        FreeLibrary(m->library);
+        if (!m->plugin->Unload || CallPlugin(id, "stopping", [&] { m->plugin->Unload(); })) FreeLibrary(m->library);
     }
     modules_.clear();
     marks_.clear();
@@ -429,10 +477,10 @@ std::vector<PluginManager::Section> PluginManager::Sections() const {
     for (const auto& [id, m] : modules_) {
         if (!m->plugin->Sections) continue;
         struct Ctx { std::vector<Section>* out; const std::string* id; } ctx{&out, &id};
-        m->plugin->Sections(&ctx, [](void* c, const TnSection* s) {
+        CallPlugin(id, "listing its tabs", [&] { m->plugin->Sections(&ctx, [](void* c, const TnSection* s) {
             auto* x = static_cast<Ctx*>(c);
             if (s && s->name) x->out->push_back({*x->id, s->name, Str(s->emptyHint), s->color});
-        });
+        }); });
     }
     return out;
 }
@@ -442,7 +490,7 @@ std::vector<Profile> PluginManager::Profiles() const {
     for (const auto& [id, m] : modules_) {
         if (!m->plugin->Profiles) continue;
         struct Ctx { std::vector<Profile>* out; const std::string* id; } ctx{&out, &id};
-        m->plugin->Profiles(&ctx, [](void* c, const TnProfile* t) {
+        CallPlugin(id, "listing its profiles", [&] { m->plugin->Profiles(&ctx, [](void* c, const TnProfile* t) {
             auto* x = static_cast<Ctx*>(c);
             if (!t || !t->id || !t->name) return;
             Profile p;
@@ -468,7 +516,7 @@ std::vector<Profile> PluginManager::Profiles() const {
             p.elevatable = static_cast<ElevatedShell>(t->elevated);
             p.dynamic = true;
             x->out->push_back(std::move(p));
-        });
+        }); });
     }
     return out;
 }
@@ -478,10 +526,10 @@ std::vector<PluginManager::MenuItem> PluginManager::SectionMenu(const std::strin
     for (const auto& [id, m] : modules_) {
         if (!m->plugin->SectionMenu) continue;
         struct Ctx { std::vector<MenuItem>* out; const std::string* id; } ctx{&out, &id};
-        m->plugin->SectionMenu(section.c_str(), &ctx, [](void* c, const TnMenuItem* i) {
+        CallPlugin(id, "listing its menu", [&] { m->plugin->SectionMenu(section.c_str(), &ctx, [](void* c, const TnMenuItem* i) {
             auto* x = static_cast<Ctx*>(c);
             if (i && i->id && i->label) x->out->push_back({*x->id, i->id, i->label, Str(i->badge)});
-        });
+        }); });
     }
     return out;
 }
@@ -491,7 +539,13 @@ bool PluginManager::VariantChosen(const std::string& pluginId, const std::string
     if (!m || !m->plugin->VariantChosen) return true;
     std::vector<char> buffer(32768, '\0');
     CopyOut(variant, buffer.data(), buffer.size());
-    if (!m->plugin->VariantChosen(profileId.c_str(), buffer.data(), buffer.size())) return false;
+    int start = 0;
+    std::string why;
+    if (!CallPlugin(pluginId, "choosing what to start with", [&] {
+            start = m->plugin->VariantChosen(profileId.c_str(), buffer.data(), buffer.size());
+        }, &why))
+        host_.ShowBanner(why, 6000);
+    if (!start) return false;
     buffer.back() = '\0';
     variant = buffer.data();
     return true;
@@ -503,10 +557,10 @@ std::vector<PluginManager::MenuItem> PluginManager::Variants(const std::string& 
     Module* m = LoadedModule(pluginId);
     if (!m || !m->plugin->Variants) return out;
     struct Ctx { std::vector<MenuItem>* out; const std::string* id; } ctx{&out, &pluginId};
-    m->plugin->Variants(profileId.c_str(), &ctx, [](void* c, const TnMenuItem* i) {
+    CallPlugin(pluginId, "listing what to start with", [&] { m->plugin->Variants(profileId.c_str(), &ctx, [](void* c, const TnMenuItem* i) {
         auto* x = static_cast<Ctx*>(c);
         if (i && i->id && i->label) x->out->push_back({*x->id, i->id, i->label, Str(i->badge)});
-    });
+    }); });
     return out;
 }
 
@@ -515,16 +569,19 @@ std::vector<PluginManager::Command> PluginManager::Commands() const {
     for (const auto& [id, m] : modules_) {
         if (!m->plugin->Commands) continue;
         struct Ctx { std::vector<Command>* out; const std::string* id; } ctx{&out, &id};
-        m->plugin->Commands(&ctx, [](void* c, const TnCommand* k) {
+        CallPlugin(id, "listing its commands", [&] { m->plugin->Commands(&ctx, [](void* c, const TnCommand* k) {
             auto* x = static_cast<Ctx*>(c);
             if (k && k->id && k->label) x->out->push_back({*x->id, k->id, k->label, Str(k->shortcut)});
-        });
+        }); });
     }
     return out;
 }
 
 void PluginManager::MenuItemChosen(const std::string& pluginId, const std::string& itemId) {
-    if (Module* m = LoadedModule(pluginId); m && m->plugin->MenuItemChosen) m->plugin->MenuItemChosen(itemId.c_str());
+    std::string why;
+    if (Module* m = LoadedModule(pluginId); m && m->plugin->MenuItemChosen &&
+        !CallPlugin(pluginId, "doing what was chosen in its menu", [&] { m->plugin->MenuItemChosen(itemId.c_str()); }, &why))
+        host_.ShowBanner(why, 6000);
 }
 
 bool PluginManager::RunCommand(const std::string& action) {
@@ -532,7 +589,9 @@ bool PluginManager::RunCommand(const std::string& action) {
     if (dot == std::string::npos) return false;
     Module* m = LoadedModule(action.substr(0, dot));
     if (!m || !m->plugin->RunCommand) return false;
-    m->plugin->RunCommand(action.substr(dot + 1).c_str());
+    std::string why;
+    if (!CallPlugin(action.substr(0, dot), "running a command", [&] { m->plugin->RunCommand(action.substr(dot + 1).c_str()); }, &why))
+        host_.ShowBanner(why, 6000);
     return true;
 }
 
@@ -548,7 +607,12 @@ bool PluginManager::InvokePluginAction(const std::string& pluginId, const std::s
         return false;
     }
     char errBuf[512] = {};
-    if (m->plugin->HandleAction(actionId.c_str(), payload.c_str(), errBuf, sizeof(errBuf))) return true;
+    int handled = 0;
+    if (!CallPlugin(pluginId, "handling an action", [&] {
+            handled = m->plugin->HandleAction(actionId.c_str(), payload.c_str(), errBuf, sizeof(errBuf));
+        }, &error))
+        return false;
+    if (handled) return true;
     error = errBuf[0] ? errBuf : ("The " + pluginId + " plugin couldn't handle " + actionId + ".");
     return false;
 }
@@ -560,12 +624,13 @@ bool PluginManager::SearchFiles(const std::string& query, unsigned maxResults,
         if (!m || !m->plugin || !m->plugin->SearchFiles) continue;
         std::vector<std::pair<std::string, bool>> found;
         char name[128] = {};
-        const int answered = m->plugin->SearchFiles(
+        int answered = 0;
+        CallPlugin(id, "searching for files", [&] { answered = m->plugin->SearchFiles(
             query.c_str(), maxResults, &found,
             [](void* c, const char* path, int isFolder) {
                 if (path && *path) static_cast<std::vector<std::pair<std::string, bool>>*>(c)->push_back({path, isFolder != 0});
             },
-            name, sizeof(name));
+            name, sizeof(name)); });
         if (!answered) continue;
         if (found.size() > maxResults) found.resize(maxResults);
         matches = std::move(found);
@@ -580,7 +645,11 @@ std::string PluginManager::SearchProvider() const {
         Module* m = mod.get();
         if (!m || !m->plugin || !m->plugin->SearchFiles) continue;
         char name[128] = {};
-        if (m->plugin->SearchFiles("", 0, nullptr, [](void*, const char*, int) {}, name, sizeof(name))) {
+        int answered = 0;
+        CallPlugin(id, "searching for files", [&] {
+            answered = m->plugin->SearchFiles("", 0, nullptr, [](void*, const char*, int) {}, name, sizeof(name));
+        });
+        if (answered) {
             return name[0] ? std::string(name) : (m->plugin->name ? std::string(m->plugin->name) : id);
         }
     }
@@ -588,7 +657,10 @@ std::string PluginManager::SearchProvider() const {
 }
 
 void PluginManager::ShowSettings(const std::string& pluginId, HWND owner) {
-    if (Module* m = LoadedModule(pluginId); m && m->plugin->ShowSettings) m->plugin->ShowSettings(owner);
+    std::string why;
+    if (Module* m = LoadedModule(pluginId); m && m->plugin->ShowSettings &&
+        !CallPlugin(pluginId, "showing its settings", [&] { m->plugin->ShowSettings(owner); }, &why))
+        host_.ShowBanner(why, 6000);
 }
 
 bool PluginManager::GetSettingsTab(const std::string& pluginId, SettingsTab& out) const {
@@ -606,7 +678,7 @@ bool PluginManager::GetSettingsTab(const std::string& pluginId, SettingsTab& out
             SettingsTab* out;
             bool* provided;
         } ctx{&out, &provided};
-        m->plugin->GetSettingsTab(&ctx, [](void* c, const TnSettingsTab* t) {
+        CallPlugin(pluginId, "describing its settings", [&] { m->plugin->GetSettingsTab(&ctx, [](void* c, const TnSettingsTab* t) {
             auto* x = static_cast<Ctx*>(c);
             if (!t) return;
             *x->provided = true;
@@ -629,7 +701,7 @@ bool PluginManager::GetSettingsTab(const std::string& pluginId, SettingsTab& out
                     if (id && *id && lbl && *lbl) x->out->actions.push_back({id, lbl});
                 }
             }
-        });
+        }); });
     }
     if (!provided) {
         if (entry && !entry->version.empty()) out.items.push_back({"Version", entry->version});
@@ -655,27 +727,34 @@ bool PluginManager::RunSettingsAction(const std::string& pluginId, const std::st
     Module* m = LoadedModule(pluginId);
     if (!m || !m->plugin || actionId.empty()) return false;
     if (actionId == "_openSettings" && m->plugin->ShowSettings) {
-        m->plugin->ShowSettings(owner);
+        ShowSettings(pluginId, owner);
         return true;
     }
-    if (m->plugin->RunSettingsAction) return m->plugin->RunSettingsAction(actionId.c_str(), owner) != 0;
-    return false;
+    int refresh = 0;
+    std::string why;
+    if (m->plugin->RunSettingsAction &&
+        !CallPlugin(pluginId, "changing its settings", [&] { refresh = m->plugin->RunSettingsAction(actionId.c_str(), owner); }, &why))
+        host_.ShowBanner(why, 6000);
+    return refresh != 0;
 }
 
 void PluginManager::BarMarkClicked(const std::string& pluginId, const std::string& markId) {
-    if (Module* m = LoadedModule(pluginId); m && m->plugin->BarMarkClicked) m->plugin->BarMarkClicked(markId.c_str());
+    std::string why;
+    if (Module* m = LoadedModule(pluginId); m && m->plugin->BarMarkClicked &&
+        !CallPlugin(pluginId, "opening what its mark stands for", [&] { m->plugin->BarMarkClicked(markId.c_str()); }, &why))
+        host_.ShowBanner(why, 6000);
 }
 
 std::vector<std::pair<std::string, std::string>> PluginManager::ListSecrets() const {
     std::vector<std::pair<std::string, std::string>> all;
     for (const auto& [id, m] : modules_) {
         if (!m || !m->plugin || !m->plugin->ListSecrets) continue;
-        m->plugin->ListSecrets(&all, [](void* c, const char* ref, const char* label) {
+        CallPlugin(id, "listing passwords", [&] { m->plugin->ListSecrets(&all, [](void* c, const char* ref, const char* label) {
             CredentialRef parsed;
             // Only references a host can be given.
             if (ref && ParseCredentialRef(ref, parsed))
                 static_cast<std::vector<std::pair<std::string, std::string>>*>(c)->push_back({ref, label && *label ? label : ref});
-        });
+        }); });
     }
     return all;
 }
@@ -696,16 +775,18 @@ bool PluginManager::ReadSavedPassword(const std::string& ref, const std::string&
     for (const auto& [id, m] : modules_) {
         if (!m || !m->plugin || !m->plugin->ReadSecret) continue;
         char problem[512] = {};
-        const int answer = m->plugin->ReadSecret(
+        int answer = 0;
+        std::string failure;
+        CallPlugin(id, "reading a password", [&] { answer = m->plugin->ReadSecret(
             ref.c_str(), purpose.c_str(), owner, &secret,
             [](void* c, const char* s, size_t n) {
                 if (s) static_cast<std::string*>(c)->assign(s, n);
             },
-            problem, sizeof(problem));
+            problem, sizeof(problem)); }, &failure);
         if (answer < 0) continue;
         if (answer > 0 && !secret.empty()) return true;
         WipeString(secret);
-        why = problem[0] ? problem : "The password " + ref + " couldn't be read.";
+        why = !failure.empty() ? failure : problem[0] ? problem : "The password " + ref + " couldn't be read.";
         return false;
     }
     why = "The password " + ref + " is a password manager's: the Password Managers plugin, which reads it, isn't loaded.";
@@ -719,10 +800,10 @@ std::vector<std::pair<std::string, std::string>> PluginManager::ListSaveTargets(
     };
     for (const auto& [id, m] : modules_) {
         if (!m || !m->plugin || !m->plugin->ListSaveTargets) continue;
-        m->plugin->ListSaveTargets(&targets, [](void* c, const char* tid, const char* label) {
+        CallPlugin(id, "listing where passwords can be saved", [&] { m->plugin->ListSaveTargets(&targets, [](void* c, const char* tid, const char* label) {
             if (tid && *tid && label && *label)
                 static_cast<std::vector<std::pair<std::string, std::string>>*>(c)->push_back({tid, label});
-        });
+        }); });
     }
     return targets;
 }
@@ -747,14 +828,18 @@ bool PluginManager::SaveSecretToTarget(const std::string& targetId, const std::s
         if (!m || !m->plugin || !m->plugin->SaveSecret) continue;
         char refBuf[1024] = {};
         char errBuf[512] = {};
-        const int answer = m->plugin->SaveSecret(targetId.c_str(), title.c_str(), username.c_str(), secret.c_str(),
-                                                 owner, refBuf, sizeof(refBuf), errBuf, sizeof(errBuf));
+        int answer = 0;
+        std::string failure;
+        CallPlugin(id, "saving a password", [&] {
+            answer = m->plugin->SaveSecret(targetId.c_str(), title.c_str(), username.c_str(), secret.c_str(), owner, refBuf,
+                                           sizeof(refBuf), errBuf, sizeof(errBuf));
+        }, &failure);
         if (answer < 0) continue;
         if (answer > 0 && refBuf[0]) {
             refOut = refBuf;
             return true;
         }
-        why = errBuf[0] ? errBuf : "Couldn't save the credential into that password manager.";
+        why = !failure.empty() ? failure : errBuf[0] ? errBuf : "Couldn't save the credential into that password manager.";
         return false;
     }
     why = "That credential manager isn't available.";
@@ -908,7 +993,7 @@ struct SavedPasswordBox {
                    kNoId, SS_LEFT, 10, 86, 256, 16);
             st.Add(kButton, L"Save", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 154, 104, 54, 15);
             st.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 212, 104, 54, 15);
-            if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), st.get(), hwnd, SaveSecretBox::Proc,
+            if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), st.get(), hwnd, GuardedDialogProc<SaveSecretBox::Proc>,
                                         reinterpret_cast<LPARAM>(&saveBox)) == IDOK &&
                 !saveBox.savedRef.empty()) {
                 auto it = std::find_if(self->items.begin(), self->items.end(),
@@ -959,7 +1044,7 @@ bool PluginManager::ChooseSavedPassword(HWND owner, std::string& ref) const {
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 234, 168, 54, 15);
     box.managers = managers;
     if (!owner) owner = host_.MainWindow();
-    const INT_PTR answer = DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, SavedPasswordBox::Proc,
+    const INT_PTR answer = DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<SavedPasswordBox::Proc>,
                                                    reinterpret_cast<LPARAM>(&box));
     if (answer != IDOK || box.chosen.empty()) return false;
     ref = box.chosen;
@@ -968,7 +1053,7 @@ bool PluginManager::ChooseSavedPassword(HWND owner, std::string& ref) const {
 
 void PluginManager::SettingsChanged() {
     for (const auto& [id, m] : modules_)
-        if (m->plugin->SettingsChanged) m->plugin->SettingsChanged();
+        if (m->plugin->SettingsChanged) CallPlugin(id, "reading its settings again", [&] { m->plugin->SettingsChanged(); });
 }
 
 std::unique_ptr<ISession> PluginManager::CreateSession(const Profile& profile,

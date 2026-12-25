@@ -1,4 +1,5 @@
 #include "Tunnels.h"
+#include "ErrorLog.h"
 
 #include <algorithm>
 #include <cctype>
@@ -194,12 +195,12 @@ bool TunnelManager::Launch(Entry& e) {
         std::string pending;
         char buf[4096];
         DWORD got = 0;
-        while (ReadFile(readEnd, buf, sizeof(buf), &got, nullptr) && got > 0) {
+        while (ReadFile(readEnd, buf, sizeof(buf), &got, nullptr) && got > 0) Guarded("Reading ssh's messages", [&] {
             pending.append(buf, got);
             std::vector<std::string> lines;
             for (size_t nl; (nl = pending.find('\n')) != std::string::npos; pending.erase(0, nl + 1))
                 lines.push_back(pending.substr(0, nl));
-            if (lines.empty()) continue;
+            if (lines.empty()) return;
             {
                 std::lock_guard<std::mutex> lock(channel->mutex);
                 channel->lines.insert(channel->lines.end(), lines.begin(), lines.end());
@@ -208,7 +209,7 @@ bool TunnelManager::Launch(Entry& e) {
                                          channel->lines.end() - static_cast<std::ptrdiff_t>(kMaxLines));
             }
             if (wake) wake();
-        }
+        });
         CloseHandle(readEnd);
         {
             std::lock_guard<std::mutex> lock(channel->mutex);

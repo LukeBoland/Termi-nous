@@ -41,7 +41,7 @@ void SaveSettings(const TftpSettings& s) {
     j.set("allowUploads", s.allowUploads);
     j.set("allowOverwrite", s.allowOverwrite);
     std::string error;
-    if (!plugin::SaveSetting("tftp", j, &error)) plugin::Banner("The TFTP settings couldn't be saved: " + error);
+    if (!plugin::SaveSetting("tftp", j, &error)) plugin::ErrorBanner("The TFTP settings couldn't be saved: " + error);
 }
 
 // What the server is doing now: the mark on the tab bar, the window, and banners for transfers that ended.
@@ -59,6 +59,7 @@ void Poll(WPARAM, LPARAM) {
     for (const TftpTransfer& t : g->server->Transfers()) {
         if (t.state == TftpTransfer::Running || g->told[t.id]) continue;
         g->told[t.id] = true;
+        if (t.state == TftpTransfer::Failed) LogError("TFTP: " + t.file + " for " + t.peer, t.message);
         if (watching) continue;
         const std::string what = t.upload ? "received " + t.file + " from " + t.peer : "sent " + t.file + " to " + t.peer;
         plugin::Banner(t.state == TftpTransfer::Done ? "TFTP: " + what

@@ -5,6 +5,7 @@
 #include <sstream>
 
 #include "AppWindow.h"
+#include "ErrorLog.h"
 #include "FindFiles.h"
 #include "Theme.h"
 #include "Timezone.h"
@@ -626,7 +627,7 @@ bool AppWindow::SetPluginLoaded(const std::string& id, bool loaded, std::string&
     Json list = Json::MakeArray();
     for (const auto& d : disabled) list.push(d);
     std::string saveError;
-    if (!UpdateSettingsFile({{"disabledPlugins", list}}, &saveError)) ShowStatusBanner("Couldn't save which plugins are loaded: " + saveError, 5000);
+    if (!UpdateSettingsFile({{"disabledPlugins", list}}, &saveError)) ShowErrorBanner("Couldn't save which plugins are loaded: " + saveError, 5000);
     settings_.disabledPlugins = disabled;
     return true;
 }

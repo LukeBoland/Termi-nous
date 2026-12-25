@@ -423,7 +423,7 @@ void SaveSettings() {
     }
     j.set("wsl", wsl);
     std::string error;
-    if (!plugin::SaveSetting("python", j, &error)) plugin::Banner("Couldn't save what was found in WSL: " + error, 6000);
+    if (!plugin::SaveSetting("python", j, &error)) plugin::ErrorBanner("Couldn't save what was found in WSL: " + error, 6000);
 }
 
 void ScanWsl() {
@@ -442,15 +442,17 @@ void ScanWsl() {
     g_scanProblems.clear();
     g_scanJob = plugin::MakeKillJob();
     g_scanner = std::thread([distros] {
-        for (const std::string& d : distros) {
-            std::string output;
-            const std::wstring cmd = L"wsl.exe -d " + Utf8ToWide(d) + L" -- sh -lc '" + Utf8ToWide(python::WslProbeCommand()) + L"'";
-            if (!plugin::RunAndRead(cmd, 60000, output, g_scanJob)) {
-                g_scanProblems.push_back(d);
-                continue;
+        Guarded("Looking for Python in WSL", [&] {
+            for (const std::string& d : distros) {
+                std::string output;
+                const std::wstring cmd = L"wsl.exe -d " + Utf8ToWide(d) + L" -- sh -lc '" + Utf8ToWide(python::WslProbeCommand()) + L"'";
+                if (!plugin::RunAndRead(cmd, 60000, output, g_scanJob)) {
+                    g_scanProblems.push_back(d);
+                    continue;
+                }
+                g_scanned[d] = python::ParseWslProbe(output);
             }
-            g_scanned[d] = python::ParseWslProbe(output);
-        }
+        });
         g_mailbox.Post(kScanDone);
     });
     if (plugin::Host()) plugin::Host()->ContributionsChanged(plugin::Host()->host, "python");

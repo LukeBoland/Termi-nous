@@ -1,4 +1,5 @@
 #include "SerialSession.h"
+#include "ErrorLog.h"
 
 #include <algorithm>
 #include <chrono>
@@ -21,7 +22,7 @@ bool SerialSession::Open(std::string& error) {
     DCB dcb{};
     dcb.DCBlength = sizeof(dcb);
     if (!GetCommState(comm_, &dcb)) {
-        error = "GetCommState failed on " + cfg_.port;
+        error = cfg_.port + " didn't answer as a serial port should: " + WideToUtf8(LastErrorMessage());
         CloseHandle(comm_);
         comm_ = INVALID_HANDLE_VALUE;
         return false;
@@ -40,7 +41,9 @@ bool SerialSession::Open(std::string& error) {
     dcb.fDtrControl = cfg_.flowControl == "dtrdsr" ? DTR_CONTROL_HANDSHAKE : DTR_CONTROL_ENABLE;
     dcb.fOutX = dcb.fInX = cfg_.flowControl == "xonxoff";
     if (!SetCommState(comm_, &dcb)) {
-        error = "SetCommState failed on " + cfg_.port;
+        error = cfg_.port + " didn't accept these settings (" + std::to_string(cfg_.baudRate) + " baud, " +
+                std::to_string(cfg_.dataBits) + " data bits, parity " + cfg_.parity + ", " + cfg_.stopBits +
+                " stop bits): " + WideToUtf8(LastErrorMessage());
         CloseHandle(comm_);
         comm_ = INVALID_HANDLE_VALUE;
         return false;
@@ -51,7 +54,7 @@ bool SerialSession::Open(std::string& error) {
     to.WriteTotalTimeoutMultiplier = 10;
     to.WriteTotalTimeoutConstant = 50;
     if (!SetCommTimeouts(comm_, &to)) {  // without them a read could wait for ever
-        error = "SetCommTimeouts failed on " + cfg_.port;
+        error = cfg_.port + " didn't accept time limits: " + WideToUtf8(LastErrorMessage());
         CloseHandle(comm_);
         comm_ = INVALID_HANDLE_VALUE;
         return false;
@@ -118,14 +121,26 @@ void SerialSession::Close() {
 
 void SerialSession::ReaderLoop() {
     char buf[1024];
+    std::string why;
     while (alive_) {
         DWORD n = 0;
-        if (!ReadFile(comm_, buf, sizeof(buf), &n, nullptr)) break;  // closed, or the device went away
-        if (n > 0 && onData_) onData_(buf, n);
+        if (!ReadFile(comm_, buf, sizeof(buf), &n, nullptr)) {  // closed, or the device went away
+            const DWORD error = GetLastError();
+            Guarded("Reading a serial port", [&] { why = WideToUtf8(LastErrorMessage(error)); });
+            break;
+        }
+        if (n > 0 && onData_) Guarded("Showing what a serial port sent", [&] { onData_(buf, n); });
     }
     alive_ = false;
     // Only when it ended by itself, such as the device being unplugged.
-    if (!closing_ && onExit_) onExit_(0);
+    if (!closing_) {
+        Guarded("Telling about a serial port", [&] {
+            LogError(cfg_.port + " stopped", why);
+            const std::string text = "\r\n\x1b[91m[" + cfg_.port + " stopped: " + why + " Was the device unplugged?]\x1b[0m\r\n";
+            if (onData_) onData_(text.data(), text.size());
+        });
+        if (onExit_) onExit_(1);
+    }
     reading_ = false;
 }
 

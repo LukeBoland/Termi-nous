@@ -11,6 +11,7 @@
 #include "DialogKit.h"
 #include "Timezone.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 namespace tn::wc {
 
@@ -55,7 +56,7 @@ struct PageEditor {
               10, 118, 246, 9);
         t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 144, 136, 54, 15);
         t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 202, 136, 54, 15);
-        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
+        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<Proc>,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
 
@@ -267,7 +268,7 @@ bool EditWebConsoles(HWND owner, std::vector<WebConsole>& pages, bool& acceptLoc
           kIdAcceptLocalNetwork, WS_TABSTOP | BS_AUTOCHECKBOX | BS_MULTILINE, 8, 173, 314, 11);
     t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 210, 194, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 268, 194, 54, 15);
-    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, ListDialog::Proc,
+    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<ListDialog::Proc>,
                                 reinterpret_cast<LPARAM>(&d)) != IDOK)
         return false;
     pages = std::move(d.pages);
@@ -283,7 +284,7 @@ bool AskWebConsoleUrl(HWND owner, std::string& url) {
     t.Add(kEditBox, L"", kIdQuickUrl, WS_TABSTOP | ES_AUTOHSCROLL, 10, 20, 230, 13, WS_EX_CLIENTEDGE);
     t.Add(kButton, L"Open", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 128, 46, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 186, 46, 54, 15);
-    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, UrlBox::Proc,
+    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<UrlBox::Proc>,
                                 reinterpret_cast<LPARAM>(&box)) != IDOK)
         return false;
     url = std::move(box.url);

@@ -16,6 +16,7 @@
 #include "PluginIcons.h"
 #include "SecretVault.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 // Themed controls.
 #pragma comment(lib, "comctl32.lib")
@@ -249,7 +250,7 @@ struct AskPassBox {
                   18, 224, 104);
             t.Add(kButton, L"Use", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 120, 128, 54, 15);
             t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 178, 128, 54, 15);
-            if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), hwnd, SavedPicker::Proc,
+            if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), hwnd, GuardedDialogProc<SavedPicker::Proc>,
                                         reinterpret_cast<LPARAM>(&picker)) == IDOK &&
                 self->UseSaved(hwnd, picker.chosen))
                 EndDialog(hwnd, IDOK);
@@ -308,7 +309,7 @@ int AnswerFromBroker(const std::string& ref) {
     AskPassBox box;
     box.broker = EnvironmentValue(L"TERMINOUS_ASKPASS_BROKER");
     WNDCLASSW wc{};
-    wc.lpfnWndProc = DirectAskPassProc;
+    wc.lpfnWndProc = GuardedWindowProc<DirectAskPassProc>;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = L"TermiNousAskPassDirect";
     RegisterClassW(&wc);
@@ -363,7 +364,7 @@ int RunAskPass(const std::wstring& prompt) {
     t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 158, 90, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 216, 90, 54, 15);
     const INT_PTR result =
-        DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), nullptr, AskPassBox::Proc, reinterpret_cast<LPARAM>(&box));
+        DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), nullptr, GuardedDialogProc<AskPassBox::Proc>, reinterpret_cast<LPARAM>(&box));
     if (result != IDOK) {
         // ssh takes no answer as a refusal; for a yes or no question, say so.
         if (box.kind == AskPassBox::YesNoAnswer) box.answer = L"no";
@@ -388,7 +389,7 @@ bool AskForText(HWND owner, const std::wstring& title, const std::wstring& promp
     t.Add(kEditBox, L"", kIdName, WS_TABSTOP | ES_AUTOHSCROLL, 10, 22, 212, 13, WS_EX_CLIENTEDGE);
     t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 51, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 51, 54, 15);
-    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, TextPrompt::Proc,
+    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<TextPrompt::Proc>,
                                 reinterpret_cast<LPARAM>(&p)) != IDOK)
         return false;
     value = p.value;
@@ -416,7 +417,7 @@ void SettingsDialog::Show(HMONITOR monitor, Page page, const DialogSettings& ini
               7, 7, 134, 288, WS_EX_CLIENTEDGE);
         t.Add(kButton, L"Save", IDOK, WS_TABSTOP | WS_GROUP | BS_DEFPUSHBUTTON, 357, 302, 54, 15);
         t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 415, 302, 54, 15);
-        CreateDialogIndirectParamW(GetModuleHandleW(nullptr), t.get(), nullptr, DialogProc,
+        CreateDialogIndirectParamW(GetModuleHandleW(nullptr), t.get(), nullptr, GuardedDialogProc<DialogProc>,
                                    reinterpret_cast<LPARAM>(this));
         if (!hwnd_) return;
     } else {
@@ -653,7 +654,7 @@ void SettingsDialog::OnInit() {
 
     const DLGTEMPLATE* templates[] = {general.get(), keys.get(), plugins.get(), about.get(), plugPage.get()};
     for (int i = 0; i < kChildPageCount; ++i) {
-        pages_[i] = CreateDialogIndirectParamW(GetModuleHandleW(nullptr), templates[i], hwnd_, DialogProc,
+        pages_[i] = CreateDialogIndirectParamW(GetModuleHandleW(nullptr), templates[i], hwnd_, GuardedDialogProc<DialogProc>,
                                                reinterpret_cast<LPARAM>(this));
         SetWindowPos(pages_[i], HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
@@ -759,13 +760,13 @@ void SettingsDialog::OnInit() {
     SetColumns(Item(kIdShortcuts), {{L"Action", 62}, {L"Shortcut", 38}});
     SendMessageW(Item(kIdShortcutFilter), EM_SETCUEBANNER, TRUE,
                  reinterpret_cast<LPARAM>(L"Filter shortcuts by action or key..."));
-    SetWindowSubclass(Item(kIdShortcutFilter), FilterProc, 2, reinterpret_cast<DWORD_PTR>(this));
+    SetWindowSubclass(Item(kIdShortcutFilter), GuardedSubclassProc<FilterProc>, 2, reinterpret_cast<DWORD_PTR>(this));
     shortcuts_ = {{kRowPanel, "Show or hide the terminal (in any program)"},
                   {kRowSettings, "Settings (in any program)"},
                   {kRowTabs, "Tabs (in any program)"}};
     for (const auto& info : ShortcutList()) shortcuts_.push_back({info.action, info.label});
     shortcutFilter_.clear();
-    SetWindowSubclass(Item(kIdCapture), CaptureProc, 1, reinterpret_cast<DWORD_PTR>(this));
+    SetWindowSubclass(Item(kIdCapture), GuardedSubclassProc<CaptureProc>, 1, reinterpret_cast<DWORD_PTR>(this));
     FillShortcuts();
 
     RebuildPluginTabs();
@@ -1209,7 +1210,7 @@ LRESULT CALLBACK SettingsDialog::CaptureProc(HWND hwnd, UINT msg, WPARAM wParam,
         case WM_SYSCHAR:
             return 0;
         case WM_NCDESTROY:
-            RemoveWindowSubclass(hwnd, CaptureProc, id);
+            RemoveWindowSubclass(hwnd, GuardedSubclassProc<CaptureProc>, id);
             break;
     }
     return DefSubclassProc(hwnd, msg, wParam, lParam);
@@ -1230,7 +1231,7 @@ LRESULT CALLBACK SettingsDialog::FilterProc(HWND hwnd, UINT msg, WPARAM wParam, 
             }
             break;
         case WM_NCDESTROY:
-            RemoveWindowSubclass(hwnd, FilterProc, id);
+            RemoveWindowSubclass(hwnd, GuardedSubclassProc<FilterProc>, id);
             break;
     }
     return DefSubclassProc(hwnd, msg, wParam, lParam);

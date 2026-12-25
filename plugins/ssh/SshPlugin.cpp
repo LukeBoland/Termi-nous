@@ -105,7 +105,7 @@ void Reload(bool tell) {
     g_configHosts = ReadConfigHosts();
     g_configReadAt = GetTickCount64();
     if (g_tunnels) g_tunnels->Configure(g_settings.tunnels, g_settings.hosts);
-    if (tell && !warnings.empty()) plugin::Banner(warnings.front(), 6000);
+    if (tell) plugin::Warn(warnings);
 }
 
 // Shows what the tunnels have to say, and updates the menu when one of them changes state.
@@ -113,6 +113,8 @@ void Poll() {
     RereadConfigHosts();
     if (!g_tunnels) return;
     const std::vector<std::string> news = g_tunnels->Poll();
+    for (const std::string& n : news)
+        if (n.find(" is open: ") == std::string::npos) LogError(n, "");
     if (news.size() == 1) plugin::Banner(news.front(), 6000);
     else if (news.size() > 1)
         plugin::Banner(news.front() + " (" + std::to_string(news.size() - 1) + " more in the SSH menu)", 8000);
@@ -132,7 +134,7 @@ void EditSettings(HWND owner, SshDialogStart start) {
     std::string error;
     if (!plugin::SaveSetting("hosts", HostsToJson(edited.hosts, plugin::Setting("hosts")), &error) ||
         !plugin::SaveSetting("tunnels", tunnels, &error)) {
-        plugin::Banner("The SSH hosts and tunnels couldn't be saved: " + error, 6000);
+        plugin::ErrorBanner("The SSH hosts and tunnels couldn't be saved: " + error, 6000);
         return;
     }
     g_settings = edited;
@@ -169,10 +171,10 @@ void ToggleTunnel(size_t i) {
         plugin::Banner("Tunnel " + name + " stopped", 4000);
     } else {
         g_tunnels->Start(i);
-        plugin::Banner(g_tunnels->state(i) == TunnelState::Failed
-                           ? "Tunnel " + name + " couldn't start. " + g_tunnels->message(i)
-                           : "Opening tunnel " + name + "...",
-                       5000);
+        if (g_tunnels->state(i) == TunnelState::Failed)
+            plugin::ErrorBanner("Tunnel " + name + " couldn't start. " + g_tunnels->message(i), 5000);
+        else
+            plugin::Banner("Opening tunnel " + name + "...", 5000);
     }
     Poll();
 }
@@ -197,9 +199,9 @@ int Load(const TnHostApi* host, char* error, size_t errorSize) {
     // Tunnels run in the background, whether or not their host has a tab open.
     g_tunnels = std::make_unique<TunnelManager>([] { g_mailbox.Post(kWakeTunnels); });
     Reload(true);
-    SetTimer(g_mailbox.hwnd(), kTimerPoll, 1000, [](HWND, UINT, UINT_PTR, DWORD) { Poll(); });
+    SetTimer(g_mailbox.hwnd(), kTimerPoll, 1000, [](HWND, UINT, UINT_PTR, DWORD) { Guarded("Looking after the tunnels", Poll); });
     // The files sidebar follows the session in use, and the folder its shell is in.
-    SetTimer(g_mailbox.hwnd(), kTimerFiles, 200, [](HWND, UINT, UINT_PTR, DWORD) { files::Tick(); });
+    SetTimer(g_mailbox.hwnd(), kTimerFiles, 200, [](HWND, UINT, UINT_PTR, DWORD) { Guarded("The files sidebar", files::Tick); });
     return 1;
 }
 

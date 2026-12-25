@@ -12,6 +12,7 @@
 #include <ctime>
 
 #include "Utf.h"
+#include "GuardedProc.h"
 
 #pragma comment(lib, "iphlpapi.lib")
 
@@ -118,7 +119,7 @@ void TftpWindow::Show(HMONITOR monitor, TftpServer& server, const TftpSettings& 
           WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 124, 364, 110);
     t.Add(kButton, L"&Clear finished", kIdClear, WS_TABSTOP | BS_PUSHBUTTON, 8, 240, 60, 15);
     t.Add(kButton, L"Close", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 318, 240, 54, 15);
-    CreateDialogIndirectParamW(GetModuleHandleW(nullptr), t.get(), nullptr, Proc, reinterpret_cast<LPARAM>(this));
+    CreateDialogIndirectParamW(GetModuleHandleW(nullptr), t.get(), nullptr, GuardedDialogProc<Proc>, reinterpret_cast<LPARAM>(this));
     if (!hwnd_) return;
     ShowWindow(hwnd_, SW_SHOWNORMAL);
     SetForegroundWindow(hwnd_);

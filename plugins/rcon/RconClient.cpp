@@ -1,4 +1,7 @@
 #include "RconClient.h"
+#include "Utf.h"
+#include "ErrorLog.h"
+#include "Win32Common.h"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -26,11 +29,15 @@ constexpr int kConnectSeconds = 10;  // for each of the host's addresses
 constexpr int kSignInSeconds = 15;
 
 // connect() with a time limit, given up early when the pane is closed. The socket is blocking again afterwards.
-bool ConnectWithin(SOCKET s, const sockaddr* addr, int len, int seconds, const std::atomic<bool>& stopping) {
+// `error` gets Windows' reason if it can't.
+bool ConnectWithin(SOCKET s, const sockaddr* addr, int len, int seconds, const std::atomic<bool>& stopping, int& error) {
     u_long nonBlocking = 1;
+    error = WSAETIMEDOUT;
     if (ioctlsocket(s, FIONBIO, &nonBlocking) != 0) return false;
     bool ok = connect(s, addr, len) == 0;
-    if (!ok && WSAGetLastError() == WSAEWOULDBLOCK) {
+    if (!ok && WSAGetLastError() != WSAEWOULDBLOCK) {
+        error = WSAGetLastError();
+    } else if (!ok) {
         for (int slice = 0; slice < seconds * 4 && !stopping; ++slice) {
             fd_set writable, failed;
             FD_ZERO(&writable);
@@ -39,7 +46,11 @@ bool ConnectWithin(SOCKET s, const sockaddr* addr, int len, int seconds, const s
             FD_SET(s, &failed);
             timeval tv{0, 250000};
             const int n = select(0, nullptr, &writable, &failed, &tv);
-            if (n < 0 || FD_ISSET(s, &failed)) break;
+            if (n < 0 || FD_ISSET(s, &failed)) {
+                int size = sizeof(error);
+                getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &size);
+                break;
+            }
             if (n > 0 && FD_ISSET(s, &writable)) {
                 ok = true;
                 break;
@@ -67,7 +78,13 @@ RconClient::RconClient(RconServer server, std::string password, OnOutput onOutpu
 RconClient::~RconClient() { Close(); }
 
 void RconClient::Start() {
-    thread_ = std::thread([this] { Run(); });
+    thread_ = std::thread([this] {
+        std::string why;
+        if (Guarded("An RCON session", [&] { Run(); }, &why) || stopping_) return;
+        CloseSocket();
+        Guarded("Telling about an error", [&] { EmitError("The session ended because of an unexpected error: " + why); });
+        if (onExit_) onExit_(1);
+    });
 }
 
 void RconClient::CloseSocket() {
@@ -92,6 +109,12 @@ void RconClient::Close() {
 
 void RconClient::Emit(const std::string& text) {
     if (!stopping_ && onOutput_ && !text.empty()) onOutput_(text.data(), text.size());
+}
+
+void RconClient::EmitError(const std::string& text) {
+    if (stopping_) return;  // closed here meanwhile: not an error
+    LogError("RCON to " + server_.name + " (" + server_.host + ":" + std::to_string(server_.port) + ")", text);
+    Emit("\x1b[91m" + text + "\x1b[0m\r\n");
 }
 
 void RconClient::EmitPrompt() {
@@ -121,7 +144,7 @@ void RconClient::SendCommand(const std::string& cmd) {
     const int32_t id = nextId_.fetch_add(1);
     const std::string pkt = EncodePacket(id, kExecCommand, cmd);
     if (!SendRaw(pkt)) {
-        Emit("\x1b[91mFailed to send command (connection closed).\x1b[0m\r\n");
+        EmitError("Failed to send command (connection closed).");
     }
 }
 
@@ -211,7 +234,7 @@ void RconClient::Write(const char* data, size_t size) {
 void RconClient::Run() {
     WSADATA wsa{};
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
-        Emit("\x1b[91mWinsock initialization failed.\x1b[0m\r\n");
+        EmitError("Windows' networking couldn't be started.");
         if (!stopping_ && onExit_) onExit_(1);
         return;
     }
@@ -226,17 +249,18 @@ void RconClient::Run() {
     const std::string portStr = std::to_string(server_.port);
     const int rc = getaddrinfo(host.c_str(), portStr.c_str(), &hints, &list);
     if (rc != 0 || !list) {
-        Emit("\x1b[91mCould not resolve host \"" + server_.host + "\".\x1b[0m\r\n");
+        EmitError("Could not resolve host \"" + server_.host + "\". Check its spelling, and this computer's connection.");
         WSACleanup();
         if (!stopping_ && onExit_) onExit_(1);
         return;
     }
 
     SOCKET s = INVALID_SOCKET;
+    int error = 0;
     for (addrinfo* a = list; a && !stopping_; a = a->ai_next) {
         s = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
         if (s == INVALID_SOCKET) continue;
-        if (ConnectWithin(s, a->ai_addr, static_cast<int>(a->ai_addrlen), kConnectSeconds, stopping_)) break;
+        if (ConnectWithin(s, a->ai_addr, static_cast<int>(a->ai_addrlen), kConnectSeconds, stopping_, error)) break;
         closesocket(s);
         s = INVALID_SOCKET;
     }
@@ -244,7 +268,8 @@ void RconClient::Run() {
 
     if (s == INVALID_SOCKET || stopping_) {
         if (s != INVALID_SOCKET) closesocket(s);
-        if (!stopping_) Emit("\x1b[91mCould not connect to " + server_.host + ":" + portStr + ".\x1b[0m\r\n");
+        EmitError("Could not connect to " + server_.host + ":" + portStr + ": " +
+                  WideToUtf8(LastErrorMessage(static_cast<DWORD>(error))));
         WSACleanup();
         if (!stopping_ && onExit_) onExit_(1);
         return;
@@ -262,7 +287,7 @@ void RconClient::Run() {
         password_.clear();
     }
     if (!SendRaw(authPkt)) {
-        Emit("\x1b[91mFailed to send RCON authentication.\x1b[0m\r\n");
+        EmitError("Failed to send RCON authentication: the server closed the connection.");
         CloseSocket();
         WSACleanup();
         if (!stopping_ && onExit_) onExit_(1);
@@ -279,15 +304,15 @@ void RconClient::Run() {
     while (!stopping_) {
         const int n = recv(s, buf, sizeof(buf), 0);
         if (n < 0 && !authed_ && !stopping_ && WSAGetLastError() == WSAETIMEDOUT) {
-            Emit("\x1b[91mThe server didn't answer the sign-in within " + std::to_string(kSignInSeconds) +
-                 " seconds. Check that the port is the RCON port.\x1b[0m\r\n");
+            EmitError("The server didn't answer the sign-in within " + std::to_string(kSignInSeconds) +
+                      " seconds. Check that the port is the RCON port.");
             exitCode = 1;
             break;
         }
         if (n <= 0) break;
         std::vector<Packet> packets;
         if (!decoder.Feed(buf, static_cast<size_t>(n), packets)) {
-            Emit("\x1b[91m" + decoder.error() + "\x1b[0m\r\n");
+            EmitError(decoder.error());
             exitCode = 1;
             break;
         }
@@ -296,7 +321,7 @@ void RconClient::Run() {
                 // Some servers send an empty RESPONSE_VALUE (0) before AUTH_RESPONSE (2).
                 if (p.type == kResponseValue && p.id != -1) continue;
                 if (p.id == -1) {
-                    Emit("\x1b[91mRCON authentication failed (wrong password).\x1b[0m\r\n");
+                    EmitError("RCON authentication failed (wrong password).");
                     exitCode = 1;
                     CloseSocket();
                     break;

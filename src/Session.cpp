@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "ErrorLog.h"
 #include "AuditLog.h"
 #include "SecretVault.h"
 #include "Timezone.h"
@@ -194,7 +195,7 @@ public:
         WipeWideBuffer(envBlock);
         DeleteProcThreadAttributeList(si.lpAttributeList);
         if (!ok) {
-            if (errorOut) *errorOut = "CreateProcessW failed (" + profile_.commandLine + "): " + WideToUtf8(LastErrorMessage());
+            if (errorOut) *errorOut = "Windows couldn't run \"" + profile_.commandLine + "\": " + WideToUtf8(LastErrorMessage());
             return false;
         }
         for (const std::string& miss : missingSecrets) {
@@ -284,7 +285,7 @@ private:
             DWORD n = 0;
             BOOL ok = ReadFile(outRead_, buf, sizeof(buf), &n, nullptr);
             if (!ok || n == 0) break;
-            if (onData_) onData_(buf, n);
+            if (onData_) Guarded("Reading what a session printed", [&] { onData_(buf, n); });
         }
         DWORD code = 0;
         if (pi_.hProcess) {
@@ -474,8 +475,8 @@ bool PaneSession::Start(HWND notifyHwnd, std::string* errorOut) {
         session_ = CreateElevatedSession(profile_.elevated, profile_.elevatedTarget, notifyHwnd, onData, onExit);
     } else if (profile_.type == ProfileType::Plugin) {
         if (!PluginSessions()) {
-            if (errorOut) *errorOut = "Its plugin isn't loaded.";
-            term_.Feed("\x1b[1;31m[Its plugin isn't loaded.]\x1b[0m\r\n");
+            if (errorOut) *errorOut = "Its plugin isn't loaded. Turn it on in Settings > Plugins.";
+            term_.Feed("\x1b[1;31m[Its plugin isn't loaded. Turn it on in Settings > Plugins.]\x1b[0m\r\n");
             exited_ = true;
             return false;
         }
@@ -576,7 +577,9 @@ bool PaneSession::DrainOutput(bool isActivePane, std::string* triggerAlertOut, s
         int64_t from = std::max(term_.firstLine(), prevEnd - 2);
         for (int64_t ln = from; ln < term_.endLine(); ++ln) {
             bool notify = false;
-            EvaluateTriggers(ln, &notify);
+            std::string problem;
+            EvaluateTriggers(ln, &notify, &problem);
+            if (!problem.empty()) *triggerAlertOut = problem;
             if (notify && triggerAlertOut->empty()) {
                 *triggerAlertOut = WideToUtf8(U32ToWide(term_.LineText(ln)));
             }
@@ -865,7 +868,7 @@ void PaneSession::GoToMatch(int64_t line, int col) {
         }
 }
 
-std::vector<TriggerHighlight> PaneSession::EvaluateTriggers(int64_t absLine, bool* notifyOut) const {
+std::vector<TriggerHighlight> PaneSession::EvaluateTriggers(int64_t absLine, bool* notifyOut, std::string* problem) const {
     std::vector<TriggerHighlight> out;
     if (triggers_.empty()) return out;
     // Matched in UTF-8, but drawn in cells: a byte's position isn't its column once the line has a character of more
@@ -875,19 +878,28 @@ std::vector<TriggerHighlight> PaneSession::EvaluateTriggers(int64_t absLine, boo
     if (utf8.empty()) return out;
     for (const auto& ct : triggers_) {
         if (!ct.valid) continue;
-        std::sregex_iterator it(utf8.begin(), utf8.end(), ct.regex), end;
-        for (; it != end; ++it) {
-            if (ct.spec.notify && notifyOut) *notifyOut = true;
-            if (ct.spec.hasColor) {
-                TriggerHighlight h;
-                const size_t start = static_cast<size_t>(it->position());
-                const size_t length = static_cast<size_t>(it->length());
-                if (length == 0 || start + length > cellOf.size()) continue;
-                h.col = cellOf[start];
-                h.length = cellEndOf[start + length - 1] - h.col;
-                h.color = ct.spec.color;
-                out.push_back(h);
+        try {
+            std::sregex_iterator it(utf8.begin(), utf8.end(), ct.regex), end;
+            for (; it != end; ++it) {
+                if (ct.spec.notify && notifyOut) *notifyOut = true;
+                if (ct.spec.hasColor) {
+                    TriggerHighlight h;
+                    const size_t start = static_cast<size_t>(it->position());
+                    const size_t length = static_cast<size_t>(it->length());
+                    if (length == 0 || start + length > cellOf.size()) continue;
+                    h.col = cellOf[start];
+                    h.length = cellEndOf[start + length - 1] - h.col;
+                    h.color = ct.spec.color;
+                    out.push_back(h);
+                }
             }
+        } catch (const std::regex_error& e) {
+            // Searching gives up by throwing when a pattern such as (a+)+$ would take for ever.
+            ct.valid = false;
+            const std::string why = "the pattern \"" + ct.spec.pattern + "\" is too complicated for a line of output, so it is off in this session. "
+                                    "Make it simpler in settings.json";
+            LogError("Trigger", why + " (" + e.what() + ")");
+            if (problem) *problem = why;
         }
     }
     return out;

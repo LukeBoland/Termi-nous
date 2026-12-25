@@ -2,6 +2,8 @@
 
 The Serial plugin opens sessions on the computer's serial ports: real COM ports, USB serial adapters and virtual ports. You save a configuration by name, with its speed, data bits, parity, stop bits, flow control, sending delays, local echo and what `Enter` sends. A configuration can use a fixed port, or ask which port to open each time. In a session you can send and receive files with XMODEM, YMODEM and ZMODEM, and show the bytes that arrive in hex.
 
+New to it? [HELP.MD](HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+
 It is the plugin `serial.dll`, listed as *Serial* in **Settings > Plugins**. It adds the *Serial* tab to the tab bar, the *Serial Ports* window, nine commands in the command palette, and a page of its own in Settings. Its configurations are kept under `serialPorts` in `settings.json`.
 
 ## Requirements
@@ -240,12 +242,15 @@ Untick *Serial* in **Settings > Plugins** to unload it. If serial sessions are o
 
 ## Troubleshooting
 
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
+
 | Message | Meaning and what to do |
 |---|---|
 | *Failed to start ...: Failed to open COM3: Access is denied.* | Another program has the port open (a terminal, a flashing tool, a modem manager), or another Termi-nous session does. Close it there. |
 | *Failed to start ...: Failed to open COM3: The system cannot find the file specified.* | There is no such port now: the adapter is unplugged, or its number changed. Check *Ports in Device Manager...*. |
-| *Failed to start ...: SetCommState failed on COM3* | The driver refused the settings, usually a speed or framing it doesn't support. |
-| *Failed to start ...: GetCommState failed on COM3* or *SetCommTimeouts failed on COM3* | The driver didn't answer as a serial port should. Try unplugging and plugging in the adapter. |
+| *Failed to start ...: COM3 didn't accept these settings (...): ...* | The driver refused the settings, usually a speed or framing it doesn't support. |
+| *Failed to start ...: COM3 didn't answer as a serial port should: ...* or *COM3 didn't accept time limits: ...* | The driver didn't answer as a serial port should. Try unplugging and plugging in the adapter. |
+| `[COM3 stopped: ... Was the device unplugged?]` | The device went away while the session was open. Plug it in again, then start the session again. |
 | *Failed to start ...: Choose a port to open.* | An *Ask each time* configuration was opened without a valid port. |
 | *Failed to start ...: That serial configuration is no longer saved.* | It was renamed or removed since the session was saved (for example, in a workspace). |
 | *Nothing to choose from* | Windows lists no serial ports. Plug the adapter in, or install its driver. |

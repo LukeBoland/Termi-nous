@@ -9,6 +9,7 @@
 #include "SecretVault.h"
 #include "Timezone.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 namespace tn {
 
@@ -49,7 +50,7 @@ struct HostEditor {
               66, 144, 164, 11);
         t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 118, 167, 54, 15);
         t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 176, 167, 54, 15);
-        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, Proc,
+        return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<Proc>,
                                        reinterpret_cast<LPARAM>(this)) == IDOK;
     }
 
@@ -295,7 +296,7 @@ bool EditVncHosts(HWND owner, std::vector<VncHost>& hosts, bool addOne) {
     t.Add(kButton, L"&Remove", kIdRemove, WS_TABSTOP | BS_PUSHBUTTON, 226, 57, 56, 15);
     t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 170, 176, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 228, 176, 54, 15);
-    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, ListDialog::Proc,
+    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<ListDialog::Proc>,
                                 reinterpret_cast<LPARAM>(&d)) != IDOK)
         return false;
     hosts = d.hosts;
@@ -309,7 +310,7 @@ bool AskVncAddress(HWND owner, std::string& address) {
     t.Add(kEditBox, L"", kIdAddress, WS_TABSTOP | ES_AUTOHSCROLL, 10, 20, 212, 13, WS_EX_CLIENTEDGE);
     t.Add(kButton, L"Connect", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 46, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 46, 54, 15);
-    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, AddressBox::Proc, reinterpret_cast<LPARAM>(&box)) != IDOK)
+    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<AddressBox::Proc>, reinterpret_cast<LPARAM>(&box)) != IDOK)
         return false;
     address = box.address;
     return true;
@@ -326,7 +327,7 @@ bool AskVncPassword(HWND owner, const std::string& address, bool retry, std::str
     t.Add(kStatic, L"VNC uses only the first 8 characters of a password.", kNoId, SS_LEFT, 10, 60, 212, 9);
     t.Add(kButton, L"Connect", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 110, 76, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 168, 76, 54, 15);
-    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, PasswordBox::Proc, reinterpret_cast<LPARAM>(&box)) != IDOK)
+    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<PasswordBox::Proc>, reinterpret_cast<LPARAM>(&box)) != IDOK)
         return false;
     password = std::move(box.password);
     remember = box.remember;

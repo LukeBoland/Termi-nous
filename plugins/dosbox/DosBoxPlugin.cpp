@@ -16,6 +16,7 @@
 #include "DialogKit.h"
 #include "DosBox.h"
 #include "Utf.h"
+#include "GuardedProc.h"
 
 namespace {
 
@@ -135,7 +136,7 @@ void ReadSettings(bool tell) {
     g_recent.clear();
     for (size_t i = 0; j["recentFolders"].isArray() && i < j["recentFolders"].size(); ++i)
         g_recent.push_back(j["recentFolders"].at(i).asString());
-    if (tell && !warnings.empty()) plugin::Banner(warnings.front(), 6000);
+    if (tell) plugin::Warn(warnings);
 }
 
 // Changes one key of "dosbox", keeping the rest (such as games written by hand) as it is.
@@ -144,7 +145,7 @@ void SaveKey(const char* key, const Json& value) {
     if (!j.isObject()) j = Json::MakeObject();
     j.set(key, value);
     std::string error;
-    if (!plugin::SaveSetting("dosbox", j, &error)) plugin::Banner("The DOSBox settings couldn't be saved: " + error, 6000);
+    if (!plugin::SaveSetting("dosbox", j, &error)) plugin::ErrorBanner("The DOSBox settings couldn't be saved: " + error, 6000);
 }
 
 void SaveRecent() {
@@ -366,7 +367,9 @@ int Start(const Emulator& emulator, const std::string& folder, const std::string
     if (g_embed) {
         Say(r, "\x1b[90mStarting " + emulator.name + " with " + folder + " as C:...\r\n"
                "If its window is popped out, press Enter here to bring it to the front.\x1b[0m\r\n");
-        r->embedTimer = SetTimer(nullptr, 0, 150, LookForWindow);
+        r->embedTimer = SetTimer(nullptr, 0, 150, [](HWND w, UINT m, UINT_PTR id, DWORD t) {
+            Guarded("Looking for DOSBox's window", [&] { LookForWindow(w, m, id, t); });
+        });
         if (r->embedTimer) g_embedTimers[r->embedTimer] = r;
     } else {
         Say(r, "\x1b[90m" + emulator.name + " is running in its own window, with " + folder +
@@ -487,7 +490,7 @@ bool AddGameDialog(HWND owner, Game& game) {
     t.Add(kButton, L"&Close DOSBox when they end", kIdExit, WS_TABSTOP | BS_AUTOCHECKBOX, 62, 82, 190, 11);
     t.Add(kButton, L"Add", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 140, 106, 54, 15);
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 198, 106, 54, 15);
-    if (DialogBoxIndirectParamW(plugin::Module(), t.get(), owner, Box::Proc, reinterpret_cast<LPARAM>(&box)) != IDOK) return false;
+    if (DialogBoxIndirectParamW(plugin::Module(), t.get(), owner, GuardedDialogProc<Box::Proc>, reinterpret_cast<LPARAM>(&box)) != IDOK) return false;
     game = box.game;
     return true;
 }
@@ -689,7 +692,7 @@ int RunSettingsAction(const char* actionId, void*) {
         cur.set("embed", g_embed);
         std::string err;
         if (!plugin::SaveSetting("dosbox", cur, &err))
-            plugin::Banner("Could not save DOSBox settings: " + err, 5000);
+            plugin::ErrorBanner("Could not save DOSBox settings: " + err, 5000);
         return 1;
     }
     if (id == "rescan") {

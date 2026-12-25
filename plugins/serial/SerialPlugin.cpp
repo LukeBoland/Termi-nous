@@ -67,7 +67,7 @@ void Reload(bool tell) {
     const Json& profiles = root["profiles"];
     for (size_t i = 0; profiles.isArray() && i < profiles.size(); ++i)
         if (profiles.at(i)["type"].asString() == "serial") g_legacy = true;
-    if (tell && !warnings.empty()) plugin::Banner(warnings.front(), 6000);
+    if (tell) plugin::Warn(warnings);
 }
 
 bool Save(std::string& error) {
@@ -91,7 +91,7 @@ void EditPresets(HWND owner, bool addOne) {
     if (!EditSerialPresets(owner, presets, addOne)) return;
     g_presets = presets;
     std::string error;
-    if (!Save(error)) plugin::Banner("The serial ports couldn't be saved: " + error, 6000);
+    if (!Save(error)) plugin::ErrorBanner("The serial ports couldn't be saved: " + error, 6000);
     plugin::Host()->ContributionsChanged(plugin::Host()->host, "serial");
 }
 
