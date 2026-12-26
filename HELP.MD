@@ -78,6 +78,7 @@ Recordings, exported text, colour schemes and named workspaces are files you can
 | *Connection book not found* | Check the path in `connectionBooks`. A network drive must be connected. `%USERPROFILE%` and the like may be used. |
 | The book can't be read | It must be valid JSON, with the same keys as `settings.json` (`hosts`, `tunnels`, `rdpHosts` and so on). |
 | An entry wasn't added | You already have one of that name, which is kept. Use `"overwrite": true` for that book to replace it. |
+| *... came with a shared connection book* | A command from a book is about to run for the first time, or the book has changed it. Read it, and choose *Yes* only if you want it to run. |
 
 ## Icon packs, colour schemes and pictures
 

@@ -32,6 +32,9 @@ std::vector<ConnectionBookRef> ParseConnectionBookRefs(const Json& value);
 // Whether a setting of this name holds a secret, such as "password" or "api_key".
 bool IsSecretKeyName(const std::string& key);
 
+// Set on a command that came with a book, until the user agrees to run it.
+inline constexpr char kFromBook[] = "fromBook";
+
 // Builds a shareable connection book JSON object from a settings.json root (strips any secret-like fields).
 Json BuildConnectionBook(const Json& settingsRoot, const std::string& bookName = {});
 

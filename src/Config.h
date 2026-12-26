@@ -84,6 +84,7 @@ struct Trigger {
 struct QuickCommand {
     std::string name;
     std::string command;
+    bool fromBook = false;  // came with a shared connection book, and hasn't been agreed to yet
 };
 
 enum KeyMod : uint8_t { kModCtrl = 1, kModAlt = 2, kModShift = 4, kModWin = 8 };
@@ -113,6 +114,9 @@ struct ShortcutInfo {
     const char* label;
 };
 const std::vector<ShortcutInfo>& ShortcutList();
+// "keybindings" with what was changed from `before` to `after` put into it; the rest, such as the shortcuts of a plugin
+// that isn't loaded, stays as saved.
+Json ChangedKeybindings(const Json& saved, const std::map<std::string, KeyChord>& before, const std::map<std::string, KeyChord>& after);
 
 // Why a shortcut can't be used, or nothing if it can. One that works in every program needs Ctrl, Alt or Windows.
 std::string ValidateShortcut(const KeyChord& chord, bool everywhere);

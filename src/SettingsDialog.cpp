@@ -761,6 +761,7 @@ void SettingsDialog::OnInit() {
                   {kRowSettings, "Settings (in any program)"},
                   {kRowTabs, "Tabs (in any program)"}};
     for (const auto& info : ShortcutList()) shortcuts_.push_back({info.action, info.label});
+    for (const auto& c : values_.pluginCommands) shortcuts_.push_back({c.action, c.label});
     shortcutFilter_.clear();
     SetWindowSubclass(Item(kIdCapture), GuardedSubclassProc<CaptureProc>, 1, reinterpret_cast<DWORD_PTR>(this));
     FillShortcuts();
@@ -1310,6 +1311,8 @@ KeyChord SettingsDialog::DefaultOf(const std::string& action) const {
     else if (action == kRowTabs) chord = KeyChord{defaults.tabSwitchMods, VK_F1};
     for (const auto& info : ShortcutList())
         if (action == info.action) ParseKeyChord(info.chord, chord);
+    for (const auto& c : values_.pluginCommands)
+        if (action == c.action) chord = c.usual;
     return chord;
 }
 

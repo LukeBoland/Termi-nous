@@ -2,9 +2,9 @@
 
 The first three work in every program, and the rest in the panel. All of them can be changed:
 
-- **Termi-nous's own shortcuts:** under **Settings > Shortcuts**, or in `keybindings` in [settings.json](settings.md#settingsjson).
+- **Termi-nous's own shortcuts, and those of the loaded plugins:** under **Settings > Shortcuts**, or in `keybindings` in [settings.json](settings.md#settingsjson).
 - **The three that work in every program:** on the same page, or with `globalHotkey`, `settingsHotkey`, `tabSwitchFKeys` and `tabSwitchModifier`.
-- **Plugins' shortcuts:** only in `keybindings`. The Settings page doesn't list them.
+- **A plugin's usual shortcut** isn't used while something else has it.
 
 [Every command](#every-command-and-its-name) lists the names to use, and [how to write a shortcut](#writing-a-shortcut-in-settingsjson) the keys.
 

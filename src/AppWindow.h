@@ -140,6 +140,7 @@ private:
     void ExportColorScheme();
     void ImportColorSchemes();
     std::shared_ptr<PaneSession> RestorePane(const Json& saved);
+    bool AgreeToBookCommand(const QuickCommand& task);  // asks before a command from a shared book first runs
     void ApplyWindowBackdrop();
     void ToggleFullscreen();
     void EnsureTrayIcon();

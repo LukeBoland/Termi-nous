@@ -362,7 +362,9 @@ void AppWindow::ApplyPluginContributions() {
     }
     for (const auto& c : plugins_->Commands()) {
         KeyChord chord;
-        if (!c.shortcut.empty() && !configured.count(c.action()) && ParseKeyChord(c.shortcut, chord))
+        if (c.shortcut.empty() || configured.count(c.action()) || !ParseKeyChord(c.shortcut, chord)) continue;
+        // Not one that is used already: pressing it would do either.
+        if (std::none_of(settings_.keybindings.begin(), settings_.keybindings.end(), [&](const auto& k) { return k.second == chord; }))
             settings_.keybindings[c.action()] = chord;
     }
     RefreshSections();

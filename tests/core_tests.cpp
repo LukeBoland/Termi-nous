@@ -1413,6 +1413,17 @@ static void TestShortcutSettings() {
     CHECK(ParseSettings(root).keybindings == ParseSettings(Json::MakeObject()).keybindings);
     CHECK(ParseSettings(root).keybindings.size() == withKeys && withKeys + 2 <= ShortcutList().size());
 
+    // Changed in the Settings window: only that is written, and what was there of a plugin stays.
+    {
+        const KeyChord a{kModCtrl | kModAlt, 'A'}, b{kModCtrl | kModAlt, 'B'};
+        Json was;
+        CHECK(Json::Parse(R"({"ssh.hosts": "none", "gone.thing": "ctrl+alt+q", "copy": "ctrl+alt+a"})", was));
+        const Json now = ChangedKeybindings(was, {{"copy", a}, {"find", a}, {"vnc.hosts", a}}, {{"copy", b}, {"find", a}, {"new.one", b}});
+        CHECK(now.objectSize() == 5 && now["ssh.hosts"].asString() == "none" && now["gone.thing"].asString() == "ctrl+alt+q");
+        CHECK(now["copy"].asString() == KeyChordToConfig(b) && now["vnc.hosts"].asString() == "none" && now["new.one"].asString() == KeyChordToConfig(b));
+        CHECK(ChangedKeybindings(Json(), {}, {{"copy", a}}).objectSize() == 1);
+    }
+
     // Cleared and changed ones.
     keys.set("find", "none");
     keys.set("copy", KeyChordToConfig(KeyChord{kModCtrl | kModAlt | kModShift, 0x7B}));
@@ -2814,6 +2825,26 @@ static void TestConnectionBook() {
         CHECK(cfg.connectionBooks.size() == 2);
         CHECK(cfg.connectionBooks[0].path == "C:\\Team\\ops.jsonc" && !cfg.connectionBooks[0].overwrite);
         CHECK(cfg.connectionBooks[1].path == "%USERPROFILE%\\repo\\shared.json" && cfg.connectionBooks[1].overwrite);
+    }
+
+    // A command from a book is marked until the user agrees to it, whatever the book says; and again if it changes.
+    {
+        Json book, mine = Json::MakeObject();
+        CHECK(Json::Parse(R"({"commands": [{"name": "Tidy", "command": "rm x", "fromBook": false}]})", book));
+        ConnectionBookSummary sum;
+        auto put = MergeConnectionBook(mine, book, true, sum);
+        CHECK(put.size() == 1 && put[0].second.at(0)["fromBook"].asBool() && sum.added == 1);
+        mine.set("commands", put[0].second);
+        CHECK(ParseSettings(mine).commands.at(0).fromBook);
+        Json agreed = mine["commands"].at(0), list = Json::MakeArray();
+        agreed.set("fromBook", false);
+        list.push(agreed);
+        mine.set("commands", list);
+        CHECK(!ParseSettings(mine).commands.at(0).fromBook && MergeConnectionBook(mine, book, true, sum).empty());
+        CHECK(!BuildConnectionBook(mine)["commands"].at(0).has("fromBook"));
+        CHECK(Json::Parse(R"({"commands": [{"name": "Tidy", "command": "rm y"}]})", book));
+        put = MergeConnectionBook(mine, book, true, sum);
+        CHECK(put.size() == 1 && put[0].second.at(0)["fromBook"].asBool() && put[0].second.at(0)["command"].asString() == "rm y");
     }
 
     // BuildConnectionBook strips secret-like fields and omits empty sections.
@@ -8669,6 +8700,8 @@ static void TestSettingsRepositoryChecks() {
     CHECK(RedactGitOutput(std::string(1300, 'x') + "\xC0\x83").find('\x03') == std::string::npos);
     CHECK(RedactGitOutput("pass\xC1\xB7ord=hunter2hunter2").find("hunter2") == std::string::npos);
     CHECK(RedactGitOutput(std::string(100000, 'x')).size() < 1300);
+    CHECK(ExplainGitOutput("fatal: could not read Username for 'https://github.com': terminal prompts disabled").find("signed in") != std::string::npos);
+    CHECK(ExplainGitOutput("remote: Repository not found.").find("no repository") != std::string::npos && ExplainGitOutput("fatal: other").empty());
 }
 
 // The secrets that stop an upload: named by where they are, never shown.

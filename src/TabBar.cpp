@@ -773,6 +773,12 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
         current.order.push_back(section.name);
     current.hidden = settings_.hiddenSections;
     current.keybindings = settings_.keybindings;
+    if (plugins_)
+        for (const auto& c : plugins_->Commands()) {
+            KeyChord usual;
+            if (!c.shortcut.empty()) ParseKeyChord(c.shortcut, usual);
+            current.pluginCommands.push_back({c.action(), c.label, usual});
+        }
     current.globalHotkey = settings_.globalHotkey;
     current.settingsHotkey = settings_.settingsHotkey;
     current.tabKeys = settings_.tabSwitchFKeys;
@@ -860,12 +866,8 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
         if (s.tabKeys != before.tabKeys) changes.push_back({"tabSwitchFKeys", s.tabKeys});
         if (s.updateAtStart != before.updateAtStart) changes.push_back({"checkForUpdates", s.updateAtStart});
         if (s.tabMods != before.tabMods) changes.push_back({"tabSwitchModifier", ModsToConfig(s.tabMods)});
-        if (s.keybindings != before.keybindings) {
-            Json keys = Json::MakeObject();
-            for (const auto& info : ShortcutList()) keys.set(info.action, "none");  // unless it has one
-            for (const auto& [action, chord] : s.keybindings) keys.set(action, KeyChordToConfig(chord));
-            changes.push_back({"keybindings", keys});
-        }
+        if (s.keybindings != before.keybindings)
+            changes.push_back({"keybindings", ChangedKeybindings(ReadSettingsValue("keybindings"), before.keybindings, s.keybindings)});
         if (UpdateSettingsFile(changes, &error)) {
             ExecuteAction("reloadSettings");
             return true;

@@ -34,7 +34,7 @@ Json SanitizeBookEntry(const Json& entry) {
     Json out = Json::MakeObject();
     for (size_t i = 0; i < entry.objectSize(); ++i) {
         const std::string& k = entry.keyAt(i);
-        if (IsSecretKeyName(k)) continue;
+        if (IsSecretKeyName(k) || k == kFromBook) continue;
         out.set(k, SanitizeBookEntry(entry.valueAt(i)));  // hostLookup has the plugins' settings within
     }
     return out;
@@ -161,7 +161,7 @@ std::vector<std::pair<std::string, Json>> MergeConnectionBook(const Json& curren
 
         bool sectionChanged = false;
         for (size_t i = 0; i < incoming.size(); ++i) {
-            const Json item = SanitizeBookEntry(incoming.at(i));
+            Json item = SanitizeBookEntry(incoming.at(i));
             const std::string id = EntryIdentity(key, item);
             if (id.empty()) continue;
 
@@ -173,12 +173,15 @@ std::vector<std::pair<std::string, Json>> MergeConnectionBook(const Json& curren
                 }
             }
 
+            // The same as here, also if the user has agreed to run it since.
+            const bool same = matchIndex < merged.size() && SanitizeBookEntry(merged.at(matchIndex)).Dump(0) == item.Dump(0);
+            if (key == "commands") item.set(kFromBook, true);
             if (matchIndex == merged.size()) {
                 merged.push(item);
                 ++summary.added;
                 sectionChanged = true;
             } else if (overwrite) {
-                if (merged.at(matchIndex).Dump(0) != item.Dump(0)) {
+                if (!same) {
                     // Rebuild array with the updated entry in place so order is preserved.
                     Json next = Json::MakeArray();
                     for (size_t j = 0; j < merged.size(); ++j) next.push(j == matchIndex ? item : merged.at(j));

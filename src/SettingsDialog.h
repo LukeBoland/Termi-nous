@@ -24,6 +24,11 @@ struct DialogSettings {
     BarMonitor monitor = BarMonitor::Focused;
     std::vector<std::string> hidden;  // section names
     std::map<std::string, KeyChord> keybindings;
+    struct PluginCommand {
+        std::string action, label;
+        KeyChord usual;  // the shortcut it has unless the user says otherwise
+    };
+    std::vector<PluginCommand> pluginCommands;
     KeyChord globalHotkey, settingsHotkey;
     bool tabKeys = true;  // F1 to F12 with tabMods open the sections
     uint8_t tabMods = 0;

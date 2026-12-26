@@ -1877,7 +1877,8 @@ void AppWindow::ActivateOverlaySelection() {
         ExecuteAction(chosen.actionId.substr(4));
     } else if (chosen.actionId == "task") {
         if (chosen.indexPayload >= 0 && chosen.indexPayload < static_cast<int>(settings_.commands.size())) {
-            SendToActiveOrBroadcast(settings_.commands[static_cast<size_t>(chosen.indexPayload)].command + "\r");
+            const QuickCommand task = settings_.commands[static_cast<size_t>(chosen.indexPayload)];
+            if (!task.fromBook || AgreeToBookCommand(task)) SendToActiveOrBroadcast(task.command + "\r");
         }
     } else if (chosen.actionId == "openWorkspace" || chosen.actionId == "deleteWorkspace") {
         if (chosen.indexPayload >= 0 && chosen.indexPayload < static_cast<int>(workspaceNames_.size())) {
@@ -2808,6 +2809,27 @@ void AppWindow::SaveWorkspaceState() const {
     if (barMonitor_ && GetMonitorInfoW(barMonitor_, &mi)) root.set("monitor", WideToUtf8(mi.szDevice));
     std::ofstream out(WorkspaceStatePath(), std::ios::binary);
     if (out) out << root.Dump(2);
+}
+
+bool AppWindow::AgreeToBookCommand(const QuickCommand& task) {
+    constexpr size_t kMost = 1500;
+    std::string shown = task.command.substr(0, kMost);
+    if (task.command.size() > kMost) shown += "\n... and " + std::to_string(task.command.size() - kMost) + " more characters";
+    const std::string question = "\"" + task.name + "\" came with a shared connection book. It runs:\n\n" + shown +
+                                 "\n\nRun it? You are asked again only if the book changes it.";
+    if (MessageBoxW(hwnd_, Utf8ToWide(question).c_str(), L"Termi-nous", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES) return false;
+    const Json saved = ReadSettingsValue("commands");
+    Json commands = Json::MakeArray();
+    for (size_t i = 0; saved.isArray() && i < saved.size(); ++i) {
+        Json one = saved.at(i);
+        if (one.isObject() && one["command"].asString() == task.command) one.set(kFromBook, false);
+        commands.push(std::move(one));
+    }
+    std::string error;
+    if (!UpdateSettingsFile({{"commands", commands}}, &error)) ShowErrorBanner(error, 5000, kHelpSettingsFile);
+    for (QuickCommand& c : settings_.commands)
+        if (c.command == task.command) c.fromBook = false;
+    return true;
 }
 
 std::shared_ptr<PaneSession> AppWindow::RestorePane(const Json& j) {

@@ -165,7 +165,7 @@ A new `settings.json` has two: *ERROR*, *FATAL* and *FAIL* in red, and *WARN* in
 ]
 ```
 
-Each is listed as *Run Task: name*. Choosing it runs the command in the active session **at once**, without asking (in every pane of the tab while broadcast is on). Without a `name`, the command itself is shown. A [shared connection book](remote.md#shared-connection-books) can add commands too, so read them first. A new `settings.json` has `git pull`, `git status`, `npm install` and `docker compose up`.
+Each is listed as *Run Task: name*. Choosing it runs the command in the active session **at once**, without asking (in every pane of the tab while broadcast is on). Without a `name`, the command itself is shown. The first time you choose a command that came with a [shared connection book](remote.md#shared-connection-books), Termi-nous shows it and asks; it asks again if the book changes it. A new `settings.json` has `git pull`, `git status`, `npm install` and `docker compose up`.
 
 ## Colour schemes
 

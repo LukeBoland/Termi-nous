@@ -32,6 +32,7 @@ Share the host lookup list, SSH hosts, SSH tunnels, RDP/VNC/Telnet hosts, serial
 
 - *Export Connection Book to File...* writes your current host inventories and quick commands to a `.json` / `.jsonc` file.
 - *Import Connection Book from File...* merges entries from a file into `settings.json` without overwriting existing local entries of the same name, and reloads every plugin immediately.
+- A command from a book is shown, and asked about, before it first runs, and again if the book changes it. Commands imported by earlier versions run without asking.
 - Set `"connectionBooks"` in `settings.json` to an array of file paths (plain strings, or `{ "path": "...", "overwrite": true }` to update existing entries of the same name; environment variables such as `%USERPROFILE%` are expanded) to sync automatically on startup and on demand via *Sync Shared Connection Books*.
 
 ## Remote files (SFTP)

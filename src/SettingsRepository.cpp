@@ -340,6 +340,15 @@ std::vector<std::string> FindSecretSettings(const std::string& text) {
     return SecretFinder(text).found;
 }
 
+std::string ExplainGitOutput(const std::string& said) {
+    const auto has = [&](const char* words) { return said.find(words) != std::string::npos; };
+    if (has("could not read Username") || has("could not read Password") || has("Authentication failed") || has("Permission denied (publickey"))
+        return "Git isn't signed in to this repository's server. Run git ls-remote with the address in a terminal and sign in there, then try again.\n\n";
+    if (has("Repository not found"))
+        return "There is no repository at this address, or the account that git is signed in with can't see it.\n\n";
+    return {};
+}
+
 std::string RedactGitOutput(const std::string& text) {
     // A server's messages come through git too. Codes that change how a terminal shows them are taken out.
     static const std::regex codes("\x1b\\[[0-9;?]*[A-Za-z]");
@@ -787,7 +796,7 @@ bool SettingsGit::Git(const std::vector<std::string>& arguments, const std::stri
     }
     if (code == 0) return true;
     said = RedactGitOutput(said);
-    error = "Git said:\n" + (said.empty() ? "nothing, but ended with code " + std::to_string(code) : said);
+    error = ExplainGitOutput(said) + "Git said:\n" + (said.empty() ? "nothing, but ended with code " + std::to_string(code) : said);
     return false;
 }
 

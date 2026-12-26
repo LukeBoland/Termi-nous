@@ -49,6 +49,8 @@ std::vector<std::string> FindSecretSettings(const std::string& text);
 
 // What git said, fit to be shown and logged: no credentials or control characters, and not too long.
 std::string RedactGitOutput(const std::string& text);
+// What to do about the usual errors, in words, to go before what git said; empty for others.
+std::string ExplainGitOutput(const std::string& said);
 
 // Why a file from the repository can't take the place of the one here, or nothing if it can.
 std::string RestoredFileProblem(const std::string& name, const std::string& text);

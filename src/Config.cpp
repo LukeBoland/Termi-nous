@@ -389,6 +389,17 @@ const std::vector<ShortcutInfo>& ShortcutList() {
     return list;
 }
 
+Json ChangedKeybindings(const Json& saved, const std::map<std::string, KeyChord>& before, const std::map<std::string, KeyChord>& after) {
+    Json keys = saved.isObject() ? saved : Json::MakeObject();
+    for (const auto& [action, chord] : before)
+        if (!after.count(action)) keys.set(action, "none");
+    for (const auto& [action, chord] : after) {
+        const auto was = before.find(action);
+        if (was == before.end() || !(was->second == chord)) keys.set(action, KeyChordToConfig(chord));
+    }
+    return keys;
+}
+
 std::string ValidateShortcut(const KeyChord& chord, bool everywhere) {
     KeyChord again;
     if (!chord.valid() || !ParseKeyChord(KeyChordToString(chord), again) || !(again == chord))
@@ -623,6 +634,7 @@ Settings ParseSettings(const Json& root) {
         QuickCommand qc;
         qc.name = commands.at(i)["name"].asString();
         qc.command = commands.at(i)["command"].asString();
+        qc.fromBook = commands.at(i)[kFromBook].asBool(false);
         if (!qc.command.empty()) {
             if (qc.name.empty()) qc.name = qc.command;
             s.commands.push_back(qc);
