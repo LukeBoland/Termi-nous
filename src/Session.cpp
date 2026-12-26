@@ -600,14 +600,15 @@ bool PaneSession::TakeNotification(std::string& title, std::string& body) {
 }
 
 void PaneSession::FeedOutput(const std::string& text) {
-    if (scrollOffset_ <= 0 || term_.altScreen()) {
-        term_.Feed(text);
-        return;
-    }
     // The view's offset counts from the bottom, so lines added below would move it: kept on its top line instead.
-    const int64_t top = TopLine();
+    const bool keepTop = scrollOffset_ > 0 && !term_.altScreen();
+    const int64_t top = keepTop ? TopLine() : -1;
     term_.Feed(text);
-    KeepTop(top);
+    if (keepTop) KeepTop(top);
+    if (auditEnabled_) {
+        std::lock_guard<std::mutex> lock(outMutex_);
+        auditCwd_ = term_.workingDirectory();
+    }
 }
 
 int64_t PaneSession::TopLine() const {
@@ -935,7 +936,10 @@ void PaneSession::LogAuditEvent(const std::string& type, const std::string& deta
     ev.sessionId = id_;
     ev.profile = profile_.name;
     ev.kind = profile_.kind;
-    ev.cwd = !term_.workingDirectory().empty() ? term_.workingDirectory() : profile_.startingDirectory;
+    {
+        std::lock_guard<std::mutex> lock(outMutex_);
+        ev.cwd = !auditCwd_.empty() ? auditCwd_ : profile_.startingDirectory;
+    }
     ev.elevated = isElevated() || profile_.elevated != ElevatedShell::None;
     ev.detail = detail;
     ev.hasExitCode = hasExit;

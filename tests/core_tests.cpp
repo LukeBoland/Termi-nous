@@ -3066,6 +3066,62 @@ static void TestAuditLog() {
     CHECK(cast2 != cast1 && cast2.find(L"-2.cast") != std::wstring::npos);
 
 #ifdef _WIN32
+    // A session that ends while its output is still being shown: its end is noted by its own thread, with the folder
+    // the output names, which changes meanwhile.
+    {
+        struct Ending : ISession {
+            std::function<void(const char*, size_t)> onData;
+            std::function<void(int)> onExit;
+            std::thread thread;
+            std::atomic<bool> go{false};
+            int delay = 0;
+            bool Start(int, int, std::string*) override {
+                thread = std::thread([this] {
+                    while (!go) std::this_thread::yield();
+                    for (volatile int w = 0; w < delay; w = w + 1) {}
+                    onExit(0);
+                });
+                return true;
+            }
+            void Write(const std::string&) override { go = true; }
+            void Resize(int, int) override {}
+            void Terminate() override {
+                go = true;
+                if (thread.joinable()) thread.join();
+            }
+            bool IsAlive() const override { return true; }
+        };
+        Ending* made = nullptr;
+        SetPluginSessionFactory([&](const Profile&, std::function<void(const char*, size_t)> onData,
+                                    std::function<void(int)> onExit) -> std::unique_ptr<ISession> {
+            auto s = std::make_unique<Ending>();
+            s->onData = std::move(onData);
+            s->onExit = std::move(onExit);
+            made = s.get();
+            s->delay = rand() % 60000;
+            return s;
+        });
+        Profile p;
+        p.type = ProfileType::Plugin;
+        const fs::path endDir = root / L"ending";
+        for (int i = 0; i < 200; ++i) {
+            PaneSession pane(1, p, 80, 24, 1000, {}, WideToUtf8(endDir.wstring()), true);
+            CHECK(pane.Start(nullptr));
+            std::string out;
+            for (int k = 0; k < 300; ++k) out += "\x1b]7;file://pc/" + std::string(200 + k * 10, 'd') + "/last\x07";
+            made->onData(out.data(), out.size());
+            made->Write("");
+            while (pane.DrainOutput(true, nullptr, 4096) || pane.HasPendingOutput()) {}
+            pane.Terminate();
+        }
+        SetPluginSessionFactory(nullptr);
+        std::ifstream af(ResolveAuditLogPath(WideToUtf8(endDir.wstring())), std::ios::binary);
+        std::string line;
+        int ends = 0;
+        while (std::getline(af, line)) ends += line.find("\"event\":\"session_end\"") != std::string::npos;
+        CHECK(ends == 200);
+    }
+
     // Real PaneSession with audit logging, secret input exclusion, on-demand asciicast recording and resize event.
     {
         const fs::path liveDir = root / L"pane";
