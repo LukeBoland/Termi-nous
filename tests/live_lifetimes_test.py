@@ -207,6 +207,7 @@ def netmap():
         menu(canvas, ['Kind', 'Storage'])  # a change, so that the map is saved, with where everything is
         if not t.check(wait_until(lambda: device(t, 'nas').get('kind') == 'storage', 4.0), 'and is saved'):
             return t.failures
+        t.give_back_foreground()  # the menu can have put Termi-nous in front
         held, over = (p[1] << 16 | p[0] for p in (point(t, canvas, 'nas')[0], point(t, canvas, 'rack')[0]))
         user32.PostMessageW(canvas, WM_LBUTTONDOWN, MK_LBUTTON, held)
         for _ in range(3):
@@ -239,7 +240,7 @@ def console():
             t.check(wait_until(lambda: views() == 1, 6.0), 'a web console is open', repr(views()))
             for i in range(4):
                 run_palette(t, 'Duplicate Active Pane', wait=0)
-                t.check(wait_until(lambda: views() == 2, 6.0, 0.02), 'another opens')
+                t.check(wait_until(lambda: views() == 2, 6.0, 0.02), 'another opens', repr(views()))
                 time.sleep(0.15 * i)
                 chord(t, t.hwnd, VK_W)
                 if not alive(t, 'a web console closed while it was starting (%d)' % (i + 1)):
