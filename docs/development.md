@@ -64,6 +64,17 @@ To fuzz with libFuzzer, configure with `-DTERMINOUS_FUZZ=ON` and build `fuzz_tar
 
 The program's own windows are checked live by `python tests\live_window_leaks_test.py [rounds] [parts]`. It opens and closes tabs, split panes, the settings dialog, the palette and find overlay, and detached panes and tabs, 15 rounds by default. The program's GDI objects, USER objects, kernel handles and top-level windows must not grow. When handles grow, it names the types and named objects there are more of ([tests/handle_types.py](../tests/handle_types.py)). Handles that NVIDIA's capture module (`nvspcap64.dll`) opens for each Direct3D device and never closes aren't counted. `python tests\live_ssh_flood_test.py [rounds]` does the same for SSH sessions: a local server floods every shell, and a duplicated SSH pane is closed while connecting, as the flood begins and after seconds of it. Each pane's `ssh.exe` must end and the server must see it go.
 
+`python tests\live_lifetimes_test.py [parts]` does things at the moment something they use goes away: a click where a pane has just closed, a detached window closed while it asks about a paste, a plugin unloaded with a session in a detached window, Termi-nous closed with a plugin's dialog open. Run it on the AddressSanitizer build, by setting `TN_LIVE_EXE` to that `Termi-nous.exe`. The FTP part needs pyftpdlib (see [tests/ftp_test_server.py](../tests/ftp_test_server.py)).
+
+For MSVC's static analysis, build everything in a folder of its own, from a Visual Studio developer prompt:
+
+```bat
+cmake --preset windows-x64-release -B out/build/analyze "-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /EHsc /analyze /external:anglebrackets /external:W0 /analyze:external-"
+cmake --build out/build/analyze -- -k 0
+```
+
+Judge each warning from the code. Most of those there now are C6262, a function with more than 16 KB on the stack, which is fine where it isn't recursive.
+
 `Termi-nous.exe` runs portably from wherever you put it, with its `plugins` folder beside it. To package a release build as a Windows Installer (`.msi`) with WiX (.NET tool v4/v5 and `WixToolset.UI.wixext` installed):
 
 ```bat
