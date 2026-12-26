@@ -88,10 +88,15 @@ struct Neighbour {  // that names itself (LLDP or CDP)
     std::string port;  // of the device asked, that it is connected to
     std::string name, description, mac, address;
     Kind kind = Kind::Unknown;
+    std::string farPort;  // its own, at the other end
+    Medium medium = Medium::Unknown;
+    int speed = 0;
     bool operator==(const Neighbour&) const = default;
 };
 struct Learned {  // the only address a switch has seen on a port
     std::string port, mac;
+    Medium medium = Medium::Unknown;
+    int speed = 0;
     bool operator==(const Learned&) const = default;
 };
 struct Facts {
@@ -104,6 +109,9 @@ struct Facts {
 // The parts of the tree to ask for, and what was got from them.
 const std::vector<Oid>& FactRoots();
 Facts ReadFacts(const std::vector<VarBind>& values);
+// What a kind of Ethernet runs over, by its number in IANA's list (IANA-MAU-MIB, dot3MauType); Unknown for those that
+// say it of neither, such as 1000BASE-X.
+Medium MediumOfMau(int64_t type);
 // `addresses` is that of all the devices asked together: a switch knows the MAC addresses on its ports, and a router
 // which address each has.
 Report SnmpReport(int device, const Facts& facts, const std::map<std::string, std::string>& addresses);

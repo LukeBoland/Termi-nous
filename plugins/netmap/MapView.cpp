@@ -60,9 +60,19 @@ const wchar_t* Glyph(Kind kind) {  // of Segoe MDL2 Assets
 }
 
 struct Colours {
-    uint32_t background, bar, text, dim, line, wireless, tile, select, border;
+    uint32_t background, bar, text, dim, tile, select, border;
     bool dark, contrast;
 };
+
+// The stripes of a connection: the outer two by its type, the inner one by its speed. Grey is not known. Told apart with
+// the usual kinds of colour blindness too; a faster one stands out more from the background.
+struct Stripes {
+    uint32_t medium[4];  // by Medium
+    uint32_t speed[kSpeedClasses];
+};
+constexpr Stripes kOnDark = {{0x6B7588, 0xD9772B, 0x12A98A, 0x338CED}, {0x6B7588, 0x8A4DFF, 0xF04FD8, 0xFFB0E0, 0xFFE23B, 0xFFFFFF}};
+constexpr Stripes kOnLight = {{0x8791A0, 0xC2620E, 0x00866A, 0x1D5FD6}, {0x8791A0, 0xE0C000, 0xF27AD0, 0xB81FA8, 0x5A1FB5, 0x0A0818}};
+constexpr float kLegendWidth = 262, kLegendHeight = 126, kLegendGap = 10;
 
 uint32_t System(int index) {
     const COLORREF c = GetSysColor(index);
@@ -72,11 +82,11 @@ uint32_t System(int index) {
 Colours TheColours() {
     const std::string theme = plugin::Host() ? plugin::Host()->Theme(plugin::Host()->host) : "dark";
     if (theme == "highContrast")
-        return {System(COLOR_WINDOW), System(COLOR_WINDOW), System(COLOR_WINDOWTEXT), System(COLOR_WINDOWTEXT), System(COLOR_WINDOWTEXT),
-                System(COLOR_WINDOWTEXT), System(COLOR_WINDOW), System(COLOR_HIGHLIGHT), System(COLOR_WINDOWTEXT), false, true};
+        return {System(COLOR_WINDOW), System(COLOR_WINDOW), System(COLOR_WINDOWTEXT), System(COLOR_WINDOWTEXT),
+                System(COLOR_WINDOW), System(COLOR_HIGHLIGHT), System(COLOR_WINDOWTEXT), false, true};
     if (theme == "light")
-        return {0xFFFFFF, 0xF3F4F6, 0x1F2937, 0x5B6472, 0x8A93A3, 0x0E7490, 0xF3F4F6, 0x2563EB, 0xB6BCC6, false, false};
-    return {0x11141A, 0x181B22, 0xD6DAE1, 0x9AA3B2, 0x6B7588, 0x22A6C4, 0x20252F, 0x60A5FA, 0x3A4252, true, false};
+        return {0xFFFFFF, 0xF3F4F6, 0x1F2937, 0x5B6472, 0xF3F4F6, 0x2563EB, 0xB6BCC6, false, false};
+    return {0x11141A, 0x181B22, 0xD6DAE1, 0x9AA3B2, 0x20252F, 0x60A5FA, 0x3A4252, true, false};
 }
 
 // Each kind's own colour, for its picture.
@@ -91,6 +101,11 @@ uint32_t KindColour(Kind kind, const Colours& c) {
         case Kind::Unknown: return c.dim;
         default: return c.text;
     }
+}
+
+// With high contrast too, where they are what says it: those for the background it has.
+const Stripes& StripesOn(uint32_t background) {
+    return ((background >> 16) & 0xFF) * 3 + ((background >> 8) & 0xFF) * 6 + (background & 0xFF) > 1280 ? kOnLight : kOnDark;
 }
 
 D2D1_COLOR_F Colour(uint32_t rgb) {
@@ -147,7 +162,7 @@ struct MapView::State {
     ComPtr<ID2D1HwndRenderTarget> target;
     ComPtr<ID2D1SolidColorBrush> brush;
     ComPtr<ID2D1StrokeStyle> dashes;
-    ComPtr<IDWriteTextFormat> nameFormat, smallFormat, glyphFormat;
+    ComPtr<IDWriteTextFormat> nameFormat, smallFormat, legendFormat, glyphFormat;
 
     double zoom = 1, middleX = 0, middleY = 0;  // the point of the map in the middle of the canvas
     bool fits = true;                           // shown whole, until the user moves it
@@ -275,9 +290,59 @@ struct MapView::State {
             any = true;
         }
         const D2D1_SIZE_F size = Size();
-        middleX = (left + right) / 2;
-        middleY = (top + bottom) / 2;
-        zoom = std::clamp(std::min({1.0, size.width / (right - left + kCellWidth), size.height / (bottom - top + kCellHeight)}), kLeastZoom, 1.0);
+        const auto fitIn = [&](const D2D1_RECT_F& in) {
+            zoom = std::clamp(std::min({1.0, (in.right - in.left) / (right - left + kCellWidth), (in.bottom - in.top) / (bottom - top + kCellHeight)}),
+                              kLeastZoom, 1.0);
+            middleX = (left + right) / 2 - ((in.left + in.right) / 2 - size.width / 2) / zoom;
+            middleY = (top + bottom) / 2 - ((in.top + in.bottom) / 2 - size.height / 2) / zoom;
+        };
+        fitIn({0, 0, size.width, size.height});
+        const D2D1_RECT_F legend = LegendAt();
+        const bool covered = std::any_of(TheApp().map.devices.begin(), TheApp().map.devices.end(), [&](const Device& d) {
+            const double x = (d.x - middleX) * zoom + size.width / 2, y = (d.y - middleY) * zoom + size.height / 2;
+            return !d.hidden && x + kReachX * zoom > legend.left && x - kReachX * zoom < legend.right && y + kReachDown * zoom > legend.top &&
+                   y - kReachUp * zoom < legend.bottom;
+        });
+        if (!covered) return;
+        // Beside the legend, or above or below it: where the map is larger. In a small window, under it after all.
+        const bool atRight = (TheApp().legend & 1) != 0, atBottom = (TheApp().legend & 2) != 0;
+        const D2D1_RECT_F beside = {atRight ? 0 : legend.right, 0, atRight ? legend.left : size.width, size.height},
+                          along = {0, atBottom ? 0 : legend.bottom, size.width, atBottom ? legend.top : size.height};
+        if (beside.right - beside.left < kCellWidth && along.bottom - along.top < kCellHeight) return;
+        fitIn(beside);
+        const double wide = zoom;
+        fitIn(along);
+        if (wide >= zoom && beside.right - beside.left >= kCellWidth) fitIn(beside);
+    }
+    D2D1_RECT_F LegendAt() const {
+        const D2D1_SIZE_F size = Size();
+        const float x = TheApp().legend & 1 ? size.width - kLegendWidth - kLegendGap : kLegendGap,
+                    y = TheApp().legend & 2 ? size.height - kLegendHeight - kLegendGap : kLegendGap;
+        return {x, y, x + kLegendWidth, y + kLegendHeight};
+    }
+    bool OnLegend(POINT at) const {
+        const D2D1_RECT_F r = LegendAt();
+        const float x = static_cast<float>(at.x) / Scale(), y = static_cast<float>(at.y) / Scale();
+        return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+    }
+    // The connection under the mouse, if no device is.
+    bool LinkAt(POINT at, Link& found) const {
+        double x = 0, y = 0;
+        ToMap(at, x, y);
+        double least = 7 / zoom;
+        bool any = false;
+        const Map& map = TheApp().map;
+        for (const Link& l : map.Shown()) {
+            const Device &a = *map.Find(l.from), &b = *map.Find(l.to);
+            const double dx = b.x - a.x, dy = b.y - a.y, length = dx * dx + dy * dy;
+            const double along = length > 0 ? std::clamp(((x - a.x) * dx + (y - a.y) * dy) / length, 0.0, 1.0) : 0;
+            const double away = std::hypot(x - a.x - along * dx, y - a.y - along * dy);
+            if (away >= least) continue;
+            least = away;
+            found = l;
+            any = true;
+        }
+        return any;
     }
     void Zoom(double by, POINT at) {
         double x = 0, y = 0;
@@ -299,6 +364,10 @@ struct MapView::State {
 
     // --- What it says
 
+    static std::string HowConnected(const Link& l) {  // "Fibre, 10 Gbps"
+        const std::string type = l.medium == Medium::Unknown ? "" : MediumLabel(l.medium), speed = SpeedText(l.speed);
+        return type + (type.empty() || speed.empty() ? "" : ", ") + speed;
+    }
     std::string Describe(const Device& d) const {
         std::string text = d.Name() + ", " + KindLabel(d.kind);
         if (!d.host.empty() && d.host != d.Name()) text += ", " + d.host;
@@ -308,7 +377,10 @@ struct MapView::State {
             if (l.from != d.id && l.to != d.id) continue;
             const Device* other = map.Find(l.from == d.id ? l.to : l.from);
             joined += (joined.empty() ? "" : ", ") + other->Name();
-            if (!l.port.empty()) joined += " (" + l.port + (l.from == d.id ? " here)" : " there)");
+            std::string how = HowConnected(l);
+            if (const std::string& port = l.PortOf(other->id); !port.empty()) how = port + " there" + (how.empty() ? "" : ", ") + how;
+            if (const std::string& port = l.PortOf(d.id); !port.empty()) how = port + " here" + (how.empty() ? "" : ", ") + how;
+            if (!how.empty()) joined += " (" + how + ")";
         }
         text += joined.empty() ? "; not connected" : "; connected to " + joined;
         if (!d.details.empty()) text += "; " + d.details;
@@ -369,7 +441,9 @@ struct MapView::State {
                 return true;
             };
             if (!format(L"Segoe UI", 12, nameFormat) || !format(L"Segoe UI", 10, smallFormat) || !format(L"Segoe MDL2 Assets", 24, glyphFormat)) return false;
-            const float pattern[] = {4, 3};
+            if (!format(L"Segoe UI", 11, legendFormat)) return false;
+            legendFormat->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            const float pattern[] = {1.6f, 0.8f};  // times the width of the line
             d2d->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_LINE_JOIN_MITER, 10,
                                                                D2D1_DASH_STYLE_CUSTOM),
                                    pattern, 2, dashes.GetAddressOf());
@@ -395,6 +469,21 @@ struct MapView::State {
         target->DrawText(wide.c_str(), static_cast<UINT32>(wide.size()), format, where, brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
 
+    // In the middle of `where`, with the background behind it, so that a line under it doesn't cross it out.
+    void TextOverLines(const std::string& s, IDWriteTextFormat* format, D2D1_RECT_F where, uint32_t colour) const {
+        ComPtr<IDWriteTextLayout> layout;
+        const std::wstring wide = Utf8ToWide(s);
+        DWRITE_TEXT_METRICS m{};
+        if (SUCCEEDED(dwrite->CreateTextLayout(wide.c_str(), static_cast<UINT32>(wide.size()), format, where.right - where.left, where.bottom - where.top,
+                                               layout.GetAddressOf())) &&
+            SUCCEEDED(layout->GetMetrics(&m))) {
+            brush->SetColor(Colour(colours.background));
+            const float x = (where.left + where.right) / 2, half = std::min(m.width / 2 + 2, (where.right - where.left) / 2);
+            target->FillRectangle(D2D1::RectF(x - half, where.top, x + half, where.bottom), brush.Get());
+        }
+        Text(s, format, where, colour);
+    }
+
     void Paint() {
         PAINTSTRUCT ps{};
         BeginPaint(canvas, &ps);
@@ -404,6 +493,50 @@ struct MapView::State {
             if (target->EndDraw() == D2DERR_RECREATE_TARGET) DropTarget();
         }
         EndPaint(canvas, &ps);
+    }
+
+    void DrawStripes(D2D1_POINT_2F from, D2D1_POINT_2F to, uint32_t outer, uint32_t inner, bool dashed, bool chosen, float width) const {
+        const float gap = width * 0.4f, whole = width * 3 + gap * 2;
+        if (chosen) {
+            brush->SetColor(Colour(colours.select));
+            brush->SetOpacity(0.45f);
+            target->DrawLine(from, to, brush.Get(), whole + width * 4);
+            brush->SetOpacity(1);
+        }
+        brush->SetColor(Colour(outer));
+        target->DrawLine(from, to, brush.Get(), whole, dashed ? dashes.Get() : nullptr);
+        brush->SetColor(Colour(colours.background));
+        target->DrawLine(from, to, brush.Get(), width + gap * 2);
+        brush->SetColor(Colour(inner));
+        target->DrawLine(from, to, brush.Get(), width);
+    }
+
+    void DrawLegend() const {
+        const Stripes& stripes = StripesOn(colours.background);
+        const D2D1_RECT_F at = LegendAt();
+        const D2D1_ROUNDED_RECT box = D2D1::RoundedRect(at, 6, 6);
+        brush->SetColor(Colour(colours.background));
+        target->FillRoundedRectangle(box, brush.Get());
+        brush->SetColor(Colour(colours.border));
+        target->DrawRoundedRectangle(box, brush.Get());
+        const auto column = [&](float x, float width, const char* title, int count, const std::function<void(int, D2D1_POINT_2F, D2D1_POINT_2F)>& sample,
+                                const std::function<const char*(int)>& label) {
+            Text(title, legendFormat.Get(), {x, at.top + 5, x + width, at.top + 20}, colours.text);
+            for (int i = 0; i < count; ++i) {
+                const float y = at.top + 21 + 16 * static_cast<float>(i), middle = y + 8;
+                const int which = (i + 1) % count;  // "Not known" is the last
+                sample(which, D2D1::Point2F(x, middle), D2D1::Point2F(x + 26, middle));
+                Text(label(which), legendFormat.Get(), {x + 32, y, x + width, y + 16}, colours.dim);
+            }
+        };
+        column(at.left + 10, 106, "Outer: type", 4,
+               [&](int i, D2D1_POINT_2F from, D2D1_POINT_2F to) {
+                   DrawStripes(from, to, stripes.medium[i], stripes.speed[0], static_cast<Medium>(i) == Medium::Wireless, false, 2);
+               },
+               [](int i) { return MediumLabel(static_cast<Medium>(i)); });
+        column(at.left + 124, 132, "Inner: speed", kSpeedClasses,
+               [&](int i, D2D1_POINT_2F from, D2D1_POINT_2F to) { DrawStripes(from, to, stripes.medium[0], stripes.speed[i], false, false, 2); },
+               [](int i) { return SpeedClassLabel(i); });
     }
 
     void DrawMap() {
@@ -419,33 +552,30 @@ struct MapView::State {
         for (const Device& d : map.devices) byId[d.id] = &d;
         const bool readable = zoom >= 0.45;
         std::vector<std::pair<std::string, D2D1_RECT_F>> ports;
+        const Stripes& stripes = StripesOn(colours.background);
+        const float width = std::max(2.0f, static_cast<float>(1 / zoom));  // at least a pixel each, however small the map
         for (const Link& l : map.Shown()) {
             const Device &a = *byId[l.from], &b = *byId[l.to];
             if (std::max(a.x, b.x) < middleX - halfWidth || std::min(a.x, b.x) > middleX + halfWidth || std::max(a.y, b.y) < middleY - halfHeight ||
                 std::min(a.y, b.y) > middleY + halfHeight)
                 continue;
             const bool of = selected && (l.from == selected || l.to == selected);
-            brush->SetColor(Colour(of ? colours.select : l.wireless ? colours.wireless : colours.line));
             const D2D1_POINT_2F from = D2D1::Point2F(static_cast<float>(a.x), static_cast<float>(a.y)),
                                 to = D2D1::Point2F(static_cast<float>(b.x), static_cast<float>(b.y));
-            target->DrawLine(from, to, brush.Get(), of ? 2.5f : 1.5f, l.wireless ? dashes.Get() : nullptr);
-            if (readable && !l.port.empty()) {
-                const float x = from.x + (to.x - from.x) * 0.62f, y = from.y + (to.y - from.y) * 0.62f;
-                ports.emplace_back(l.port, D2D1::RectF(x - 45, y - 7, x + 45, y + 7));
-            }
+            DrawStripes(from, to, stripes.medium[static_cast<size_t>(l.medium)], stripes.speed[SpeedClass(l.speed)], l.medium == Medium::Wireless, of, width);
+            if (!readable) continue;
+            // Each port next to its device, where the line comes out from under the picture and the name.
+            const auto label = [&](const std::string& port, D2D1_POINT_2F at, D2D1_POINT_2F other) {
+                if (port.empty()) return;
+                const float dx = other.x - at.x, dy = other.y - at.y;
+                const float across = dx == 0 ? 1.0f : 42 / std::abs(dx), down = dy == 0 ? 1.0f : (dy > 0 ? 62.0f : 36.0f) / std::abs(dy);
+                const float t = std::min({across, down, 0.42f}), x = at.x + dx * t, y = at.y + dy * t;
+                ports.emplace_back(ShortPort(port), D2D1::RectF(x - 45, y - 7, x + 45, y + 7));
+            };
+            label(l.port, from, to);
+            label(l.farPort, to, from);
         }
-        for (const auto& [port, where] : ports) {  // over all the lines
-            ComPtr<IDWriteTextLayout> layout;
-            const std::wstring wide = Utf8ToWide(port);
-            DWRITE_TEXT_METRICS m{};
-            if (FAILED(dwrite->CreateTextLayout(wide.c_str(), static_cast<UINT32>(wide.size()), smallFormat.Get(), 90, 14, layout.GetAddressOf())) ||
-                FAILED(layout->GetMetrics(&m)))
-                continue;
-            brush->SetColor(Colour(colours.background));
-            const float x = (where.left + where.right) / 2;
-            target->FillRectangle(D2D1::RectF(x - m.width / 2 - 2, where.top, x + m.width / 2 + 2, where.bottom), brush.Get());
-            Text(port, smallFormat.Get(), where, colours.dim);
-        }
+        for (const auto& [port, where] : ports) TextOverLines(port, smallFormat.Get(), where, colours.text);
         const bool focused = GetFocus() == canvas;
         for (const Device& d : map.devices) {
             if (d.hidden || std::abs(d.x - middleX) > halfWidth + 80 || std::abs(d.y - middleY) > halfHeight + 60) continue;
@@ -462,10 +592,12 @@ struct MapView::State {
             if (!readable && !chosen) continue;
             const float half = static_cast<float>(kCellWidth) / 2 - 4;
             const std::string name = d.Name();
-            Text(name, nameFormat.Get(), D2D1::RectF(x - half, y + kTile + 2, x + half, y + kTile + 17), colours.text);
+            TextOverLines(name, nameFormat.Get(), D2D1::RectF(x - half, y + kTile + 2, x + half, y + kTile + 17), colours.text);
             if (!d.host.empty() && d.host != name)
-                Text(d.host, smallFormat.Get(), D2D1::RectF(x - half, y + kTile + 16, x + half, y + kTile + 29), colours.dim);
+                TextOverLines(d.host, smallFormat.Get(), D2D1::RectF(x - half, y + kTile + 16, x + half, y + kTile + 29), colours.dim);
         }
+        target->SetTransform(D2D1::Matrix3x2F::Identity());
+        DrawLegend();
     }
 
     // --- Changing it
@@ -511,6 +643,18 @@ struct MapView::State {
                     Absorb(map, id, o.id);
                     break;
                 }
+        Changed();
+    }
+    void EditConnection(int a, int b) const {
+        const Map& map = TheApp().map;
+        const Device *da = map.Find(a), *db = map.Find(b);
+        if (!da || !db) return;
+        const std::string from = da->Name(), to = db->Name();
+        const Link was = map.Between(a, b, true);
+        Link mine = was;
+        if (!ShowConnectionDialog(plugin::MainWindow(), from, to, map.Between(a, b, false), mine) || mine == was) return;
+        SetConnection(TheApp().map, mine);
+        TheApp().status = "The connection of " + from + " and " + to + " is changed.";
         Changed();
     }
     void AddDevice(const POINT* at) {
@@ -639,6 +783,8 @@ struct MapView::State {
         for (const Link& l : map.Shown())
             if (l.from == id || l.to == id) joined.push_back(map.Find(l.from == id ? l.to : l.from));
         if (!joined.empty()) {
+            const HMENU edit = menu.Sub("Edit connection to");
+            for (const Device* other : joined) menu.Add(other->Name(), [this, id, to = other->id] { EditConnection(id, to); }, 0, edit);
             const HMENU from = menu.Sub("Disconnect from");
             for (const Device* other : joined)
                 menu.Add(other->Name(), [id, to = other->id] {
@@ -664,6 +810,15 @@ struct MapView::State {
                                                                                  : "Set up the SNMP sign-in with SNMP..., then choose Refresh.";
         Changed();
     }
+    void LinkMenu(const Link& l, POINT at) {
+        Menu menu;
+        menu.Add("Edit connection...", [this, l] { EditConnection(l.from, l.to); });
+        menu.Add("Disconnect", [l] {
+            Disconnect(TheApp().map, l.from, l.to);
+            Changed();
+        });
+        Do(menu, at);
+    }
     void CanvasMenu(POINT screen, const POINT* client) {
         Map& map = TheApp().map;
         Menu menu;
@@ -685,6 +840,12 @@ struct MapView::State {
             Changed();
         }, TheApp().showClients ? MF_CHECKED : 0u);
         menu.Line();
+        const HMENU legend = menu.Sub("Legend");
+        for (int i = 0; i < 4; ++i)
+            menu.Add(kCorners[i][1], [i] {
+                TheApp().legend = i;
+                Changed();
+            }, i == TheApp().legend ? MF_CHECKED : 0u, legend);
         menu.Add("Fit the map to the window", [this] { FitNow(); });
         Do(menu, screen);
     }
@@ -832,6 +993,7 @@ struct MapView::State {
             case WM_LBUTTONDOWN: {
                 SetFocus(canvas);
                 EndDrag(false);
+                if (OnLegend(at)) return 0;
                 const int id = DeviceAt(at);
                 if (connecting) {
                     if (!id) connecting = 0;
@@ -877,7 +1039,9 @@ struct MapView::State {
                 if (reinterpret_cast<HWND>(lParam) != canvas) EndDrag(false);
                 return 0;
             case WM_LBUTTONDBLCLK:
+                if (OnLegend(at)) return 0;
                 if (const int id = DeviceAt(at)) EditDevice(id);
+                else if (Link l; LinkAt(at, l)) EditConnection(l.from, l.to);
                 return 0;
             case WM_MOUSEWHEEL: {
                 POINT over = at;
@@ -893,9 +1057,14 @@ struct MapView::State {
                 SetFocus(canvas);
                 POINT over = at;
                 ScreenToClient(canvas, &over);
+                if (OnLegend(over)) {
+                    CanvasMenu(at, nullptr);
+                    return 0;
+                }
                 const int id = DeviceAt(over);
                 Select(id);
                 if (id) DeviceMenu(id, at);
+                else if (Link l; LinkAt(over, l)) LinkMenu(l, at);
                 else CanvasMenu(at, &over);
                 return 0;
             }

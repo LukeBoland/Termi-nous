@@ -15,10 +15,14 @@
 
 namespace tn::netmap {
 
+// The corners the legend can be in, as they are saved and as they are shown.
+inline constexpr const char* kCorners[][2] = {{"topLeft", "Top left"}, {"topRight", "Top right"}, {"bottomLeft", "Bottom left"}, {"bottomRight", "Bottom right"}};
+
 struct App {
     Map map;
     std::vector<Controller> controllers;
     SnmpSettings snmp;
+    int legend = 3;           // the corner it is in: 0 and 1 at the top, 2 and 3 at the bottom, left before right
     bool showClients = true;  // those of controllers and switches that aren't in the host lookup list
     std::string status;
     bool refreshing = false;
@@ -49,6 +53,8 @@ void OpenPort(int device, const scan::Choice& choice);
 bool ShowControllersDialog(HWND owner, std::vector<Controller>& controllers);
 bool ShowSnmpDialog(HWND owner, SnmpSettings& settings);
 bool ShowDeviceDialog(HWND owner, Device& device, bool isNew);
+// `mine` is what is set by hand, from `a` to `b`; `reported` is shown for what isn't.
+bool ShowConnectionDialog(HWND owner, const std::string& a, const std::string& b, const Link& reported, Link& mine);
 
 // --- The map's window, for a pane.
 class MapView {

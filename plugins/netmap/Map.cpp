@@ -46,6 +46,29 @@ void Uncut(Map& map, int a, int b) {
     });
 }
 
+struct MediumName {
+    Medium medium;
+    const char* id;
+    const char* label;
+};
+constexpr MediumName kMedia[] = {{Medium::Copper, "copper", "Copper"}, {Medium::Fibre, "fibre", "Fibre"}, {Medium::Wireless, "wireless", "Wireless"}};
+
+// The same connection seen from its other end.
+Link Turned(Link l) {
+    std::swap(l.from, l.to);
+    std::swap(l.port, l.farPort);
+    return l;
+}
+
+// Adds what `more` knows and `have` doesn't.
+void Fill(Link& have, const Link& more) {
+    const Link same = have.from == more.from ? more : Turned(more);
+    if (have.port.empty()) have.port = same.port;
+    if (have.farPort.empty()) have.farPort = same.farPort;
+    if (have.medium == Medium::Unknown) have.medium = same.medium;
+    if (!have.speed) have.speed = same.speed;
+}
+
 int Rank(Kind kind) {
     switch (kind) {
         case Kind::Router: return 0;
@@ -176,6 +199,48 @@ std::string CleanMac(const std::string& text) {
     return digits == 12 ? MacFromBytes(bytes) : std::string();
 }
 
+const char* MediumLabel(Medium medium) {
+    for (const MediumName& m : kMedia)
+        if (m.medium == medium) return m.label;
+    return "Not known";
+}
+
+int SpeedClass(int mbps) {
+    return mbps <= 0 ? 0 : mbps < 1000 ? 1 : mbps < 2500 ? 2 : mbps < 10000 ? 3 : mbps < 25000 ? 4 : 5;
+}
+
+const char* SpeedClassLabel(int speedClass) {
+    static const char* const labels[kSpeedClasses] = {"Not known", "Below 1 Gbps", "1 Gbps", "2.5 to 5 Gbps", "10 Gbps", "25 Gbps or more"};
+    return labels[speedClass > 0 && speedClass < kSpeedClasses ? speedClass : 0];
+}
+
+std::string SpeedText(int mbps) {
+    if (mbps <= 0) return {};
+    if (mbps < 1000) return std::to_string(mbps) + " Mbps";
+    const int tenths = mbps % 1000 / 100;
+    return std::to_string(mbps / 1000) + (tenths ? "." + std::to_string(tenths) : "") + " Gbps";
+}
+
+std::string CleanPort(const std::string& text) {
+    const std::string port = CleanText(text, 40);
+    const bool digits = !port.empty() && std::all_of(port.begin(), port.end(), [](unsigned char c) { return std::isdigit(c); });
+    return digits ? "port " + port : port;
+}
+
+std::string ShortPort(const std::string& port) {
+    static const std::pair<const char*, const char*> shorter[] = {
+        {"port ", ""}, {"port", ""}, {"hundredgigabitethernet", "Hu"}, {"twentyfivegigabitethernet", "Twe"}, {"twentyfivegige", "Twe"},
+        {"tengigabitethernet", "Te"}, {"gigabitethernet", "Gi"}, {"fastethernet", "Fa"}, {"ethernet", "Eth"},
+    };
+    const std::string lower = Lower(port);
+    for (const auto& [text, to] : shorter) {
+        const size_t size = std::string(text).size();
+        // Only before its number: "Portal" stays as it is.
+        if (lower.rfind(text, 0) == 0 && size < port.size() && std::isdigit(static_cast<unsigned char>(port[size]))) return to + port.substr(size);
+    }
+    return port;
+}
+
 std::string SnmpSource(int id) { return "snmp:" + std::to_string(id); }
 
 std::string Device::Name() const {
@@ -221,12 +286,25 @@ std::vector<Link> Map::Shown() const {
             out.push_back(l);
             continue;
         }
-        // One made by hand goes on saying so, with the port that a source knows.
+        // One made by hand goes on saying so, with what the sources know besides.
         Link& have = out[it->second];
-        const bool byHand = have.by.empty() || l.by.empty();
-        if (have.port.empty() && !l.port.empty()) have = l;
-        if (byHand) have.by.clear();
+        if (l.by.empty() && !have.by.empty()) {
+            const Link reported = have;
+            have = l;
+            Fill(have, reported);
+        } else {
+            Fill(have, l);
+        }
     }
+    return out;
+}
+
+Link Map::Between(int a, int b, bool byHand) const {
+    Link out;
+    out.from = a;
+    out.to = b;
+    for (const Link& l : links)
+        if (l.by.empty() == byHand && l.Joins(a, b)) Fill(out, l);
     return out;
 }
 
@@ -295,8 +373,14 @@ Map MapFromJson(const Json& saved, std::vector<std::string>* warnings) {
             ++lost;
             continue;
         }
-        l.port = CleanText(links.at(i)["port"].asString(), 40);
-        l.wireless = links.at(i)["wireless"].asBool();
+        const Json& j = links.at(i);
+        l.port = CleanPort(j["port"].asString());
+        l.farPort = CleanPort(j["farPort"].asString());
+        const std::string type = j["type"].asString();
+        for (const MediumName& m : kMedia)
+            if (type == m.id) l.medium = m.medium;
+        if (!type.empty() && l.medium == Medium::Unknown) warn("\"" + CleanText(type, 40) + "\" isn't a type of connection");
+        if (const double speed = j["speed"].asNumber(); speed >= 1 && speed <= kFastest) l.speed = static_cast<int>(speed);
         l.by = links.at(i)["by"].asString();
         map.links.push_back(std::move(l));
     }
@@ -352,7 +436,10 @@ void MapToJson(const Map& map, Json& out) {
         j.set("from", l.from);
         j.set("to", l.to);
         if (!l.port.empty()) j.set("port", l.port);
-        if (l.wireless) j.set("wireless", true);
+        if (!l.farPort.empty()) j.set("farPort", l.farPort);
+        for (const MediumName& m : kMedia)
+            if (m.medium == l.medium) j.set("type", m.id);
+        if (l.speed) j.set("speed", l.speed);
         if (!l.by.empty()) j.set("by", l.by);
         links.push(std::move(j));
     }
@@ -539,7 +626,7 @@ void Apply(Map& map, const Report& report, const std::map<std::string, std::stri
         if (l.from >= ids.size() || l.to >= ids.size() || map.links.size() >= kMostLinks) continue;
         const int from = ids[l.from], to = ids[l.to];
         if (!from || !to || from == to || !joined.insert(std::minmax(from, to)).second) continue;
-        map.links.push_back({from, to, l.port, l.wireless, report.source});
+        map.links.push_back({from, to, l.port, l.farPort, l.medium, l.speed, report.source});
     }
     DropLoose(map);
 }
@@ -566,13 +653,23 @@ void Connect(Map& map, int a, int b) {
     Uncut(map, a, b);
     const bool have = std::any_of(map.links.begin(), map.links.end(),
                                   [&](const Link& l) { return l.by.empty() && l.Joins(a, b); });
-    if (!have && map.links.size() < kMostLinks) map.links.push_back({a, b, "", false, ""});
+    if (!have && map.links.size() < kMostLinks) map.links.push_back({a, b, "", "", Medium::Unknown, 0, ""});
 }
 
 void Disconnect(Map& map, int a, int b) {
     std::erase_if(map.links, [&](const Link& l) { return l.by.empty() && l.Joins(a, b); });
     const bool reported = std::any_of(map.links.begin(), map.links.end(), [&](const Link& l) { return l.Joins(a, b); });
     if (reported && !map.IsCut(a, b)) map.cut.emplace_back(a, b);
+}
+
+void SetConnection(Map& map, const Link& link) {
+    if (link.from == link.to || !map.Find(link.from) || !map.Find(link.to)) return;
+    const auto it = std::find_if(map.links.begin(), map.links.end(), [&](const Link& l) { return l.by.empty() && l.Joins(link.from, link.to); });
+    const bool any = !link.port.empty() || !link.farPort.empty() || link.medium != Medium::Unknown || link.speed;
+    Link mine = link;
+    mine.by.clear();
+    if (it != map.links.end()) *it = mine;
+    else if (any && map.links.size() < kMostLinks) map.links.push_back(mine);
 }
 
 void Remove(Map& map, int id) {

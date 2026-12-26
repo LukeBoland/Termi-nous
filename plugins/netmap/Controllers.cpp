@@ -80,8 +80,14 @@ bool OmadaPage(const std::string& body, Json& root, Page& page, std::string& err
 // A port as a number or text.
 std::string PortName(const Json& j) {
     if (j.isNumber()) return j.asNumber() > 0 && j.asNumber() < 10000 ? "port " + std::to_string(j.asInt()) : std::string();
-    const std::string text = CleanText(j.asString(), 40);
-    return !text.empty() && std::all_of(text.begin(), text.end(), [](unsigned char c) { return std::isdigit(c); }) ? "port " + text : text;
+    return CleanPort(j.asString());
+}
+
+// Omada's numbers for speeds, in Mbps.
+int OmadaSpeed(const Json& j) {
+    static const int speeds[] = {0, 10, 100, 1000, 2500, 10000, 5000, 25000, 100000};
+    const double n = j.asNumber();
+    return n >= 1 && n < static_cast<double>(std::size(speeds)) ? speeds[static_cast<size_t>(n)] : 0;
 }
 
 std::string Fingerprint(const CERT_CONTEXT* certificate) {
@@ -241,10 +247,24 @@ bool ReadUnifiDevices(const std::string& body, std::vector<Listed>& out, Page& p
     return true;
 }
 
-bool ReadUnifiUplink(const std::string& body, std::string& uplink) {
+bool ReadUnifiUplink(const std::string& body, Listed& device) {
     Json root;
     if (!Json::Parse(body, root)) return false;
-    uplink = root["uplink"]["deviceId"].asString();
+    device.uplink = root["uplink"]["deviceId"].asString();
+    // It doesn't say which port that is on: only with a single one in use is it known.
+    const Json& ports = root["interfaces"]["ports"];
+    const Json* used = nullptr;
+    size_t count = 0;
+    for (size_t i = 0; ports.isArray() && i < ports.size(); ++i)
+        if (ports.at(i)["state"].asString() == "UP") {
+            used = &ports.at(i);
+            ++count;
+        }
+    if (count != 1 || device.uplink.empty()) return true;
+    device.ownPort = PortName((*used)["idx"]);
+    if (const double speed = (*used)["speedMbps"].asNumber(); speed >= 1 && speed <= kFastest) device.speed = static_cast<int>(speed);
+    // An SFP port takes fibre and copper alike.
+    if ((*used)["connector"].asString() == "RJ45") device.medium = Medium::Copper;
     return true;
 }
 
@@ -258,7 +278,7 @@ bool ReadUnifiClients(const std::string& body, std::vector<Listed>& out, Page& p
         Listed d;
         d.key = "client:" + j["id"].asString();
         d.uplink = j["uplinkDeviceId"].asString();
-        d.wireless = type == "WIRELESS";
+        if (type == "WIRELESS") d.medium = Medium::Wireless;
         d.seen.client = true;
         d.seen.name = CleanText(j["name"].asString());
         d.seen.mac = CleanMac(j["macAddress"].asString());
@@ -300,6 +320,7 @@ bool ReadOmadaDevices(const std::string& body, std::vector<Listed>& out, Page& p
         if (d.key.empty()) continue;
         d.uplink = CleanMac(j["uplinkDeviceMac"].asString());
         d.port = PortName(j["uplinkDevicePort"]);
+        d.speed = OmadaSpeed(j["linkSpeed"]);
         d.seen.name = CleanText(j["name"].asString());
         d.seen.address = CleanText(j["ip"].asString(), 60);
         d.seen.details = CleanText(j["modelName"].asString().empty() ? j["model"].asString() : j["modelName"].asString());
@@ -309,6 +330,23 @@ bool ReadOmadaDevices(const std::string& body, std::vector<Listed>& out, Page& p
                       : type == "switch" || type == "olt" ? Kind::Switch
                                                           : KindFromText(d.seen.details);
         out.push_back(std::move(d));
+    }
+    return true;
+}
+
+bool ReadOmadaUplinks(const std::string& body, std::vector<Listed>& devices) {
+    Json root;
+    std::string error;
+    if (!OmadaResult(body, root, error)) return false;
+    const Json& rows = root["result"];
+    for (size_t i = 0; rows.isArray() && i < rows.size(); ++i) {
+        const std::string mac = CleanMac(rows.at(i)["deviceMac"].asString());
+        for (Listed& d : devices) {
+            if (mac.empty() || d.key != mac) continue;
+            if (d.uplink.empty()) d.uplink = CleanMac(rows.at(i)["uplinkDeviceMac"].asString());
+            if (d.port.empty()) d.port = PortName(rows.at(i)["uplinkDevicePort"]);
+            if (!d.speed) d.speed = OmadaSpeed(rows.at(i)["linkSpeed"]);
+        }
     }
     return true;
 }
@@ -325,8 +363,9 @@ bool ReadOmadaClients(const std::string& body, std::vector<Listed>& out, Page& p
         d.key = "client:" + d.seen.mac;
         const std::string to = j["connectDevType"].asString();
         d.uplink = CleanMac(j[to == "ap" ? "apMac" : to == "switch" ? "switchMac" : "gatewayMac"].asString());
-        d.wireless = j["wireless"].asBool(to == "ap");
-        if (!d.wireless) d.port = PortName(j["portName"].asString().empty() ? j["port"] : j["portName"]);
+        const bool wireless = j["wireless"].asBool(to == "ap");
+        if (wireless) d.medium = Medium::Wireless;
+        else d.port = PortName(j["portName"].asString().empty() ? j["port"] : j["portName"]);
         d.seen.client = true;
         d.seen.name = CleanText(j["name"].asString());
         const std::string hostName = CleanText(j["hostName"].asString());
@@ -440,8 +479,22 @@ bool ReadController(const Controller& controller, const std::string& secret, con
         for (Listed& d : devices) {
             if (!unifi) break;
             std::string answer;
-            if (get(path + "/devices/" + d.detail, answer)) ReadUnifiUplink(answer, d.uplink);
+            if (get(path + "/devices/" + d.detail, answer)) ReadUnifiUplink(answer, d);
             else if (!gone) return false;  // unless it was removed since the list was read
+        }
+        // Omada says it of them all at once. It is only what the list lacks: a controller that can't is left at that.
+        if (!unifi && !devices.empty()) {
+            Json macs = Json::MakeArray(), question = Json::MakeObject();
+            for (const Listed& d : devices) {
+                std::string mac = d.key;
+                for (char& c : mac) c = c == ':' ? '-' : static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                macs.push(mac);
+            }
+            question.set("deviceMacs", std::move(macs));
+            std::string answer, why;
+            int status = 0;
+            if (ask("POST", path + "/devices/uplink-info", headers + "Content-Type: application/json\r\n", question.Dump(0), status, answer, why) && status == 200)
+                ReadOmadaUplinks(answer, devices);
         }
         all.insert(all.end(), devices.begin(), devices.end());
         all.insert(all.end(), clients.begin(), clients.end());
@@ -453,7 +506,7 @@ bool ReadController(const Controller& controller, const std::string& secret, con
     std::set<std::string> done;
     for (const Listed& d : all) {
         const auto to = d.uplink.empty() ? at.end() : at.find(d.uplink);
-        if (to != at.end() && done.insert(d.key).second) report.links.push_back({to->second, at[d.key], d.port, d.wireless});
+        if (to != at.end() && done.insert(d.key).second) report.links.push_back({to->second, at[d.key], d.port, d.ownPort, d.medium, d.speed});
     }
     return true;
 }

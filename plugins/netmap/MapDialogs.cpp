@@ -1,4 +1,4 @@
-// The Network Map's dialogs: the controllers, the SNMP sign-in, and one device.
+// The Network Map's dialogs: the controllers, the SNMP sign-in, one device, and one connection.
 #include "../PluginKit.h"
 #include "DialogKit.h"
 #include "GuardedProc.h"
@@ -39,6 +39,9 @@ enum : WORD {
     kIdChoosePrivacy,
     kIdKind,
     kIdMac,
+    kIdSpeed,
+    kIdPortHere,
+    kIdPortThere,
 };
 
 constexpr DWORD kDialogStyle = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER;
@@ -394,6 +397,58 @@ struct DeviceBox : Dialog {
     }
 };
 
+struct ConnectionBox : Dialog {
+    std::string a, b;
+    Link reported, mine;
+    std::vector<int> speeds = {0, 10, 100, 1000, 2500, 5000, 10000, 25000, 40000, 100000};
+
+    bool Show(HWND owner) {
+        const std::wstring here = L"Port of " + Utf8ToWide(a) + L":", there = L"Port of " + Utf8ToWide(b) + L":";
+        TemplateBuilder t(L"Edit Connection", kDialogStyle, 0, 0, 270, 134);
+        const auto label = [&](const wchar_t* text, short y, DWORD more = 0) { t.Add(kStatic, text, kNoId, SS_LEFT | SS_ENDELLIPSIS | more, 10, y, 106, 9); };
+        label(L"&Type:", 12);
+        t.Add(kComboBox, L"", kIdType, WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 120, 10, 140, 100);
+        label(L"&Speed:", 30);
+        t.Add(kComboBox, L"", kIdSpeed, WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 120, 28, 140, 140);
+        label(here.c_str(), 48, SS_NOPREFIX);
+        t.Add(kEditBox, L"", kIdPortHere, WS_TABSTOP | ES_AUTOHSCROLL, 120, 46, 140, 13, WS_EX_CLIENTEDGE);
+        label(there.c_str(), 66, SS_NOPREFIX);
+        t.Add(kEditBox, L"", kIdPortThere, WS_TABSTOP | ES_AUTOHSCROLL, 120, 64, 140, 13, WS_EX_CLIENTEDGE);
+        t.Add(kStatic, L"What you set here goes before what Refresh finds. Leave the rest as it is.", kNoId, SS_LEFT, 120, 82, 140, 20);
+        t.Add(kButton, L"Help", IDHELP, WS_TABSTOP | BS_PUSHBUTTON, 10, 112, 50, 15);
+        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 148, 112, 54, 15);
+        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 206, 112, 54, 15);
+        return Run(t, owner);
+    }
+    void Init() override {
+        const auto unset = [](const std::string& found) { return Utf8ToWide(found.empty() ? "Not known" : "As found: " + found); };
+        const std::wstring type = unset(reported.medium == Medium::Unknown ? "" : MediumLabel(reported.medium)), speed = unset(SpeedText(reported.speed));
+        Offer(kIdType, {type.c_str(), L"Copper", L"Fibre", L"Wireless"}, static_cast<int>(mine.medium));
+        if (std::find(speeds.begin(), speeds.end(), mine.speed) == speeds.end()) speeds.push_back(mine.speed);  // typed in the settings file
+        for (const int s : speeds) SendMessageW(Item(kIdSpeed), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>((s ? Utf8ToWide(SpeedText(s)) : speed).c_str()));
+        SendMessageW(Item(kIdSpeed), CB_SETCURSEL, static_cast<WPARAM>(std::find(speeds.begin(), speeds.end(), mine.speed) - speeds.begin()), 0);
+        const auto port = [&](int id, const std::string& set, const std::string& found) {
+            SetText(hwnd, id, set);
+            SendMessageW(Item(id), EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>((found.empty() ? std::wstring(L"Not known") : unset(found)).c_str()));
+        };
+        port(kIdPortHere, mine.port, reported.port);
+        port(kIdPortThere, mine.farPort, reported.farPort);
+    }
+    bool Command(WORD id, WORD) override {
+        if (id == IDHELP) {
+            OpenHelp(HelpAt{"Connections"});
+            return true;
+        }
+        if (id != IDOK) return false;
+        mine.medium = static_cast<Medium>(Chosen(kIdType));
+        mine.speed = speeds[static_cast<size_t>(Chosen(kIdSpeed))];
+        mine.port = CleanPort(GetText(hwnd, kIdPortHere));
+        mine.farPort = CleanPort(GetText(hwnd, kIdPortThere));
+        EndDialog(hwnd, IDOK);
+        return true;
+    }
+};
+
 void InitControls() {
     INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES};
     InitCommonControlsEx(&icc);
@@ -425,6 +480,18 @@ bool ShowDeviceDialog(HWND owner, Device& device, bool isNew) {
     box.device = device;
     if (!box.Show(owner, isNew)) return false;
     device = std::move(box.device);
+    return true;
+}
+
+bool ShowConnectionDialog(HWND owner, const std::string& a, const std::string& b, const Link& reported, Link& mine) {
+    InitControls();
+    ConnectionBox box;
+    box.a = a;
+    box.b = b;
+    box.reported = reported;
+    box.mine = mine;
+    if (!box.Show(owner)) return false;
+    mine = std::move(box.mine);
     return true;
 }
 

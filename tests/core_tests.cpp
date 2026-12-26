@@ -8774,12 +8774,12 @@ static void TestNetmapMap() {
                     {"Core switch", "192.0.2.3", "02:00:00:00:00:02", "USW", Kind::Switch, false},
                     {"NAS-1", "192.0.2.10", "02:00:00:00:00:10", "", Kind::Computer, true},
                     {"Guest phone", "192.0.2.99", "02:00:00:00:00:99", "", Kind::Phone, true}};
-    home.links = {{0, 1, "", false}, {1, 2, "port 4", false}, {1, 3, "", true}, {9, 1, "", false}, {1, 1, "", false}};
+    home.links = {{0, 1}, {1, 2, "port 4"}, {1, 3, "", "", Medium::Wireless}, {9, 1}, {1, 1}};
     Apply(map, home, {}, false);
     CHECK(map.devices.size() == 4 && !named("Guest phone") && named("Gateway")->kind == Kind::Router);
     CHECK(named("storage")->kind == Kind::Storage && named("storage")->x == 700 && named("storage")->mac == "02:00:00:00:00:10" && named("sw")->kind == Kind::Switch);
     CHECK(linked("Gateway", "sw") && linked("storage", "sw") && map.Shown().size() == 2);
-    for (const Link& l : map.Shown()) CHECK(!l.Joins(nas, sw) || (l.by.empty() && l.port == "port 4"));
+    for (const Link& l : map.Shown()) CHECK(!l.Joins(nas, sw) || (l.by.empty() && l.PortOf(sw) == "port 4" && l.PortOf(nas).empty()));
     Apply(map, home, {}, true);
     CHECK(map.devices.size() == 5 && linked("sw", "Guest phone"));
     const Map settled = map;
@@ -8794,6 +8794,44 @@ static void TestNetmapMap() {
     Connect(map, sw, named("Gateway")->id);
     CHECK(linked("Gateway", "sw") && map.cut.empty());
     Disconnect(map, named("Gateway")->id, sw);
+
+    // What two switches say of the cable between them, seen from either end, and what is set by hand before it.
+    {
+        Map two;
+        for (int i = 1; i <= 3; ++i) {
+            Device d;
+            d.id = i;
+            d.byHand = true;
+            two.devices.push_back(d);
+        }
+        two.links = {{1, 2, "gi1", "", Medium::Unknown, 1000, "snmp:1"}, {2, 1, "gi24", "gi9", Medium::Fibre, 0, "snmp:2"}};
+        CHECK((two.Shown() == std::vector<Link>{{1, 2, "gi1", "gi24", Medium::Fibre, 1000, "snmp:1"}}));
+        SetConnection(two, {2, 1});  // nothing to set
+        CHECK(two.links.size() == 2);
+        SetConnection(two, {2, 1, "port 7", "", Medium::Copper, 0, "x"});
+        CHECK((two.Shown() == std::vector<Link>{{2, 1, "port 7", "gi1", Medium::Copper, 1000, ""}}));
+        CHECK((two.Between(1, 2, true) == Link{1, 2, "", "port 7", Medium::Copper, 0, ""} && two.Between(1, 2, false) == Link{1, 2, "gi1", "gi24", Medium::Fibre, 1000, ""}));
+        Report again;
+        again.source = "snmp:1";
+        again.self = 1;
+        again.devices = {{}};
+        Apply(two, again, {}, true);  // what it says no longer goes; what was set by hand stays
+        CHECK(two.Between(1, 2, true).farPort == "port 7" && two.Between(1, 2, false).port == "gi9");
+        SetConnection(two, {1, 2, "", "", Medium::Unknown, 2500, ""});
+        SetConnection(two, {1, 9, "p", "", Medium::Unknown, 1, ""});
+        SetConnection(two, {1, 1, "p", "", Medium::Unknown, 1, ""});
+        CHECK(two.links.size() == 2 && two.Shown().size() == 1 && two.Shown()[0].speed == 2500 && two.Shown()[0].medium == Medium::Fibre);
+        SetConnection(two, {1, 3, "", "", Medium::Wireless, 0, ""});
+        CHECK(two.Shown().size() == 2);
+        Json out = Json::MakeObject();
+        MapToJson(two, out);
+        CHECK(MapFromJson(out) == two);
+    }
+    CHECK(SpeedClass(0) == 0 && SpeedClass(-5) == 0 && SpeedClass(100) == 1 && SpeedClass(1000) == 2 && SpeedClass(5000) == 3 && SpeedClass(10000) == 4 && SpeedClass(400000) == 5);
+    CHECK(SpeedText(0).empty() && SpeedText(866) == "866 Mbps" && SpeedText(2500) == "2.5 Gbps" && SpeedText(10000) == "10 Gbps" && std::string(SpeedClassLabel(99)) == "Not known");
+    CHECK(CleanPort(" 12 ") == "port 12" && CleanPort("gi1") == "gi1" && CleanPort("").empty());
+    CHECK(ShortPort("port 4") == "4" && ShortPort("Port12") == "12" && ShortPort("GigabitEthernet1/0/4") == "Gi1/0/4" && ShortPort("TenGigabitEthernet1/1") == "Te1/1");
+    CHECK(ShortPort("Portal") == "Portal" && ShortPort("port") == "port" && ShortPort("sfp-sfpplus1") == "sfp-sfpplus1" && ShortPort("").empty());
 
     // Hidden rather than taken off, as it would come back.
     Remove(map, named("Guest phone")->id);
@@ -8835,7 +8873,7 @@ static void TestNetmapMap() {
     Report first;
     first.source = "controller:A";
     first.devices = {{"", "", "02:00:00:00:00:05", "", Kind::Unknown, false}, {"x", "192.0.2.50", "02:00:00:00:00:06", "", Kind::Unknown, false}};
-    first.links = {{0, 1, "p1", false}};
+    first.links = {{0, 1, "p1"}};
     Apply(map, first, {}, true);
     CHECK(map.devices.size() == 3);
     first.devices[0].address = "192.0.2.5";
@@ -8848,11 +8886,11 @@ static void TestNetmapMap() {
     // Of nonsense, what can be used.
     warnings.clear();
     CHECK(Json::Parse(R"({"devices": [{"id": 1, "name": "a", "x": 1e300, "y": 0, "kind": "toaster"}, {"id": 1}, {"id": -4}, {"id": 2.5}, {}, 7,
-        {"id": 3, "x": 5, "y": 6, "placed": true, "seen": ["s", "s", "", 4]}], "links": [{"from": 1, "to": 3}, {"from": 1, "to": 1}, {"from": 1, "to": 9}, 4],
+        {"id": 3, "x": 5, "y": 6, "placed": true, "seen": ["s", "s", "", 4]}], "links": [{"from": 1, "to": 3, "type": "string", "speed": 1e99, "port": 4}, {"from": 1, "to": 1}, {"from": 1, "to": 9}, 4],
         "cut": [{"from": 3, "to": 1}, {"from": 1e99, "to": 3}]})", read));
     map = MapFromJson(read, &warnings);
     CHECK(map.devices.size() == 2 && !map.devices[0].positioned && map.devices[1].placed && map.devices[1].seen.size() == 1);
-    CHECK(map.links.size() == 1 && map.cut.size() == 1 && map.Shown().empty() && warnings.size() == 7);
+    CHECK(map.links.size() == 1 && map.cut.size() == 1 && map.Shown().empty() && warnings.size() == 8 && map.links[0].speed == 0 && map.links[0].medium == Medium::Unknown);
     CHECK(MapFromJson(Json("x")).devices.empty() && MapFromJson(Json()).devices.empty());
 }
 
@@ -8898,7 +8936,7 @@ static void TestNetmapArranging() {
         Device d;
         d.id = i;
         map.devices.push_back(d);
-        if (i > 1) map.links.push_back({i - 1, i, "", false, ""});
+        if (i > 1) map.links.push_back({i - 1, i});
     }
     Place(map, Arrange::Missing);
     CHECK(map.devices.back().positioned && std::abs(map.devices.back().y) <= 100000);
@@ -9000,6 +9038,31 @@ static void TestNetmapSnmp() {
     CHECK((facts.neighbours[1] == Neighbour{"gi4", "rtr", "a router", "", "192.0.2.8", Kind::Router}));
     CHECK((facts.learned == std::vector<Learned>{{"gi2", "02:00:00:00:00:03"}}));
     const Report report = SnmpReport(4, facts, facts.addresses);
+    CHECK(report.links[0].medium == Medium::Unknown && report.links[0].speed == 0 && report.links[0].farPort.empty());
+
+    // With what its interfaces say: their speed (ifHighSpeed first), what they run over, and the ports at the other end.
+    const Oid types = {1, 3, 6, 1, 2, 1, 2, 2, 1, 3}, speeds = {1, 3, 6, 1, 2, 1, 2, 2, 1, 5}, high = {1, 3, 6, 1, 2, 1, 31, 1, 1, 1, 15},
+              mau = {1, 3, 6, 1, 2, 1, 26, 2, 1, 1, 3}, lldpMau = {1, 0, 8802, 1, 1, 2, 1, 5, 4623, 1, 2, 1, 1, 4};
+    std::vector<VarBind> more = values;
+    more.insert(more.end(), {{with(lldp, {6, 0, 1, 1}), 2, "", 5}, {with(lldp, {7, 0, 1, 1}), 4, "eth0", 0}, {with(lldp, {8, 0, 1, 1}), 4, "uplink", 0},
+                             {with(cdp, {7, 104, 1}), 4, "GigabitEthernet0/1", 0},
+                             {with(types, {101}), 2, "", 6}, {with(types, {102}), 2, "", 71}, {with(types, {104}), 2, "", 6},
+                             {with(speeds, {101}), 0x42, "", 4294967295}, {with(speeds, {102}), 0x42, "", 300000000}, {with(speeds, {104}), 0x42, "", 1000000000},
+                             {with(high, {101}), 0x42, "", 10000}, {with(mau, {104, 1}), 6, "1.3.6.1.2.1.26.4.30", 0}, {with(lldpMau, {1}), 2, "", 36}});
+    const Facts full = ReadFacts(more);
+    CHECK((full.neighbours[0] == Neighbour{"gi1", "ap-hall", "", "02:00:00:00:00:02", "192.0.2.7", Kind::AccessPoint, "eth0", Medium::Fibre, 10000}));
+    CHECK((full.neighbours[1] == Neighbour{"gi4", "rtr", "a router", "", "192.0.2.8", Kind::Router, "GigabitEthernet0/1", Medium::Copper, 1000}));
+    CHECK((full.learned == std::vector<Learned>{{"gi2", "02:00:00:00:00:03", Medium::Wireless, 300}}));
+    const SeenLink first = SnmpReport(4, full, {}).links[0];
+    CHECK(first.port == "gi1" && first.farPort == "eth0" && first.medium == Medium::Fibre && first.speed == 10000);
+    // A MAC address for a port isn't shown, but its description is.
+    more.push_back({with(lldp, {6, 0, 1, 1}), 2, "", 3});
+    std::erase_if(more, [&](const VarBind& v) { return v.oid == with(lldp, {6, 0, 1, 1}) && v.number == 5; });
+    std::stable_sort(more.begin(), more.end(), [](const VarBind& x, const VarBind& y) { return x.oid < y.oid; });
+    CHECK(ReadFacts(more).neighbours[0].farPort == "uplink");
+    for (const int type : {5, 16, 30, 54, 103, 104}) CHECK(MediumOfMau(type) == Medium::Copper);
+    for (const int type : {18, 24, 26, 35, 36, 49, 74, 93}) CHECK(MediumOfMau(type) == Medium::Fibre);
+    for (const int type : {-1, 0, 22, 31, 33, 58, 92, 251, 100000}) CHECK(MediumOfMau(type) == Medium::Unknown);
     CHECK(report.self == 4 && report.source == "snmp:4" && report.devices.size() == 4 && report.links.size() == 3);
     CHECK(report.devices[3].address == "192.0.2.30" && report.devices[3].client && report.links[2].port == "gi2");
     CHECK(ReadFacts({}).neighbours.empty());
@@ -9060,7 +9123,7 @@ static void TestNetmapControllers() {
                         std::string& answer, std::string&) {
         asked.push_back(method + " " + path);
         sentHeaders = headers;
-        if (!body.empty()) sentBody = body;
+        if (!body.empty()) sentBody = path.find("/uplink-info") == std::string::npos ? body : sentBody + "\n" + body;
         const auto it = pages.find(path);
         status = it == pages.end() ? 404 : statusOfAll;
         answer = it == pages.end() ? "" : it->second;
@@ -9081,8 +9144,22 @@ static void TestNetmapControllers() {
     CHECK(ReadController(unifi, "KEY", ask, r, error) && r.source == "controller:Home" && r.devices.size() == 4 && r.links.size() == 2);
     CHECK(sentHeaders.find("X-API-KEY: KEY\r\n") != std::string::npos && asked.size() == 6);
     CHECK(r.devices[0].kind == Kind::Router && r.devices[1].kind == Kind::AccessPoint && r.devices[2].kind == Kind::Phone && r.devices[2].client);
-    CHECK(r.links[0].from == 0 && r.links[0].to == 1 && !r.links[0].wireless && r.links[1].from == 1 && r.links[1].to == 2 && r.links[1].wireless);
+    CHECK(r.links[0].from == 0 && r.links[0].to == 1 && r.links[0].medium == Medium::Unknown && r.links[1].from == 1 && r.links[1].to == 2 && r.links[1].medium == Medium::Wireless);
     CHECK(!ReadController(unifi, "KEY\r\nHost: x", ask, r, error) && !ReadController(unifi, "", ask, r, error));
+    // The port of a device with one in use is its uplink's; with two, it isn't known which is.
+    const std::string port = R"({"idx":5,"state":"UP","connector":"RJ45","speedMbps":1000})", sfp = R"({"idx":6,"state":"UP","connector":"SFPPLUS","speedMbps":10000})";
+    const auto withPorts = [&](const std::string& ports) {
+        pages[u + "/s1/devices/ap"] = R"({"id":"ap","uplink":{"deviceId":"gw"},"interfaces":{"ports":[{"idx":1,"state":"DOWN","connector":"RJ45"},)" + ports + "]}}";
+        return ReadController(unifi, "KEY", ask, r, error) ? r.links[0] : SeenLink{};
+    };
+    SeenLink up = withPorts(port);
+    CHECK(up.farPort == "port 5" && up.port.empty() && up.speed == 1000 && up.medium == Medium::Copper);
+    up = withPorts(sfp);
+    CHECK(up.farPort == "port 6" && up.speed == 10000 && up.medium == Medium::Unknown);
+    up = withPorts(port + "," + sfp);
+    CHECK(up.to == 1 && up.farPort.empty() && up.speed == 0 && up.medium == Medium::Unknown);
+    up = withPorts(R"({"idx":-1,"state":"UP","speedMbps":1e300},7)");
+    CHECK(up.to == 1 && up.farPort.empty() && up.speed == 0);
     pages.erase(u + "/s1/devices/ap");  // gone since the list was read
     CHECK(ReadController(unifi, "KEY", ask, r, error) && r.links.size() == 1);
     statusOfAll = 401;
@@ -9104,12 +9181,19 @@ static void TestNetmapControllers() {
     };
     CHECK(ReadController(c, "SECRET\"1", ask, r, error) && r.devices.size() == 4 && r.links.size() == 3 && asked.front().rfind("POST ", 0) == 0);
     Json body;
-    CHECK(Json::Parse(sentBody, body) && body["client_secret"].asString() == "SECRET\"1" && body["omadacId"].asString() == "abc123");
+    CHECK(Json::Parse(sentBody.substr(0, sentBody.find('\n')), body) && body["client_secret"].asString() == "SECRET\"1" && body["omadacId"].asString() == "abc123");
     CHECK(sentHeaders.find("Authorization: AccessToken=AT-1\r\n") != std::string::npos && sentHeaders.find("SECRET") == std::string::npos);
-    CHECK(r.links[0].port == "port 3" && r.links[1].port == "port 7" && r.links[2].wireless && r.devices[2].name == "till" && r.devices[3].kind == Kind::Camera);
+    CHECK(r.links[0].port == "port 3" && r.links[1].port == "port 7" && r.links[2].medium == Medium::Wireless && r.devices[2].name == "till" && r.devices[3].kind == Kind::Camera);
     c.clientId.clear();
     asked.clear();
-    CHECK(ReadController(c, "AK-1", ask, r, error) && asked.size() == 3 && sentHeaders.find("Authorization: Bearer AK-1\r\n") != std::string::npos);
+    // What the list of devices doesn't say of their uplinks is asked for them all.
+    pages[o + "/site1/devices/uplink-info"] = R"({"errorCode":0,"result":[{"deviceMac":"02-00-00-00-00-02","uplinkDeviceMac":"02-00-00-00-00-09","uplinkDevicePort":9,"linkSpeed":4},
+        {"deviceMac":"02-00-00-00-00-01","linkSpeed":99},{"deviceMac":7},8]})";
+    CHECK(ReadController(c, "AK-1", ask, r, error) && r.links[0].port == "port 3" && r.links[0].speed == 2500 && r.links[0].medium == Medium::Unknown);
+    CHECK(Json::Parse(sentBody.substr(sentBody.rfind('\n') + 1), body) && body["deviceMacs"].size() == 2 && body["deviceMacs"].at(1).asString() == "02-00-00-00-00-02");
+    pages.erase(o + "/site1/devices/uplink-info");
+    asked.clear();
+    CHECK(ReadController(c, "AK-1", ask, r, error) && asked.size() == 4 && sentHeaders.find("Authorization: Bearer AK-1\r\n") != std::string::npos);
     pages[o + "?page=1&pageSize=100"] = R"({"errorCode":-44211,"msg":"The API Key is Invalid."})";
     CHECK(!ReadController(c, "AK-1", ask, r, error) && error.find("refused the API key") != std::string::npos);
     pages[o + "?page=1&pageSize=100"] = R"({"errorCode":-9,"msg":"odd\r\nthing"})";

@@ -12,6 +12,18 @@ It is `netmap.dll` in the `plugins` folder next to `Termi-nous.exe`, and adds th
 - **What the sources report:** devices and clients of a controller, and the neighbours of a device asked with SNMP. They are on the map only, and aren't added to the lookup list until you open one in a plugin. Clients can be left out.
 - **Devices you add by hand**, with or without an address.
 
+## What a line says
+
+A connection is drawn as three stripes, and the legend, always in one of the map's corners, has their colours:
+
+- **The outer two** are its type: copper, fibre or wireless. Wireless has dashes too.
+- **The inner one** is its speed: below 1 Gbps, 1 Gbps, 2.5 to 5, 10, or 25 Gbps and more.
+- **Grey** is not known.
+
+The port is shown at each end, if it is known. Type, speed and ports can each be [set by hand](../../plugins/netmap/HELP.MD#connections), which goes before what is found.
+
+## Limits
+
 A map has at most 3000 devices and 12000 connections.
 
 ## What you set stays
@@ -22,7 +34,8 @@ Each source is known by its name, and what it reported is replaced by what it sa
 |---|---|
 | place a device | never moves it. Devices placed automatically can move. |
 | choose its kind, name or MAC address | doesn't change it |
-| connect two devices | keeps the connection, whether anything reports it or not. It can add the port. |
+| connect two devices | keeps the connection, whether anything reports it or not. It can add its type, speed and ports. |
+| set a connection's type, speed or ports | doesn't change them |
 | take a connection away | doesn't bring it back, until you connect the two yourself |
 | hide a device | leaves it hidden |
 
@@ -45,19 +58,19 @@ Versions 2c and 3. Version 1 isn't supported. Version 3 has user names, with the
 
 One sign-in is used for all the devices asked, on one UDP port (161 unless changed). Version 2c sends its community unprotected.
 
-What is read: the system group (name, description, services), the interfaces' names and MAC addresses, the ARP table, the bridge and VLAN forwarding tables, and the LLDP and CDP neighbours. Neighbours become connections with the port's name. A MAC address that is the only one on a port of a switch becomes a connection too; ports with several lead to another switch, and are left out. Only the VLANs in the standard tables are seen, so some Cisco switches list fewer computers than they have.
+What is read: the system group (name, description, services), the interfaces' names, types, speeds and MAC addresses, what their Ethernet runs over (from the MAU-MIB or LLDP's 802.3 part), the ARP table, the bridge and VLAN forwarding tables, and the LLDP and CDP neighbours. Neighbours become connections with the port's name, and the neighbour's own port if it says so by name. Copper or fibre is known only where the device names the exact kind, such as 1000BASE-T or 10GBASE-SR. A MAC address that is the only one on a port of a switch becomes a connection too; ports with several lead to another switch, and are left out. Only the VLANs in the standard tables are seen, so some Cisco switches list fewer computers than they have.
 
 ### UniFi
 
 UniFi Network's Integration API, which needs UniFi Network 9 or later and an API key, sent in the `X-API-KEY` header. It is asked at `/proxy/network/integration`, where UniFi's own consoles have it. If yours has it elsewhere, type that path after the address.
 
-It gives the devices, what each is connected to, and the clients. It doesn't give port numbers.
+It gives the devices, what each is connected to, and the clients. It doesn't say which port of a switch something is on. A device's own port and speed are taken from it when only one of its ports is in use, and an RJ45 port is copper. An SFP port takes both, so its type stays not known.
 
 ### Omada
 
 The Omada Open API of TP-Link's controllers, from version 5.13, with an application's client ID and secret, or from 6.4 with an API key.
 
-It gives the devices and the clients with their switch port or access point. What a switch or access point is itself connected to is in the list from version 6.0 only. With older controllers, connect those by hand or ask them with SNMP.
+It gives the devices and the clients with their switch port or access point. What a switch or access point is itself connected to is in the list from version 6.0 only. With older controllers, connect those by hand or ask them with SNMP. It gives the speed between devices, but not whether that is copper or fibre.
 
 ### Certificates
 
@@ -81,7 +94,7 @@ Choosing one saves the host for that plugin in the host lookup list, if it isn't
 
 ## Accessibility
 
-Everything can be done from the keyboard. The map's text for screen readers is the device selected: its name, kind, address and what it is connected to. Colours follow the light or dark theme.
+Everything can be done from the keyboard. The map's text for screen readers is the device selected: its name, kind, address and what it is connected to. That says the type, speed and ports of its connections in words too. Colours follow the light or dark theme, and those of the stripes were checked for the common kinds of colour blindness.
 
 ## Files
 
@@ -91,7 +104,7 @@ Everything can be done from the keyboard. The map's text for screen readers is t
 | [Snmp.cpp](../../plugins/netmap/Snmp.cpp), [Snmp.h](../../plugins/netmap/Snmp.h) | SNMP messages, signing and encryption, asking a device (`AskSnmp`) and what its answers mean (`ReadFacts`) |
 | [Controllers.cpp](../../plugins/netmap/Controllers.cpp), [Controllers.h](../../plugins/netmap/Controllers.h) | Reading UniFi and Omada controllers, and HTTPS with the certificate check (`PinnedHttps`) |
 | [MapView.cpp](../../plugins/netmap/MapView.cpp) | The map's window: drawing, mouse, keyboard and menus |
-| [MapDialogs.cpp](../../plugins/netmap/MapDialogs.cpp) | The windows for controllers, SNMP and one device |
+| [MapDialogs.cpp](../../plugins/netmap/MapDialogs.cpp) | The windows for controllers, SNMP, one device and one connection |
 | [NetmapPlugin.cpp](../../plugins/netmap/NetmapPlugin.cpp) | Refreshing, looking for ports and opening them, and the plugin's `TnPlugin` table |
 
 `core_tests` covers the map, SNMP (with the examples of RFC 3414) and the controllers' answers, malformed ones too, and `robustness_tests` gives all three damaged input. `tests/live_netmap_test.py` drives the running program against an SNMP agent, a UniFi and an Omada controller of its own on loopback. No real controller or SNMP device has been tried yet.

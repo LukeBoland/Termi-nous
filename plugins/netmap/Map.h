@@ -55,12 +55,27 @@ struct Device {
     std::string Name() const;  // as shown
 };
 
+enum class Medium { Unknown, Copper, Fibre, Wireless };
+const char* MediumLabel(Medium medium);
+// Speeds are in Mbps, 0 if not known. The class is what a speed is drawn as: 0 not known, then 1 to 5 from slow to fast.
+inline constexpr int kFastest = 1000000;
+inline constexpr int kSpeedClasses = 6;
+int SpeedClass(int mbps);
+const char* SpeedClassLabel(int speedClass);
+std::string SpeedText(int mbps);  // "2.5 Gbps"; empty if not known
+// A port as it is shown and saved: "4" is "port 4".
+std::string CleanPort(const std::string& text);
+// As short as it can be on the map: "4" of "port 4", "Gi1/0/4" of "GigabitEthernet1/0/4".
+std::string ShortPort(const std::string& port);
+
 struct Link {
     int from = 0, to = 0;
-    std::string port;  // of `from`
-    bool wireless = false;
+    std::string port, farPort;  // of `from`, and of `to`
+    Medium medium = Medium::Unknown;
+    int speed = 0;
     std::string by;  // the source that reports it; empty for one made by hand
     bool operator==(const Link&) const = default;
+    const std::string& PortOf(int id) const { return id == from ? port : farPort; }
     bool Joins(int a, int b) const { return (from == a && to == b) || (from == b && to == a); }
 };
 
@@ -74,8 +89,11 @@ struct Map {
     const Device* Find(int id) const;
     int NewId() const;
     bool IsCut(int a, int b) const;
-    // Those to draw: one for each two devices that are both shown, by hand before reported.
+    // Those to draw: one for each two devices that are both shown, with all that is known of it. What was set by hand
+    // goes before what is reported.
     std::vector<Link> Shown() const;
+    // What is known of the connection of two devices, from `a`: what was set by hand, or what is reported.
+    Link Between(int a, int b, bool byHand) const;
 };
 
 // "devices", "links" and "cut" of the saved map. What can't be used is left out, and said in `warnings`.
@@ -101,8 +119,9 @@ struct Seen {
 };
 struct SeenLink {
     size_t from = 0, to = 0;  // places in `devices`
-    std::string port;
-    bool wireless = false;
+    std::string port, farPort;
+    Medium medium = Medium::Unknown;
+    int speed = 0;
 };
 struct Report {
     std::string source;  // "snmp:12" or "controller:Home"
@@ -121,6 +140,8 @@ void ForgetSourcesBut(Map& map, const std::vector<std::string>& sources);
 // Changes by hand.
 void Connect(Map& map, int a, int b);
 void Disconnect(Map& map, int a, int b);
+// Sets the ports, kind and speed of a connection by hand. What is empty or not known in `link` is left to the sources.
+void SetConnection(Map& map, const Link& link);
 // Takes a device off the map; one that a source or the lookup list would bring back is hidden instead.
 void Remove(Map& map, int id);
 // Makes `gone` part of `kept`: they turned out to be the same device.

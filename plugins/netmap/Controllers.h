@@ -40,8 +40,10 @@ bool ParseControllerAddress(const std::string& text, Controller::Type type, Addr
 // A device or client as a controller lists it. `key` and `uplink` are the controller's own ids, or MAC addresses.
 struct Listed {
     std::string key, uplink, port;  // `port` is the uplink's
+    std::string ownPort;            // that it is connected with itself
     std::string detail;             // the id to ask for its uplink with, if the list doesn't have it
-    bool wireless = false;
+    Medium medium = Medium::Unknown;
+    int speed = 0;
     Seen seen;
     bool operator==(const Listed& o) const { return key == o.key; }
 };
@@ -52,11 +54,14 @@ struct Page {
 using Sites = std::vector<std::pair<std::string, std::string>>;  // ids and names
 bool ReadUnifiSites(const std::string& body, Sites& out, Page& page, std::string& error);
 bool ReadUnifiDevices(const std::string& body, std::vector<Listed>& out, Page& page, std::string& error);
-bool ReadUnifiUplink(const std::string& body, std::string& uplink);
+// What one device is connected to, and how, if it has only one port in use.
+bool ReadUnifiUplink(const std::string& body, Listed& device);
 bool ReadUnifiClients(const std::string& body, std::vector<Listed>& out, Page& page, std::string& error);
 bool ReadOmadaToken(const std::string& body, std::string& token, std::string& error);
 bool ReadOmadaSites(const std::string& body, Sites& out, Page& page, std::string& error);
 bool ReadOmadaDevices(const std::string& body, std::vector<Listed>& out, Page& page, std::string& error);
+// The same of several devices, for what their list doesn't say.
+bool ReadOmadaUplinks(const std::string& body, std::vector<Listed>& devices);
 bool ReadOmadaClients(const std::string& body, std::vector<Listed>& out, Page& page, std::string& error);
 
 // Asks a controller something: gives the answer's status and body, or false with why.

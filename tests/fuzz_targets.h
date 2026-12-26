@@ -713,6 +713,9 @@ inline void Controllers(const uint8_t* data, size_t size) {
     (void)ReadUnifiClients(answer, listed, page, error);
     (void)ReadOmadaDevices(answer, listed, page, error);
     (void)ReadOmadaClients(answer, listed, page, error);
+    (void)ReadOmadaUplinks(answer, listed);
+    Listed one;
+    (void)ReadUnifiUplink(answer, one);
 }
 
 // A saved map, as the user may have edited it, with hosts of the lookup list put on it.
@@ -909,18 +912,22 @@ inline const std::vector<Target>& Targets() {
                                            {{1, 0, 8802, 1, 1, 2, 1, 4, 1, 1, 9, 0, 1, 1}, 4, "ap", 0},
                                            {{1, 0, 8802, 1, 1, 2, 1, 4, 2, 1, 3, 0, 1, 1, 1, 4, 10, 0, 0, 1}, 2, "", 1},
                                            {{1, 3, 6, 1, 4, 1, 9, 9, 23, 1, 2, 1, 1, 6, 4, 1}, 4, "rtr", 0},
+                                           {{1, 3, 6, 1, 2, 1, 31, 1, 1, 1, 15, 4}, 0x42, "", 1000},
+                                           {{1, 3, 6, 1, 2, 1, 26, 2, 1, 1, 3, 4, 1}, 4, "1.3.6.1.2.1.26.4.30", 0},
+                                           {{1, 0, 8802, 1, 1, 2, 1, 5, 4623, 1, 2, 1, 1, 4, 1}, 2, "", 36},
                                            {{1, 3, 6, 1, 2, 1, 17, 4, 3, 1, 2, 2, 0, 0, 0, 0, 3}, 2, "", 2},
                                            {{1, 3, 6, 1, 2, 1, 4, 22, 1, 2, 1, 10, 0, 0, 3}, 4, Bytes("\x02\0\0\0\0\x03"), 0}}}),
           tn::netmap::EncodeV3({3, "", "u"}, {}, 1, {0xA8, 1, 0, 0, {{{1, 3, 6, 1, 6, 3, 15, 1, 1, 4, 0}, 0x41, "", 1}}}, 1)}},
         {"controllers", Controllers,
          {R"({"offset":0,"limit":25,"count":2,"totalCount":2,"data":[{"id":"a","name":"A","macAddress":"02:00:00:00:00:01","ipAddress":"10.0.0.1","model":"USW","features":["switching"],
-             "type":"WIRED","uplinkDeviceId":"b"},{"id":"b","name":"B","macAddress":"02:00:00:00:00:02","features":["accessPoint"],"type":"WIRELESS","uplinkDeviceId":"a"}],"uplink":{"deviceId":"b"}})",
+             "type":"WIRED","uplinkDeviceId":"b"},{"id":"b","name":"B","macAddress":"02:00:00:00:00:02","features":["accessPoint"],"type":"WIRELESS","uplinkDeviceId":"a"}],"uplink":{"deviceId":"b"},"interfaces":{"ports":[{"idx":1,"state":"UP","connector":"RJ45","speedMbps":1000}]}})",
           R"({"errorCode":0,"msg":"","result":{"accessToken":"t","totalRows":2,"currentPage":1,"currentSize":2,"data":[{"siteId":"s","mac":"02-00-00-00-00-01","name":"A","type":"switch","ip":"10.0.0.1",
              "connectDevType":"ap","apMac":"02-00-00-00-00-02","port":4},{"siteId":"t","mac":"02-00-00-00-00-02","type":"ap","uplinkDeviceMac":"02-00-00-00-00-01","uplinkDevicePort":"3"}]}})",
+          R"({"errorCode":0,"result":[{"deviceMac":"02-00-00-00-00-01","uplinkDeviceMac":"02-00-00-00-00-02","uplinkDevicePort":3,"linkSpeed":4}]})",
           R"({"errorCode":-44113,"msg":"The access token is Invalid"})"}},
         {"network-map", SavedMap,
          {R"({"devices":[{"id":1,"lookup":"nas","host":"10.0.0.2","kind":"storage","kindByHand":true,"x":10,"y":-20,"placed":true,"snmp":true,"seen":["snmp:1"]},{"id":2,"name":"sw","byHand":true}],
-             "links":[{"from":1,"to":2,"port":"3"},{"from":2,"to":1,"by":"snmp:1","wireless":true}],"cut":[{"from":1,"to":2}],"hostLookup":[{"name":"nas","host":"10.0.0.2"},{"name":"pc"}],
+             "links":[{"from":1,"to":2,"port":"3"},{"from":2,"to":1,"by":"snmp:1","type":"wireless","speed":866,"farPort":"gi1"}],"cut":[{"from":1,"to":2}],"hostLookup":[{"name":"nas","host":"10.0.0.2"},{"name":"pc"}],
              "controllers":[{"type":"omada","name":"o","address":"h:8043","omadacId":"x","clientId":"c","secretFrom":"vault:o"}],"snmp":{"version":3,"user":"u","auth":"sha1","authFrom":"vault:a"}})"}},
     };
     return targets;

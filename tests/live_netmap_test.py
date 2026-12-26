@@ -50,6 +50,7 @@ WM_KEYDOWN, WM_CONTEXTMENU, WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP = 0x100, 
 VK_RETURN, VK_ESCAPE, VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN, VK_HOME, VK_0 = 0x0D, 0x1B, 0x25, 0x26, 0x27, 0x28, 0x24, 0x30
 MN_GETHMENU, MF_BYPOSITION = 0x01E1, 0x400
 REFRESH, ADD, ARRANGE, CONTROLLERS, SNMP, STATUS = 200, 201, 202, 204, 205, 206
+TYPE, SPEED, PORT_HERE, PORT_THERE = 304, 326, 327, 328
 NAME, ADDRESS, SECRET, VERSION, PORT, COMMUNITY, KIND, MAC = 305, 306, 309, 313, 314, 315, 324, 325
 CB_SETCURSEL, CBN_SELCHANGE = 0x014E, 1
 TAG = '%06x' % random.randrange(1 << 24)
@@ -234,6 +235,11 @@ def switch_tree():
         (1, 3, 6, 1, 2, 1, 4, 22, 1, 2, 1, 127, 0, 0, 1): text(mac(0x10)),
         (1, 0, 8802, 1, 1, 2, 1, 3, 2, 0): text(mac(2)),
         (1, 0, 8802, 1, 1, 2, 1, 3, 7, 1, 4, 1): text('gi1'),
+        # Its first port: 10 Gbps (ifHighSpeed) over 10GBASE-SR (LLDP's MAU type 36), to port "eth0" of the access point.
+        (1, 3, 6, 1, 2, 1, 2, 2, 1, 3, 101): number(6), (1, 3, 6, 1, 2, 1, 2, 2, 1, 3, 102): number(6),
+        (1, 3, 6, 1, 2, 1, 31, 1, 1, 1, 15, 101): number(10000, 0x42), (1, 3, 6, 1, 2, 1, 2, 2, 1, 5, 102): number(100000000, 0x42),
+        (1, 0, 8802, 1, 1, 2, 1, 5, 4623, 1, 2, 1, 1, 4, 1): number(36),
+        lldp + (6, 0, 1, 1): number(5), lldp + (7, 0, 1, 1): text('eth0'),
         lldp + (5, 0, 1, 1): text(mac(3)), lldp + (9, 0, 1, 1): text('ap-hall'), lldp + (12, 0, 1, 1): text(b'\x30'),
     }
 
@@ -297,7 +303,8 @@ def unifi(certificate, port=0):
             {'id': 'gw', 'macAddress': '02:00:00:00:00:01', 'ipAddress': '192.0.2.1', 'name': 'Gateway', 'model': 'UDM Pro', 'features': ['switching']},
             {'id': 'sw', 'macAddress': '02:00:00:00:00:02', 'ipAddress': '127.0.0.2', 'name': 'Rack switch', 'model': 'USW', 'features': ['switching']}),
         base + '/site-1/devices/gw': {'id': 'gw'},
-        base + '/site-1/devices/sw': {'id': 'sw', 'uplink': {'deviceId': 'gw'}},
+        base + '/site-1/devices/sw': {'id': 'sw', 'uplink': {'deviceId': 'gw'}, 'interfaces': {'ports': [
+            {'idx': 7, 'state': 'DOWN', 'connector': 'RJ45'}, {'idx': 8, 'state': 'UP', 'connector': 'RJ45', 'speedMbps': 2500}]}},
         base + '/site-1/clients?offset=0&limit=200': listed(
             {'id': 'c1', 'type': 'WIRELESS', 'name': 'iPhone', 'ipAddress': '192.0.2.50', 'macAddress': '02:00:00:00:00:50', 'uplinkDeviceId': 'gw'}),
     }
@@ -315,6 +322,8 @@ def omada(certificate):
             {'mac': '02-00-00-00-00-20', 'name': 'Shop switch', 'type': 'switch', 'model': 'SG2008', 'ip': '192.0.2.20'},
             {'mac': '02-00-00-00-00-21', 'name': 'Shop EAP', 'type': 'ap', 'model': 'EAP650', 'ip': '192.0.2.21',
              'uplinkDeviceMac': '02-00-00-00-00-20', 'uplinkDevicePort': '3'}),
+        base + '/s1/devices/uplink-info': {'errorCode': 0, 'result': [{'deviceMac': '02-00-00-00-00-21', 'uplinkDeviceMac': '02-00-00-00-00-20',
+                                                                       'uplinkDevicePort': 3, 'linkSpeed': 3}]},
         base + '/s1/clients?page=1&pageSize=100': listed(
             {'mac': '02-00-00-00-00-22', 'name': 'till', 'ip': '192.0.2.22', 'connectDevType': 'switch', 'switchMac': '02-00-00-00-00-20', 'port': 7}),
     }
@@ -378,7 +387,7 @@ def links(t):
     """What is connected, by names, each pair in the order of the alphabet, with the port and whether it is wireless."""
     m = the_map(t)
     names = {d['id']: d.get('lookup') or d.get('name') for d in m.get('devices', [])}
-    return {tuple(sorted((names[l['from']], names[l['to']]))): (l.get('port', ''), l.get('wireless', False)) for l in m.get('links', [])}
+    return {tuple(sorted((names[l['from']], names[l['to']]))): (l.get('port', ''), l.get('type') == 'wireless') for l in m.get('links', [])}
 
 
 def select(canvas, name):
@@ -530,6 +539,8 @@ def by_hand():
         t.check(wait_until(lambda: len(telnet.greeted) > before, 8.0), 'the port is opened in Telnet')
         kept = lambda: (saved(t, 'hostLookup') or [{}])[0].get('plugins', {})
         t.check('telnet' in kept(), 'and the host saved for it', repr(kept()))
+        # Opening a port brings Termi-nous to the front, which Windows allows once nobody used the PC for 200 s.
+        t.give_back_foreground()
         again = open_map(t)
         t.check(again == canvas or bool(again), 'the map is there again')
         asked = len(page.requests)
@@ -603,6 +614,9 @@ def refreshing():
             t.check(found.get(('Gateway', 'rack')) == ('', False) and found.get(('Gateway', 'iPhone')) == ('', True), "UniFi's connections are there", repr(found))
             t.check(found.get(('Shop EAP', 'Shop switch')) == ('port 3', False) and found.get(('Shop switch', 'till')) == ('port 7', False), "Omada's too", repr(found))
             t.check(found.get(('ap-hall', 'rack')) == ('gi1', False) and found.get(('nas', 'rack')) == ('gi2', False), "and the switch's", repr(found))
+            how = {(l.get('type'), l.get('speed'), l.get('port'), l.get('farPort')) for l in the_map(t)['links'] if l.get('by')}
+            t.check({('fibre', 10000, 'gi1', 'eth0'), (None, 100, 'gi2', None), ('copper', 2500, None, 'port 8'), (None, 1000, 'port 3', None)} <= how,
+                    'with their types, speeds and the ports at both ends', repr(how))
             kinds = {n: device(t, n).get('kind') for n in ('Gateway', 'rack', 'ap-hall', 'iPhone', 'Shop EAP')}
             t.check(kinds == {'Gateway': 'router', 'rack': 'switch', 'ap-hall': 'accessPoint', 'iPhone': 'phone', 'Shop EAP': 'accessPoint'}, 'with what they are', repr(kinds))
             nas = device(t, 'nas')
@@ -789,6 +803,79 @@ def windows():
     return t.failures
 
 
+STRIPES = {  # copper, fibre, wireless; then the speeds from slow to fast; and grey, for not known
+    'dark': [0xD9772B, 0x12A98A, 0x338CED, 0x8A4DFF, 0xF04FD8, 0xFFB0E0, 0xFFE23B, 0xFFFFFF, 0x6B7588],
+    'light': [0xC2620E, 0x00866A, 0x1D5FD6, 0xE0C000, 0xF27AD0, 0xB81FA8, 0x5A1FB5, 0x0A0818, 0x8791A0]}
+
+
+def missing_colours(t, colours):
+    """Those that few pixels of the panel have, or nearly."""
+    _, _, data = t.screenshot()
+    seen = {}
+    for i in range(0, len(data), 4):
+        pixel = bytes(data[i:i + 3])
+        seen[pixel] = seen.get(pixel, 0) + 1
+    near = lambda c: sum(n for (b, g, r), n in seen.items() if abs(r - (c >> 16)) + abs(g - (c >> 8 & 255)) + abs(b - (c & 255)) < 12)
+    return ['%06X' % c for c in colours if near(c) < 20]
+
+
+def stripes():
+    """Connections of every type and speed around a switch: their colours, their ports, the legend, and changing them."""
+    names = ['nas', 'printer', 'pc', 'laptop', 'phone', 'server', 'camera']
+    hosts = [{'name': 'sw', 'host': '127.0.0.9'}] + [{'name': n, 'host': '127.0.0.%d' % (20 + i)} for i, n in enumerate(names)]
+    how = [('fibre', 10000, 'port 9', 'eth0'), ('copper', 100, 'port 2', ''), ('copper', 1000, 'GigabitEthernet1/0/3', ''), ('wireless', 866, '', ''),
+           ('wireless', 2500, '', ''), ('fibre', 25000, 'port 10', 'port 1'), (None, None, '', '')]
+    at = [(-300, 200), (-150, 220), (0, 240), (150, 220), (300, 200), (-300, 0), (300, 0)]
+    network = {'devices': [{'id': 1, 'lookup': 'sw', 'host': '127.0.0.9', 'kind': 'switch', 'kindByHand': True, 'x': 0, 'y': 0, 'placed': True}] +
+                          [{'id': i + 2, 'lookup': n, 'host': hosts[i + 1]['host'], 'x': at[i][0], 'y': at[i][1], 'placed': True} for i, n in enumerate(names)],
+               'links': [{k: v for k, v in {'from': 1, 'to': i + 2, 'type': h[0], 'speed': h[1], 'port': h[2], 'farPort': h[3]}.items() if v} for i, h in enumerate(how)]}
+    failures = 0
+    for theme in ('dark', 'light'):
+        with Live(tabs=[pane('Network Map')], start_wait=5, settings={'hostLookup': hosts, 'networkMap': network, 'disabledPlugins': [], 'theme': theme}) as t:
+            canvas = canvas_of(t)
+            time.sleep(0.5)
+            t.shot('netmap-stripes-' + theme)
+            t.check(missing_colours(t, STRIPES[theme]) == [], 'every colour is there (%s)' % theme, repr(missing_colours(t, STRIPES[theme])))
+            if theme == 'light':
+                failures += t.failures
+                break
+            t.check(select(canvas, 'nas') and 'sw (port 9 there, eth0 here, Fibre, 10 Gbps)' in text_of(canvas).replace('eth0 here, port 9 there', 'port 9 there, eth0 here'),
+                    'a connection is said in words', text_of(canvas))
+            menu(canvas, ['Legend', 'Top left'], at=(15, 15))
+            t.check(wait_until(lambda: the_map(t).get('legend') == 'topLeft', 4.0), 'the legend goes to another corner', repr(the_map(t).get('legend')))
+            t.shot('netmap-legend')
+            shown = menu(canvas, [], at=(30, 60))
+            t.check('Legend' in shown, 'which has the menu for it too', repr(list(shown)))
+            menu(canvas, ['Legend', 'Bottom right'], at=(30, 60))
+            # The line to the camera, of which nothing is known: right-clicked halfway.
+            a, b = point(t, canvas, 'sw')[0], point(t, canvas, 'camera')[0]
+            middle = ((a[0] + b[0]) // 2, (a[1] + b[1]) // 2)
+            menu(canvas, ['Edit connection...'], at=middle)
+            d = window('Edit Connection')
+            if t.check(bool(d), 'a line has a menu to change it'):
+                pick(d, TYPE, 1)
+                pick(d, SPEED, 3)
+                fill(d, PORT_HERE, '12')
+                shot_window('netmap-connection', d)
+                click(d, 1)
+                closed(d)
+            line = lambda: next((l for l in the_map(t)['links'] if 8 in (l['from'], l['to'])), {})
+            t.check(wait_until(lambda: line() == {'from': 1, 'to': 8, 'type': 'copper', 'speed': 1000, 'port': 'port 12'}, 4.0), 'its type, speed and port are set by hand', repr(line()))
+            t.check(select(canvas, 'camera'), 'the camera is selected', text_of(canvas))
+            menu(canvas, ['Edit connection to', 'sw'])
+            d = window('Edit Connection')
+            if t.check(bool(d) and typed_in(d, PORT_THERE) == 'port 12', "a device's menu does it too, from its own end", typed_in(d, PORT_THERE) if d else ''):
+                pick(d, TYPE, 0)
+                fill(d, PORT_THERE, '')
+                click(d, 1)
+                closed(d)
+            t.check(wait_until(lambda: line() == {'from': 8, 'to': 1, 'speed': 1000}, 4.0), 'and takes it back', repr(line()))
+            menu(canvas, ['Disconnect'], at=middle)
+            t.check(wait_until(lambda: not line(), 4.0), 'and a line can be taken away', repr(line()))
+            failures += t.failures
+    return failures
+
+
 def version_2c():
     agent = Agent(switch_tree(), '127.0.0.2')
     network = lambda community: {'devices': [{'id': 2, 'lookup': 'rack', 'host': '127.0.0.2', 'snmp': True}],
@@ -818,7 +905,7 @@ def main():
             raise SystemExit('CredWrite failed (%d)' % ctypes.get_last_error())
     try:
         failures = 0
-        for part in (by_hand, refreshing, windows, version_2c):
+        for part in (by_hand, stripes, refreshing, windows, version_2c):
             if len(sys.argv) < 2 or part.__name__ in sys.argv[1:]:
                 print('--- ' + part.__name__, flush=True)
                 failures += part()

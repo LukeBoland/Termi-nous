@@ -6,6 +6,7 @@
 #include <bcrypt.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 
@@ -473,6 +474,11 @@ namespace {
 const Oid kSystem = {1, 3, 6, 1, 2, 1, 1};
 const Oid kInterfaceMac = {1, 3, 6, 1, 2, 1, 2, 2, 1, 6};
 const Oid kInterfaceName = {1, 3, 6, 1, 2, 1, 31, 1, 1, 1, 1};
+const Oid kInterfaceType = {1, 3, 6, 1, 2, 1, 2, 2, 1, 3};
+const Oid kInterfaceSpeed = {1, 3, 6, 1, 2, 1, 2, 2, 1, 5};             // bits a second, at most 4294967295
+const Oid kInterfaceHighSpeed = {1, 3, 6, 1, 2, 1, 31, 1, 1, 1, 15};    // Mbps
+const Oid kMau = {1, 3, 6, 1, 2, 1, 26, 2, 1, 1, 3};                    // by interface: 1.3.6.1.2.1.26.4 and the type
+const Oid kLldpMau = {1, 0, 8802, 1, 1, 2, 1, 5, 4623, 1, 2, 1, 1, 4};  // by LLDP's port: the type
 const Oid kArp = {1, 3, 6, 1, 2, 1, 4, 22, 1, 2};
 const Oid kBridgePort = {1, 3, 6, 1, 2, 1, 17, 1, 4, 1, 2};
 const Oid kBridgeTable = {1, 3, 6, 1, 2, 1, 17, 4, 3, 1, 2};
@@ -487,6 +493,13 @@ bool Under(const Oid& oid, const Oid& root, Oid* rest = nullptr) {
     if (oid.size() < root.size() || !std::equal(root.begin(), root.end(), oid.begin())) return false;
     if (rest) rest->assign(oid.begin() + static_cast<ptrdiff_t>(root.size()), oid.end());
     return true;
+}
+
+// The number of a type of Ethernet from the OID that stands for it.
+int64_t MauNumber(const std::string& oid) {
+    static const std::string root = "1.3.6.1.2.1.26.4.";
+    if (oid.rfind(root, 0) != 0 || oid.size() > root.size() + 4) return 0;
+    return std::atoi(oid.c_str() + root.size());
 }
 
 // Numbers of an OID as the bytes they stand for; empty if they aren't bytes.
@@ -521,8 +534,26 @@ Kind KindFromCapabilities(const std::string& bits) {
 
 const std::vector<Oid>& FactRoots() {
     static const std::vector<Oid> roots = {kSystem,      kInterfaceName, kInterfaceMac, kArp,         kBridgePort, kBridgeTable,
-                                           kVlanTable,   kLldpLocal,     kLldpRemote,   kLldpAddress, kCdp};
+                                           kVlanTable,   kLldpLocal,     kLldpRemote,   kLldpAddress, kCdp,
+                                           kInterfaceType, kInterfaceSpeed, kInterfaceHighSpeed, kMau, kLldpMau};
     return roots;
+}
+
+Medium MediumOfMau(int64_t type) {
+    const auto in = [&](std::initializer_list<std::pair<int, int>> ranges) {
+        return std::any_of(ranges.begin(), ranges.end(), [&](const auto& r) { return type >= r.first && type <= r.second; });
+    };
+    // BASE-T and its kin, coaxial and twinaxial cable. Not the KR and KX types, which are inside a device.
+    if (in({{1, 2}, {4, 5}, {9, 11}, {14, 16}, {19, 20}, {27, 30}, {41, 43}, {54, 54}, {71, 71}, {75, 75}, {79, 79}, {88, 89}, {94, 94},
+            {97, 98}, {103, 105}, {113, 113}, {117, 117}, {123, 123}, {131, 131}, {141, 144}, {151, 153}, {218, 218}, {220, 220},
+            {237, 237}, {239, 239}, {241, 241}, {243, 243}, {250, 250}}))
+        return Medium::Copper;
+    // SX, LX, SR, LR, ER, BX, PON and the like. Not the R, W and X types, which can be either.
+    if (in({{3, 3}, {6, 8}, {12, 13}, {17, 18}, {23, 26}, {32, 32}, {34, 36}, {38, 40}, {44, 53}, {55, 55}, {59, 69}, {72, 74}, {76, 78},
+            {80, 87}, {93, 93}, {95, 95}, {102, 102}, {106, 108}, {114, 115}, {119, 122}, {125, 126}, {128, 130}, {133, 134}, {136, 140},
+            {145, 150}, {154, 217}, {219, 219}, {221, 222}, {225, 236}, {244, 249}}))
+        return Medium::Fibre;
+    return Medium::Unknown;
 }
 
 Facts ReadFacts(const std::vector<VarBind>& values) {
@@ -533,7 +564,14 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
     std::map<uint32_t, std::set<std::string>> learned;          // by bridge port
     std::set<std::string> own;
     std::map<std::pair<uint32_t, uint32_t>, Neighbour> lldp, cdp;  // by local port or interface, and a number
-    std::string lldpPorts, interfaceMac;
+    std::string interfaceMac;
+    struct Interface {
+        Medium medium = Medium::Unknown;
+        int speed = 0;
+    };
+    std::map<uint32_t, Interface> interfaces;
+    std::map<uint32_t, Medium> lldpMedium;
+    std::map<std::pair<uint32_t, uint32_t>, int64_t> farPortKind;  // LLDP: 5 a name, 7 the device's own number
     for (const VarBind& v : values) {
         Oid at;
         if (v.type >= 0x80) continue;  // nothing there
@@ -543,6 +581,17 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
             else if (at[0] == 7) services = v.number;
         } else if (Under(v.oid, kInterfaceName, &at) && at.size() == 1) {
             interfaceName[at[0]] = CleanText(v.bytes, 40);
+        } else if (Under(v.oid, kInterfaceType, &at) && at.size() == 1) {
+            if (Interface& i = interfaces[at[0]]; v.number == 71) i.medium = Medium::Wireless;
+        } else if (Under(v.oid, kInterfaceSpeed, &at) && at.size() == 1) {
+            // At its highest, it is that or more: ifHighSpeed says how much.
+            if (Interface& i = interfaces[at[0]]; !i.speed && v.number >= 1000000 && v.number < 4294967295) i.speed = static_cast<int>(v.number / 1000000);
+        } else if (Under(v.oid, kInterfaceHighSpeed, &at) && at.size() == 1) {
+            if (Interface& i = interfaces[at[0]]; v.number > 0 && v.number <= kFastest) i.speed = static_cast<int>(v.number);
+        } else if (Under(v.oid, kMau, &at) && at.size() == 2) {
+            if (Interface& i = interfaces[at[0]]; i.medium == Medium::Unknown) i.medium = MediumOfMau(MauNumber(v.bytes));
+        } else if (Under(v.oid, kLldpMau, &at) && at.size() == 1) {
+            lldpMedium[at[0]] = MediumOfMau(v.number);
         } else if (Under(v.oid, kInterfaceMac, &at)) {
             const std::string mac = MacFromBytes(v.bytes);
             if (mac.empty()) continue;
@@ -568,6 +617,14 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
                 // the form says it as well.
                 if (v.bytes.size() == 6 && !MacFromBytes(v.bytes).empty()) n.mac = MacFromBytes(v.bytes);
                 else if (v.bytes.size() == 5 && v.bytes[0] == 1) n.address = AddressFromBytes(v.bytes.substr(1));
+            } else if (at[0] == 6) {
+                farPortKind[{at[2], at[3]}] = v.number;
+            } else if (at[0] == 7) {
+                // Column 6, which comes before, says what it is: a MAC address isn't a port to look for.
+                if (const auto kind = farPortKind.find({at[2], at[3]}); kind != farPortKind.end() && (kind->second == 5 || kind->second == 7))
+                    n.farPort = CleanPort(v.bytes);
+            } else if (at[0] == 8) {
+                if (n.farPort.empty()) n.farPort = CleanPort(v.bytes);
             } else if (at[0] == 9) {
                 n.name = CleanText(v.bytes);
             } else if (at[0] == 10) {
@@ -582,6 +639,7 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
             Neighbour& n = cdp[{at[1], at[2]}];
             if (at[0] == 4) n.address = AddressFromBytes(v.bytes);
             else if (at[0] == 6) n.name = CleanText(v.bytes);
+            else if (at[0] == 7) n.farPort = CleanPort(v.bytes);
             else if (at[0] == 8) n.description = CleanText(v.bytes, 200);
         }
     }
@@ -604,14 +662,36 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
         for (Neighbour& have : facts.neighbours)
             if (have.port == n.port && ((!n.address.empty() && have.address == n.address) || (!n.name.empty() && have.name == n.name))) {
                 if (have.description.empty()) have.description = n.description;
+                if (have.farPort.empty()) have.farPort = n.farPort;
+                if (have.medium == Medium::Unknown) have.medium = n.medium;
+                if (!have.speed) have.speed = n.speed;
                 return;
             }
         if (const Kind byText = KindFromText(n.description); n.kind == Kind::Unknown || (byText == Kind::Router && n.kind == Kind::Switch))
             n.kind = byText;
         facts.neighbours.push_back(std::move(n));
     };
+    // The interface of one of LLDP's ports: the one of its name; or, by its number, the only one that it can be.
+    const auto interfaceOf = [&](uint32_t port) -> const Interface* {
+        const auto interfaceAt = [&](uint32_t number) {
+            const auto it = interfaces.find(number);
+            return it == interfaces.end() ? nullptr : &it->second;
+        };
+        for (const auto* names : {&lldpPortId, &lldpPortText})
+            if (const auto name = names->find(port); name != names->end() && !name->second.empty())
+                for (const auto& [number, text] : interfaceName)
+                    if (text == name->second) return interfaceAt(number);
+        const auto bridge = bridgePort.find(port);
+        const Interface *direct = interfaceAt(port), *bridged = bridge == bridgePort.end() ? nullptr : interfaceAt(bridge->second);
+        return !direct ? bridged : !bridged || bridged == direct ? direct : nullptr;
+    };
     for (auto& [key, n] : lldp) {
         const uint32_t port = key.first;
+        if (const Interface* i = interfaceOf(port)) {
+            n.medium = i->medium;
+            n.speed = i->speed;
+        }
+        if (const auto medium = lldpMedium.find(port); medium != lldpMedium.end() && n.medium == Medium::Unknown) n.medium = medium->second;
         if (const auto text = lldpPortText.find(port); text != lldpPortText.end() && !text->second.empty()) n.port = text->second;
         else if (const auto id = lldpPortId.find(port); id != lldpPortId.end() && !id->second.empty()) n.port = id->second;
         else n.port = "port " + std::to_string(port);
@@ -622,6 +702,10 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
     }
     for (auto& [key, n] : cdp) {
         n.port = nameOf(key.first);
+        if (const auto i = interfaces.find(key.first); i != interfaces.end()) {
+            n.medium = i->second.medium;
+            n.speed = i->second.speed;
+        }
         named.insert(n.port);
         add(n);
     }
@@ -630,7 +714,8 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
         const auto it = bridgePort.find(port);
         const std::string name = nameOf(it == bridgePort.end() ? port : it->second);
         if (named.count(name) || namedNumbers.count(port) || (it != bridgePort.end() && namedNumbers.count(it->second))) continue;
-        facts.learned.push_back({name, *macs.begin()});
+        const auto i = interfaces.find(it == bridgePort.end() ? port : it->second);
+        facts.learned.push_back({name, *macs.begin(), i == interfaces.end() ? Medium::Unknown : i->second.medium, i == interfaces.end() ? 0 : i->second.speed});
     }
     return facts;
 }
@@ -646,11 +731,11 @@ Report SnmpReport(int device, const Facts& facts, const std::map<std::string, st
     };
     for (const Neighbour& n : facts.neighbours) {
         report.devices.push_back({n.name, n.address.empty() ? addressOf(n.mac) : n.address, n.mac, n.description, n.kind, false});
-        report.links.push_back({0, report.devices.size() - 1, n.port, false});
+        report.links.push_back({0, report.devices.size() - 1, n.port, n.farPort, n.medium, n.speed});
     }
     for (const Learned& l : facts.learned) {
         report.devices.push_back({"", addressOf(l.mac), l.mac, "", Kind::Unknown, true});
-        report.links.push_back({0, report.devices.size() - 1, l.port, false});
+        report.links.push_back({0, report.devices.size() - 1, l.port, "", l.medium, l.speed});
     }
     return report;
 }

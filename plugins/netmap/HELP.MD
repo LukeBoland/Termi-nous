@@ -20,7 +20,9 @@ How to use each part of the Network Map plugin, what to type in its windows, and
 | Move a device | Drag it, or select it and press `Ctrl` and an arrow key. |
 | Say what a device is | Right-click it, *Kind*. |
 | Connect two devices | Drop one on the other: it goes back to its place, with a line between them. Or right-click one, *Connect to...*, then click the other. |
-| Take a connection away | Right-click one of the two, *Disconnect from*. |
+| Take a connection away | Right-click the line, *Disconnect*. Or right-click one of the two, *Disconnect from*. |
+| Set a connection's type, speed or ports | Double-click the line. Or right-click a device, *Edit connection to*. See [Connections](#connections). |
+| Put the legend in another corner | Right-click it, or an empty part of the map, *Legend*. |
 | Open a port of a device | Right-click it. Its open ports are looked for, then listed with the tab each opens in. *Open with* has the others. |
 | Add a device that isn't a host | *Add Device...*, such as for a switch without an address. |
 | Change a device | Double-click it, or press `F2`. |
@@ -33,9 +35,9 @@ How to use each part of the Network Map plugin, what to type in its windows, and
 
 With the keyboard alone: the arrow keys go from device to device, `Enter` or the menu key opens a device's menu, `F5` refreshes, `Esc` cancels, and `Tab` goes to the buttons.
 
-A line with dashes is a wireless connection. The small text on a line is the port at the other device's end.
+A line has three stripes. The outer two say what the connection is: copper, fibre or wireless, which has dashes too. The inner one says how fast it is. Grey is not known. The legend in the corner has the colours. The small text at each end of a line is the port of the device there, shortened: `4` is port 4, `Gi1/0/4` is GigabitEthernet1/0/4. Its full name is read out by screen readers and is in *Edit Connection*.
 
-**What you set stays.** *Refresh* never moves a device that you placed, and never changes a kind, a name or a connection that you set. It fills in the rest. A connection you took away isn't put back, and a device you hid stays hidden.
+**What you set stays.** *Refresh* never moves a device that you placed, and never changes a kind, a name or a connection that you set, nor the type, speed and ports you gave one. It fills in the rest. A connection you took away isn't put back, and a device you hid stays hidden.
 
 ## Settings: correct and incorrect values
 
@@ -51,6 +53,24 @@ The map is saved by itself, in `networkMap` in `settings.json`, a moment after e
 | *Kind* | *Router*, *Switch*, ... | | *Not known* lets *Refresh* say what it is. |
 
 The name and address of a host of the lookup list are changed in the window of its plugin, such as *SSH Hosts*.
+
+### Connections
+
+*Edit Connection* has what you set for one connection. What you leave as *Not known* or *As found* is filled in by *Refresh*, and what you set goes before that. To go back to what was found, choose the first entry again, or empty the port.
+
+| Setting | Correct | Incorrect | Why |
+|---|---|---|---|
+| *Type* | *Copper*, *Fibre*, *Wireless* | | The colour of the outer stripes. |
+| *Speed* | *1 Gbps* | | What the two agreed on, not the most that the cable can do. The colour of the inner stripe. |
+| *Port of ...* | `4`, `gi1/0/4`, `eth0` | `4 and 5` | One port, as it is printed on the device or named in it. A number alone is shown as *port 4*. |
+
+What *Refresh* can find out:
+
+| From | Type | Speed | Ports |
+|---|---|---|---|
+| SNMP | if the device says what its ports are | yes | its own, and often the neighbour's |
+| UniFi | wireless clients, and some devices | some devices | some devices: their own port, not the switch's |
+| Omada | wireless clients | between devices | the switch's |
 
 ### Controllers
 
@@ -105,7 +125,8 @@ A device says its name, what it is, and which neighbours it hears of (LLDP and C
     { "id": 1, "lookup": "nas", "host": "192.168.1.20", "kind": "storage", "kindByHand": true, "x": 0, "y": 120, "placed": true },
     { "id": 2, "name": "Switch in the hall", "byHand": true, "kind": "switch", "kindByHand": true, "x": 0, "y": 0, "placed": true }
   ],
-  "links": [ { "from": 2, "to": 1, "port": "port 4" } ],
+  "links": [ { "from": 2, "to": 1, "port": "port 4", "farPort": "eth0", "type": "copper", "speed": 1000 } ],
+  "legend": "bottomRight",
   "controllers": [ { "type": "unifi", "name": "Home", "address": "192.168.1.1", "secretFrom": "vault:unifi" } ],
   "snmp": { "version": 3, "user": "reader", "auth": "sha256", "authFrom": "vault:snmp-auth", "privacy": "aes", "privacyFrom": "vault:snmp-privacy" }
 }
@@ -115,6 +136,10 @@ A device says its name, what it is, and which neighbours it hears of (LLDP and C
 |---|---|---|---|
 | `kind` | `router`, `switch`, `accessPoint`, `server`, `storage`, `computer`, `phone`, `printer`, `camera`, `tv`, `other` | `toaster` | One of these. Left out, it isn't known. |
 | `id`, `from`, `to` | `1` | `"1"`, `0` | Whole numbers from 1, each device's its own. |
+| `port`, `farPort` | `port 4` | `4` | Text. `port` is the one of `from`, `farPort` the one of `to`. |
+| `type` | `copper`, `fibre`, `wireless` | `cat6` | One of these. Left out, it isn't known. |
+| `speed` | `1000` | `"1 Gbps"` | In Mbps, up to 1000000. |
+| `legend` | `topLeft`, `topRight`, `bottomLeft`, `bottomRight` | `off` | The corner. It is always shown. |
 | `secretFrom` | `vault:unifi`, `cred:unifi` | the key | A saved password's place. |
 
 What can't be used is skipped, with a message.
@@ -129,6 +154,7 @@ What can't be used is skipped, with a message.
 | *... certificate ...* | See [Certificates](#certificates). |
 | A device is there twice | One has no address or MAC address in common with the other. Edit yours and give it the MAC address of the one that was found. |
 | A device has no line | Nothing said what it is connected to. Drop it on the one that it is connected to. |
+| A line is grey, or has no port | Nothing said it. Double-click the line and set it. |
 | A computer moved, and has two lines | One of them you made. Take it away with *Disconnect from*. |
 | *No open ports found* | Only the ports for plugins are looked for. Add others in the scanner's [*Port Services...*](../scanner/HELP.MD#what-each-port-is-for), or use *Open with*. |
 | It is saved for a plugin that is turned off | Tick the plugin in *Settings > Plugins*, then try again. |

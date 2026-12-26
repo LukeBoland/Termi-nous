@@ -60,6 +60,7 @@ void SaveNow() {
     saved.set("controllers", ControllersToJson(g_app.controllers));
     saved.set("snmp", SnmpSettingsToJson(g_app.snmp));
     saved.set("showClients", g_app.showClients);
+    saved.set("legend", kCorners[g_app.legend][0]);
     std::string error;
     if (!plugin::SaveSetting(kMapKey, saved, &error)) {
         g_unsaved = true;  // tried again with the next change
@@ -87,6 +88,12 @@ void Load(bool tell) {
     g_app.controllers = ControllersFromJson(saved["controllers"], &warnings);
     g_app.snmp = SnmpSettingsFromJson(saved["snmp"], &warnings);
     g_app.showClients = saved["showClients"].asBool(true);
+    g_app.legend = 3;
+    const std::string corner = saved["legend"].asString();
+    for (int i = 0; i < 4; ++i)
+        if (corner == kCorners[i][0]) g_app.legend = i;
+    if (!corner.empty() && corner != kCorners[g_app.legend][0])
+        warnings.push_back("networkMap: \"legend\" has to be topLeft, topRight, bottomLeft or bottomRight");
     g_services = scan::LoadServices(plugin::Setting("portServices"), nullptr);  // the scanner says what is wrong with it
     g_loaded = true;
     SyncLookup(g_app.map, LookupHosts(plugin::Setting("hostLookup")));
