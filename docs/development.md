@@ -37,14 +37,14 @@ Use `windows-x64-debug` for a debug build. The plugins are written to `plugins` 
 
 Three test programs look for buffer overruns, leaks, use after free and null pointers. All of them run with `ctest`:
 
-- `robustness_tests` covers every parser of outside input. That's 35 targets: the terminal, settings and the other files and keys of JSON (connection books, icon packs, Windows Terminal's settings), `~/.ssh/config`, Sixel, telnet, FTP, SFTP, VNC, TFTP, file transfers, AI streams, Markdown, password-manager output, Everything's replies, SNMP and network controllers' answers and more ([tests/fuzz_targets.h](../tests/fuzz_targets.h)). Each target gets:
+- `robustness_tests` covers every parser of outside input. That's 39 targets: the terminal and what is read back from it (copying, searching, folding, comparing), text that goes into a shell or a file's name, settings, saved layouts and the other files and keys of JSON (connection books, icon packs, Windows Terminal's settings), `~/.ssh/config`, Sixel, telnet, FTP, SFTP and its downloads, VNC, TFTP, file transfers, AI streams, Markdown, password-manager output, Everything's replies, SNMP and network controllers' answers and more ([tests/fuzz_targets.h](../tests/fuzz_targets.h)). Each target gets:
   - no input;
   - every single byte;
   - every prefix of its sample inputs, and each byte set to 0x00 and 0xFF;
   - megabyte inputs;
   - 2000 mutations (set `TN_FUZZ_ITERATIONS` for more).
 
-  In a Debug build the CRT heap is checked after each target for overruns and leaks. A failed assertion prints the input and saves it to `robustness-failure.bin`. Rerun it with `robustness_tests --input <target> <file>`.
+  Each input is in a block of exactly its size, so AddressSanitizer sees a read of even one byte past the end. In a Debug build the CRT heap is checked after each target for overruns and leaks. A failed assertion prints the input and saves it to `robustness-failure.bin`. Rerun it with `robustness_tests --input <target> <file>`. To run only some targets, name them (`robustness_tests terminal json`); groups can run side by side, each from its own folder. A full AddressSanitizer run in one process takes about 20 minutes.
 - `plugin_contract_tests` loads and unloads every plugin six times against a stand-in host. It calls every function with:
   - null, empty, unknown, invalid UTF-8 and 70,000-character strings;
   - error buffers of 0 to 7 bytes, with guard bytes after them.
@@ -60,7 +60,7 @@ cmake --build out/build/windows-x64-asan --target robustness_tests plugin_contra
 ctest --test-dir out/build/windows-x64-asan --output-on-failure
 ```
 
-To fuzz with libFuzzer, configure with `-DTERMINOUS_FUZZ=ON` and build `fuzz_targets`. Choose a target with `TN_FUZZ_TARGET`, for example `set TN_FUZZ_TARGET=terminal` and then `fuzz_targets corpus\terminal -max_total_time=600`.
+To fuzz with libFuzzer, configure with the `windows-x64-fuzz` preset and build `fuzz_targets`. `python tests\run_fuzz.py --seconds 300 --jobs 5` then runs every target, or those named after the options, and lists what it found. It starts each corpus from the samples if `robustness_tests` has been built with `windows-x64-debug`. Findings are saved in `out\build\windows-x64-fuzz\findings\<target>`; delete them once fixed, or they are counted again. To run one target yourself, choose it with `TN_FUZZ_TARGET`, for example `set TN_FUZZ_TARGET=terminal` and then `fuzz_targets corpus\terminal -max_total_time=600`.
 
 The program's own windows are checked live by `python tests\live_window_leaks_test.py [rounds] [parts]`. It opens and closes tabs, split panes, the settings dialog, the palette and find overlay, and detached panes and tabs, 15 rounds by default. The program's GDI objects, USER objects, kernel handles and top-level windows must not grow. When handles grow, it names the types and named objects there are more of ([tests/handle_types.py](../tests/handle_types.py)). Handles that NVIDIA's capture module (`nvspcap64.dll`) opens for each Direct3D device and never closes aren't counted. `python tests\live_ssh_flood_test.py [rounds]` does the same for SSH sessions: a local server floods every shell, and a duplicated SSH pane is closed while connecting, as the flood begins and after seconds of it. Each pane's `ssh.exe` must end and the server must see it go.
 

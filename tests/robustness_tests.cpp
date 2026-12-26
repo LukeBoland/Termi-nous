@@ -23,6 +23,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -152,8 +153,11 @@ int ReportInput(int type, char* message, int* returnValue) {
 void Run(const Target& t, const std::string& input) {
     g_target = &t;
     g_input = &input;
+    // In a block of exactly its size, so that AddressSanitizer sees a read past the end: a string has room after it.
+    const std::unique_ptr<uint8_t[]> exact(new uint8_t[input.size()]);
+    if (!input.empty()) std::memcpy(exact.get(), input.data(), input.size());
     try {
-        t.run(reinterpret_cast<const uint8_t*>(input.data()), input.size());
+        t.run(exact.get(), input.size());
     } catch (const std::exception& e) {
         Fail(std::string(t.name) + ": an exception got out (" + e.what() + ") for " + Hex(input));
     } catch (...) {
