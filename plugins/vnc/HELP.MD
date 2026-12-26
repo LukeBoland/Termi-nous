@@ -16,7 +16,7 @@ For Windows computers, Remote Desktop is usually faster and is encrypted.
 
 | To do this | Do this |
 |---|---|
-| Save a host | *VNC Hosts...* in the command palette, *Add...*, fill in *Computer*, *OK*, then *OK* in the list. |
+| Save a host | *VNC Hosts...* in the command palette, *Add...* (or *Add a host...* in the tab's menu), fill in *Computer*, *OK*, then *OK* in the list. |
 | Connect to a saved host | Open the *VNC* tab's menu and choose it. |
 | Connect once, without saving | *VNC Connection > Another computer...* in the tab's menu. |
 | Change or remove a host | *VNC Hosts...*, choose it, *Edit...* or *Remove*. *Cancel* undoes everything done in the window. |

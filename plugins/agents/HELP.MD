@@ -15,6 +15,7 @@ How to use each part of the AI Agents plugin, what to type in its settings, and 
 | To do this | Do this |
 |---|---|
 | Start an agent | Open the *AI Agents* tab's menu, choose it, then choose a folder: *current*, *recent*, *home* or *Choose a folder...*. |
+| Chat with a local model | Choose the model in the menu, such as *qwen2.5:0.5b (Ollama)*. Ollama's and llama.cpp's downloaded models are listed. |
 | Find agents inside WSL | *Look for AI Agents in WSL* in the command palette. It starts each distribution, so it can take a minute. What it finds is remembered. |
 | Give every session of an agent the same flags | *AI Agents: Command Lines and Flags...*, choose the agent, type them in the *Flags* box. |
 | Change one entry's whole command line | In the same window, edit *Command line for ...*. *Use default* puts it back. |

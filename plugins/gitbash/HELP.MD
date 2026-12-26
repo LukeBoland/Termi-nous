@@ -35,7 +35,7 @@ The plugin has none in `settings.json`. Git for Windows must be where its instal
 
 Use `bin\bash.exe` and not `git-bash.exe`, which opens a window of its own. Settings for bash itself go in `~/.bashrc`.
 
-To change the shortcut, use **Settings > Shortcuts**, or `"keybindings": { "gitbash.admin": "ctrl+alt+g" }`. The name is `gitbash.admin`, not `admin`.
+To change the shortcut, put `"keybindings": { "gitbash.admin": "ctrl+alt+g" }` in `settings.json`, then *Reload settings.json*. **Settings > Shortcuts** doesn't list it. The name is `gitbash.admin`, not `admin`.
 
 ## Paths in Git Bash
 

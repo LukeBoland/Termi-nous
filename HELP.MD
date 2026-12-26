@@ -34,7 +34,7 @@ Comments and a comma after the last item are fine. After editing the file, choos
 ## Keyboard shortcuts
 
 - **A shortcut is refused in Settings:** letters and numbers need `Ctrl`, `Alt` or the Windows key held with them, and so does any shortcut that works in every program. The keys that switch tabs must be `F1` to `F12` with something held.
-- **Shortcut conflict:** two actions have the same keys. Change one under *Settings > Shortcuts*, or give it `"none"` in `keybindings`.
+- **Shortcut conflict:** two actions have the same keys. Change one under *Settings > Shortcuts*, or give it `"none"` in `keybindings`. A plugin's command isn't listed there: change it in `keybindings`, by its [name](docs/keyboard-shortcuts.md#every-command-and-its-name).
 - **Some shortcuts are unavailable:** Windows didn't let Termi-nous listen for keys. Restart Termi-nous. Security software can also block this.
 
 ## Sessions that don't start

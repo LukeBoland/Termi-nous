@@ -14,7 +14,7 @@ How to use each part of the Serial plugin, what to type in its settings, and wha
 | To do this | Do this |
 |---|---|
 | Find a port's number | *Ports in Device Manager...* in the *Serial* tab's menu, or the *Port* list in the editor, which shows each port's description. |
-| Save a configuration | *Serial Ports...* in the command palette, *Add...*, fill in *Name* and *Speed*, *OK*, then *OK* in the list. Nothing is saved until the second *OK*. |
+| Save a configuration | *Serial Ports...* in the command palette, *Add...* (or *Add a serial port...* in the tab's menu), fill in *Name* and *Speed*, *OK*, then *OK* in the list. Nothing is saved until the second *OK*. |
 | Open a session | Open the *Serial* tab's menu and choose the configuration. With *Ask each time* as its port, you choose the port then. |
 | Change or remove one | *Serial Ports...*, choose it, *Edit...* or *Remove*. *Remove* doesn't ask first; *Cancel* undoes it. |
 | Send files | Start the receiving side, then *Serial: Send Files with ZMODEM...*, *Serial: Send Files with YMODEM...* or *Serial: Send a File with XMODEM...*. |
@@ -22,7 +22,7 @@ How to use each part of the Serial plugin, what to type in its settings, and wha
 | Stop a transfer | *Serial: Cancel the File Transfer*. |
 | See the bytes received | *Serial: Show Received Bytes in Hex, or as Text*. Choose it again to go back. |
 
-The commands other than *Serial Ports...* work on the session in use. None has a shortcut until you give it one in **Settings > Shortcuts**.
+The commands other than *Serial Ports...* work on the session in use. None has a shortcut until you give it one in `keybindings` in `settings.json`, such as `"serial.ports": "ctrl+alt+p"`. **Settings > Shortcuts** doesn't list them.
 
 ## Settings: correct and incorrect values
 

@@ -15,7 +15,7 @@ How to use each part of the RCON plugin, what to type in its settings, and what 
 | To do this | Do this |
 |---|---|
 | Get the server ready | Turn RCON on in the game's own settings. For Minecraft, in `server.properties`: `enable-rcon=true`, `rcon.port` and `rcon.password`. Then restart the server. |
-| Save a server | *RCON Servers...* in the command palette, *Add...*, choose the *Game*, fill in *Host*, *OK*, then *OK* in the list. |
+| Save a server | *RCON Servers...* in the command palette, *Add...* (or *Add an RCON server...* in the tab's menu), choose the *Game*, fill in *Host*, *OK*, then *OK* in the list. |
 | Connect to a saved server | Open the *RCON* tab's menu and choose it. |
 | Connect once, without saving | *RCON Connection > Another game server...* in the tab's menu. |
 | Run a command | Type it and press `Enter`. Minecraft's commands go without the `/`. |
