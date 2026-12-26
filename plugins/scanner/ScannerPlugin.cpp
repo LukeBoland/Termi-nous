@@ -394,6 +394,28 @@ void RunCommand(const char* id) {
     if (id && std::string(id) == "open") Show();
 }
 
+// For other plugins, such as the Network Map: "available" says that the scanner is there, and "scan" scans one computer.
+int HandleAction(const char* actionId, const char* payload, char* error, size_t errorSize) {
+    const std::string action = actionId ? actionId : "", host = payload ? payload : "";
+    if (action == "available") return 1;
+    const auto fail = [&](const std::string& why) {
+        plugin::CopyOut(why, error, errorSize);
+        return 0;
+    };
+    if (action != "scan" || !g_scanner) return fail("The Network Scanner can't do that.");
+    std::vector<Target> targets;
+    std::string why;
+    if (!ParseTargets(host, targets, why)) return fail(why);
+    if (targets.size() != 1) return fail("Only one computer can be scanned this way.");
+    if (g_boxes) return fail("Close the box that is open over the Network Scanner first.");
+    if (g_scanner->running()) return fail("The Network Scanner is busy with another scan. Stop it, or wait until it is done.");
+    Show();
+    if (!g_window) return fail("The Network Scanner window couldn't be opened.");
+    SetText(g_window, kIdRange, host);
+    StartOrStop();
+    return 1;
+}
+
 void ShowSettings(void*) { Show(); }
 
 void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
@@ -434,7 +456,7 @@ const TnPlugin kPlugin = {
     nullptr,  // BarMarkClicked
     SettingsChanged,
     nullptr,  // VariantChosen
-    nullptr,  // HandleAction
+    HandleAction,
     nullptr,  // SearchFiles
     nullptr,  // ListSecrets
     nullptr,  // ReadSecret

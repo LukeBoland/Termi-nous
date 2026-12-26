@@ -91,6 +91,8 @@ Recordings, exported text, colour schemes and named workspaces are files you can
 | What you see | What to do |
 |---|---|
 | The name is refused | Use a short name without control characters or `*`, such as `openai_key`. |
+| There is already a secret of that name | Use another name, or select that one and choose *Edit...*. |
+| A secret has to be changed or renamed | Select it in *Secret Vault...* and choose *Edit...*. After a new name, change `vault:<name>` where it is used. |
 | The value is too large | Windows keeps at most 2560 bytes. Keep a longer secret, such as a key file, in a file instead. |
 | A saved password can't be read | It was deleted or renamed. Choose it again in the host's editor, under *Password from*. |
 | There are no saved passwords | Add one with *Secret Vault...* in the command palette. |

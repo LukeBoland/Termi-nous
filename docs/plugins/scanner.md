@@ -8,7 +8,7 @@ It is `scanner.dll` in the `plugins` folder next to `Termi-nous.exe`, and adds *
 
 ## What a scan does
 
-Nothing is sent until *Scan* is chosen. Then, for each address:
+Nothing is sent until *Scan* is chosen, or *Port Scan...* in the menu of a device on the [Network Map](netmap.md), which scans that device alone. Then, for each address:
 
 1. a ping (ICMP echo);
 2. a TCP connection to each port, closed again as soon as it is made. Nothing is sent over it;

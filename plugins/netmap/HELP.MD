@@ -33,10 +33,11 @@ How to use each part of the Network Map plugin, what to type in its windows, and
 | Leave out phones and other clients | Right-click an empty part of the map, turn off *Show clients that aren't in the host list*, then *Refresh*. |
 | Stop a refresh | *Stop*, which is where *Refresh* was. The map stays as it was. |
 | Look for a device's ports again | Right-click it, *Look for open ports again*. What was found is kept, also after a restart, and the menu says when that was. |
+| Scan all the usual ports of a device | Right-click it, *Port Scan...*. The [Network Scanner](../scanner/HELP.MD) opens and scans that one device. The item is only there while that plugin is on. |
 | Move around | Drag an empty part of the map. The mouse wheel, `+` and `-` zoom. *Fit* or `0` shows all of it. |
 | Tidy up | *Arrange* places every device anew, after asking if you placed some yourself. |
 
-With the keyboard alone: the arrow keys go from device to device, `Home` to the first, `Enter` or the menu key opens a device's menu, `F5` refreshes, `Esc` cancels, and `Tab` goes to the buttons.
+With the keyboard alone: the arrow keys go from device to device, `Home` to the first, `Enter` or the menu key opens a device's menu, `F5` refreshes, `Esc` cancels, and `Tab` goes to the buttons. Termi-nous's shortcuts, such as `Ctrl+Shift+P`, work here too.
 
 A line has three stripes. The outer two say what the connection is: copper, fibre or wireless, which has dashes too. The inner one says how fast it is. Grey is not known. The legend in the corner has the colours. The small text at each end of a line is the port of the device there, shortened: `4` is port 4, `Gi1/0/4` is GigabitEthernet1/0/4. Its full name is read out by screen readers and is in *Edit Connection*.
 

@@ -39,6 +39,11 @@ Each new connection asks again: a tunnel that reconnects, or the sidebar for ano
 
 *Secret Vault...* in the command palette manages named secrets stored encrypted in Windows Credential Manager (under `Termi-nous Secret: <name>`), never in `settings.json`. Reference a saved secret in any profile's `"environment"` as `"vault:<name>"` (for example, `"environment": { "API_KEY": "vault:openai_key" }`): Termi-nous resolves it into the child shell's environment when the session starts and wipes the temporary buffers afterwards. Missing references are omitted (never passed as literal `"vault:..."`) with a yellow notice in the terminal.
 
+- **Add...** saves a new secret. A name that is taken is refused, so that nothing is replaced by mistake.
+- **Edit...** (`F2` or a double-click) changes the selected secret's value, name or both. The value isn't shown; leave it empty to keep it. A new name isn't filled in elsewhere: change `vault:<name>` in the profiles and hosts that use it.
+- **Delete** (or the `Delete` key) removes it after asking.
+- **Copy Reference** copies `vault:<name>`.
+
 ## Session recording and audit logging
 
 - **Asciicast v2 recordings:** *Toggle Session Recording (Asciicast)* in the command palette starts or stops recording the active session to a `.cast` file in `logDirectory` (recording output frames and resize events, flushed as they arrive). Setting `"logging": true` on a profile records its sessions automatically from the start. *Open Session Logs Folder* opens `logDirectory` in Explorer.

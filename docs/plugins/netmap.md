@@ -14,7 +14,7 @@ It is `netmap.dll` in the `plugins` folder next to `Termi-nous.exe`, and adds th
 | *Network Map: Controllers...* | `netmap.controllers` | The UniFi and Omada controllers to read |
 | *Network Map: SNMP Sign-in...* | `netmap.snmp` | The sign-in for all the devices asked with SNMP |
 
-None has a shortcut at first. Give them one in `keybindings` in `settings.json` (*Settings > Shortcuts* doesn't list plugins' commands). The tab's menu has *+ New Network Map*, *Controllers (UniFi, Omada)...* and *SNMP sign-in...*. The map can be open in several tabs: they show the same map.
+None has a shortcut at first. Give them one in `keybindings` in `settings.json`, or in *Settings > Shortcuts*. The tab's menu has *+ New Network Map*, *Controllers (UniFi, Omada)...* and *SNMP sign-in...*. The map can be open in several tabs: they show the same map.
 
 ## What is on the map
 
@@ -100,13 +100,15 @@ A device's menu first looks for its open ports, with the [Network Scanner](scann
 
 Choosing one saves the host for that plugin in the host lookup list, if it isn't there yet, and opens it: SSH, Telnet, Remote Desktop, VNC, RCON and Web Consoles in a tab, FTP in its window. User names and passwords are then set in the plugin's own window, such as *SSH Hosts*.
 
+*Port Scan...*, further down the menu, scans that one device in the [Network Scanner](scanner.md)'s window, for the ports set there. It is only there while that plugin is on.
+
 ## Settings
 
 `networkMap` in `settings.json` has the devices, connections, controllers and the SNMP sign-in. [The help](../../plugins/netmap/HELP.MD#the-settings-file) has its format. It is saved a moment after each change, with everything that *Refresh* and the port checks found, so a restart shows the same map without asking the network again.
 
 ## Accessibility
 
-Everything can be done from the keyboard. The map's text for screen readers is the device selected: its name, kind, address and what it is connected to. That says the type, speed and ports of its connections in words too. Colours follow the light or dark theme, and those of the stripes were checked for the common kinds of colour blindness.
+Everything can be done from the keyboard. Termi-nous's own shortcuts with `Ctrl` or `Alt`, such as `Ctrl+Shift+P`, work in the map too, except those for the text size. The map's text for screen readers is the device selected: its name, kind, address and what it is connected to. That says the type, speed and ports of its connections in words too. Colours follow the light or dark theme, and those of the stripes were checked for the common kinds of colour blindness.
 
 ## Files
 

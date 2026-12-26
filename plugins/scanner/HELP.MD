@@ -23,6 +23,7 @@ How to use each part of the Network Scanner plugin, what to type in its window, 
 | See what a port is probably for | The last column says, from [a list you can edit](#what-each-port-is-for). |
 | List a computer that doesn't answer | Type its name or address in *Not found?*, then *Add by Hand*. See [Adding a computer by hand](#adding-a-computer-by-hand). |
 | Look at one computer's ports | Select it, then *Scan Selected*. The rest of the list stays. |
+| Scan a device on the Network Map | Right-click it there, *Port Scan...*. It is scanned at once, for the ports in *Ports and ranges*. |
 | Save a computer for another plugin | Select it, choose what for in *Add to*, then *Add*. See [Adding a host](#adding-a-host). |
 
 A computer is listed when it answers a ping, or when one of the ports answers, even to say that it is closed. One on your own network that ignores both is listed at the end of the scan, if Windows found it there. *Name* is what the network calls it, if it has a name there.

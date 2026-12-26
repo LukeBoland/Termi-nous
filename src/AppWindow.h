@@ -76,6 +76,8 @@ private:
 
     // Input & clipboard.
     bool HandleKeyDown(UINT vk, LPARAM lParam);
+    bool RunShortcut(UINT vk, uint8_t mods);
+    bool PluginPaneShortcut(const MSG& msg);
     bool HandleChar(wchar_t ch);
     std::string TranslateKeyToVt(UINT vk, uint8_t mods, bool appCursor) const;
     // What a key sends to `pane`'s program: the Kitty protocol's way where it asked for that, else VT (empty for keys

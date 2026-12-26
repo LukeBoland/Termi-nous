@@ -247,6 +247,7 @@ int AppWindow::MessageLoop() {
                 (settingsDialog_.TranslateKey(msg) || IsDialogMessageW(settingsDialog_.hwnd(), &msg)))
                 return;
             if (HWND find = FindFilesWindow(); find && IsDialogMessageW(find, &msg)) return;
+            if (PluginPaneShortcut(msg)) return;
             if (plugins_) {
                 bool handled = false;
                 for (HWND dialog : plugins_->dialogs())
@@ -2043,6 +2044,36 @@ void AppWindow::TakeOutput(PaneSession* p) {
     }
 }
 
+// The configured shortcut that a key is, if any.
+bool AppWindow::RunShortcut(UINT vk, uint8_t mods) {
+    const KeyChord pressed{mods, vk};
+    for (const auto& [action, chord] : settings_.keybindings)
+        if (chord == pressed && ExecuteAction(action)) return true;
+    return false;
+}
+
+// Termi-nous's shortcuts while the keyboard is in a plugin's own window in a pane, such as the Network Map. Only keys
+// with Ctrl or Alt, and not those for the text size: the rest are the window's. A remote screen (VNC, Remote Desktop,
+// a web page) isn't one of the plugins' dialogs, and keeps every key.
+bool AppWindow::PluginPaneShortcut(const MSG& msg) {
+    if ((msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) || !plugins_) return false;
+    const uint8_t mods = CurrentModifiers();
+    if (!(mods & (kModCtrl | kModAlt))) return false;
+    if (std::none_of(embedded_.begin(), embedded_.end(), [&](const auto& e) {
+            return e.second.shown && !e.second.poppedOut && plugins_->dialogs().contains(e.first) &&
+                   (msg.hwnd == e.first || IsChild(e.first, msg.hwnd));
+        }))
+        return false;
+    const UINT vk = static_cast<UINT>(msg.wParam);
+    if (settings_.tabSwitchFKeys && vk >= VK_F1 && vk <= VK_F12 && mods == settings_.tabSwitchMods)
+        return PressSectionKey(static_cast<size_t>(vk - VK_F1));
+    for (const char* own : {"fontBigger", "fontSmaller", "fontReset"})
+        if (const auto it = settings_.keybindings.find(own); it != settings_.keybindings.end() && it->second == KeyChord{mods, vk}) return false;
+    if (!RunShortcut(vk, mods)) return false;
+    LayoutEmbedded();  // what it opened, such as the palette, has the keyboard before the next key comes
+    return true;
+}
+
 bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {
     (void)lParam;
     uint8_t mods = CurrentModifiers();
@@ -2119,13 +2150,7 @@ bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {
         return false;
     }
 
-    // Check configured keybindings.
-    KeyChord pressed{mods, vk};
-    for (const auto& [action, chord] : settings_.keybindings) {
-        if (chord == pressed) {
-            if (ExecuteAction(action)) return true;
-        }
-    }
+    if (RunShortcut(vk, mods)) return true;
 
     // Translate special terminal keys (arrows, Home/End, PageUp/Down, Insert/Delete, F-keys, Ctrl+key).
     PaneSession* pane = ActivePane();

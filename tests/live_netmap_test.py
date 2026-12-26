@@ -40,14 +40,14 @@ except ImportError:
 
 from live_dialogs import children, class_of, click_button, dismiss_box, message_boxes, shot_window, text_of, wait_until
 from live_editors_test import CREDENTIAL, advapi32, click, closed, fill, palette, refused, saved, window
-from live_harness import CTRL, ERROR_LOG, Live, pane, user32
+from live_harness import CTRL, ERROR_LOG, SHIFT, Live, pane, user32
 from live_help_test import helped
 from live_inspector_more_test import menu_window
-from live_scanner_test import Plain
+from live_scanner_test import HOSTS as FOUND, RANGE, STATUS as SCAN_STATUS, Plain, listview_rows
 from live_web_consoles_test import Server, make_certificate
 
 WM_KEYDOWN, WM_CONTEXTMENU, WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP = 0x100, 0x7B, 0x200, 0x201, 0x202
-VK_RETURN, VK_ESCAPE, VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN, VK_HOME, VK_0 = 0x0D, 0x1B, 0x25, 0x26, 0x27, 0x28, 0x24, 0x30
+VK_RETURN, VK_ESCAPE, VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN, VK_HOME, VK_0, VK_P = 0x0D, 0x1B, 0x25, 0x26, 0x27, 0x28, 0x24, 0x30, 0x50
 MN_GETHMENU, MF_BYPOSITION = 0x01E1, 0x400
 REFRESH, ADD, ARRANGE, CONTROLLERS, SNMP, STATUS = 200, 201, 202, 204, 205, 206
 TYPE, SPEED, PORT_HERE, PORT_THERE = 304, 326, 327, 328
@@ -540,6 +540,26 @@ def by_hand():
         t.check(wait_until(lambda: len(telnet.greeted) > before, 8.0), 'the port is opened in Telnet')
         kept = lambda: (saved(t, 'hostLookup') or [{}])[0].get('plugins', {})
         t.check('telnet' in kept(), 'and the host saved for it', repr(kept()))
+        # Termi-nous's shortcuts work while the map, or one of its buttons, has the keyboard.
+        t.give_back_foreground()
+        canvas = open_map(t)
+        for what, to in (('the map', canvas), ('a button of the map', user32.GetDlgItem(user32.GetParent(canvas), REFRESH))):
+            t.press(VK_P, CTRL + SHIFT, 0.5, to=to)
+            t.check(wait_until(lambda: not user32.IsWindowVisible(canvas), 3.0), 'Ctrl+Shift+P opens the palette from ' + what)
+            t.press(VK_ESCAPE)
+            t.check(wait_until(lambda: user32.IsWindowVisible(canvas), 3.0), 'and Esc closes it')
+        # Port Scan... scans that one computer in the Network Scanner.
+        t.check(select(canvas, 'nas'), 'the nas is selected for a port scan', text_of(canvas))
+        menu(canvas, ['Port Scan...'])
+        scanner = window('Network Scanner')
+        if t.check(bool(scanner), 'Port Scan... opens the Network Scanner'):
+            said = lambda: text_of(user32.GetDlgItem(scanner, SCAN_STATUS))
+            t.check(wait_until(lambda: said().startswith('Finished:'), 30.0), 'which scans', said())
+            rows = listview_rows(user32.GetDlgItem(scanner, FOUND), t.proc.pid, 3)
+            t.check(len(rows) == 1 and '127.0.0.1' in rows[0][0] and str(telnet.port) in rows[0][2], 'that one computer', repr(rows))
+            t.shot('netmap-port-scan', whole_monitor=True)
+            user32.PostMessageW(scanner, 0x0010, 0, 0)  # WM_CLOSE
+            t.check(closed(scanner), 'and closes')
         # Opening a port brings Termi-nous to the front, which Windows allows once nobody used the PC for 200 s.
         t.give_back_foreground()
         again = open_map(t)
@@ -554,6 +574,7 @@ def by_hand():
         before_restart, before_links = the_map(t), links(t)
         base['hostLookup'] = saved(t, 'hostLookup')
         base['networkMap'] = before_restart
+        base['disabledPlugins'] = ['scanner']
     failures = t.failures
     if failures:
         page.close()
@@ -570,6 +591,7 @@ def by_hand():
             shown = menu(canvas, [], at=point(t, canvas, 'nas')[0])
             t.check(telnet_item in shown and web_item in shown and any(s.startswith('Look for open ports again (last ') for s in shown),
                     'and the ports found, with when that was', repr(list(shown)))
+            t.check('Port Scan...' not in shown, 'without Port Scan... while the Network Scanner is turned off', repr(list(shown)))
             t.check(device(t, 'nas').get('portsAt') == looked['portsAt'], 'without looking again', repr(device(t, 'nas')))
     page.close()
     return failures + t.failures
