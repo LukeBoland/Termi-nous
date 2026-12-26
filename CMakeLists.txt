@@ -202,7 +202,7 @@ terminous_warnings(tn_scanner)
 
 add_library(tn_netmap STATIC plugins/netmap/Map.cpp plugins/netmap/Snmp.cpp plugins/netmap/Controllers.cpp)
 target_include_directories(tn_netmap PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/netmap)
-target_link_libraries(tn_netmap PUBLIC terminous_core ws2_32 winhttp bcrypt crypt32)
+target_link_libraries(tn_netmap PUBLIC terminous_core tn_scanner ws2_32 winhttp bcrypt crypt32)
 terminous_warnings(tn_netmap)
 
 # Native Win32 + Direct2D/DirectWrite GUI executable (Windows only).

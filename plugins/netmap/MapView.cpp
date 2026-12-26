@@ -402,7 +402,7 @@ struct MapView::State {
                            : drag == Drag::Device && dropOn ? "Let go to connect it to " + app.map.Find(dropOn)->Name() + "."
                            : !app.status.empty()            ? app.status
                            : selected                       ? says
-                                                            : count + ". Drag devices to arrange them; drop one on another to connect them. Right-click for more.";
+                                                            : count + "." + (app.refreshed > 0 ? " Last refreshed " + WhenText(app.refreshed) + "." : "") + " Drag devices to arrange them; drop one on another to connect them. Right-click for more.";
         SetIfNew(status, line);
         SetIfNew(buttons.front(), app.refreshing ? "&Stop" : "&Refresh");
     }
@@ -759,7 +759,7 @@ struct MapView::State {
             if (open->empty()) menu.Add("No open ports found", nullptr, MF_GRAYED);
             const HMENU with = menu.Sub("Open with");
             for (const scan::Choice& c : scan::Choices(*open, Services())) menu.Add(c.label, [id, c] { OpenPort(id, c); }, 0, with);
-            menu.Add("Look for open ports again", [this, id, at] {
+            menu.Add("Look for open ports again (last " + WhenText(map.Find(id)->portsAt) + ")", [this, id, at] {
                 if (const Device* now = TheApp().map.Find(id)) {
                     LookForPorts(*now);
                     menuFor = id;

@@ -9390,12 +9390,29 @@ static void TestNetmapMap() {
     Remove(map, own.id);
     CHECK(!map.Find(own.id) && !linked("pc", "Dumb switch"));
 
-    // What is saved comes back the same.
+    // What is saved comes back the same, the ports found too.
     Place(map, Arrange::Missing);
+    Device& looked = *map.Find(pc);
+    looked.ports = {{22}, {443, scan::Web::Https}, {8080, scan::Web::Http}, {9100, scan::Web::No}};
+    looked.portsAt = 1798000000;
+    looked.portsOf = looked.host;
     Json saved = Json::MakeObject(), read;
     MapToJson(map, saved);
     std::vector<std::string> warnings;
     CHECK(Json::Parse(saved.Dump(), read) && MapFromJson(read, &warnings) == map && warnings.empty());
+
+    CHECK(MapFromJson(read).Find(pc)->ports.size() == 4 && MapFromJson(read).Find(pc)->portsAt == 1798000000);
+    {
+        Map moved = map;  // at another address since: they aren't its ports
+        moved.Find(pc)->host = "192.0.2.99";
+        Json other = Json::MakeObject();
+        MapToJson(moved, other);
+        CHECK(MapFromJson(other).Find(pc)->portsAt == 0 && MapFromJson(other).Find(pc)->ports.empty());
+        Json odd;
+        Json::Parse(R"({"devices": [{"id": 1, "host": "a", "portsAt": 5, "ports": [0, 70000, "x", {"port": 80, "web": "?"}, null, 22.0]}, {"id": 2, "portsAt": "x", "ports": [22]}]})", odd);
+        const Map some = MapFromJson(odd);
+        CHECK(some.Find(1)->ports == (std::vector<scan::OpenPort>{{80}, {22}}) && some.Find(2)->ports.empty());
+    }
 
     // What a source no longer reports goes, unless the user made it theirs.
     named("Gateway")->hidden = false;

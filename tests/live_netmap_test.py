@@ -500,6 +500,7 @@ def by_hand():
     with Live(tabs=[pane('Command Prompt')], start_wait=5, settings=base) as t:
         canvas = open_map(t)
         t.check(wait_until(lambda: text_of(canvas) == 'Network map, 3 devices', 4.0), 'the hosts of the lookup list are on it', text_of(canvas))
+        t.check(wait_until(lambda: len((saved(t, 'networkMap') or {}).get('devices', [])) == 3, 4.0), 'and saved, without a change by hand')
         t.check(select(canvas, 'nas'), 'the arrow keys go to a device', text_of(canvas))
         shown = menu(canvas, ['Kind', 'Storage'], shot=lambda _: t.shot('netmap-menu'))
         t.check('Kind' in shown and 'Printer' in (shown['Kind'] or []), 'its menu has the kinds', repr(list(shown)))
@@ -547,6 +548,9 @@ def by_hand():
         t.check(select(again, 'nas'), 'the nas is selected again', text_of(again))
         menu(again, [web_item])
         t.check(wait_until(lambda: any(p == '/' for p in page.paths()[asked:]), 25.0), 'the page is opened in Web Consoles', repr(page.requests))
+        looked = device(t, 'nas')
+        t.check({telnet.port, page.port} <= {p['port'] if isinstance(p, dict) else p for p in looked.get('ports', [])} and looked.get('portsAt'),
+                'the ports found are saved', repr(looked))
         before_restart, before_links = the_map(t), links(t)
         base['hostLookup'] = saved(t, 'hostLookup')
         base['networkMap'] = before_restart
@@ -563,6 +567,10 @@ def by_hand():
                 old = next(d for d in before_restart['devices'] if d.get('lookup') == name)
                 t.check((device(t, name)['x'], device(t, name)['y']) == (old['x'], old['y']), '%s is where it was' % name, repr((old, device(t, name))))
             t.check(links(t) == before_links, 'the connections too', repr(links(t)))
+            shown = menu(canvas, [], at=point(t, canvas, 'nas')[0])
+            t.check(telnet_item in shown and web_item in shown and any(s.startswith('Look for open ports again (last ') for s in shown),
+                    'and the ports found, with when that was', repr(list(shown)))
+            t.check(device(t, 'nas').get('portsAt') == looked['portsAt'], 'without looking again', repr(device(t, 'nas')))
     page.close()
     return failures + t.failures
 
@@ -659,9 +667,26 @@ def refreshing():
             text = open(t.settings_path, encoding='utf-8').read() + open(ERROR_LOG, encoding='utf-8', errors='replace').read()
             t.check(not [n for n, s in SECRETS.items() if s in text] and 'AT-' + TAG not in text, 'no secret is in settings.json or the error log')
             t.check('certificate' in text, 'the error log has the refusal')
+            kept = the_map(t)
+        # What was found is there after a restart, and nothing is asked for it.
+        failures, heard, requests = t.failures, len(agent.heard), len(shop.requests)
+        with Live(tabs=[pane('Network Map')], start_wait=5, settings={'hostLookup': HOSTS, 'networkMap': kept, 'disabledPlugins': []}) as t:
+            canvas = canvas_of(t)
+            count = sum(not d.get('hidden') for d in kept['devices'])
+            t.check(bool(canvas) and text_of(canvas).startswith('Network map, %d devices' % count), 'after a restart, all that was found is there', canvas and text_of(canvas))
+            t.check('Last refreshed ' in status(canvas), 'with when that was', status(canvas))
+            t.shot('netmap-restarted')
+            time.sleep(1.0)
+            t.check(len(agent.heard) == heard and len(shop.requests) == requests, 'and nothing was asked again')
+            t.check(select(canvas, 'nas'), 'the nas is selected', text_of(canvas))
+            menu(canvas, ['Kind', 'Server'])
+            t.check(wait_until(lambda: device(t, 'nas').get('kind') == 'server', 4.0), 'it is saved again', repr(device(t, 'nas')))
+            now = the_map(t)
+            same = lambda m: ([{k: v for k, v in d.items() if k != 'kind'} for d in m['devices']], m['links'], m['cut'], m.get('refreshedAt'))
+            t.check(same(now) == same(kept), 'with nothing lost', repr((same(kept), same(now))))
         shop.close()
     agent.close()
-    return t.failures
+    return failures + t.failures
 
 
 class Ftp(Plain):

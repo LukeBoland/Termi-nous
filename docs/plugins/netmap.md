@@ -96,13 +96,13 @@ The community, SNMP passwords, API keys and client secrets are [saved passwords]
 
 ## Opening ports
 
-A device's menu first looks for its open ports, with the [Network Scanner](scanner.md)'s checks and [its list of port services](../../plugins/scanner/HELP.MD#what-each-port-is-for): those that are for a plugin. What is found is kept for 5 minutes.
+A device's menu first looks for its open ports, with the [Network Scanner](scanner.md)'s checks and [its list of port services](../../plugins/scanner/HELP.MD#what-each-port-is-for): those that are for a plugin. What is found is saved with the map, so the menu opens at once the next time; *Look for open ports again* says when that was, and looks afresh.
 
 Choosing one saves the host for that plugin in the host lookup list, if it isn't there yet, and opens it: SSH, Telnet, Remote Desktop, VNC, RCON and Web Consoles in a tab, FTP in its window. User names and passwords are then set in the plugin's own window, such as *SSH Hosts*.
 
 ## Settings
 
-`networkMap` in `settings.json` has the devices, connections, controllers and the SNMP sign-in. [The help](../../plugins/netmap/HELP.MD#the-settings-file) has its format. It is saved a moment after each change.
+`networkMap` in `settings.json` has the devices, connections, controllers and the SNMP sign-in. [The help](../../plugins/netmap/HELP.MD#the-settings-file) has its format. It is saved a moment after each change, with everything that *Refresh* and the port checks found, so a restart shows the same map without asking the network again.
 
 ## Accessibility
 

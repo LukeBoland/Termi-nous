@@ -32,7 +32,7 @@ How to use each part of the Network Map plugin, what to type in its windows, and
 | Ask a device with SNMP | *SNMP...* once, then right-click the device, *Ask with SNMP*, then *Refresh*. See [SNMP](#snmp). |
 | Leave out phones and other clients | Right-click an empty part of the map, turn off *Show clients that aren't in the host list*, then *Refresh*. |
 | Stop a refresh | *Stop*, which is where *Refresh* was. The map stays as it was. |
-| Look for a device's ports again | Right-click it, *Look for open ports again*. What was found is otherwise kept for 5 minutes. |
+| Look for a device's ports again | Right-click it, *Look for open ports again*. What was found is kept, also after a restart, and the menu says when that was. |
 | Move around | Drag an empty part of the map. The mouse wheel, `+` and `-` zoom. *Fit* or `0` shows all of it. |
 | Tidy up | *Arrange* places every device anew, after asking if you placed some yourself. |
 
@@ -44,7 +44,7 @@ A line has three stripes. The outer two say what the connection is: copper, fibr
 
 ## Settings: correct and incorrect values
 
-The map is saved by itself, in `networkMap` in `settings.json`, a moment after each change.
+The map is saved by itself, in `networkMap` in `settings.json`, a moment after each change: also what *Refresh* found and the open ports. After a restart it is there as it was, and nothing is asked until you choose *Refresh*. The line at the bottom says when that last was.
 
 ### Devices
 
@@ -143,6 +143,8 @@ A device says its name, what it is, and which neighbours it hears of (LLDP and C
 | `mac` | `00:11:22:33:44:55` | `00:11:22` | Six pairs. |
 | `byHand`, `nameByHand`, `kindByHand`, `macByHand` | `true` | `"yes"` | You added the device, or set its name, kind or MAC address, so *Refresh* leaves it. |
 | `x`, `y`, `placed` | `0`, `120`, `true` | `"left"` | Where it stands. `placed` means that you put it there. |
+| `ports`, `portsAt` | `[22, { "port": 443, "web": "https" }]`, `1798000000` | `["ssh"]` | The open ports found, and when, in seconds since 1970. Written by the map. |
+| `refreshedAt` | `1798000000` | `"today"` | When *Refresh* last got an answer. Written by the map. |
 | `hidden`, `snmp` | `true` | `"yes"` | Taken off the map, and asked with SNMP. |
 | `port`, `farPort` | `port 4` | `4` | Text. `port` is the one of `from`, `farPort` the one of `to`. |
 | `type` | `copper`, `fibre`, `wireless` | `cat6` | One of these. Left out, it isn't known. |

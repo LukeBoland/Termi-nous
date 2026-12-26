@@ -17,8 +17,10 @@
 import ctypes
 import json
 import os
+import shutil
 import struct
 import subprocess
+import tempfile
 import time
 import zlib
 from ctypes import wintypes
@@ -255,9 +257,49 @@ class Live:
         print('%d checks, %d failed' % (self.checks, self.failures), flush=True)
         return kind is not None and not issubclass(kind, SystemExit)  # reported; the exit code says it failed
 
+    # Copies of the user's files on disk, from before and after each run: a run that is killed can't put them back (the
+    # next one does), and what the user saves in the window of a test, taking it for their own, is still in "after".
+    COPIES = os.path.join(tempfile.gettempdir(), 'tn-live-settings')
+    UNFINISHED = os.path.join(COPIES, 'unfinished.json')
+
+    @staticmethod
+    def _put_back(saved):
+        for path, data in saved.items():
+            if data is None:
+                if os.path.exists(path):
+                    os.remove(path)
+            else:
+                with open(path, 'wb') as f:
+                    f.write(data)
+
+    def _copy(self, when, files):
+        folder = os.path.join(self.COPIES, '%s-%d-%s' % (self.began, os.getpid(), when))
+        os.makedirs(folder, exist_ok=True)
+        copies = {}
+        for i, (path, data) in enumerate(files.items()):
+            copies[path] = None
+            if data is not None:
+                copies[path] = os.path.join(folder, '%d-%s' % (i, os.path.basename(path)))
+                with open(copies[path], 'wb') as f:
+                    f.write(data)
+        return copies
+
     def _start(self):
-        for path in [self.settings_path, self.workspace_path] + self.keep:
-            self.saved[path] = open(path, 'rb').read() if os.path.exists(path) else None
+        read = lambda path: open(path, 'rb').read() if os.path.exists(path) else None
+        self.began = time.strftime('%Y%m%d-%H%M%S')
+        os.makedirs(self.COPIES, exist_ok=True)
+        if os.path.exists(self.UNFINISHED):
+            print('the last run was cut short: putting the settings back as they were before it', flush=True)
+            with open(self.UNFINISHED, encoding='utf-8') as f:
+                self._put_back({path: copy and read(copy) for path, copy in json.load(f).items()})
+            os.remove(self.UNFINISHED)
+        for old in sorted(d for d in os.listdir(self.COPIES) if os.path.isdir(os.path.join(self.COPIES, d)))[:-60]:
+            shutil.rmtree(os.path.join(self.COPIES, old), ignore_errors=True)
+        saved = {path: read(path) for path in [self.settings_path, self.workspace_path] + self.keep}
+        copies = self._copy('before', saved)
+        with open(self.UNFINISHED, 'w', encoding='utf-8') as f:
+            json.dump(copies, f)
+        self.saved = saved
         settings = json.loads(self.saved[self.settings_path] or b'{}')
         settings['tabBarMonitor'] = 'terminal'
         settings['tabBarAutoHide'] = False
@@ -330,13 +372,10 @@ class Live:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait(5)
-        for path, data in self.saved.items():  # as they were, byte for byte (Termi-nous saves both as it closes)
-            if data is None:
-                if os.path.exists(path):
-                    os.remove(path)
-            else:
-                with open(path, 'wb') as f:
-                    f.write(data)
+        if self.saved:  # as they were, byte for byte (Termi-nous saves both as it closes)
+            self._copy('after', {p: open(p, 'rb').read() if os.path.exists(p) else None for p in self.saved})
+            self._put_back(self.saved)
+            os.remove(self.UNFINISHED)
 
     @staticmethod
     def monitor_of(window):

@@ -12,6 +12,7 @@ namespace tn::netmap {
 namespace {
 
 constexpr double kFarthest = 100000;  // from the middle, in either direction
+constexpr size_t kMostPorts = 1000;   // of one device
 constexpr size_t kWidestRow = 6;      // of devices with nothing beyond them
 
 std::string Lower(std::string s) {
@@ -356,6 +357,21 @@ Map MapFromJson(const Json& saved, std::vector<std::string>* warnings) {
         for (size_t s = 0; seen.isArray() && s < seen.size() && s < 100; ++s)
             if (const std::string source = seen.at(s).asString(); !source.empty() && !Contains(d.seen, source))
                 d.seen.push_back(source);
+        if (const double at = j["portsAt"].asNumber(); at >= 1 && at <= 1e11) {  // false for a NAN
+            d.portsAt = std::floor(at);
+            d.portsOf = d.host;
+            const Json& ports = j["ports"];
+            for (size_t p = 0; ports.isArray() && p < ports.size() && d.ports.size() < kMostPorts; ++p) {
+                const Json& one = ports.at(p);
+                const double port = one.isObject() ? one["port"].asNumber() : one.asNumber();
+                if (!(port >= 1 && port <= 65535)) continue;
+                const std::string web = one["web"].asString();
+                d.ports.push_back({static_cast<int>(port), web == "http"    ? scan::Web::Http
+                                                           : web == "https" ? scan::Web::Https
+                                                           : web == "no"    ? scan::Web::No
+                                                                            : scan::Web::NotAsked});
+            }
+        }
         map.devices.push_back(std::move(d));
     }
     const auto pair = [&](const Json& j, int& a, int& b) {
@@ -427,6 +443,21 @@ void MapToJson(const Map& map, Json& out) {
             Json seen = Json::MakeArray();
             for (const std::string& s : d.seen) seen.push(s);
             j.set("seen", std::move(seen));
+        }
+        if (d.portsAt > 0 && d.portsOf == d.host) {
+            Json ports = Json::MakeArray();
+            for (const scan::OpenPort& p : d.ports) {
+                if (p.web == scan::Web::NotAsked) {
+                    ports.push(p.port);
+                    continue;
+                }
+                Json one = Json::MakeObject();
+                one.set("port", p.port);
+                one.set("web", p.web == scan::Web::Http ? "http" : p.web == scan::Web::Https ? "https" : "no");
+                ports.push(std::move(one));
+            }
+            j.set("ports", std::move(ports));
+            j.set("portsAt", d.portsAt);
         }
         devices.push(std::move(j));
     }
@@ -528,6 +559,11 @@ void Absorb(Map& map, int kept, int gone) {
     if (!a || !b || a == b) return;
     if (a->mac.empty()) a->mac = b->mac;
     if (a->host.empty()) a->host = b->host;
+    if (b->portsAt > a->portsAt && b->portsOf == a->host) {
+        a->ports = b->ports;
+        a->portsAt = b->portsAt;
+        a->portsOf = b->portsOf;
+    }
     if (a->details.empty()) a->details = b->details;
     if (!a->kindByHand && (b->kindByHand || a->kind == Kind::Unknown)) {
         a->kind = b->kind;

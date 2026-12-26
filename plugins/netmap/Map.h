@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "Json.h"
+#include "Scan.h"
 
 namespace tn::netmap {
 
@@ -51,6 +52,9 @@ struct Device {
     bool hidden = false;
     bool snmp = false;               // to be asked with SNMP
     std::vector<std::string> seen;   // the sources that report it
+    std::vector<scan::OpenPort> ports;  // that answered when it was last looked at
+    double portsAt = 0;                 // when that was, in seconds since 1970; 0 for never
+    std::string portsOf;                // the host then: they aren't those of another
     bool operator==(const Device&) const = default;
     std::string Name() const;  // as shown
 };

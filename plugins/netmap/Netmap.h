@@ -26,6 +26,7 @@ struct App {
     bool showClients = true;  // those of controllers and switches that aren't in the host lookup list
     std::string status;
     bool refreshing = false;
+    double refreshed = 0;  // when a source last answered, in seconds since 1970; 0 for never
 };
 App& TheApp();
 
@@ -40,7 +41,10 @@ void StopRefresh();
 void EditControllers(HWND owner);
 void EditSnmp(HWND owner);
 
-// The ports that answered on a device when it was last looked at, if that was with the address it has now and not long ago.
+// "26/12/2026 21:30", as Windows is set to write it.
+std::string WhenText(double secondsSince1970);
+// The ports that answered on a device when it was last looked at, if that was with the address it has now. Saved with the
+// map. Good until the map changes.
 const std::vector<scan::OpenPort>* KnownPorts(const Device& device);
 // Looks for them now: KnownPorts has them once `LookingForPorts` is false.
 void LookForPorts(const Device& device);

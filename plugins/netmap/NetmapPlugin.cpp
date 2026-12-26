@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
+#include <ctime>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -32,7 +34,6 @@ constexpr char kSection[] = "Network Map";
 constexpr uint32_t kColor = 0x0E7490;
 constexpr UINT_PTR kSaveTimer = 1;
 constexpr UINT kSaveMs = 400;
-constexpr ULONGLONG kPortsFor = 5 * 60 * 1000;  // how long the ports found on a device are taken to be right
 constexpr size_t kAsksAtOnce = 8;
 
 App g_app;
@@ -40,6 +41,7 @@ plugin::Mailbox g_mailbox;
 std::vector<scan::Service> g_services;
 bool g_unsaved = false;
 bool g_loaded = false;  // the map was read, so it can be saved
+bool g_isNew = false;   // it has hosts of the lookup list that the saved one doesn't: saved once the map is opened
 
 struct Running {
     TnSessionIo io{};
@@ -61,6 +63,7 @@ void SaveNow() {
     saved.set("snmp", SnmpSettingsToJson(g_app.snmp));
     saved.set("showClients", g_app.showClients);
     saved.set("legend", kCorners[g_app.legend][0]);
+    if (g_app.refreshed > 0) saved.set("refreshedAt", g_app.refreshed);
     std::string error;
     if (!plugin::SaveSetting(kMapKey, saved, &error)) {
         g_unsaved = true;  // tried again with the next change
@@ -88,6 +91,8 @@ void Load(bool tell) {
     g_app.controllers = ControllersFromJson(saved["controllers"], &warnings);
     g_app.snmp = SnmpSettingsFromJson(saved["snmp"], &warnings);
     g_app.showClients = saved["showClients"].asBool(true);
+    const double refreshed = saved["refreshedAt"].asNumber();
+    g_app.refreshed = refreshed >= 1 && refreshed <= 1e11 ? std::floor(refreshed) : 0;
     g_app.legend = 3;
     const std::string corner = saved["legend"].asString();
     for (int i = 0; i < 4; ++i)
@@ -96,7 +101,7 @@ void Load(bool tell) {
         warnings.push_back("networkMap: \"legend\" has to be topLeft, topRight, bottomLeft or bottomRight");
     g_services = scan::LoadServices(plugin::Setting("portServices"), nullptr);  // the scanner says what is wrong with it
     g_loaded = true;
-    SyncLookup(g_app.map, LookupHosts(plugin::Setting("hostLookup")));
+    g_isNew = SyncLookup(g_app.map, LookupHosts(plugin::Setting("hostLookup")));
     Place(g_app.map, Arrange::Missing);
     if (tell) plugin::Warn(warnings);
 }
@@ -303,6 +308,7 @@ void Finish() {
         Apply(g_app.map, r, results.addresses, g_app.showClients);
     }
     if (!results.reports.empty()) {
+        g_app.refreshed = static_cast<double>(std::time(nullptr));
         Place(g_app.map, Arrange::Automatic);
         Changed();
     }
@@ -349,24 +355,23 @@ void Finish() {
 
 // --- Ports
 
-struct Ports {
-    std::string host;
-    ULONGLONG when = 0;
-    std::vector<scan::OpenPort> open;
-};
-std::map<int, Ports> g_ports;
 scan::Scanner* g_scanner = nullptr;
 int g_scanned = 0;  // the device it is looking at
 std::string g_scannedHost;
 
 void TakePorts() {
     if (!g_scanner || !g_scanned || g_scanner->running()) return;
-    Ports ports{g_scannedHost, GetTickCount64(), {}};
-    for (const scan::Found& f : g_scanner->Results()) ports.open.insert(ports.open.end(), f.ports.begin(), f.ports.end());
+    std::vector<scan::OpenPort> open;
+    for (const scan::Found& f : g_scanner->Results()) open.insert(open.end(), f.ports.begin(), f.ports.end());
     for (const std::string& why : g_scanner->TakeProblems()) SetStatus(why);
-    std::sort(ports.open.begin(), ports.open.end(), [](const scan::OpenPort& a, const scan::OpenPort& b) { return a.port < b.port; });
-    g_ports[g_scanned] = std::move(ports);
+    std::sort(open.begin(), open.end(), [](const scan::OpenPort& a, const scan::OpenPort& b) { return a.port < b.port; });
+    Device* const d = g_app.map.Find(g_scanned);
     g_scanned = 0;
+    if (!d || d->host != g_scannedHost) return;
+    d->ports = std::move(open);
+    d->portsAt = static_cast<double>(std::time(nullptr));
+    d->portsOf = d->host;
+    Changed();
 }
 
 }  // namespace
@@ -484,11 +489,26 @@ void EditSnmp(HWND owner) {
 
 const std::vector<scan::Service>& Services() { return g_services; }
 
+std::string WhenText(double secondsSince1970) {
+    const auto seconds = static_cast<std::time_t>(secondsSince1970);
+    std::tm t{};
+    if (localtime_s(&t, &seconds) != 0) return "?";
+    SYSTEMTIME st{};
+    st.wYear = static_cast<WORD>(t.tm_year + 1900);
+    st.wMonth = static_cast<WORD>(t.tm_mon + 1);
+    st.wDay = static_cast<WORD>(t.tm_mday);
+    st.wHour = static_cast<WORD>(t.tm_hour);
+    st.wMinute = static_cast<WORD>(t.tm_min);
+    wchar_t date[80] = {}, time[80] = {};
+    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &st, nullptr, date, 80, nullptr);
+    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &st, nullptr, time, 80);
+    return WideToUtf8(std::wstring(date) + L" " + time);
+}
+
 const std::vector<scan::OpenPort>* KnownPorts(const Device& device) {
     TakePorts();
-    const auto it = g_ports.find(device.id);
-    if (it == g_ports.end() || it->second.host != device.host || GetTickCount64() - it->second.when > kPortsFor) return nullptr;
-    return &it->second.open;
+    const Device* const d = g_app.map.Find(device.id);  // `device` can be a copy from before
+    return d && d->portsAt > 0 && d->portsOf == device.host ? &d->ports : nullptr;
 }
 
 bool LookingForPorts() {
@@ -508,7 +528,6 @@ void LookForPorts(const Device& device) {
     std::set<int> known;
     for (const scan::Service& s : g_services) known.insert(s.port);
     if (!g_scanner) g_scanner = new scan::Scanner;
-    g_ports.erase(device.id);
     g_scanned = device.id;
     g_scannedHost = device.host;
     g_scanner->Start({target}, ports, known);
@@ -581,10 +600,9 @@ void Unload() {
     }
     g_mailbox.Close();
     g_scanned = 0;
-    g_ports.clear();
     g_services.clear();
     g_app = {};
-    g_loaded = g_unsaved = false;
+    g_loaded = g_unsaved = g_isNew = false;
     plugin::Host() = nullptr;
 }
 
@@ -634,6 +652,8 @@ int OpenSession(const char* profileId, const char*, int, int, const TnSessionIo*
         return 0;
     }
     ReadLookupList();
+    if (g_isNew) Changed();  // so that it is the same map after a restart
+    g_isNew = false;
     auto r = std::make_unique<Running>();
     r->io = *io;
     r->view = std::make_unique<MapView>();
