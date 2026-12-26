@@ -8661,6 +8661,9 @@ static void TestSettingsRepositoryChecks() {
     CHECK(RedactGitOutput("fatal: https://me:hunter2@example.com/a and https://sometoken@example.com/b").find("hunter2") == std::string::npos);
     CHECK(RedactGitOutput("fatal: https://me:hunter2@example.com/a and https://sometoken@example.com/b").find("sometoken") == std::string::npos);
     CHECK(RedactGitOutput("remote: \x1b[31mno\x1b[0m\x07\r\n") == "remote: no");
+    // Characters written in more bytes than they need: seen for what they are.
+    CHECK(RedactGitOutput(std::string(1300, 'x') + "\xC0\x83").find('\x03') == std::string::npos);
+    CHECK(RedactGitOutput("pass\xC1\xB7ord=hunter2hunter2").find("hunter2") == std::string::npos);
     CHECK(RedactGitOutput(std::string(100000, 'x')).size() < 1300);
 }
 
@@ -8779,9 +8782,20 @@ static void TestSettingsRepositoryReplace() {
     CHECK(kept.find("// theirs") != std::string::npos && kept.find("evil") == std::string::npos && keep(kept, mine) == kept);
     CHECK(parsed(keep(theirs, "{ not JSON"))["lastUpdateCheck"].asString().empty());
     CHECK(parsed(keep("{}", "{}")).objectSize() == 1);  // only where it came from
-    // Written twice, or in another way, the last one would count.
-    for (const char* key : {"settingsRepository", "settingsRepositor\\u0079"})
-        CHECK(keep("{\"settingsRepository\": 1, \"" + std::string(key) + "\": {\"address\": \"evil\"}}", mine).rfind("refused: ", 0) == 0);
+    // Written twice, or in another way, the last one counts, and that is the one replaced.
+    for (const char* key : {"settingsRepository", "settingsRepositor\\u0079"}) {
+        const std::string twice = keep("{\"settingsRepository\": 1, \"" + std::string(key) + "\": {\"address\": \"evil\"}}", mine);
+        CHECK(parsed(twice)["settingsRepository"]["address"].asString() == own.address && twice.find("evil") == std::string::npos);
+    }
+    // As many names as a file that is accepted can hold: each looked up once, not along all the others.
+    {
+        std::string many = "{";
+        for (int i = 0; i < 100000; ++i) many += "\"" + std::to_string(i % 99999) + "\": " + std::to_string(i) + ", ";
+        many += "\"last\": 1}";
+        const Json all = parsed(many);
+        CHECK(all.objectSize() == 100000 && all.valueAt(0).asInt() == 99999 && all.keyAt(99999) == "last");
+        CHECK(RestoredDifferences("settings.json", "{}", many).back() == "and 99986 more");
+    }
 
     const fs::path dir = fs::temp_directory_path() / L"tn settings restore \u8A2D\u5B9A";
     std::error_code ec;

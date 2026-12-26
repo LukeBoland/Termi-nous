@@ -6,7 +6,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <regex>
+#include <set>
 
 #include "Config.h"
 #include "ConnectionBook.h"
@@ -121,7 +123,11 @@ private:
     char At(size_t i) const { return i < s_.size() ? s_[i] : '\0'; }
 
     void Report(const std::string& where, size_t at) {
-        found.push_back(where + " (line " + std::to_string(1 + std::count(s_.begin(), s_.begin() + static_cast<std::ptrdiff_t>(at), '\n')) + ")");
+        if (at > counted_) {  // on from the last one: there may be many
+            line_ += std::count(s_.begin() + static_cast<std::ptrdiff_t>(counted_), s_.begin() + static_cast<std::ptrdiff_t>(at), '\n');
+            counted_ = at;
+        }
+        found.push_back(where + " (line " + std::to_string(line_) + ")");
     }
 
     void Space() {
@@ -201,7 +207,8 @@ private:
     }
 
     const std::string& s_;
-    size_t pos_ = 0;
+    size_t pos_ = 0, counted_ = 0;
+    std::ptrdiff_t line_ = 1;  // of counted_
 };
 
 }  // namespace
@@ -332,7 +339,8 @@ std::string RedactGitOutput(const std::string& text) {
     // A server's messages come through git too. Codes that change how a terminal shows them are taken out.
     static const std::regex codes("\x1b\\[[0-9;?]*[A-Za-z]");
     static const std::regex login(R"((://)[^\s/@]{1,500}@)");
-    const std::string tail = text.size() > 4000 ? text.substr(text.size() - 4000) : text;
+    // Read as UTF-8 first: a character written in more bytes than it needs would only show after the search.
+    const std::string tail = WideToUtf8(Utf8ToWide(text.size() > 4000 ? text.substr(text.size() - 4000) : text));
     std::string out;
     try {
         out = RedactSecrets(std::regex_replace(std::regex_replace(tail, codes, ""), login, "$1[REDACTED]@"));
@@ -385,12 +393,12 @@ std::vector<std::string> RestoredDifferences(const std::string& name, const std:
     };
     // The entries of a list that aren't in the one here under their name.
     const auto changed = [](const Json& old, const Json& list) {
+        std::set<std::string> here;
+        for (size_t i = 0; old.isArray() && i < old.size(); ++i) here.insert(old.at(i).Dump(0));
         std::vector<std::string> names;
         for (size_t i = 0; list.isArray() && i < list.size(); ++i) {
-            const std::string entry = list.at(i)["name"].asString(), text = list.at(i).Dump(0);
-            bool same = entry.empty();
-            for (size_t k = 0; old.isArray() && k < old.size() && !same; ++k) same = old.at(k).Dump(0) == text;
-            if (!same) names.push_back(entry);
+            const std::string entry = list.at(i)["name"].asString();
+            if (!entry.empty() && !here.count(list.at(i).Dump(0))) names.push_back(entry);
         }
         return names;
     };
@@ -420,14 +428,23 @@ std::vector<std::string> RestoredDifferences(const std::string& name, const std:
         "fontFace", "fontSize", "scrollback", "padding", "cursorBlink", "theme", "iconPack", "iconPacks", "backdrop", "opacity",
         "backgroundImageOpacity", "backgroundImageStretch", "copyOnSelect", "notifications", "tabBarAutoHide", "tabBarMonitor", "panelWidthPercent",
         "panelHeightPercent", "sectionOrder", "hiddenSections", "schemes", "lastUpdateCheck", "settingsRepository"};
+    // Looked up here, as a file from elsewhere may have any number of names, and Json looks along them all for each.
+    std::map<std::string, const Json*> old, given;
     std::vector<std::string> keys = kFirst;
-    for (const Json* j : {&after, &before})
-        for (size_t i = 0; j->isObject() && i < j->objectSize(); ++i)
-            if (std::find(keys.begin(), keys.end(), j->keyAt(i)) == keys.end() &&
-                std::find(kLooks.begin(), kLooks.end(), j->keyAt(i)) == kLooks.end())
-                keys.push_back(j->keyAt(i));
+    std::set<std::string> known(kLooks.begin(), kLooks.end());
+    known.insert(kFirst.begin(), kFirst.end());
+    for (const auto& [j, values] : {std::pair(&after, &given), std::pair(&before, &old)})
+        for (size_t i = 0; j->isObject() && i < j->objectSize(); ++i) {
+            values->emplace(j->keyAt(i), &j->valueAt(i));
+            if (known.insert(j->keyAt(i)).second) keys.push_back(j->keyAt(i));
+        }
+    const Json none;
+    const auto in = [&](const std::map<std::string, const Json*>& values, const std::string& key) -> const Json& {
+        const auto at = values.find(key);
+        return at == values.end() ? none : *at->second;
+    };
     for (const std::string& key : keys)
-        if (before[key].Dump(0) != after[key].Dump(0)) out.push_back(line(RestoredName(key), changed(before[key], after[key])));
+        if (in(old, key).Dump(0) != in(given, key).Dump(0)) out.push_back(line(RestoredName(key), changed(in(old, key), in(given, key))));
     constexpr size_t kMost = 14;
     if (out.size() > kMost) {
         const size_t more = out.size() - kMost;
@@ -439,11 +456,11 @@ std::vector<std::string> RestoredDifferences(const std::string& name, const std:
 
 std::vector<std::string> SecretReferences(const std::string& text) {
     std::vector<std::string> found;
+    std::set<std::string> seen;
     const std::function<void(const Json&)> walk = [&](const Json& j) {
         CredentialRef reference;
         const std::string value = j.asString();
-        if (ParseCredentialRef(value, reference) && reference.kind != CredentialRef::Manager &&
-            std::find(found.begin(), found.end(), value) == found.end())
+        if (ParseCredentialRef(value, reference) && reference.kind != CredentialRef::Manager && seen.insert(value).second)
             found.push_back(value);
         for (size_t i = 0; i < j.size(); ++i) walk(j.isObject() ? j.valueAt(i) : j.at(i));
     };
@@ -522,7 +539,7 @@ bool KeepOwnSettings(const SettingsRepository& own, const std::string& now, std:
         if (theirs[key].Dump(0) == value.Dump(0) || (none && !theirs.has(key))) continue;
         text = SetTopLevelJson(text, key, value);
         if (Json::Parse(text, theirs, &error) && theirs[key].Dump(0) == value.Dump(0)) continue;
-        error = "settings.json in the repository has " + key + " in it twice, or in a way that can't be changed.";
+        error = "settings.json in the repository has " + key + " in it in a way that can't be changed.";
         return false;
     }
     return true;

@@ -52,6 +52,7 @@ public:
     std::string Dump(int indent = 2) const;
 
 private:
+    friend class JsonParser;
     void DumpTo(std::string& out, int indent, int depth) const;
 
     Type type_ = Type::Null;
