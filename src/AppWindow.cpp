@@ -2052,24 +2052,51 @@ bool AppWindow::RunShortcut(UINT vk, uint8_t mods) {
     return false;
 }
 
-// Termi-nous's shortcuts while the keyboard is in a plugin's own window in a pane, such as the Network Map. Only keys
-// with Ctrl or Alt, and not those for the text size: the rest are the window's. A remote screen (VNC, Remote Desktop,
-// a web page) isn't one of the plugins' dialogs, and keeps every key.
+// Termi-nous's shortcuts while the keyboard is in a plugin's own window, such as the Network Map, in its pane or popped
+// out. Only keys with Ctrl or Alt, and not those for the text size: the rest are the window's. A remote screen (VNC,
+// Remote Desktop, a web page) isn't one of the plugins' dialogs, and keeps every key.
 bool AppWindow::PluginPaneShortcut(const MSG& msg) {
     if ((msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) || !plugins_) return false;
     const uint8_t mods = CurrentModifiers();
     if (!(mods & (kModCtrl | kModAlt))) return false;
-    if (std::none_of(embedded_.begin(), embedded_.end(), [&](const auto& e) {
-            return e.second.shown && !e.second.poppedOut && plugins_->dialogs().contains(e.first) &&
-                   (msg.hwnd == e.first || IsChild(e.first, msg.hwnd));
-        }))
-        return false;
+    const auto in = std::find_if(embedded_.begin(), embedded_.end(), [&](const auto& e) {
+        return (e.second.shown || e.second.poppedOut) && plugins_->dialogs().contains(e.first) &&
+               (msg.hwnd == e.first || IsChild(e.first, msg.hwnd));
+    });
+    if (in == embedded_.end()) return false;
+    const HWND window = in->first;
+    const bool poppedOut = in->second.poppedOut;
     const UINT vk = static_cast<UINT>(msg.wParam);
     if (settings_.tabSwitchFKeys && vk >= VK_F1 && vk <= VK_F12 && mods == settings_.tabSwitchMods)
         return PressSectionKey(static_cast<size_t>(vk - VK_F1));
-    for (const char* own : {"fontBigger", "fontSmaller", "fontReset"})
-        if (const auto it = settings_.keybindings.find(own); it != settings_.keybindings.end() && it->second == KeyChord{mods, vk}) return false;
+    const KeyChord pressed{mods, vk};
+    bool bound = false;
+    for (const auto& [action, chord] : settings_.keybindings) {
+        if (!(chord == pressed)) continue;
+        if (action == "fontBigger" || action == "fontSmaller" || action == "fontReset") return false;
+        bound = true;
+    }
+    if (!bound) return false;
+    if (poppedOut) {  // the shortcut is for this window's session, whichever tab is in view
+        for (size_t i = 0; i < tabs_.size(); ++i) {
+            std::vector<PaneSession*> panes;
+            CollectPanes(tabs_[i]->root.get(), panes);
+            const auto pane = std::find_if(panes.begin(), panes.end(), [&](PaneSession* p) { return p->embeddedWindow() == window; });
+            if (pane == panes.end()) continue;
+            tabs_[i]->activePane = *pane;
+            if (i != activeTab_) SwitchToTab(i);
+            break;
+        }
+    }
+    const HWND front = GetForegroundWindow();
     if (!RunShortcut(vk, mods)) return false;
+    // What it did is seen in the panel, unless it opened a window of its own or put the panel away.
+    if (poppedOut && !dismissed_ && GetForegroundWindow() == front) {
+        SummonPanel();
+        // Over the popped-out window, which is kept on top as the panel is.
+        const bool onTop = (GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+        SetWindowPos(hwnd_, onTop ? HWND_TOPMOST : HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
     LayoutEmbedded();  // what it opened, such as the palette, has the keyboard before the next key comes
     return true;
 }

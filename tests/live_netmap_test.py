@@ -47,7 +47,7 @@ from live_scanner_test import HOSTS as FOUND, RANGE, STATUS as SCAN_STATUS, Plai
 from live_web_consoles_test import Server, make_certificate
 
 WM_KEYDOWN, WM_CONTEXTMENU, WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP = 0x100, 0x7B, 0x200, 0x201, 0x202
-VK_RETURN, VK_ESCAPE, VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN, VK_HOME, VK_0, VK_P = 0x0D, 0x1B, 0x25, 0x26, 0x27, 0x28, 0x24, 0x30, 0x50
+VK_RETURN, VK_ESCAPE, VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN, VK_HOME, VK_0, VK_P, VK_TAB = 0x0D, 0x1B, 0x25, 0x26, 0x27, 0x28, 0x24, 0x30, 0x50, 0x09
 MN_GETHMENU, MF_BYPOSITION = 0x01E1, 0x400
 REFRESH, ADD, ARRANGE, CONTROLLERS, SNMP, STATUS = 200, 201, 202, 204, 205, 206
 TYPE, SPEED, PORT_HERE, PORT_THERE = 304, 326, 327, 328
@@ -493,6 +493,11 @@ def refresh(t, canvas, seconds=25.0):
 HOSTS = [{'name': 'nas', 'host': '127.0.0.1'}, {'name': 'rack', 'host': '127.0.0.2'}, {'name': 'printer', 'host': '127.0.0.3'}]
 
 
+GW_HWNDPREV = 3
+user32.GetWindow.restype = wintypes.HWND
+user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+
+
 def by_hand():
     telnet, page = Plain(), Server()
     services = [{'port': telnet.port, 'name': 'Console', 'plugin': 'telnet'}, {'port': page.port, 'name': 'Its page', 'plugin': 'webconsoles'}]
@@ -544,10 +549,41 @@ def by_hand():
         t.give_back_foreground()
         canvas = open_map(t)
         for what, to in (('the map', canvas), ('a button of the map', user32.GetDlgItem(user32.GetParent(canvas), REFRESH))):
+            t.give_back_foreground()
             t.press(VK_P, CTRL + SHIFT, 0.5, to=to)
             t.check(wait_until(lambda: not user32.IsWindowVisible(canvas), 3.0), 'Ctrl+Shift+P opens the palette from ' + what)
+            t.give_back_foreground()
             t.press(VK_ESCAPE)
             t.check(wait_until(lambda: user32.IsWindowVisible(canvas), 3.0), 'and Esc closes it')
+        # Also while the map is popped out, with another tab in view.
+        outer = user32.GetParent(canvas)
+        inside = lambda: user32.IsChild(t.hwnd, outer)
+        t.give_back_foreground()
+        palette(t, 'Pop Out or Put Back')
+        if t.check(wait_until(lambda: not inside(), 5.0), 'the map is popped out'):
+            t.give_back_foreground()
+            shot_window('netmap-popped-out', outer)
+            t.press(VK_TAB, CTRL, 0.8)
+            for what, to in (('the map', canvas), ('a button of the map', user32.GetDlgItem(outer, REFRESH))):
+                t.press(VK_P, CTRL + SHIFT, 0.8, to=to)
+                t.shot('netmap-popped-out-palette', whole_monitor=True)
+                above, h = [], user32.GetWindow(outer, GW_HWNDPREV)
+                while h:
+                    above.append(h)
+                    h = user32.GetWindow(h, GW_HWNDPREV)
+                t.check(t.hwnd in above, 'the palette is in front of the popped-out map', 'owner %s' % user32.GetWindow(outer, 4))
+                t.give_back_foreground()
+                t.send_text('Pop Out or Put Back')
+                time.sleep(0.4)
+                t.press(VK_RETURN, wait=1.0)
+                t.check(wait_until(inside, 5.0), 'Ctrl+Shift+P opens the palette from %s popped out, and it acts on the map' % what)
+                t.give_back_foreground()
+                if to == canvas:
+                    palette(t, 'Pop Out or Put Back')
+                    t.check(wait_until(lambda: not inside(), 5.0), 'and it is popped out again')
+                    t.give_back_foreground()
+        t.check(wait_until(lambda: user32.IsWindowVisible(canvas), 3.0), 'the map is back in its pane')
+        t.give_back_foreground()
         # Port Scan... scans that one computer in the Network Scanner.
         t.check(select(canvas, 'nas'), 'the nas is selected for a port scan', text_of(canvas))
         menu(canvas, ['Port Scan...'])
@@ -563,6 +599,7 @@ def by_hand():
         # Opening a port brings Termi-nous to the front, which Windows allows once nobody used the PC for 200 s.
         t.give_back_foreground()
         again = open_map(t)
+        t.give_back_foreground()
         t.check(again == canvas or bool(again), 'the map is there again')
         asked = len(page.requests)
         t.check(select(again, 'nas'), 'the nas is selected again', text_of(again))

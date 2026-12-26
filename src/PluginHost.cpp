@@ -107,11 +107,14 @@ void AppWindow::Release(HWND window, Embedded& e) {
     SetParent(window, nullptr);
     SetWindowLongPtrW(window, GWL_STYLE, e.style);
     SetWindowLongPtrW(window, GWL_EXSTYLE, e.exStyle);
+    // Windows keeps an owned window in front of its owner: the palette would open behind it.
+    if (GetWindow(window, GW_OWNER) == hwnd_) SetWindowLongPtrW(window, GWLP_HWNDPARENT, 0);
     // As big as it was in the pane, with its frame around that.
     RECT frame = r;
     AdjustWindowRectEx(&frame, static_cast<DWORD>(e.style), FALSE, static_cast<DWORD>(e.exStyle));
     SetWindowPos(window, HWND_TOP, frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top,
                  SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);  // its buttons stayed black
     e.adopted = false;
     e.shown = false;
 }

@@ -37,7 +37,7 @@ How to use each part of the Network Map plugin, what to type in its windows, and
 | Move around | Drag an empty part of the map. The mouse wheel, `+` and `-` zoom. *Fit* or `0` shows all of it. |
 | Tidy up | *Arrange* places every device anew, after asking if you placed some yourself. |
 
-With the keyboard alone: the arrow keys go from device to device, `Home` to the first, `Enter` or the menu key opens a device's menu, `F5` refreshes, `Esc` cancels, and `Tab` goes to the buttons. Termi-nous's shortcuts, such as `Ctrl+Shift+P`, work here too.
+With the keyboard alone: the arrow keys go from device to device, `Home` to the first, `Enter` or the menu key opens a device's menu, `F5` refreshes, `Esc` cancels, and `Tab` goes to the buttons. Termi-nous's shortcuts, such as `Ctrl+Shift+P`, work here too, also while the map is popped out.
 
 A line has three stripes. The outer two say what the connection is: copper, fibre or wireless, which has dashes too. The inner one says how fast it is. Grey is not known. The legend in the corner has the colours. The small text at each end of a line is the port of the device there, shortened: `4` is port 4, `Gi1/0/4` is GigabitEthernet1/0/4. Its full name is read out by screen readers and is in *Edit Connection*.
 
