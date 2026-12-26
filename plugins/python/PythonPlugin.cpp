@@ -144,10 +144,7 @@ bool Is32Bit(const std::wstring& exe) {
     DWORD got = 0;
     const bool read = ReadFile(f, head, sizeof(head), &got, nullptr);
     CloseHandle(f);
-    if (!read || got < 64 || head[0] != 'M' || head[1] != 'Z') return false;
-    const DWORD pe = head[60] | (head[61] << 8) | (head[62] << 16) | (static_cast<DWORD>(head[63]) << 24);
-    if (pe + 6 > got || head[pe] != 'P' || head[pe + 1] != 'E') return false;
-    return (head[pe + 4] | (head[pe + 5] << 8)) == 0x014C;
+    return read && python::Is32BitExe(head, got);
 }
 
 // The version from what is beside python.exe: python312.dll -> "3.12".

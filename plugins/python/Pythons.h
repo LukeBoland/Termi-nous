@@ -38,6 +38,9 @@ struct Install {
 // "3.12.10" compared as numbers, part by part; a missing part counts as less ("3.12" < "3.12.0").
 int CompareVersions(const std::string& a, const std::string& b);
 
+// Whether a program is 32-bit x86, from its PE header in the file's first `size` bytes.
+bool Is32BitExe(const unsigned char* head, size_t size);
+
 // A version as Python prints it ("Python 3.12.3", "Python 2.7.18"), or found in a folder's name ("3.12.10",
 // "cpython-3.12.10-windows-x86_64-none", "python-3.11.5-h955ad1f_0.json"): the first run of digits and dots that
 // starts with a digit and has a dot in it, or "".

@@ -286,6 +286,7 @@ std::string SetTopLevelJson(const std::string& text, const std::string& key, con
     const size_t insertAt = ++i;
     const std::string quoted = Json(key).Dump(0);
     bool empty = true;
+    size_t from = 0, to = 0;  // the value it has now: of a key given twice, the last, which is the one read
     for (;;) {
         skipBlank();
         if (i < n && text[i] == ',') {
@@ -296,16 +297,18 @@ std::string SetTopLevelJson(const std::string& text, const std::string& key, con
         empty = false;
         size_t keyStart = i;
         skipString();
-        bool match = text.compare(keyStart, i - keyStart, quoted) == 0;
+        Json name;  // read, as it may be written with escapes
+        const bool match = Json::Parse(text.substr(keyStart, i - keyStart), name) && name.asString() == key;
         skipBlank();
         if (i >= n || text[i] != ':') return text;
         ++i;
         skipBlank();
         size_t start = i;
         skipValue();
-        if (match) return text.substr(0, start) + written + text.substr(i);
+        if (match) from = start, to = i;
         if (i == start) return text;  // malformed
     }
+    if (from) return text.substr(0, from) + written + text.substr(to);
     return text.substr(0, insertAt) + "\n  " + quoted + ": " + written + (empty ? "\n" : ",") +
            text.substr(insertAt);
 }

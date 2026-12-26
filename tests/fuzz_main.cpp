@@ -13,6 +13,7 @@ namespace {
 
 const tn::fuzz::Target* Chosen() {
     static const tn::fuzz::Target* chosen = [] {
+        _putenv_s("TN_ERROR_LOG", "NUL");  // not the user's error log
         const char* name = std::getenv("TN_FUZZ_TARGET");
         for (const auto& t : tn::fuzz::Targets())
             if (name && std::strcmp(name, t.name) == 0) return &t;

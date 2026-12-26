@@ -1301,6 +1301,19 @@ static void TestNamedWorkspaces() {
     Json odd;
     CHECK(Json::Parse("{\"workspaces\": 3}", odd) && WorkspaceNames(odd).empty() &&
           WorkspaceNames(PutWorkspace(odd, "A", layout({"t"}, 0))).size() == 1);
+    // A split with half of it missing: the half that is there takes its place, and only that pane is made.
+    int made = 0;
+    const auto makePane = [&](const Json&) {
+        return std::make_shared<PaneSession>(++made, Profile(), 10, 3, 10, std::vector<Trigger>{}, "");
+    };
+    for (const char* half : {R"({"type": "split", "first": {"type": "pane"}})", R"({"type": "split", "second": {"type": "pane"}})"}) {
+        Json saved;
+        made = 0;
+        CHECK(Json::Parse(half, saved));
+        const auto tree = BuildPaneTree(saved, makePane);
+        CHECK(tree && tree->isLeaf() && made == 1);
+    }
+    CHECK(!BuildPaneTree(Json("x"), makePane));
 }
 
 // Windows Terminal's settings: what is brought over, and what is left out.
@@ -1633,6 +1646,9 @@ static void TestSectionOrderAndSettingsEdits() {
           "// top\n{\n  /* \"k\": 0 */ \"n\": {\"k\": 1, \"s\": \"}\\\"k\\\": 2\"}, // \"k\": 3\n  \"k\" : [\"a\",\"b\"] // end\n}\n");
     CHECK(SetTopLevelJson("{\"a\":true,\"b\":1}", "a", Json(false)) == "{\"a\":false,\"b\":1}");
     CHECK(SetTopLevelJson("{\"b\":1,}", "b", Json(2)) == "{\"b\":2,}");
+    // A key given twice: the last, the one that is read. And one written with an escape.
+    CHECK(SetTopLevelJson("{\"b\":1, \"b\":2, \"a\":3}", "b", Json(4)) == "{\"b\":1, \"b\":4, \"a\":3}");
+    CHECK(SetTopLevelJson("{\"\\u0062\":1}", "b", Json(4)) == "{\"\\u0062\":4}");
     CHECK(Json(62.3).Dump(0) == "62.3" && Json(0.1).Dump(0) == "0.1" && Json(-1.5e-7).Dump(0) == "-1.5e-07");
     for (double v : {62.3, 70.0, 1.0 / 3.0, 12345.6789, 1e300}) {
         Json back;
@@ -4346,6 +4362,16 @@ static void TestFtpParsing() {
 
 // What AI agents and other modern terminal programs rely on.
 static void TestAgentTerminalFeatures() {
+    {
+        // Repeats and tabs asked for in huge numbers: a screenful, and the last column.
+        Terminal t(10, 3, 1000);
+        t.Feed("x\x1b[4b");
+        CHECK(t.cursorX() == 5 && t.LineText(t.firstLine()) == U"xxxxx");
+        t.Feed("\x1b[999999b");
+        CHECK(t.endLine() - t.firstLine() <= 4);
+        t.Feed("\r\x1b[999999I");
+        CHECK(t.cursorX() == 9);
+    }
     Terminal t(40, 5);
     std::string replies;
     t.onResponse = [&](const std::string& r) { replies += r; };
@@ -4531,6 +4557,14 @@ static void TestPython() {
     CHECK(CompareVersions("3.12", "3.12.0") < 0);
     CHECK(CompareVersions("3.12.1", "3.12.1") == 0);
     CHECK(CompareVersions("", "2.7") < 0);
+    // A program's PE header: 32-bit x86, 64-bit, cut short, and said to be just under 4 GB into the file.
+    std::vector<unsigned char> exe(70, 0);
+    exe[0] = 'M', exe[1] = 'Z', exe[60] = 64, exe[64] = 'P', exe[65] = 'E', exe[68] = 0x4C, exe[69] = 0x01;
+    CHECK(Is32BitExe(exe.data(), exe.size()) && !Is32BitExe(exe.data(), 69) && !Is32BitExe(exe.data(), 10) && !Is32BitExe(nullptr, 0));
+    exe[68] = 0x64, exe[69] = 0x86;
+    CHECK(!Is32BitExe(exe.data(), exe.size()));
+    exe[60] = 0xFA, exe[61] = exe[62] = exe[63] = 0xFF;
+    CHECK(!Is32BitExe(exe.data(), exe.size()));
     CHECK(CompareVersions("3.13.0rc1", "3.13.0") == 0);
     CHECK(VersionIn("Python 3.12.3") == "3.12.3");
     CHECK(VersionIn("cpython-3.12.10-windows-x86_64-none") == "3.12.10");
@@ -4885,6 +4919,8 @@ static void TestInspector() {
     CHECK(Pretty(p) == "{\n  \"a\": 1\n}\n{\n  \"a\": 2\n}\n{\n  \"a\": 3\n}\n");
     CHECK(Pretty(Detect("{\"b\":[1,2.50],\"c\":null}")) == "{\n  \"b\": [\n    1,\n    2.50\n  ],\n  \"c\": null\n}");
     CHECK(Pretty(Detect("a,b\n1,2\n")).empty());
+    // A long line of quotes is read in one pass (it was a minute's work when each quote looked at all before it).
+    CHECK(Detect("x" + std::string(1u << 20, '"')).format == Format::None);
 
     // Variable dumps: Python, Node and PHP, read and laid out.
     {
@@ -4929,6 +4965,11 @@ static void TestInspector() {
         // A bracket that would fit alone, but not after its key, opens lines.
         CHECK(PrettyDump("{'a-rather-long-key-name-here': {'DEBUG': True, 'PATH': '/usr/bin:/bin:/usr/local'}}", "python") ==
               "{\n  'a-rather-long-key-name-here': {\n    'DEBUG': True,\n    'PATH': '/usr/bin:/bin:/usr/local'\n  }\n}");
+        // Deep in brackets, with a lot inside: each level is laid out once, not again for each one around it.
+        std::string deep = "None";
+        for (int k = 0; k < 20000; ++k) deep += ", 1";
+        const std::string laid = PrettyDump(std::string(200, '[') + deep + std::string(200, ']'), "python");
+        CHECK(std::count(laid.begin(), laid.end(), '\n') == 200 + 20001 + 199 && laid.size() > 2 && laid.substr(laid.size() - 2) == "\n]");
         p = Detect("PS C:\\> get-thing\n{\"a\": true, \"b\": [1, 2]}\nPS C:\\> ");
         CHECK(p.format == Format::Json && p.skippedBefore == 1);
     }
@@ -8624,6 +8665,9 @@ static void TestSettingsRepositoryChecks() {
     CHECK(RedactGitOutput("fatal: https://me:hunter2@example.com/a and https://sometoken@example.com/b").find("hunter2") == std::string::npos);
     CHECK(RedactGitOutput("fatal: https://me:hunter2@example.com/a and https://sometoken@example.com/b").find("sometoken") == std::string::npos);
     CHECK(RedactGitOutput("remote: \x1b[31mno\x1b[0m\x07\r\n") == "remote: no");
+    // Characters written in more bytes than they need: seen for what they are.
+    CHECK(RedactGitOutput(std::string(1300, 'x') + "\xC0\x83").find('\x03') == std::string::npos);
+    CHECK(RedactGitOutput("pass\xC1\xB7ord=hunter2hunter2").find("hunter2") == std::string::npos);
     CHECK(RedactGitOutput(std::string(100000, 'x')).size() < 1300);
 }
 
@@ -8759,9 +8803,20 @@ static void TestSettingsRepositoryReplace() {
     CHECK(kept.find("// theirs") != std::string::npos && kept.find("evil") == std::string::npos && keep(kept, mine) == kept);
     CHECK(parsed(keep(theirs, "{ not JSON"))["lastUpdateCheck"].asString().empty());
     CHECK(parsed(keep("{}", "{}")).objectSize() == 1);  // only where it came from
-    // Written twice, or in another way, the last one would count.
-    for (const char* key : {"settingsRepository", "settingsRepositor\\u0079"})
-        CHECK(keep("{\"settingsRepository\": 1, \"" + std::string(key) + "\": {\"address\": \"evil\"}}", mine).rfind("refused: ", 0) == 0);
+    // Written twice, or in another way, the last one counts, and that is the one replaced.
+    for (const char* key : {"settingsRepository", "settingsRepositor\\u0079"}) {
+        const std::string twice = keep("{\"settingsRepository\": 1, \"" + std::string(key) + "\": {\"address\": \"evil\"}}", mine);
+        CHECK(parsed(twice)["settingsRepository"]["address"].asString() == own.address && twice.find("evil") == std::string::npos);
+    }
+    // As many names as a file that is accepted can hold: each looked up once, not along all the others.
+    {
+        std::string many = "{";
+        for (int i = 0; i < 100000; ++i) many += "\"" + std::to_string(i % 99999) + "\": " + std::to_string(i) + ", ";
+        many += "\"last\": 1}";
+        const Json all = parsed(many);
+        CHECK(all.objectSize() == 100000 && all.valueAt(0).asInt() == 99999 && all.keyAt(99999) == "last");
+        CHECK(RestoredDifferences("settings.json", "{}", many).back() == "and 99986 more");
+    }
 
     const fs::path dir = fs::temp_directory_path() / L"tn settings restore \u8A2D\u5B9A";
     std::error_code ec;

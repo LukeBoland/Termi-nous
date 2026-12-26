@@ -652,7 +652,7 @@ std::vector<std::vector<std::string>> Records(std::string_view text, char delimi
             }
             continue;
         }
-        if (c == '"' && Trim(field).empty()) {
+        if (c == '"' && field.find_first_not_of(" \t\r\n") == npos) {  // not Trim: that copies a long field at each quote
             field.clear();
             quoted = true;
             any = true;
@@ -1247,7 +1247,8 @@ struct DumpReader {
                 ++i;
                 g.padded = i < t.size() && IsSpace(t[i]);
                 g.items = Items(g.close, depth + 1);
-                items.back().parts.push_back(DumpPart{{}, {std::move(g)}, at});
+                items.back().parts.emplace_back().at = at;
+                items.back().parts.back().group.push_back(std::move(g));  // moved: {g} would copy all that is in it
             } else {
                 Add(items.back(), t.substr(i, 1), false, i);
                 ++i;
@@ -1264,10 +1265,18 @@ std::string TrimEnd(std::string s) {
     return s;
 }
 
+constexpr size_t kDumpWidth = 72;  // a group that fits stays on one line, as Python's pprint keeps them
+
+// On one line. One that is already too wide is left off there: each group in a deep dump asks for all that is in it.
+bool TooWide(const std::string& s) { return s.size() > kDumpWidth + 1; }  // + 1 for a space that TrimEnd takes off
+
 std::string Flat(const DumpGroup& g);
 std::string FlatItem(const DumpItem& item) {
     std::string s;
-    for (const DumpPart& p : item.parts) s += p.group.empty() ? p.text : Flat(p.group[0]);
+    for (const DumpPart& p : item.parts) {
+        s += p.group.empty() ? p.text : Flat(p.group[0]);
+        if (TooWide(s)) return s;
+    }
     return TrimEnd(std::move(s));
 }
 
@@ -1277,6 +1286,7 @@ std::string Flat(const DumpGroup& g) {
     if (g.padded) s += ' ';
     for (size_t k = 0; k < g.items.size(); ++k) {
         s += FlatItem(g.items[k]);
+        if (TooWide(s)) return s;
         if (g.items[k].comma) s += k + 1 < g.items.size() ? ", " : ",";
         else if (k + 1 < g.items.size()) s += ' ';
     }
@@ -1284,34 +1294,37 @@ std::string Flat(const DumpGroup& g) {
     return s + g.close;
 }
 
-constexpr size_t kDumpWidth = 72;  // a group that fits stays on one line, as Python's pprint keeps them
-
-// `column`: where the group starts on its line, after the key or name before it.
-std::string RenderGroup(const DumpGroup& g, size_t indent, size_t column);
-std::string RenderItem(const DumpItem& item, size_t indent) {
-    std::string s;
+// Written at the end of `out`. `column`: where the group starts on its line, after the key or name before it.
+void RenderGroup(std::string& out, const DumpGroup& g, size_t indent, size_t column);
+void RenderItem(std::string& out, const DumpItem& item, size_t indent) {
+    const size_t start = out.size();
+    size_t line = start - indent;  // where the line being written starts
     for (const DumpPart& p : item.parts) {
-        if (p.group.empty()) {
-            s += p.text;
-            continue;
-        }
-        const size_t lineStart = s.rfind('\n');
-        s += RenderGroup(p.group[0], indent, lineStart == npos ? indent + s.size() : s.size() - lineStart - 1);
+        const size_t before = out.size();
+        if (p.group.empty()) out += p.text;
+        else RenderGroup(out, p.group[0], indent, before - line);
+        const size_t lineBreak = std::string_view(out).substr(before).rfind('\n');
+        if (lineBreak != npos) line = before + lineBreak + 1;
     }
-    return TrimEnd(std::move(s));
+    while (out.size() > start && out.back() == ' ') out.pop_back();
 }
 
-std::string RenderGroup(const DumpGroup& g, size_t indent, size_t column) {
-    std::string flat = Flat(g);
-    if (column + flat.size() + 1 <= kDumpWidth) return flat;  // + 1 for a comma after it
-    std::string s(1, g.open);
-    s += '\n';
-    for (const DumpItem& item : g.items) {
-        s += std::string(indent + 2, ' ') + RenderItem(item, indent + 2);
-        if (item.comma) s += ',';
-        s += '\n';
+void RenderGroup(std::string& out, const DumpGroup& g, size_t indent, size_t column) {
+    const std::string flat = Flat(g);
+    if (column + flat.size() + 1 <= kDumpWidth) {  // + 1 for a comma after it
+        out += flat;
+        return;
     }
-    return s + std::string(indent, ' ') + g.close;
+    out += g.open;
+    out += '\n';
+    for (const DumpItem& item : g.items) {
+        out.append(indent + 2, ' ');
+        RenderItem(out, item, indent + 2);
+        if (item.comma) out += ',';
+        out += '\n';
+    }
+    out.append(indent, ' ');
+    out += g.close;
 }
 
 bool StartsWith(std::string_view s, std::string_view prefix) { return s.substr(0, prefix.size()) == prefix; }
@@ -1378,7 +1391,10 @@ std::string PrettyDump(std::string_view text, const std::string& language) {
     const std::vector<DumpItem> root = reader.Items(0, 0);
     if (!reader.ok) return t;
     std::string out;
-    for (const DumpItem& item : root) out += (out.empty() ? "" : "\n") + RenderItem(item, 0);
+    for (const DumpItem& item : root) {
+        if (!out.empty()) out += '\n';
+        RenderItem(out, item, 0);
+    }
     return out;
 }
 

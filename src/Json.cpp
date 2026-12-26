@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
+#include <memory>
 
 #include "Utf.h"
 
@@ -15,10 +17,11 @@ const Json& NullJson() {
     static const Json kNull;
     return kNull;
 }
+}  // namespace
 
-class Parser {
+class JsonParser {
 public:
-    explicit Parser(const std::string& s) : s_(s) {}
+    explicit JsonParser(const std::string& s) : s_(s) {}
 
     bool ParseDocument(Json& out, std::string* err) {
         bool ok = ParseValue(out, 0);
@@ -153,6 +156,7 @@ private:
     bool ParseObject(Json& out, int depth) {
         ++pos_;
         out = Json::MakeObject();
+        std::unique_ptr<std::map<std::string, size_t>> places;  // of the names, once looking along them all takes too long
         for (;;) {
             SkipWs();
             if (pos_ >= s_.size()) return Fail("unterminated object");
@@ -165,7 +169,21 @@ private:
             ++pos_;
             Json v;
             if (!ParseValue(v, depth + 1)) return false;
-            out.set(key, std::move(v));
+            if (out.keys_.size() < 64) {
+                out.set(key, std::move(v));
+            } else {
+                if (!places) {
+                    places = std::make_unique<std::map<std::string, size_t>>();
+                    for (size_t i = 0; i < out.keys_.size(); ++i) places->emplace(out.keys_[i], i);
+                }
+                const auto [place, isNew] = places->emplace(key, out.keys_.size());
+                if (isNew) {
+                    out.keys_.push_back(std::move(key));
+                    out.values_.push_back(std::move(v));
+                } else {
+                    out.values_[place->second] = std::move(v);
+                }
+            }
             SkipWs();
             if (pos_ < s_.size() && s_[pos_] == ',') { ++pos_; continue; }
             if (pos_ < s_.size() && s_[pos_] == '}') { ++pos_; return true; }
@@ -178,6 +196,7 @@ private:
     std::string error_;
 };
 
+namespace {
 void EscapeString(std::string& out, const std::string& s) {
     out += '"';
     for (unsigned char c : s) {
@@ -244,7 +263,7 @@ bool Json::Parse(const std::string& text, Json& out, std::string* error) {
     if (src.size() >= 3 && static_cast<unsigned char>(src[0]) == 0xEF &&
         static_cast<unsigned char>(src[1]) == 0xBB && static_cast<unsigned char>(src[2]) == 0xBF)
         src.erase(0, 3);
-    Parser p(src);
+    JsonParser p(src);
     return p.ParseDocument(out, error);
 }
 

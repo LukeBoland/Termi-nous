@@ -403,6 +403,7 @@ void Client::Quit() {
 }
 
 bool Client::ReadReply(Reply& reply, std::string& error) {
+    size_t received = 0;  // of this reply: one of many lines may never end
     for (;;) {
         const size_t eol = pending_.find('\n');
         if (eol != std::string::npos) {
@@ -420,7 +421,11 @@ bool Client::ReadReply(Reply& reply, std::string& error) {
             }
             continue;
         }
-        if (pending_.size() > 64 * 1024) return Fail("The server's reply was too long", error);
+        if (pending_.size() > 64 * 1024 || received > 1024 * 1024) {
+            std::lock_guard<std::mutex> lock(abortLock_);
+            control_.reset();  // the rest of it would be read as the replies to later commands
+            return Fail("The server's reply was too long", error);
+        }
         char buf[4096];
         const int n = control_ ? control_->Receive(buf, sizeof(buf)) : -1;
         if (n <= 0) {
@@ -429,6 +434,7 @@ bool Client::ReadReply(Reply& reply, std::string& error) {
             return Fail(aborted_ ? "Stopped" : "The connection to the server was lost", error);
         }
         pending_.append(buf, static_cast<size_t>(n));
+        received += static_cast<size_t>(n);
     }
 }
 

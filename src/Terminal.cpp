@@ -755,7 +755,7 @@ void Terminal::CsiDispatch(char32_t c) {
             pendingWrap_ = false;
             break;
         }
-        case 'I': for (int i = 0; i < n; ++i) Execute(0x09); break;
+        case 'I': for (int i = std::min(n, cols_); i > 0; --i) Execute(0x09); break;
         case 'J': EraseInDisplay(Param(0, 0)); break;
         case 'K': EraseInLine(Param(0, 0)); break;
         case 'L':
@@ -785,7 +785,8 @@ void Terminal::CsiDispatch(char32_t c) {
             break;
         }
         case 'b':  // REP
-            for (int i = 0; i < n && i < 65535; ++i) Print(lastPrinted_);
+            // A screenful at most: a few bytes asking for thousands of lines, over and over, would hang the window.
+            for (int i = std::min(n, cols_ * rows_); i > 0; --i) Print(lastPrinted_);
             break;
         case 'c':
             if (onResponse) onResponse("\x1b[?61;6;22c");
