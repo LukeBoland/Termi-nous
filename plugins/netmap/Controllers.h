@@ -44,6 +44,7 @@ struct Listed {
     std::string detail;             // the id to ask for its uplink with, if the list doesn't have it
     Medium medium = Medium::Unknown;
     int speed = 0;
+    bool offline = false;
     Seen seen;
     bool operator==(const Listed& o) const { return key == o.key; }
 };
@@ -62,6 +63,14 @@ bool ReadOmadaSites(const std::string& body, Sites& out, Page& page, std::string
 bool ReadOmadaDevices(const std::string& body, std::vector<Listed>& out, Page& page, std::string& error);
 // The same of several devices, for what their list doesn't say.
 bool ReadOmadaUplinks(const std::string& body, std::vector<Listed>& devices);
+// What one access point is connected to, from what is said of its cable or, for a mesh, of itself.
+void ReadOmadaApUplink(const Json& result, Listed& device);
+// `mac` is on `port` of the switch `key`.
+struct Wire {
+    std::string key, mac, port;
+};
+// What one switch is connected to, and what is on its ports: from its statistics, or its LLDP neighbours.
+void ReadOmadaSwitch(const Json& result, Listed& device, std::vector<Wire>& wires);
 bool ReadOmadaClients(const std::string& body, std::vector<Listed>& out, Page& page, std::string& error);
 
 // Asks a controller something: gives the answer's status and body, or false with why.

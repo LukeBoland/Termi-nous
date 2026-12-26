@@ -321,7 +321,11 @@ def omada(certificate):
         base + '/s1/devices?page=1&pageSize=100': listed(
             {'mac': '02-00-00-00-00-20', 'name': 'Shop switch', 'type': 'switch', 'model': 'SG2008', 'ip': '192.0.2.20'},
             {'mac': '02-00-00-00-00-21', 'name': 'Shop EAP', 'type': 'ap', 'model': 'EAP650', 'ip': '192.0.2.21',
-             'uplinkDeviceMac': '02-00-00-00-00-20', 'uplinkDevicePort': '3'}),
+             'uplinkDeviceMac': '02-00-00-00-00-20', 'uplinkDevicePort': '3'},
+            {'mac': '02-00-00-00-00-23', 'name': 'Shop attic', 'type': 'ap', 'model': 'EAP610', 'ip': '192.0.2.23'}),
+        # What neither the list nor uplink-info has is asked of the access point itself.
+        base + '/s1/aps/02-00-00-00-00-23/wired-uplink': {'errorCode': 0, 'result': {'wiredUplink': {
+            'uplinkMac': '02-00-00-00-00-20', 'uplinkPort': '4', 'rate': '1000', 'portType': 0}}},
         base + '/s1/devices/uplink-info': {'errorCode': 0, 'result': [{'deviceMac': '02-00-00-00-00-21', 'uplinkDeviceMac': '02-00-00-00-00-20',
                                                                        'uplinkDevicePort': 3, 'linkSpeed': 3}]},
         base + '/s1/clients?page=1&pageSize=100': listed(
@@ -687,7 +691,8 @@ def refreshing():
             t.shot('netmap-refreshed')
             found = links(t)
             t.check(found.get(('Gateway', 'rack')) == ('', False) and found.get(('Gateway', 'iPhone')) == ('', True), "UniFi's connections are there", repr(found))
-            t.check(found.get(('Shop EAP', 'Shop switch')) == ('port 3', False) and found.get(('Shop switch', 'till')) == ('port 7', False), "Omada's too", repr(found))
+            t.check(found.get(('Shop EAP', 'Shop switch')) == ('port 3', False) and found.get(('Shop switch', 'till')) == ('port 7', False)
+                    and found.get(('Shop attic', 'Shop switch')) == ('port 4', False), "Omada's too", repr(found))
             t.check(found.get(('ap-hall', 'rack')) == ('gi1', False) and found.get(('nas', 'rack')) == ('gi2', False), "and the switch's", repr(found))
             how = {(l.get('type'), l.get('speed'), l.get('port'), l.get('farPort')) for l in the_map(t)['links'] if l.get('by')}
             t.check({('fibre', 10000, 'gi1', 'eth0'), (None, 100, 'gi2', None), ('copper', 2500, None, 'port 8'), (None, 1000, 'port 3', None)} <= how,

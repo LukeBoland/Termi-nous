@@ -82,7 +82,14 @@ It gives the devices, what each is connected to, and the clients. It doesn't say
 
 The Omada Open API of TP-Link's controllers, from version 5.13, with an application's client ID and secret, or from 6.4 with an API key.
 
-It gives the devices and the clients with their switch port or access point. What a switch or access point is itself connected to is in the list from version 6.0 only. With older controllers, connect those by hand or ask them with SNMP. It gives the speed between devices, but not whether that is copper or fibre.
+It gives the devices and the clients with their switch port or access point. What a switch or access point is itself connected to is asked for in turn, until it is known:
+
+1. The list of devices. TP-Link documents it there from version 5.15.24, but a real 5.15 controller didn't give it.
+2. `devices/uplink-info`, for all of them at once, from 6.0.
+3. For each access point still without one, `aps/<mac>/wired-uplink` and then, for a mesh, `aps/<mac>`: from 5.13. It names only a switch that the controller has adopted.
+4. For each switch still without one, `stat/switches/<mac>` (from 6.0), and then `switches/<mac>/lldp-neighbors` (from 6.1). These also give the ports.
+
+When devices are left without a connection and one of these failed, *Refresh* says so with the reason, and it is in the error log. Connect those by hand, or ask the switches with SNMP. Between devices, the speed is given, but only for access points asked one at a time whether it is copper.
 
 ### Certificates
 

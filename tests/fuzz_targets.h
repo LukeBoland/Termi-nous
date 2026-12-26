@@ -1132,6 +1132,12 @@ inline void Controllers(const uint8_t* data, size_t size) {
     (void)ReadOmadaUplinks(answer, listed);
     Listed one;
     (void)ReadUnifiUplink(answer, one);
+    tn::Json parsed;
+    if (tn::Json::Parse(answer, parsed)) {
+        std::vector<Wire> wires;
+        ReadOmadaApUplink(parsed["result"], one);
+        ReadOmadaSwitch(parsed["result"], one, wires);
+    }
 }
 
 // A saved map, as the user may have edited it, with hosts of the lookup list put on it.
@@ -1390,6 +1396,8 @@ inline const std::vector<Target>& Targets() {
           R"({"errorCode":0,"msg":"","result":{"accessToken":"t","totalRows":2,"currentPage":1,"currentSize":2,"data":[{"siteId":"s","mac":"02-00-00-00-00-01","name":"A","type":"switch","ip":"10.0.0.1",
              "connectDevType":"ap","apMac":"02-00-00-00-00-02","port":4},{"siteId":"t","mac":"02-00-00-00-00-02","type":"ap","uplinkDeviceMac":"02-00-00-00-00-01","uplinkDevicePort":"3"}]}})",
           R"({"errorCode":0,"result":[{"deviceMac":"02-00-00-00-00-01","uplinkDeviceMac":"02-00-00-00-00-02","uplinkDevicePort":3,"linkSpeed":4}]})",
+          R"({"errorCode":0,"result":{"wiredUplink":{"uplinkMac":"02-00-00-00-00-01","uplinkPort":"3","rate":"1000","portType":0},"wirelessUplink":{"uplinkMac":"02-00-00-00-00-02"},
+             "uplink":{"port":1,"mac":"02-00-00-00-00-02"},"ports":[{"port":8,"downlink":{"mac":"02-00-00-00-00-03"}}],"data":[{"portId":1,"deviceId":"02-00-00-00-00-04"}]}})",
           R"({"errorCode":-44113,"msg":"The access token is Invalid"})"}},
         {"network-map", SavedMap,
          {R"({"devices":[{"id":1,"lookup":"nas","host":"10.0.0.2","kind":"storage","kindByHand":true,"x":10,"y":-20,"placed":true,"snmp":true,"seen":["snmp:1"]},{"id":2,"name":"sw","byHand":true}],

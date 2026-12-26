@@ -248,6 +248,7 @@ struct Refresh {
         std::lock_guard<std::mutex> hold(lock);
         if (stop) return;
         if (ok) {
+            if (!report.note.empty()) results.problems.push_back({what, report.note});
             results.reports.push_back(std::move(report));
             ++results.asked;
         } else if (!untrusted.empty() && s.controller.certificate.empty()) {

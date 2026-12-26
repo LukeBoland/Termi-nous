@@ -321,6 +321,7 @@ bool ReadOmadaDevices(const std::string& body, std::vector<Listed>& out, Page& p
         d.uplink = CleanMac(j["uplinkDeviceMac"].asString());
         d.port = PortName(j["uplinkDevicePort"]);
         d.speed = OmadaSpeed(j["linkSpeed"]);
+        d.offline = j["status"].isNumber() && j["status"].asInt() == 0;
         d.seen.name = CleanText(j["name"].asString());
         d.seen.address = CleanText(j["ip"].asString(), 60);
         d.seen.details = CleanText(j["modelName"].asString().empty() ? j["model"].asString() : j["modelName"].asString());
@@ -349,6 +350,33 @@ bool ReadOmadaUplinks(const std::string& body, std::vector<Listed>& devices) {
         }
     }
     return true;
+}
+
+void ReadOmadaApUplink(const Json& result, Listed& device) {
+    const Json& wired = result["wiredUplink"];
+    const Json& mesh = result["wirelessUplink"].isObject() ? result["wirelessUplink"] : result["wireless uplink info"];  // as 5.15 documents it
+    device.uplink = CleanMac(wired["uplinkMac"].asString());
+    if (!device.uplink.empty()) {
+        if (device.port.empty()) device.port = PortName(wired["uplinkPort"]);
+        if (wired["portType"].isNumber() && wired["portType"].asInt() == 0) device.medium = Medium::Copper;
+        const int rate = std::atoi(wired["rate"].asString().c_str());  // "1000", in Mbps
+        if (!device.speed && rate > 0 && rate <= kFastest) device.speed = rate;
+        return;
+    }
+    device.uplink = CleanMac(mesh["uplinkMac"].asString());
+    if (!device.uplink.empty()) device.medium = Medium::Wireless;
+}
+
+void ReadOmadaSwitch(const Json& result, Listed& device, std::vector<Wire>& wires) {
+    if (device.uplink.empty()) device.uplink = CleanMac(result["uplink"]["mac"].asString());
+    const size_t most = wires.size() + 1024;  // more than a stack of switches has
+    const auto add = [&](const Json& mac, const Json& port) {
+        const std::string there = CleanMac(mac.asString());
+        if (!there.empty() && there != device.key && wires.size() < most) wires.push_back({device.key, there, PortName(port)});
+    };
+    const Json &ports = result["ports"], &neighbours = result["data"];
+    for (size_t i = 0; ports.isArray() && i < ports.size(); ++i) add(ports.at(i)["downlink"]["mac"], ports.at(i)["port"]);
+    for (size_t i = 0; neighbours.isArray() && i < neighbours.size(); ++i) add(neighbours.at(i)["deviceId"], neighbours.at(i)["portId"]);
 }
 
 bool ReadOmadaClients(const std::string& body, std::vector<Listed>& out, Page& page, std::string& error) {
@@ -465,6 +493,8 @@ bool ReadController(const Controller& controller, const std::string& secret, con
         return false;
     if (sites.size() > kMostSites) sites.resize(kMostSites);
     std::vector<Listed> all;
+    std::vector<Wire> wires;
+    std::string unsaid;  // why something wasn't said of Omada's devices
     for (const auto& [site, name] : sites) {
         std::vector<Listed> devices, clients;
         const std::string path = base + "/sites/" + site;
@@ -482,19 +512,47 @@ bool ReadController(const Controller& controller, const std::string& secret, con
             if (get(path + "/devices/" + d.detail, answer)) ReadUnifiUplink(answer, d);
             else if (!gone) return false;  // unless it was removed since the list was read
         }
-        // Omada says it of them all at once. It is only what the list lacks: a controller that can't is left at that.
+        // Omada's list may have it. From 6.0 it says it of them all at once, and what is still missing is
+        // asked of each: access points say it in all versions, switches from 6.0. A controller that can't is left at that.
         if (!unifi && !devices.empty()) {
-            Json macs = Json::MakeArray(), question = Json::MakeObject();
-            for (const Listed& d : devices) {
-                std::string mac = d.key;
+            const auto dashed = [](std::string mac) {
                 for (char& c : mac) c = c == ':' ? '-' : static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-                macs.push(mac);
-            }
+                return mac;
+            };
+            bool lost = false;
+            const auto more = [&](const char* method, const std::string& what, const std::string& body, std::string& answer, Json& root) {
+                if (lost) return false;
+                std::string why;
+                int status = 0;
+                root = Json();
+                lost = !ask(method, path + what, body.empty() ? headers : headers + "Content-Type: application/json\r\n", body, status, answer, why);
+                if (!lost && status != 200) why = "it answered with HTTP error " + std::to_string(status) + ".";
+                const bool ok = !lost && status == 200 && OmadaResult(answer, root, why);
+                if (status == 404 || (!ok && root["errorCode"].asInt() == -1600)) why = "its version can't. Omada Controller 6.0 or later can.";
+                if (!ok && unsaid.empty()) unsaid = why;
+                return ok;
+            };
+            Json macs = Json::MakeArray(), question = Json::MakeObject(), root;
+            for (const Listed& d : devices) macs.push(dashed(d.key));
             question.set("deviceMacs", std::move(macs));
-            std::string answer, why;
-            int status = 0;
-            if (ask("POST", path + "/devices/uplink-info", headers + "Content-Type: application/json\r\n", question.Dump(0), status, answer, why) && status == 200)
-                ReadOmadaUplinks(answer, devices);
+            std::string answer;
+            if (more("POST", "/devices/uplink-info", question.Dump(0), answer, root)) ReadOmadaUplinks(answer, devices);
+            for (Listed& d : devices) {
+                if (!d.uplink.empty() || d.offline) continue;
+                const std::string mac = dashed(d.key);
+                if (d.seen.kind == Kind::AccessPoint) {
+                    if (more("GET", "/aps/" + mac + "/wired-uplink", "", answer, root)) ReadOmadaApUplink(root["result"], d);
+                    if (d.uplink.empty() && more("GET", "/aps/" + mac, "", answer, root)) ReadOmadaApUplink(root["result"], d);
+                } else if (d.seen.kind == Kind::Switch) {
+                    const size_t before = wires.size();
+                    if (more("GET", "/stat/switches/" + mac, "", answer, root)) ReadOmadaSwitch(root["result"], d, wires);
+                    const bool found = std::any_of(wires.begin() + static_cast<std::ptrdiff_t>(before), wires.end(), [&](const Wire& w) {
+                        return std::any_of(devices.begin(), devices.end(), [&](const Listed& o) { return o.key == w.mac; });
+                    });
+                    if (d.uplink.empty() && !found && more("GET", "/switches/" + mac + "/lldp-neighbors?page=1&pageSize=100", "", answer, root))
+                        ReadOmadaSwitch(root["result"], d, wires);
+                }
+            }
         }
         all.insert(all.end(), devices.begin(), devices.end());
         all.insert(all.end(), clients.begin(), clients.end());
@@ -508,6 +566,34 @@ bool ReadController(const Controller& controller, const std::string& secret, con
         const auto to = d.uplink.empty() ? at.end() : at.find(d.uplink);
         if (to != at.end() && done.insert(d.key).second) report.links.push_back({to->second, at[d.key], d.port, d.ownPort, d.medium, d.speed});
     }
+    if (unifi) return true;
+    for (const Wire& w : wires) {
+        const auto a = at.find(w.key), b = at.find(w.mac);
+        if (a == at.end() || b == at.end()) continue;
+        const auto have = std::find_if(report.links.begin(), report.links.end(), [&](const SeenLink& l) {
+            return (l.from == a->second && l.to == b->second) || (l.from == b->second && l.to == a->second);
+        });
+        if (have == report.links.end()) {
+            report.links.push_back({a->second, b->second, w.port, "", Medium::Unknown, 0});
+        } else {
+            std::string& port = have->from == a->second ? have->port : have->farPort;
+            if (port.empty()) port = w.port;
+        }
+    }
+    // Said when devices are left with no connection to another and there was something it couldn't answer.
+    std::set<size_t> joined;
+    for (const SeenLink& l : report.links)
+        if (!report.devices[l.from].client && !report.devices[l.to].client) joined.insert({l.from, l.to});
+    std::set<std::string> loose;
+    size_t devices = 0;
+    for (const Listed& d : all) {
+        if (d.seen.client || d.offline) continue;
+        ++devices;
+        if (!joined.count(at[d.key])) loose.insert(d.key);
+    }
+    if (devices > 1 && !loose.empty() && (!unsaid.empty() || joined.empty()))
+        report.note = "it didn't say what " + std::to_string(loose.size()) + " of its " + std::to_string(devices) + " devices are connected to" +
+                      (unsaid.empty() ? "." : ": " + unsaid) + " Connect them by hand, or ask the switches with SNMP.";
     return true;
 }
 

@@ -75,7 +75,7 @@ What *Refresh* can find out:
 |---|---|---|---|
 | SNMP | if the device says what its ports are | yes | its own, and often the neighbour's |
 | UniFi | wireless clients, and some devices | some devices | some devices: their own port, not the switch's |
-| Omada | wireless clients | between devices | the switch's |
+| Omada | wireless clients, and access points on older controllers | between devices | the switch's, and sometimes both |
 
 ### Controllers
 
@@ -96,7 +96,7 @@ Save the key or the client secret first, in the [Secret Vault](../vault/HELP.MD)
 
 Without a port, UniFi is asked on 443 and Omada on 8043. For Omada with `https://` in front, it is 443.
 
-Omada controllers before version 6.0 don't say what switches and access points are connected to, only what each client is connected to. Connect those by hand, or ask the switches with SNMP.
+What an Omada controller says of its own devices depends on its version. All versions from 5.13 say which switch an access point is connected to, if that switch is adopted by the controller too. What switches are connected to is known from 6.0. If some devices are left without a connection because the controller couldn't answer, *Refresh* says so, and why. Connect those by hand, or ask the switches with SNMP.
 
 ### Certificates
 

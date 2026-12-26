@@ -9841,7 +9841,42 @@ static void TestNetmapControllers() {
     CHECK(Json::Parse(sentBody.substr(sentBody.rfind('\n') + 1), body) && body["deviceMacs"].size() == 2 && body["deviceMacs"].at(1).asString() == "02-00-00-00-00-02");
     pages.erase(o + "/site1/devices/uplink-info");
     asked.clear();
-    CHECK(ReadController(c, "AK-1", ask, r, error) && asked.size() == 4 && sentHeaders.find("Authorization: Bearer AK-1\r\n") != std::string::npos);
+    CHECK(ReadController(c, "AK-1", ask, r, error) && asked.size() == 6 && r.note.empty() && sentHeaders.find("Authorization: Bearer AK-1\r\n") != std::string::npos);
+    // What neither says is asked of each: two switches and three access points, one of them in a mesh.
+    const std::string none = R"({"errorCode":-1600,"msg":"Unsupported request path."})", devices = o + "/site1/devices?page=1&pageSize=100";
+    const auto device = [](const std::string& n, const char* type, const char* status) {
+        return R"({"mac":"02-00-00-00-00-0)" + n + R"(","name":"D)" + n + R"(","type":")" + type + R"(","status":)" + status + "}";
+    };
+    pages[devices] = R"({"errorCode":0,"result":{"totalRows":6,"data":[)" + device("1", "switch", "1") + "," + device("2", "ap", "1") + "," + device("3", "switch", "1") + "," +
+                     device("4", "ap", "1") + "," + device("5", "ap", "1") + "," + device("6", "switch", "0") + "]}}";
+    pages[o + "/site1/clients?page=1&pageSize=100"] = R"({"errorCode":0,"result":{"totalRows":0,"data":[]}})";
+    pages[o + "/site1/devices/uplink-info"] = none;
+    const auto linked = [&](size_t a, size_t b) -> const SeenLink* {
+        for (const SeenLink& l : r.links)
+            if (l.from == a && l.to == b) return &l;
+        return nullptr;
+    };
+    // An old controller that says nothing of them: it is told of, with its reason, and the devices are there.
+    CHECK(ReadController(c, "AK-1", ask, r, error) && r.devices.size() == 6 && r.links.empty());
+    CHECK(r.note.find("5 of its 5 devices") != std::string::npos && r.note.find("6.0 or later can.") != std::string::npos);
+    // 5.13: only the access points.
+    pages[o + "/site1/aps/02-00-00-00-00-02/wired-uplink"] =
+        R"({"errorCode":0,"result":{"wiredUplink":{"uplinkMac":"02-00-00-00-00-01","type":"switch","rate":"1000","portType":0,"uplinkPort":"5"}}})";
+    pages[o + "/site1/aps/02-00-00-00-00-04/wired-uplink"] = R"({"errorCode":0,"result":{}})";
+    pages[o + "/site1/aps/02-00-00-00-00-04"] = R"({"errorCode":0,"result":{"wirelessUplink":{"uplinkMac":"02-00-00-00-00-02"}}})";
+    pages[o + "/site1/aps/02-00-00-00-00-05/wired-uplink"] = R"({"errorCode":0,"result":{"wiredUplink":{"uplinkMac":"02-00-00-00-00-03","rate":"junk"}}})";
+    CHECK(ReadController(c, "AK-1", ask, r, error) && r.links.size() == 3 && r.note.empty());
+    CHECK(linked(0, 1) && linked(0, 1)->port == "port 5" && linked(0, 1)->speed == 1000 && linked(0, 1)->medium == Medium::Copper);
+    CHECK(linked(1, 3) && linked(1, 3)->medium == Medium::Wireless && linked(2, 4) && linked(2, 4)->speed == 0 && linked(2, 4)->medium == Medium::Unknown);
+    // 6.0: the switches' statistics too, whose ports are filled in from both ends. A client on a port isn't a device.
+    pages[o + "/site1/stat/switches/02-00-00-00-00-01"] = R"({"errorCode":0,"result":{"ports":[{"port":8,"downlink":{"mac":"02-00-00-00-00-03"}},
+        {"port":9,"downlink":{"mac":"02-00-00-00-00-77"}},{"port":5,"downlink":{"mac":"02-00-00-00-00-02"}},7]}})";
+    pages[o + "/site1/stat/switches/02-00-00-00-00-03"] = none;
+    // 6.1: their LLDP neighbours.
+    pages[o + "/site1/switches/02-00-00-00-00-03/lldp-neighbors?page=1&pageSize=100"] =
+        R"({"errorCode":0,"result":{"data":[{"portId":1,"deviceId":"02:00:00:00:00:01"},{"portId":2,"deviceId":"phone"},{"portId":4,"deviceId":"02-00-00-00-00-05"}]}})";
+    CHECK(ReadController(c, "AK-1", ask, r, error) && r.links.size() == 4 && r.note.empty());
+    CHECK(linked(0, 2) && linked(0, 2)->port == "port 8" && linked(0, 2)->farPort == "port 1" && linked(2, 4) && linked(2, 4)->port == "port 4");
     pages[o + "?page=1&pageSize=100"] = R"({"errorCode":-44211,"msg":"The API Key is Invalid."})";
     CHECK(!ReadController(c, "AK-1", ask, r, error) && error.find("refused the API key") != std::string::npos);
     pages[o + "?page=1&pageSize=100"] = R"({"errorCode":-9,"msg":"odd\r\nthing"})";

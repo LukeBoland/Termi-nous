@@ -132,6 +132,7 @@ struct Report {
     int self = 0;        // the device that devices[0] is, if known
     std::vector<Seen> devices;
     std::vector<SeenLink> links;
+    std::string note;  // what it couldn't say, and why
 };
 // Replaces what the source reported before. `addresses` gives the addresses of hosts known by name. Clients that aren't
 // on the map already are only added if `addClients`.
