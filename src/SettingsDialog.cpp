@@ -534,10 +534,7 @@ INT_PTR SettingsDialog::OnMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
                     DeleteObject(titleFont_);
                     titleFont_ = nullptr;
                 }
-                if (pluginImageList_) {
-                    ImageList_Destroy(pluginImageList_);
-                    pluginImageList_ = nullptr;
-                }
+                pluginImageList_ = nullptr;  // went with its list view, which owns it
                 if (appIconLarge_) {
                     DestroyIcon(appIconLarge_);
                     appIconLarge_ = nullptr;
@@ -1425,7 +1422,7 @@ void SettingsDialog::FillPlugins(int selected) {
 void SettingsDialog::TogglePlugin(int row, bool load) {
     if (row < 0 || row >= static_cast<int>(pluginRows_.size()) || !values_.setPluginLoaded) return;
     std::string error;
-    const auto& p = pluginRows_[static_cast<size_t>(row)];
+    const auto p = pluginRows_[static_cast<size_t>(row)];  // a copy: unloading may ask, and the rows be read again meanwhile
     if (!values_.setPluginLoaded(p.id, load, error) && !error.empty() && error != "Kept loaded.") {
         const std::wstring message = Utf8ToWide((load ? "Couldn't load " : "Couldn't unload ") + p.name + ". " + error);
         ErrorBox(hwnd_, message, HelpAt{"Plugins"});

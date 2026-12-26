@@ -200,8 +200,16 @@ RaiseNotificationFn GetRaiseNotificationFn() {
     return fn;
 }
 
-class TerminalTextRange final : public ITextRangeProvider {
+class __declspec(uuid("5b1f0c52-6d0e-4c0b-9a57-3f1c1f6e2a94")) TerminalTextRange final : public ITextRangeProvider {
 public:
+    // The range as ours, or null. Asked through COM: dynamic_cast isn't safe on an object of somebody else's.
+    static const TerminalTextRange* From(ITextRangeProvider* range) {
+        void* ours = nullptr;
+        if (!range || FAILED(range->QueryInterface(__uuidof(TerminalTextRange), &ours))) return nullptr;
+        range->Release();  // the caller's own reference keeps it
+        return static_cast<const TerminalTextRange*>(static_cast<ITextRangeProvider*>(ours));
+    }
+
     TerminalTextRange(IRawElementProviderSimple* owner, std::wstring text, int start, int end)
         : owner_(owner), text_(std::move(text)), start_(std::clamp(start, 0, static_cast<int>(text_.size()))),
           end_(std::clamp(end, start_, static_cast<int>(text_.size()))) {
@@ -213,7 +221,7 @@ public:
 
     IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
         if (!ppv) return E_POINTER;
-        if (riid == __uuidof(IUnknown) || riid == __uuidof(ITextRangeProvider)) {
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(ITextRangeProvider) || riid == __uuidof(TerminalTextRange)) {
             *ppv = static_cast<ITextRangeProvider*>(this);
             AddRef();
             return S_OK;
@@ -236,14 +244,14 @@ public:
     IFACEMETHODIMP Compare(ITextRangeProvider* range, BOOL* pRetVal) override {
         if (!pRetVal) return E_POINTER;
         *pRetVal = FALSE;
-        const auto* other = dynamic_cast<const TerminalTextRange*>(range);
+        const auto* other = From(range);
         if (other && other->start_ == start_ && other->end_ == end_) *pRetVal = TRUE;
         return S_OK;
     }
     IFACEMETHODIMP CompareEndpoints(TextPatternRangeEndpoint ep, ITextRangeProvider* target,
                                     TextPatternRangeEndpoint targetEp, int* pRetVal) override {
         if (!pRetVal) return E_POINTER;
-        const auto* other = dynamic_cast<const TerminalTextRange*>(target);
+        const auto* other = From(target);
         if (!other) return E_INVALIDARG;
         const int a = ep == TextPatternRangeEndpoint_Start ? start_ : end_;
         const int b = targetEp == TextPatternRangeEndpoint_Start ? other->start_ : other->end_;
@@ -321,7 +329,7 @@ public:
     }
     IFACEMETHODIMP MoveEndpointByRange(TextPatternRangeEndpoint ep, ITextRangeProvider* targetRange,
                                        TextPatternRangeEndpoint targetEp) override {
-        const auto* other = dynamic_cast<const TerminalTextRange*>(targetRange);
+        const auto* other = From(targetRange);
         if (!other) return E_INVALIDARG;
         const int val = targetEp == TextPatternRangeEndpoint_Start ? other->start_ : other->end_;
         if (ep == TextPatternRangeEndpoint_Start) {
@@ -530,11 +538,11 @@ void TerminalAccessibility::Attach(HWND hwnd, std::function<AccessibleSnapshot()
 }
 
 void TerminalAccessibility::Detach() {
-    if (!provider_) return;
-    provider_->Detach();
-    provider_->Release();
-    provider_ = nullptr;
+    TerminalUiaProvider* const provider = std::exchange(provider_, nullptr);  // first: disconnecting can run messages that come here again
     hwnd_ = nullptr;
+    if (!provider) return;
+    provider->Detach();
+    provider->Release();
 }
 
 bool TerminalAccessibility::HandleGetObject(WPARAM wParam, LPARAM lParam, LRESULT& resultOut) {
