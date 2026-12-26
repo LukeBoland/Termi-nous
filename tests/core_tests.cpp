@@ -8772,6 +8772,9 @@ static void TestScannerScan() {
     for (const Found& f : found) CHECK(f.address == 0x7F000001 && f.ports == std::vector<OpenPort>{{open}});  // listed, so not asked
     CHECK(std::count_if(found.begin(), found.end(), [](const Found& f) { return f.typed == "localhost" && f.name == "localhost"; }) == 1);
 
+    // Not on a network of this PC's: this PC itself, an address for documents, and broadcast.
+    for (uint32_t elsewhere : {0x7F000001u, 0xCB007101u, 0xFFFFFFFFu}) CHECK(!OnThisNetwork(elsewhere));
+
     // Closed ports alone are an answer too, and at once: they aren't waited for.
     const ULONGLONG started = GetTickCount64();
     scanner.Start({{"", 0x7F000001}}, std::vector<int>(300, closed), {});

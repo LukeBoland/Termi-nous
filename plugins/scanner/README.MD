@@ -14,6 +14,8 @@ Nothing is sent until *Scan* is chosen. Then, for each address:
 2. a TCP connection to each port, closed again as soon as it is made. Nothing is sent over it;
 3. for an open port that isn't in the list of port services, a request for a web page: `GET /` over HTTP, then over HTTPS if there was no answer or a *400*. Only the headers are read, up to 16 KB. Redirects, cookies, sign-in and the proxy are off, and the certificate isn't checked for this request alone. 2 seconds each, and at most 100 ports of one computer.
 
+Last, each address that answered nothing is looked up in Windows' own table of the devices on this PC's network (ARP): a device there has to answer that, whatever its firewall does. Entries from before the scan are asked for again. It doesn't reach beyond a router or a VPN.
+
 The first two have 0.7 seconds to answer and are tried once. At most 128 checks are under way at a time, the web requests among them. A computer is listed at its first answer, including a port's refusal, and its name is then looked up (a reverse DNS query, 3 seconds at most). *Stop*, closing the window and unloading the plugin wait for the checks under way, a second or so.
 
 *Addresses* starts with the network of the first adapter that has a gateway, cut to the 256 addresses around this computer if it is larger. One scan takes at most 4096 addresses and 1,000,000 checks. IPv4 only.

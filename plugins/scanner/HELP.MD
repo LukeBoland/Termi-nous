@@ -25,7 +25,7 @@ How to use each part of the Network Scanner plugin, what to type in its window, 
 | Look at one computer's ports | Select it, then *Scan Selected*. The rest of the list stays. |
 | Save a computer for another plugin | Select it, choose what for in *Add to*, then *Add*. See [Adding a host](#adding-a-host). |
 
-A computer is listed when it answers a ping, or when one of the ports answers, even to say that it is closed. *Name* is what the network calls it, if it has a name there.
+A computer is listed when it answers a ping, or when one of the ports answers, even to say that it is closed. One on your own network that ignores both is listed at the end of the scan, if Windows found it there. *Name* is what the network calls it, if it has a name there.
 
 ## Settings: correct and incorrect values
 
@@ -89,7 +89,7 @@ An entry that can't be used is skipped, with a message, and is gone once you sav
 
 ## Adding a computer by hand
 
-Many computers don't answer pings, Windows' own firewall among the reasons. Type the name or address of one in *Not found?* and choose *Add by Hand* (or press Enter). Nothing is sent to it. It is then in the list like the others, and stays there through later scans until you close the window:
+Many computers don't answer pings, Windows' own firewall among the reasons. A scan still finds those on your own network, but not those beyond a router or a VPN. Type the name or address of one in *Not found?* and choose *Add by Hand* (or press Enter). Nothing is sent to it. It is then in the list like the others, and stays there through later scans until you close the window:
 
 - *Scan Selected* looks at its ports, those in *Ports*, whether it answers a ping or not.
 - *Add* saves it for a plugin, with an open port or the plugin's usual one.
@@ -138,7 +138,7 @@ Hosts you saved before stay in the plugins' own lists, and so do those you add i
 
 | What you see | What to do |
 |---|---|
-| A computer that is on isn't listed | Its firewall may ignore pings and drop the ports looked for, as Windows does by default. [Add it by hand](#adding-a-computer-by-hand), or look for a port that you know is open on it. |
+| A computer that is on isn't listed | It may be asleep. Beyond a router or a VPN, its firewall may ignore pings and drop the ports looked for, as Windows does by default. [Add it by hand](#adding-a-computer-by-hand), or look for a port that you know is open on it. |
 | A port is named wrongly | The name is a guess from the number. Change it in *Port Services...*. |
 | A web page's port has no name | It took more than 2 seconds to answer, or wants something other than a request for `/`. Use *Scan Selected* to ask again. |
 | An open port isn't shown | It was slow to answer: each has 0.7 seconds, once. Scan that computer alone. |

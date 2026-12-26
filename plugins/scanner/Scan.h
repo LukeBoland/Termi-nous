@@ -87,6 +87,10 @@ std::string PluginName(const std::string& plugin);
 // The host as the plugin's own list has it, for TnHostApi::AddHost.
 Json HostEntry(const Choice& choice, const std::string& host, const std::string& name);
 
+// Whether Windows has found a device at the address on this PC's own network, going by what it learnt when something was
+// last sent there. A device can't hide from that as it can from a ping.
+bool OnThisNetwork(uint32_t address);
+
 struct Found {
     uint32_t address = 0;  // 0 for a name that hasn't been looked up
     std::string typed;     // the name it was looked for by, if it was
@@ -121,7 +125,7 @@ private:
         int asked = 0;   // ports asked for a web page
     };
     void Run(std::vector<Target> targets, const std::vector<int>& ports, const std::set<int>& known);
-    void Check(const Target& target, Row& row, int port, bool known);
+    void Answered(const Target& target, Row& row, int port, bool isOpen, bool known);
     void Problem(const std::string& text);
 
     std::thread thread_;

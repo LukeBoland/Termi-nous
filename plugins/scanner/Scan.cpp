@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <functional>
 #include <set>
 #include <utility>
 
@@ -240,6 +241,23 @@ Port Connect(uint32_t address, int port) {
 std::string AddressText(uint32_t a) {
     return std::to_string(a >> 24) + "." + std::to_string(a >> 16 & 255) + "." + std::to_string(a >> 8 & 255) + "." +
            std::to_string(a & 255);
+}
+
+bool OnThisNetwork(uint32_t address) {
+    MIB_IPNET_ROW2 row{};
+    row.Address.Ipv4.sin_family = AF_INET;
+    row.Address.Ipv4.sin_addr.s_addr = htonl(address);
+    if (GetBestInterface(htonl(address), &row.InterfaceIndex) != NO_ERROR || GetIpNetEntry2(&row) != NO_ERROR) return false;
+    switch (row.State) {
+        case NlnsReachable: break;
+        case NlnsStale:
+        case NlnsDelay:
+        case NlnsProbe:  // known from before: asked again, as it may have gone
+            if (ResolveIpNetEntry2(&row, nullptr) != NO_ERROR) return false;
+            break;
+        default: return false;  // no answer; or permanent, such as the broadcast address
+    }
+    return row.PhysicalAddressLength > 0;
 }
 
 std::string LocalRange(uint32_t address, int prefix) {
@@ -608,25 +626,32 @@ void Scanner::Run(std::vector<Target> targets, const std::vector<int>& ports, co
             found_[static_cast<size_t>(row)].ports.clear();
         }
     }
-    {
+    const auto each = [&](size_t count, std::atomic<size_t>& next, const std::function<void(size_t)>& check) {
         std::vector<std::jthread> threads;  // joined as it goes
-        for (size_t i = std::min(kAtOnce, targets.size() * checks); i > 0; --i) {
+        for (size_t i = std::min(kAtOnce, count); i > 0; --i) {
             threads.emplace_back([&] {
-                for (size_t n; !stop_ && (n = next_++) < targets.size() * checks; ++done_) {
-                    const size_t which = n % checks;
-                    const int port = which == 0 ? 0 : ports[which - 1];
-                    Guarded("Scanning", [&] { Check(targets[n / checks], rows[n / checks], port, known.count(port) > 0); });
-                }
+                for (size_t n; !stop_ && (n = next++) < count;) Guarded("Scanning", [&] { check(n); });
             });
         }
-    }
+    };
+    each(targets.size() * checks, next_, [&](size_t n) {
+        const size_t which = n % checks;
+        const int port = which == 0 ? 0 : ports[which - 1];
+        const Target& t = targets[n / checks];
+        const Port answer = port ? Connect(t.address, port) : Pings(t.address) ? Port::Closed : Port::Silent;
+        if (answer != Port::Silent) Answered(t, rows[n / checks], port, answer == Port::Open, known.count(port) > 0);
+        ++done_;
+    });
+    // Last, so that slow ones have had the time: those that ignore pings and ports, but not Windows asking where they are.
+    std::atomic<size_t> next{0};
+    each(targets.size(), next, [&](size_t n) {
+        if (!rows[n].answered && OnThisNetwork(targets[n].address)) Answered(targets[n], rows[n], 0, false, false);
+    });
     WSACleanup();
 }
 
-// One check: a port, or a ping for port 0.
-void Scanner::Check(const Target& target, Row& row, int port, bool known) {
-    const Port answer = port ? Connect(target.address, port) : Pings(target.address) ? Port::Closed : Port::Silent;
-    if (answer == Port::Silent) return;
+// It is there: it answered at a port, or otherwise for port 0.
+void Scanner::Answered(const Target& target, Row& row, int port, bool isOpen, bool known) {
     bool first = false, ask = false;
     size_t at = 0;
     {
@@ -638,7 +663,7 @@ void Scanner::Check(const Target& target, Row& row, int port, bool known) {
         }
         at = static_cast<size_t>(row.found);
         first = !std::exchange(row.answered, true) && target.name.empty();
-        if (answer == Port::Open) {
+        if (isOpen) {
             std::vector<OpenPort>& open = found_[at].ports;
             open.insert(std::upper_bound(open.begin(), open.end(), port, [](int p, const OpenPort& o) { return p < o.port; }), {port});
             ask = !known && ++row.asked <= kMostAsked;
