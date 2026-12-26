@@ -74,12 +74,12 @@ void SaveFavicon(const WebConsole& page, const std::string& png) {
 bool SavePages(const std::vector<WebConsole>& pages, std::string* error) {
     Json arr = Json::MakeArray();
     for (const WebConsole& p : pages) arr.push(WebConsoleToJson(p));
-    return plugin::SaveSetting(kSettingsKey, arr, error);
+    return plugin::SaveHosts(arr, error);
 }
 
 void Reload(bool tell) {
     std::vector<std::string> warnings;
-    g_pages = LoadWebConsoles(plugin::Setting(kSettingsKey), &warnings);
+    g_pages = LoadWebConsoles(plugin::Hosts(), &warnings);
     g_acceptLocalNetwork = plugin::Setting(kAcceptLocalNetworkKey).asBool(true);
     if (tell) plugin::Warn(warnings);
 }

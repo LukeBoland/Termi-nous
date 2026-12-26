@@ -29,7 +29,7 @@ std::vector<std::string> g_ids, g_names;  // kept alive for Profiles
 
 void Reload(bool tell) {
     std::vector<std::string> warnings;
-    g_hosts = LoadRdpHosts(plugin::Setting("rdpHosts"), &warnings);
+    g_hosts = LoadRdpHosts(plugin::Hosts(), &warnings);
     if (tell) plugin::Warn(warnings);
 }
 
@@ -39,7 +39,7 @@ void EditHosts(bool addOne) {
     Json list = Json::MakeArray();
     for (const RdpHost& h : hosts) list.push(RdpHostToJson(h));
     std::string error;
-    if (!plugin::SaveSetting("rdpHosts", list, &error)) {
+    if (!plugin::SaveHosts(list, &error)) {
         plugin::ErrorBanner("The Remote Desktop hosts couldn't be saved: " + error, 6000, kHelpSettingsFile);
         return;
     }

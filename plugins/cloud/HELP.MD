@@ -78,6 +78,8 @@ Everything is under `cloud` in `settings.json`. A scope or host that breaks a ru
 }
 ```
 
+**From the hosts directory:** computers in `hostDirectory` in `settings.json` that have a `cloud` part are among your saved hosts too. The *Network Scanner*'s help says [how they are kept](../scanner/HELP.MD#the-hosts-directory); it doesn't add cloud hosts itself.
+
 ## If something goes wrong
 
 | What you see | What to do |

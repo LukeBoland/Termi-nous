@@ -70,6 +70,7 @@ std::deque<std::function<void()>> g_jobs;   // for the worker
 std::deque<std::function<void()>> g_done;   // for the window
 bool g_stop = false;
 int g_busy = 0;                             // jobs queued or running, counted on the window's thread
+bool g_reread = false;                      // the settings changed while busy: read them once it isn't
 std::atomic<bool> g_cancel{false};
 
 void Worker() {
@@ -96,6 +97,7 @@ void Hand(std::function<void()> done) {
 }
 
 void UpdateButtons();
+void SettingsChanged();
 void Layout();
 void SetStatus(const std::string& text);
 
@@ -151,7 +153,11 @@ void Run(std::function<void()> job) {
             std::string why;
             if (!Guarded("An unexpected error", job, &why))
                 Hand([why] { SetStatus("That stopped because of an unexpected error: " + why); });
-            Hand([] { --g_busy; UpdateButtons(); });
+            Hand([] {
+                --g_busy;
+                if (g_reread) SettingsChanged();
+                UpdateButtons();
+            });
         });
     }
     g_wake.notify_one();
@@ -288,7 +294,7 @@ void FillSites() {
 void LoadSites() {
     g_sites.clear();
     g_unreadSites.clear();
-    const Json list = plugin::Setting("ftpSites");
+    const Json list = plugin::Hosts();
     for (size_t i = 0; list.isArray() && i < list.size(); ++i) {
         Site s;
         if (SiteFromJson(list.at(i), s)) g_sites.push_back(std::move(s));
@@ -300,7 +306,7 @@ bool SaveSites() {
     std::string error;
     Json list = SitesToJson(g_sites);
     for (const Json& unread : g_unreadSites) list.push(unread);
-    if (plugin::SaveSetting("ftpSites", list, &error)) return true;
+    if (plugin::SaveHosts(list, &error)) return true;
     SetStatus("The sites couldn't be saved: " + error);
     return false;
 }
@@ -1104,6 +1110,7 @@ void RunCommand(const char* id) {
 void ShowSettings(void*) { Show(); }
 
 void SettingsChanged() {
+    g_reread = g_window && g_busy;
     if (!g_window || g_busy) return;
     LoadSites();
     FillSites();
@@ -1114,7 +1121,7 @@ void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*))
     std::vector<Site> sites = g_sites;
     if (!g_window) {
         sites.clear();
-        const Json arr = plugin::Setting("ftpSites");
+        const Json arr = plugin::Hosts();
         if (arr.isArray()) {
             for (size_t i = 0; i < arr.size(); ++i) {
                 Site s;

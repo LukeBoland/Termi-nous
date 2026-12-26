@@ -151,6 +151,10 @@ public:
     bool RunSettingsAction(const std::string& pluginId, const std::string& actionId, HWND owner);
     void BarMarkClicked(const std::string& pluginId, const std::string& markId);
     void SettingsChanged();
+    // The hosts directory (API 13): writes `changes`, then has the plugins whose hosts they change read them again, but
+    // for `except`, which knows.
+    bool SaveHostChanges(const Json& before, const std::vector<std::pair<std::string, Json>>& changes,
+                         const std::string& except, std::string& error);
 
     const std::vector<BarMark>& marks() const { return marks_; }
     // The side panel shown: the latest one set. Panels set before it wait, hidden, until it goes.

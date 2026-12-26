@@ -62,14 +62,14 @@ const TelnetHost* FindHost(const std::string& profileId) {
 
 void Reload(bool tell) {
     std::vector<std::string> warnings;
-    g_hosts = LoadTelnetHosts(plugin::Setting("telnetHosts"), plugin::Setting("hosts"), &warnings, &g_legacy);
+    g_hosts = LoadTelnetHosts(plugin::Hosts(), plugin::Setting("hosts"), &warnings, &g_legacy);
     if (tell) plugin::Warn(warnings);
 }
 
 bool Save(std::string& error) {
     Json list = Json::MakeArray();
     for (const TelnetHost& h : g_hosts) list.push(TelnetHostToJson(h));
-    if (!plugin::SaveSetting("telnetHosts", list, &error)) return false;
+    if (!plugin::SaveHosts(list, &error)) return false;
     if (g_legacy) {
         if (!plugin::SaveSetting("hosts", WithoutTelnetHosts(plugin::Setting("hosts")), &error)) return false;
         g_legacy = false;

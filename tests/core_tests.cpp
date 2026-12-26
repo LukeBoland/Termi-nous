@@ -30,6 +30,7 @@
 #include "../src/Accessibility.h"
 #include "../src/AuditLog.h"
 #include "../src/ConnectionBook.h"
+#include "../src/HostDirectory.h"
 #include "../src/IconPack.h"
 #include "../src/SecretVault.h"
 #include "../src/Terminal.h"
@@ -63,6 +64,7 @@
 #include "../plugins/rcon/RconCore.h"
 #include "../plugins/webconsoles/WcCore.h"
 #include "../plugins/python/Pythons.h"
+#include "../plugins/scanner/Scan.h"
 #include "../plugins/ssh/PrSync.h"
 #include "../src/BannerLayout.h"
 #include "../src/Autostart.h"
@@ -8312,6 +8314,8 @@ void TestHelpFiles() {
     CHECK(ftp::SitesFromJson(read("ftp", "ftpSites")).size() == 1);
     const SshSettings ssh = LoadSshSettings(read("ssh", "hosts"), read("ssh", "tunnels"), &warnings);
     CHECK(ssh.hosts.size() == 1 && ssh.tunnels.size() == 1);
+    CHECK(LoadSshSettings(HostsFor(HelpExample("scanner"), "ssh"), Json(), &warnings).hosts.at(0).user == "me");
+    CHECK(wc::LoadWebConsoles(HostsFor(HelpExample("scanner"), "webconsoles"), &warnings).at(0).url == "https://192.168.1.20:5001/");
     const auto cloud = cloud::ParseCloudSettings(read("cloud", "cloud"));
     CHECK(cloud.scopes.size() == 1 && cloud.hosts.size() == 1);
     CHECK(dosbox::ParseGames(read("dosbox", "dosbox")["games"], &warnings).size() == 2);
@@ -8437,7 +8441,7 @@ void TestHelpButtons() {
     help.emplace("termi-nous", inspect::md::Parse(readAll(root / "HELP.MD")));
     for (const auto& e : fs::directory_iterator(root / "plugins"))
         if (fs::exists(e.path() / "HELP.MD")) help.emplace(e.path().filename().string(), inspect::md::Parse(readAll(e.path() / "HELP.MD")));
-    CHECK(help.size() == 20);
+    CHECK(help.size() == 21);
     for (const auto& [name, document] : help) {
         CHECK(HelpHeading(document, "If something goes wrong") == "If something goes wrong");
         CHECK(HelpHeading(document, "No such section").empty() && HelpHeading(document, "").empty());
@@ -8477,6 +8481,262 @@ void TestHelpButtons() {
     for (const std::string& p : problems) std::printf("help: %s\n", p.c_str());
     CHECK(problems.empty());
     CHECK(sections > 60);
+}
+
+// The hosts directory: saved hosts are read as they were, a machine is shared between plugins, and each host goes back
+// to where it came from.
+static void TestHostDirectory() {
+    const auto change = [](const Json& settings, const SettingsChanges& changes) {
+        Json out = settings;
+        for (const auto& [key, value] : changes) out.set(key, value);
+        return out;
+    };
+    const auto save = [&](const Json& settings, const char* plugin, const Json& hosts) {
+        SettingsChanges changes;
+        CHECK(HostsSaved(settings, plugin, hosts, changes));
+        return change(settings, changes);
+    };
+    const auto json = [](const char* text) {
+        Json j;
+        CHECK(Json::Parse(text, j));
+        return j;
+    };
+    const auto same = [](const Json& a, const Json& b) { return a.Dump(0) == b.Dump(0); };
+
+    // Settings from before the directory: each list is read as it is, odd entries and values too, and saving what was
+    // read changes nothing.
+    const Json old = json(R"({"theme": "dark",
+        "hosts": [{"name": "Web", "host": "web", "timezone": "Mars/Base", "mine": 1}, {"name": "Sw", "protocol": "telnet", "host": "s"}, 7],
+        "telnetHosts": [{"host": "10.0.0.2"}], "rdpHosts": [{"name": "PC", "host": "pc", "port": 70000}],
+        "vncHosts": "odd", "ftpSites": [], "rconServers": [{"name": "mc", "host": "mc", "port": 25575}],
+        "webConsoles": [{"name": "nas", "url": "https://nas:5001/"}],
+        "cloud": {"hyperv": false, "hosts": [{"name": "vm", "provider": "hyperv", "target": "vm"}]}})");
+    for (const auto& [plugin, key] : std::vector<std::pair<const char*, const char*>>{
+             {"ssh", "hosts"}, {"telnet", "telnetHosts"}, {"rdp", "rdpHosts"}, {"vnc", "vncHosts"}, {"ftp", "ftpSites"},
+             {"rcon", "rconServers"}, {"webconsoles", "webConsoles"}}) {
+        CHECK(same(HostsFor(old, plugin), old[key]));
+        SettingsChanges none;
+        if (old[key].isArray()) CHECK(HostsSaved(old, plugin, HostsFor(old, plugin), none) && none.empty());
+    }
+    CHECK(same(HostsFor(old, "cloud"), old["cloud"]["hosts"]));
+    CHECK(HostsFor(old, "tftp").isNull() && HostsFor(Json(), "ssh").isNull());
+    SettingsChanges ignored;
+    CHECK(!HostsSaved(old, "tftp", Json::MakeArray(), ignored) && !HostsSaved(old, "ssh", Json(), ignored) && ignored.empty());
+    CHECK(HostPlugins().size() == 8);
+
+    // Quick add. The host is there for that plugin, and the plugin's own list isn't touched.
+    std::string name, error;
+    const auto add = [&](Json& settings, const char* plugin, const char* host) {
+        SettingsChanges changes;
+        const HostAdded result = AddHost(settings, plugin, json(host), changes, name, error);
+        CHECK((result == HostAdded::Yes) == !changes.empty());
+        for (const auto& c : changes) CHECK(c.first == "hostDirectory");
+        settings = change(settings, changes);
+        return result;
+    };
+    Json s = old;
+    CHECK(add(s, "ssh", R"({"name": "nas", "host": "192.168.1.20", "port": 22})") == HostAdded::Yes && name == "nas");
+    CHECK(same(s["hosts"], old["hosts"]));
+    SshSettings ssh = LoadSshSettings(HostsFor(s, "ssh"), Json(), nullptr);
+    CHECK(ssh.hosts.size() == 2 && ssh.hosts[1].name == "nas" && ssh.hosts[1].host == "192.168.1.20" && ssh.hosts[1].port == 22);
+    CHECK(LoadVncHosts(HostsFor(s, "vnc"), nullptr).empty());
+    // The same again, and the same as one in the plugin's own list.
+    CHECK(add(s, "ssh", R"({"name": "other", "host": "192.168.1.20"})") == HostAdded::Already && name == "nas");
+    CHECK(add(s, "rcon", R"({"name": "x", "host": "MC", "port": 25575})") == HostAdded::Already && name == "mc");
+    CHECK(add(s, "webconsoles", R"({"name": "x", "url": "https://NAS:5001/login"})") == HostAdded::Already && name == "nas");
+    // The same machine for other plugins: one entry.
+    CHECK(add(s, "vnc", R"({"name": "x", "host": "192.168.1.20", "port": 5901})") == HostAdded::Yes && name == "nas");
+    CHECK(add(s, "rdp", R"({"name": "x", "host": "192.168.1.20"})") == HostAdded::Yes && s["hostDirectory"].size() == 1);
+    CHECK(LoadVncHosts(HostsFor(s, "vnc"), nullptr).at(0).port == 5901 && LoadRdpHosts(HostsFor(s, "rdp"), nullptr).at(0).host == "192.168.1.20");
+    // Its name is taken in Web Consoles' own list, and another port is another entry.
+    CHECK(add(s, "webconsoles", R"({"name": "nas", "url": "http://192.168.1.20/"})") == HostAdded::Yes && name == "nas (192.168.1.20:80)");
+    CHECK(add(s, "ssh", R"({"name": "nas", "host": "192.168.1.20", "port": 2222})") == HostAdded::Yes && name == "nas (192.168.1.20:80)");
+    CHECK(add(s, "ssh", R"({"name": "nas", "host": "192.168.1.20", "port": 2223})") == HostAdded::Yes && name == "nas (192.168.1.20:2223)");
+    CHECK(s["hostDirectory"].size() == 3);
+    for (const char* bad : {R"({"name": "x", "host": ""})", R"({"name": "x", "host": "a b"})", R"({"name": "x", "host": "-a"})",
+                            R"({"name": "x", "host": "a", "port": 0})", R"({"name": "x", "host": "a", "port": 70000})",
+                            R"({"name": "a\u0007", "host": "a"})", R"({"name": "", "host": "a"})", R"([])"}) {
+        error.clear();
+        CHECK(add(s, "ssh", bad) == HostAdded::No && !error.empty());
+    }
+    CHECK(add(s, "cloud", R"({"name": "x", "host": "a"})") == HostAdded::No && add(s, "tftp", R"({"host": "a"})") == HostAdded::No);
+    Json broken = json(R"({"hostDirectory": {"nas": 1}})");  // not written over
+    CHECK(add(broken, "ssh", R"({"host": "a"})") == HostAdded::No);
+
+    // Edited in a plugin: what is the machine's changes for all, the rest for that plugin alone.
+    s = json(R"({"rdpHosts": [{"name": "PC", "host": "pc"}], "hostDirectory": [
+        {"name": "nas", "host": "10.0.0.5", "note": "kept", "plugins": {"rdp": {}, "ssh": {"user": "me"},
+         "webconsoles": {"url": "https://{host}:5001/x"}, "cloud": {"provider": "hyperv", "target": "nas"}}},
+        {"name": "pi", "host": "10.0.0.6", "plugins": {"rdp": {"port": 3390}}}]})");
+    std::vector<RdpHost> rdp = LoadRdpHosts(HostsFor(s, "rdp"), nullptr);
+    CHECK(rdp.size() == 3 && rdp[0].name == "PC" && rdp[2].port == 3390);
+    const auto rdpJson = [&] {
+        Json list = Json::MakeArray();
+        for (const RdpHost& h : rdp) list.push(RdpHostToJson(h));
+        return list;
+    };
+    SettingsChanges none;
+    CHECK(HostsSaved(s, "rdp", rdpJson(), none) && none.empty());
+    rdp[1].host = "10.0.0.7";
+    rdp[1].production = true;
+    rdp[1].timezone = "Europe/London";
+    rdp[1].user = "ops";
+    rdp.push_back(rdp[0]);
+    rdp.back().name = "New";
+    Json t = save(s, "rdp", rdpJson());
+    CHECK(t["rdpHosts"].size() == 2 && t["rdpHosts"].at(1)["name"].asString() == "New" && t["hostDirectory"].size() == 2);
+    CHECK(t["hostDirectory"].at(0)["note"].asString() == "kept" && LoadRdpHosts(HostsFor(t, "rdp"), nullptr).size() == 4);
+    const Host nas = LoadSshSettings(HostsFor(t, "ssh"), Json(), nullptr).hosts.at(0);
+    CHECK(nas.host == "10.0.0.7" && nas.production && nas.timezone == "Europe/London" && nas.user == "me");
+    const wc::WebConsole page = wc::LoadWebConsoles(HostsFor(t, "webconsoles")).at(0);
+    CHECK(page.url == "https://10.0.0.7:5001/x" && page.production && page.name == "nas");
+    Json cloudSettings = Json::MakeObject();
+    cloudSettings.set("hosts", HostsFor(t, "cloud"));
+    CHECK(cloud::ParseCloudSettings(cloudSettings).hosts.at(0).production);
+    t = save(t, "cloud", HostsFor(t, "cloud"));
+    CHECK(!t.has("cloud"));  // nothing of its own
+
+    // Renamed: for one plugin of several that alone, so that SSH's tunnels still find it; for the only one, the machine.
+    rdp = LoadRdpHosts(HostsFor(s, "rdp"), nullptr);
+    rdp[1].name = "desk";
+    rdp[2].name = "raspberry";
+    t = save(s, "rdp", rdpJson());
+    CHECK(LoadSshSettings(HostsFor(t, "ssh"), Json(), nullptr).hosts.at(0).name == "nas");
+    CHECK(LoadRdpHosts(HostsFor(t, "rdp"), nullptr).at(1).name == "desk" && t["hostDirectory"].at(1)["name"].asString() == "raspberry");
+    CHECK(t["rdpHosts"].size() == 1);
+
+    // Removed: only from that plugin, and from the directory with its last.
+    rdp.resize(1);
+    t = save(s, "rdp", rdpJson());
+    CHECK(t["hostDirectory"].size() == 1 && HostsFor(t, "rdp").size() == 1 && HostsFor(t, "ssh").size() == 1);
+
+    // One that a plugin doesn't show, as its own list has the name, isn't taken for removed.
+    s = json(R"({"rdpHosts": [{"name": "nas", "host": "a"}], "hostDirectory": [{"name": "nas", "host": "b", "plugins": {"rdp": {}}}, 5]})");
+    std::vector<std::string> warnings;
+    rdp = LoadRdpHosts(HostsFor(s, "rdp"), &warnings);
+    CHECK(rdp.size() == 1 && rdp[0].host == "a" && warnings.size() == 1);
+    CHECK(same(save(s, "rdp", rdpJson())["hostDirectory"], s["hostDirectory"]));
+
+    // An IPv6 address, written as each plugin writes it.
+    s = json(R"({"hostDirectory": [{"name": "six", "host": "fd00::5", "plugins": {"ssh": {}, "vnc": {}, "webconsoles": {"url": "http://{host}/"}}}]})");
+    CHECK(LoadSshSettings(HostsFor(s, "ssh"), Json(), nullptr).hosts.at(0).host == "fd00::5");
+    CHECK(LoadVncHosts(HostsFor(s, "vnc"), nullptr).at(0).host == "[fd00::5]");
+    CHECK(HostsFor(s, "webconsoles").at(0)["url"].asString() == "http://[fd00::5]/");
+    CHECK(same(save(s, "vnc", HostsFor(s, "vnc")), s) && same(save(s, "webconsoles", HostsFor(s, "webconsoles")), s));
+    CHECK(add(s, "vnc", R"({"name": "x", "host": "[fd00::5]"})") == HostAdded::Already);
+
+    // In connection books, without secrets.
+    s = json(R"({"hostDirectory": [{"name": "a", "host": "b", "plugins": {"ssh": {"password": "leak", "user": "u"}}}]})");
+    const Json book = BuildConnectionBook(s);
+    CHECK(book["hostDirectory"].at(0)["plugins"]["ssh"]["user"].asString() == "u" && book.Dump().find("leak") == std::string::npos);
+}
+
+static void TestScannerInput() {
+    using namespace scan;
+    std::vector<Target> t;
+    std::vector<int> p;
+    std::string error;
+    const auto count = [&](const std::string& text) {
+        error.clear();
+        const bool ok = ParseTargets(text, t, error);
+        CHECK(ok == error.empty());
+        return ok ? static_cast<int>(t.size()) : -1;
+    };
+    CHECK(count("192.168.1.0/24") == 254 && AddressText(t.front().address) == "192.168.1.1" && AddressText(t.back().address) == "192.168.1.254");
+    CHECK(count("192.168.1.77/24") == 254 && count("10.0.0.0/20") == 4094 && count("10.0.0.4/31") == 2 && count("10.0.0.4/32") == 1);
+    CHECK(count("192.168.1.1-50") == 50 && count("192.168.1.200-192.168.2.20") == 77 && count("10.0.0.1 - 3, 10.0.0.2 10.0.0.9") == 4);
+    CHECK(count("nas, nas.lan  my-nas;192.168.1.5") == 4 && t[2].name == "my-nas" && t[2].address == 0);
+    CHECK(count("127.0.0.1") == 1 && count("10.0.0.0-10.0.15.255") == 4096);
+    for (const char* bad : {"", " , ", "192.168.1.*", "192.168.1.0/33", "192.168.1.0/", "192.168.1.50-1", "192.168.1.300", "192.168.1",
+                            "http://nas.lan", "nas.lan:22", "10.0.0.0/8", "0.0.0.0/0", "fd00::12", "fe80::1", "224.0.0.1", "0.0.0.0",
+                            "255.255.255.255", "-nas", "10.0.0.1-10.0.0.300", "10.0.0.0-10.0.16.0", "10.0.0.0/20, 10.1.0.0/20", "1.2.3.4.5"})
+        CHECK(count(bad) == -1);
+    const auto ports = [&](const char* text) {
+        error.clear();
+        const bool ok = ParsePorts(text, p, error);
+        CHECK(ok == error.empty());
+        return ok ? static_cast<int>(p.size()) : -1;
+    };
+    CHECK(ports("443, 22,80 22") == 3 && p == (std::vector<int>{22, 80, 443}));
+    CHECK(ports("8000-8100") == 101 && ports("1-65535") == 65535 && ports("8000 - 8002") == 3 && ports("") == 0 && ports(kUsualPorts) == 15);
+    for (int port : (ports(kUsualPorts), p)) CHECK(ServiceName(port));
+    for (const char* bad : {"ssh", "0", "70000", "8100-8000", "22-", "-22", "22.5", "0-5", "1-2-3"}) CHECK(ports(bad) == -1);
+
+    CHECK(LocalRange(0xC0A8014D, 24) == "192.168.1.0/24" && LocalRange(0x0A01024D, 8) == "10.1.2.0/24" && LocalRange(0x0A01024D, 28) == "10.1.2.64/28");
+    CHECK(CleanName("nas.lan.") == "nas.lan" && CleanName("a b").empty() && CleanName("-x").empty() && CleanName("x\"y").empty());
+
+    // The likeliest ways to add a host first, and what each plugin makes of its entry.
+    const std::vector<Choice> choices = Choices({22, 443, 9000});
+    CHECK(choices.size() == 2 + 7 + 7 && choices[0].label == "SSH, port 22" && choices[1].label == "Web Consoles, port 443" && choices[2].port == 9000);
+    const auto entry = [](const char* plugin, int port) {
+        Json list = Json::MakeArray();
+        list.push(HostEntry({plugin, port, ""}, "10.0.0.5", "nas"));
+        return list;
+    };
+    CHECK(LoadSshSettings(entry("ssh", 2222), Json(), nullptr).hosts.at(0).port == 2222 && LoadRdpHosts(entry("rdp", 0), nullptr).at(0).port == 3389);
+    CHECK(LoadTelnetHosts(entry("telnet", 23), Json(), nullptr, nullptr).size() == 1 && LoadVncHosts(entry("vnc", 5901), nullptr).at(0).port == 5901);
+    CHECK(ftp::SitesFromJson(entry("ftp", 21)).at(0).security == ftp::Security::kExplicitTls);
+    CHECK(ftp::SitesFromJson(entry("ftp", 990)).at(0).security == ftp::Security::kImplicitTls);
+    CHECK(rcon::LoadRconServers(entry("rcon", 27015)).at(0).game == "source" && rcon::LoadRconServers(entry("rcon", 0)).at(0).port == 25575);
+    const auto url = [&](int port) { return wc::LoadWebConsoles(entry("webconsoles", port)).at(0).url; };
+    CHECK(url(80) == "http://10.0.0.5/" && url(443) == "https://10.0.0.5/" && url(0) == "https://10.0.0.5/" && url(8006) == "https://10.0.0.5:8006/" &&
+          url(9000) == "http://10.0.0.5:9000/");
+    CHECK(HostEntry({"ssh", 22, ""}, "10.0.0.5", "")["name"].asString() == "10.0.0.5");
+}
+
+// A scan of loopback alone: a port that is open here, one that isn't, and stopping.
+static void TestScannerScan() {
+    using namespace scan;
+    WSADATA wsa;
+    CHECK(WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+    const auto listener = [](int& port) {
+        const SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        int size = sizeof(a);
+        CHECK(bind(s, reinterpret_cast<sockaddr*>(&a), size) == 0 && listen(s, 5) == 0);
+        getsockname(s, reinterpret_cast<sockaddr*>(&a), &size);
+        port = ntohs(a.sin_port);
+        return s;
+    };
+    int open = 0, closed = 0;
+    const SOCKET a = listener(open), b = listener(closed);
+    closesocket(b);
+    const auto finish = [](const Scanner& s) {
+        for (int i = 0; i < 600 && s.running(); ++i) Sleep(20);
+        CHECK(!s.running());
+    };
+    Scanner scanner;
+    scanner.Start({{"", 0x7F000001}, {"localhost", 0}}, {open, closed});
+    finish(scanner);
+    CHECK(scanner.done() == 6 && scanner.total() == 6 && scanner.TakeProblems().empty());
+    const std::vector<Found> found = scanner.Results();
+    CHECK(found.size() == 2);
+    for (const Found& f : found) CHECK(f.address == 0x7F000001 && f.ports == std::vector<int>{open});
+    CHECK(std::count_if(found.begin(), found.end(), [](const Found& f) { return f.typed == "localhost" && f.name == "localhost"; }) == 1);
+
+    // Closed ports alone are an answer too, and at once: they aren't waited for.
+    const ULONGLONG started = GetTickCount64();
+    scanner.Start({{"", 0x7F000001}}, std::vector<int>(300, closed));
+    finish(scanner);
+    CHECK(scanner.Results().size() == 1 && scanner.Results()[0].ports.empty() && GetTickCount64() - started < 5000);
+
+    scanner.Start({{"no-such-host.invalid", 0}}, {open});
+    finish(scanner);
+    CHECK(scanner.Results().empty() && scanner.TakeProblems().size() == 1 && scanner.TakeProblems().empty() && scanner.done() == 2);
+
+    // Stopped halfway, and started again while running.
+    std::vector<int> all(65535);
+    for (int i = 0; i < 65535; ++i) all[static_cast<size_t>(i)] = i + 1;
+    scanner.Start({{"", 0x7F000001}}, all);
+    scanner.Start({{"", 0x7F000001}}, all);
+    Sleep(50);
+    const ULONGLONG stopping = GetTickCount64();
+    scanner.Stop();
+    CHECK(!scanner.running() && scanner.done() < scanner.total() && GetTickCount64() - stopping < 5000);
+    closesocket(a);
+    WSACleanup();
 }
 
 int main() {
@@ -8535,6 +8795,9 @@ int main() {
     TestSessionLifetimes();
     TestTunnelLaunch();
     TestConnectionBook();
+    TestHostDirectory();
+    TestScannerInput();
+    TestScannerScan();
     TestIconPacks();
     TestApplicationIcon();
     TestAccessibility();

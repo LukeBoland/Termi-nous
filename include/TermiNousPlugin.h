@@ -30,7 +30,7 @@
 extern "C" {
 #endif
 
-#define TN_PLUGIN_API_VERSION 12
+#define TN_PLUGIN_API_VERSION 13
 
 #ifdef _WIN32
 #define TN_PLUGIN_EXPORT __declspec(dllexport)
@@ -236,7 +236,26 @@ typedef struct TnHostApi {
     /* ShowBanner for something that went wrong: with a Help button that opens the file there, if there is such a file. */
     void (*ShowErrorBanner)(void* host, const char* text, int milliseconds, const char* helpFile, const char* section);
     void (*ShowHelp)(void* host, const char* helpFile, const char* section);
+
+    /* API 13: hosts. Termi-nous keeps a directory of machines that its plugins share, "hostDirectory" in settings.json,
+     * next to each plugin's own list there. `pluginId` is one that has hosts: "ssh", "telnet", "rdp", "vnc", "ftp",
+     * "rcon", "webconsoles" or "cloud"; hosts are JSON, in the form of that plugin's own list. */
+    /* The plugin's hosts: its own list, then the directory's. As GetSetting: the size needed with the NUL, or 0 if
+     * there are none. */
+    size_t (*GetHosts)(void* host, const char* pluginId, char* buffer, size_t size);
+    /* Saves what GetHosts gave, edited: each host goes back to where it came from, and new ones to the plugin's own
+     * list. Other plugins whose hosts that changes get SettingsChanged. Returns 0 with why if it can't. */
+    int (*SaveHosts)(void* host, const char* pluginId, const char* json, char* error, size_t errorSize);
+    /* Adds one host to the directory for a plugin, which gets SettingsChanged. Returns a TN_HOST_*, with what the host
+     * is called there in `name`, or 0 with why. */
+    int (*AddHost)(void* host, const char* pluginId, const char* json, char* name, size_t nameSize, char* error,
+                   size_t errorSize);
 } TnHostApi;
+
+/* What AddHost did (API 13). */
+#define TN_HOST_ADDED 1
+#define TN_HOST_ALREADY 2     /* the plugin has that address and port: nothing was changed */
+#define TN_HOST_PLUGIN_OFF 3  /* added, and there for the plugin once it is turned on */
 
 /* Modifiers for SendKeyToSession (API 11). */
 #define TN_KEY_SHIFT 1

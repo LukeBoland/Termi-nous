@@ -51,6 +51,8 @@ It isn't a general browser: there is no address bar.
 "webConsolesAcceptLocalNetworkCertificates": true
 ```
 
+**From the hosts directory:** computers added by the *Network Scanner* are among your pages too. Edit or remove them here like the others; their address, *Production* mark and timezone are shared with the other plugins that have them. Its help says [how they are kept](../scanner/HELP.MD#the-hosts-directory).
+
 ## If something goes wrong
 
 | What you see | What to do |

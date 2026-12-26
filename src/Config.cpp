@@ -722,12 +722,16 @@ bool ReadSettingsText(const std::wstring& path, std::string& text) {
 
 }  // namespace
 
-Json ReadSettingsValue(const std::string& key) {
+Json ReadSettingsRoot() {
     std::string text;
     Json root;
-    if (!ReadSettingsText(SettingsPath(), text) || !Json::Parse(text, root) || !root.isObject()) return {};
-    return root[key];
+    if (!ReadSettingsText(SettingsPath(), text)) return {};
+    if (text.empty()) return Json::MakeObject();
+    if (!Json::Parse(text, root) || !root.isObject()) return {};
+    return root;
 }
+
+Json ReadSettingsValue(const std::string& key) { return ReadSettingsRoot()[key]; }
 
 namespace {
 

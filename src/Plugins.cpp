@@ -7,6 +7,7 @@
 
 #include "ErrorLog.h"
 #include "DialogKit.h"
+#include "HostDirectory.h"
 #include "Json.h"
 #include "SecretVault.h"
 #include "Utf.h"
@@ -31,6 +32,8 @@ void CopyOut(const std::string& text, char* buffer, size_t size) {
 std::string Str(const char* s) { return s ? s : ""; }
 
 constexpr const char* kOtherVersion = "It was made for another version of Termi-nous. Get the one that came with this version.";
+
+constexpr const char* kUnreadable = "settings.json couldn't be read, or has an error in it: correct it first.";
 
 // Reads one top-level key of settings.json, as JSON text.
 std::string ReadSetting(const std::string& key) {
@@ -185,6 +188,49 @@ TnHostApi PluginManager::MakeApi(PluginManager* self) {
             return 0;
         }
         return 1;
+    };
+    api.GetHosts = [](void*, const char* pluginId, char* buffer, size_t size) -> size_t {
+        const Json hosts = HostsFor(ReadSettingsRoot(), Str(pluginId));
+        if (hosts.isNull()) return 0;
+        const std::string json = hosts.Dump(0);
+        CopyOut(json, buffer, size);
+        return json.size() + 1;
+    };
+    api.SaveHosts = [](void* h, const char* pluginId, const char* json, char* error, size_t errorSize) -> int {
+        Json hosts;
+        std::string problem;
+        SettingsChanges changes;
+        const Json before = ReadSettingsRoot();
+        if (!Json::Parse(Str(json), hosts, &problem)) problem = "Not JSON: " + problem;
+        else if (!before.isObject()) problem = kUnreadable;
+        else if (!HostsSaved(before, Str(pluginId), hosts, changes)) problem = "They aren't a list of a plugin's hosts.";
+        else if (Self(h)->SaveHostChanges(before, changes, Str(pluginId), problem)) return 1;
+        CopyOut(problem, error, errorSize);
+        return 0;
+    };
+    api.AddHost = [](void* h, const char* pluginId, const char* json, char* name, size_t nameSize, char* error,
+                     size_t errorSize) -> int {
+        Json added;
+        std::string problem, called;
+        SettingsChanges changes;
+        const Json before = ReadSettingsRoot();
+        CopyOut("", name, nameSize);
+        if (!Json::Parse(Str(json), added, &problem)) {
+            CopyOut("Not JSON: " + problem, error, errorSize);
+            return 0;
+        }
+        if (!before.isObject()) {
+            CopyOut(kUnreadable, error, errorSize);
+            return 0;
+        }
+        const HostAdded result = tn::AddHost(before, Str(pluginId), added, changes, called, problem);
+        if (result == HostAdded::No || (result == HostAdded::Yes && !Self(h)->SaveHostChanges(before, changes, "", problem))) {
+            CopyOut(problem, error, errorSize);
+            return 0;
+        }
+        CopyOut(called, name, nameSize);
+        if (result == HostAdded::Already) return TN_HOST_ALREADY;
+        return Self(h)->LoadedModule(Str(pluginId)) ? TN_HOST_ADDED : TN_HOST_PLUGIN_OFF;
     };
     api.ContributionsChanged = [](void* h, const char*) { Self(h)->host_.PluginContributionsChanged(); };
     api.SetBarMark = [](void* h, const char* pluginId, const char* markId, const char* label, uint32_t color, int shown) {
@@ -1058,6 +1104,20 @@ bool PluginManager::ChooseSavedPassword(HWND owner, std::string& ref) const {
 void PluginManager::SettingsChanged() {
     for (const auto& [id, m] : modules_)
         if (m->plugin->SettingsChanged) CallPlugin(id, "reading its settings again", [&] { m->plugin->SettingsChanged(); });
+}
+
+bool PluginManager::SaveHostChanges(const Json& before, const std::vector<std::pair<std::string, Json>>& changes,
+                                    const std::string& except, std::string& error) {
+    if (changes.empty()) return true;
+    if (!UpdateSettingsFile(changes, &error)) return false;
+    const Json after = ReadSettingsRoot();
+    for (const std::string& id : HostPlugins()) {
+        Module* m = id == except ? nullptr : LoadedModule(id);
+        if (!m || !m->plugin->SettingsChanged || HostsFor(before, id).Dump(0) == HostsFor(after, id).Dump(0)) continue;
+        CallPlugin(id, "reading its hosts again", [&] { m->plugin->SettingsChanged(); });
+    }
+    host_.PluginContributionsChanged();
+    return true;
 }
 
 std::unique_ptr<ISession> PluginManager::CreateSession(const Profile& profile,

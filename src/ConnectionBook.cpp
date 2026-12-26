@@ -40,7 +40,7 @@ Json SanitizeBookEntry(const Json& entry) {
     for (size_t i = 0; i < entry.objectSize(); ++i) {
         const std::string& k = entry.keyAt(i);
         if (IsSecretKeyName(k)) continue;
-        out.set(k, entry.valueAt(i));
+        out.set(k, SanitizeBookEntry(entry.valueAt(i)));  // hostDirectory has the plugins' settings within
     }
     return out;
 }
@@ -73,7 +73,7 @@ bool ReadFileUtf8(const std::wstring& path, std::string& textOut, std::string& e
 const std::vector<std::string>& ConnectionBookKeys() {
     static const std::vector<std::string> kKeys = {
         "hosts", "tunnels", "rdpHosts", "vncHosts", "telnetHosts", "serialPorts", "ftpSites",
-        "rconServers", "webConsoles", "commands",
+        "rconServers", "webConsoles", "hostDirectory", "commands",
     };
     return kKeys;
 }

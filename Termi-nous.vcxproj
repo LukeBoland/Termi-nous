@@ -116,6 +116,7 @@
     <ClCompile Include="src\SecretVaultDialog.cpp" />
     <ClCompile Include="src\AuditLog.cpp" />
     <ClCompile Include="src\ConnectionBook.cpp" />
+    <ClCompile Include="src\HostDirectory.cpp" />
     <ClCompile Include="src\ShellIntegration.cpp" />
     <ClCompile Include="src\WtImport.cpp" />
     <ClCompile Include="src\Terminal.cpp" />
@@ -149,6 +150,7 @@
     <ClInclude Include="src\Updater.h" />
     <ClInclude Include="src\LoadingScreen.h" />
     <ClInclude Include="src\ConnectionBook.h" />
+    <ClInclude Include="src\HostDirectory.h" />
     <ClInclude Include="src\Json.h" />
     <ClInclude Include="src\Renderer.h" />
     <ClInclude Include="src\Session.h" />

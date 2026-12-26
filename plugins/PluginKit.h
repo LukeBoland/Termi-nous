@@ -107,6 +107,28 @@ inline bool SaveSetting(const char* key, const Json& value, std::string* error =
     return false;
 }
 
+// This plugin's hosts: its own list in settings.json and those of the hosts directory, as one list; null if none.
+inline Json Hosts() {
+    Json value;
+    if (!Host()) return value;
+    const size_t size = Host()->GetHosts(Host()->host, Id().c_str(), nullptr, 0);
+    if (size == 0) return value;
+    std::string text(size, '\0');
+    Host()->GetHosts(Host()->host, Id().c_str(), text.data(), text.size());
+    text.resize(size - 1);
+    Json::Parse(text, value);
+    return value;
+}
+
+// Saves them as edited: those of the directory go back there.
+inline bool SaveHosts(const Json& hosts, std::string* error = nullptr) {
+    if (!Host()) return false;
+    char problem[512] = {};
+    if (Host()->SaveHosts(Host()->host, Id().c_str(), hosts.Dump(0).c_str(), problem, sizeof(problem))) return true;
+    if (error) *error = problem;
+    return false;
+}
+
 // The password a host's saved password (passwordFrom) names, through the host: vault:, cred:, or a password manager's
 // entry. True with it in `secret` (the caller wipes it), or false with why. Only on the window's thread.
 inline bool ReadSavedPassword(const std::string& ref, const std::string& purpose, HWND owner, std::string& secret,

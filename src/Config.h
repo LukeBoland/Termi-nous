@@ -210,6 +210,8 @@ bool UpdateSettingsFile(const std::vector<std::pair<std::string, Json>>& values,
 std::wstring SettingsPath();
 // One top-level key of settings.json; null if it isn't there or the file can't be read.
 Json ReadSettingsValue(const std::string& key);
+// All of it; null if it can't be read.
+Json ReadSettingsRoot();
 // Load settings from disk (creating defaults if needed) and append discovered profiles.
 Settings LoadSettings();
 // Discover WSL distributions, Git Bash, every installed PowerShell and ~/.ssh/config hosts.

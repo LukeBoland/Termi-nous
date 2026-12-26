@@ -228,6 +228,22 @@ TnHostApi FakeHost() {
     };
     api.ShowHelp = [](void*, const char*, const char*) {};
     api.SendKeyToSession = [](void*, uint64_t, uint32_t, uint32_t, const char*) -> int { return 0; };
+    api.GetHosts = [](void*, const char* plugin, char* buffer, size_t size) -> size_t {
+        const auto it = plugin ? g_settings.find(std::string(plugin) + "Hosts") : g_settings.end();  // "telnetHosts"
+        if (it == g_settings.end()) return 0;
+        const size_t need = it->second.size() + 1;
+        if (buffer && size >= need) std::memcpy(buffer, it->second.c_str(), need);
+        return need;
+    };
+    api.SaveHosts = [](void*, const char*, const char*, char* error, size_t size) -> int {
+        if (error && size) error[0] = '\0';
+        return 0;
+    };
+    api.AddHost = [](void*, const char*, const char*, char* name, size_t nameSize, char* error, size_t size) -> int {
+        if (name && nameSize) name[0] = '\0';
+        if (error && size) error[0] = '\0';
+        return 0;
+    };
     api.GetSessionTextOf = [](void*, uint64_t, int, void*, void (*)(void*, const char*, size_t, int)) -> int { return 0; };
     api.InvokePluginAction = [](void*, const char*, const char*, const char*, char* error, size_t size) -> int {
         if (error && size) error[0] = '\0';
@@ -694,6 +710,16 @@ void TestHostSide(const std::filesystem::path& probeFolder) {
         (void)api->TypeIntoSession(h, 12345, s, 0);
         (void)api->SendKeyToSession(h, 12345, VK_RETURN, TN_KEY_CTRL, s);
         (void)api->SendKeyToSession(h, 12345, 'C', TN_KEY_CTRL, nullptr);
+        (void)api->GetHosts(h, s, nullptr, 0);
+        guarded("GetHosts", [&](char* b, size_t n) { (void)api->GetHosts(h, s, b, n); });
+        guarded("SaveHosts", [&](char* b, size_t n) {
+            Check(api->SaveHosts(h, s, "[]", b, n) == 0 && api->SaveHosts(h, "rdp", s, b, n) == 0,
+                  "host side: SaveHosts for no plugin, or of something that isn't JSON");
+        });
+        guarded("AddHost", [&](char* b, size_t n) {
+            Check(api->AddHost(h, s, "{}", b, n, nullptr, 0) == 0 && api->AddHost(h, "rdp", s, nullptr, 0, b, n) == 0,
+                  "host side: AddHost for no plugin, or of something that isn't JSON");
+        });
         guarded("InvokePluginAction", [&](char* b, size_t n) {
             Check(api->InvokePluginAction(h, s, s, s, b, n) == 0, "host side: InvokePluginAction of no plugin");
         });

@@ -30,6 +30,7 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **PowerShell as a .NET tool or from Scoop**, as administrator (neither is installed), including Scoop in a folder set by `SCOOP`, and when the administrator is another account (the helper then looks in that account's folders and won't find it).
 
 - [ ] **Remote Desktop with a Windows computer:** Windows' sign-in before connecting (NLA: the password box, and the password saved), the administrative session, a Remote Desktop Gateway, full screen from the popped-out window, zooming a pane, and a computer that can't be reached. Tested with xrdp only, as Windows Home can't be connected to.
+- [ ] **The Network Scanner on a real network:** the 256 addresses of a home or office network, names from its router, computers that answer only a ping, and the range suggested on a VPN or with several adapters. Needs the user's go-ahead to scan that network. Tested live only on 127.0.0.x.
 
 ## Can be done here
 - [ ] **OmniRoute in WSL:** the Windows install passes live (see progress.MD); an OmniRoute installed in a WSL distribution is untried (none is installed in WSL here).
@@ -92,3 +93,5 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **Saving to Keeper:** Keeper Commander in batch mode (`keeper --batch-mode`) taking the `record-add` line, with the password, on its input and answering with the new record's id. Unit-tested (the line and its quoting, the arguments with no password); never run, against Commander or a stand-in.
 - [ ] **The TFTP firewall rule for one port:** adding it (UDP on the server's port, for Termi-nous, private and domain networks), a device on another computer reaching the server through it (including a transfer's own port, let in as an answer), removing it from the window, and the earlier broader rule removed with it. Changes the system's firewall, so only with a go-ahead. Unit-tested (the rule's name and netsh's arguments).
 - [ ] **A serial adapter unplugged during a session:** its message and its line in the error log. Needs an adapter. Also only read in the code, as they can't be caused at will: the lines for Remote Desktop's fatal error, the TFTP server's own network errors, and WebView2 failing to start once found. The other failures' lines pass (`tests/live_errors_test.py`).
+- [ ] **A hosts directory machine edited in the windows of SSH, Remote Desktop, VNC, FTP, RCON and Cloud & VMs:** listing and removing it there are done live (tests/live_scanner_test.py; removing not in FTP), and editing is unit-tested for the directory (`TestHostDirectory`).
+- [ ] **The Network Scanner's window** at 150% scaling, and its Help button after a scan that had a problem.

@@ -163,6 +163,13 @@ void RebuildShown() {
     }
 }
 
+// "cloud" in settings.json, with the hosts directory's cloud hosts among its own.
+CloudSettings ReadSettings() {
+    Json j = plugin::Setting("cloud");
+    if (const Json hosts = plugin::Hosts(); !hosts.isNull()) j.set("hosts", hosts);
+    return ParseCloudSettings(j);
+}
+
 void Look() {
     if (g_busy) return;
     if (!g_tools.AnyEnabled(g_settings)) {
@@ -353,7 +360,17 @@ void ShowSettings(void* owner) {
     HWND hwndOwner = static_cast<HWND>(owner ? owner : plugin::MainWindow());
     if (!ShowCloudSettingsDialog(hwndOwner, edited, g_shown)) return;
     std::string err;
-    if (!plugin::SaveSetting("cloud", CloudSettingsToJson(edited), &err)) {
+    const Json hosts = CloudSettingsToJson(edited)["hosts"];
+    bool saved = plugin::SaveHosts(hosts.isArray() ? hosts : Json::MakeArray(), &err);
+    if (saved) {
+        CloudSettings rest = edited;
+        rest.hosts.clear();
+        Json j = CloudSettingsToJson(rest);
+        // Its own hosts, now without the directory's.
+        if (const Json own = plugin::Setting("cloud")["hosts"]; own.size() > 0) j.set("hosts", own);
+        saved = plugin::SaveSetting("cloud", j, &err);
+    }
+    if (!saved) {
         plugin::ErrorBanner("Couldn't save Cloud & VMs settings: " + err, 5000, kHelpSettingsFile);
         return;
     }
@@ -370,7 +387,7 @@ int Load(const TnHostApi* host, char* error, size_t errorSize) {
         plugin::Host() = nullptr;
         return 0;
     }
-    g_settings = ParseCloudSettings(plugin::Setting("cloud"));
+    g_settings = ReadSettings();
     FindTools();
     RebuildShown();
     Look();
@@ -489,7 +506,7 @@ void RunCommand(const char* id) {
 }
 
 void SettingsChanged() {
-    g_settings = ParseCloudSettings(plugin::Setting("cloud"));
+    g_settings = ReadSettings();
     FindTools();
     RebuildShown();
     if (plugin::Host()) plugin::Host()->ContributionsChanged(plugin::Host()->host, "cloud");

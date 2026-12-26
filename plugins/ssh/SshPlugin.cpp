@@ -101,7 +101,7 @@ void RereadConfigHosts() {
 
 void Reload(bool tell) {
     std::vector<std::string> warnings;
-    g_settings = LoadSshSettings(plugin::Setting("hosts"), plugin::Setting("tunnels"), &warnings);
+    g_settings = LoadSshSettings(plugin::Hosts(), plugin::Setting("tunnels"), &warnings);
     g_configHosts = ReadConfigHosts();
     g_configReadAt = GetTickCount64();
     if (g_tunnels) g_tunnels->Configure(g_settings.tunnels, g_settings.hosts);
@@ -140,7 +140,7 @@ void EditSettings(HWND owner, SshDialogStart start) {
     Json tunnels = Json::MakeArray();
     for (const Tunnel& t : edited.tunnels) tunnels.push(TunnelToJson(t));
     std::string error;
-    if (!plugin::SaveSetting("hosts", HostsToJson(edited.hosts, plugin::Setting("hosts")), &error) ||
+    if (!plugin::SaveHosts(HostsToJson(edited.hosts, plugin::Setting("hosts")), &error) ||
         !plugin::SaveSetting("tunnels", tunnels, &error)) {
         plugin::ErrorBanner("The SSH hosts and tunnels couldn't be saved: " + error, 6000, kHelpSettingsFile);
         return;

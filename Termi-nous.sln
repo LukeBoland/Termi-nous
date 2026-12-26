@@ -40,6 +40,8 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "assistant", "plugins\assist
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "cloud", "plugins\cloud\cloud.vcxproj", "{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0F}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "scanner", "plugins\scanner\scanner.vcxproj", "{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F22}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -118,6 +120,10 @@ Global
 		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0F}.Debug|x64.Build.0 = Debug|x64
 		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0F}.Release|x64.ActiveCfg = Release|x64
 		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0F}.Release|x64.Build.0 = Release|x64
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F22}.Debug|x64.ActiveCfg = Debug|x64
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F22}.Debug|x64.Build.0 = Debug|x64
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F22}.Release|x64.ActiveCfg = Release|x64
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F22}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -140,5 +146,6 @@ Global
 		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0D} = {5E0D4A2B-1C3F-4B6A-8E9D-0F1A2B3C4D50}
 		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0E} = {5E0D4A2B-1C3F-4B6A-8E9D-0F1A2B3C4D50}
 		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F0F} = {5E0D4A2B-1C3F-4B6A-8E9D-0F1A2B3C4D50}
+		{3C9A1E52-6B7D-4F08-9D21-7A5E0C4B1F22} = {5E0D4A2B-1C3F-4B6A-8E9D-0F1A2B3C4D50}
 	EndGlobalSection
 EndGlobal

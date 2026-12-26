@@ -37,6 +37,7 @@ inline constexpr unsigned kIconIdPluginTftp = 125;
 inline constexpr unsigned kIconIdPluginVault = 126;
 inline constexpr unsigned kIconIdPluginVnc = 127;
 inline constexpr unsigned kIconIdPluginPython = 128;
+inline constexpr unsigned kIconIdPluginScanner = 129;
 
 inline unsigned PluginIconResourceId(const std::string& pluginId) {
     if (pluginId == "agents") return kIconIdPluginAgents;
@@ -58,6 +59,7 @@ inline unsigned PluginIconResourceId(const std::string& pluginId) {
     if (pluginId == "vault") return kIconIdPluginVault;
     if (pluginId == "vnc") return kIconIdPluginVnc;
     if (pluginId == "python") return kIconIdPluginPython;
+    if (pluginId == "scanner") return kIconIdPluginScanner;
     return kIconIdTabPlugins;  // generic fallback icon for third-party plugins
 }
 
