@@ -109,6 +109,17 @@ void RunCommand(const char* id) {
         volatile size_t n = std::strlen(id);
         (void)n;
     }
+    if (id && std::strcmp(id, "banner") == 0) tn::plugin::Banner("probe ran", 1000);
+}
+
+// One session, which has ended (with code 7) before this returns.
+int OpenSession(const char* profileId, const char*, int, int, const TnSessionIo* io, TnSession* out, char*, size_t) {
+    ThrowIfAsked();
+    if (!profileId || std::strcmp(profileId, "ends") != 0 || !io || !out) return 0;
+    out->self = nullptr;
+    out->Close = [](void*) {};
+    io->Exited(io->context, 7);
+    return 1;
 }
 
 void Unload() {
@@ -189,6 +200,7 @@ TnPlugin MakePlugin() {
     p.Load = Load;
     p.CanUnload = CanUnload;
     p.Unload = Unload;
+    p.OpenSession = OpenSession;
     p.RunCommand = RunCommand;
     p.GetSettingsTab = GetSettingsTab;
     p.RunSettingsAction = RunSettingsAction;

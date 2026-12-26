@@ -596,27 +596,40 @@ bool AppWindow::SetPluginLoaded(const std::string& id, bool loaded, std::string&
     } else if (entry->loaded) {
         if (!plugins_->CanUnload(id, error)) return false;
         // Sessions the plugin runs itself end with it; others, such as an ssh it started, carry on.
-        std::vector<size_t> closing;
-        for (size_t i = 0; i < tabs_.size(); ++i) {
+        const auto runsOne = [&](const std::vector<PaneSession*>& panes) {
+            return std::any_of(panes.begin(), panes.end(), [&](PaneSession* p) {
+                return p->profile().plugin == id && p->profile().type == ProfileType::Plugin;
+            });
+        };
+        const auto tabCloses = [&](const std::unique_ptr<Tab>& tab) {
             std::vector<PaneSession*> panes;
-            CollectPanes(tabs_[i]->root.get(), panes);
-            if (std::any_of(panes.begin(), panes.end(), [&](PaneSession* p) {
-                    return p->profile().plugin == id && p->profile().type == ProfileType::Plugin;
-                }))
-                closing.push_back(i);
-        }
-        if (!closing.empty()) {
-            const std::wstring question = Utf8ToWide(entry->name) + L" has " + std::to_wstring(closing.size()) +
-                                          (closing.size() == 1 ? L" session" : L" sessions") +
+            CollectPanes(tab->root.get(), panes);
+            return runsOne(panes);
+        };
+        const auto windowCloses = [&](const std::unique_ptr<DetachedWindow>& win) {
+            std::vector<PaneSession*> panes;
+            win->CollectAllPanes(panes);
+            return runsOne(panes);
+        };
+        const auto closing = std::count_if(tabs_.begin(), tabs_.end(), tabCloses) +
+                             std::count_if(detached_.begin(), detached_.end(), windowCloses);
+        if (closing) {
+            const std::wstring question = Utf8ToWide(entry->name) + L" has " + std::to_wstring(closing) +
+                                          (closing == 1 ? L" session" : L" sessions") +
                                           L" open, which will close. Unload it?";
             if (MessageBoxW(settingsDialog_.hwnd() ? settingsDialog_.hwnd() : hwnd_, question.c_str(), L"Termi-nous",
                             MB_ICONQUESTION | MB_YESNO) != IDYES) {
                 error = "Kept loaded.";
                 return false;
             }
+            if (!plugins_->CanUnload(id, error)) return false;
             // Closing the last tab would close Termi-nous, so keep a shell open.
-            if (closing.size() == tabs_.size()) CreateNewTab(settings_.DefaultProfile());
-            for (auto it = closing.rbegin(); it != closing.rend(); ++it) CloseTab(*it);
+            if (std::all_of(tabs_.begin(), tabs_.end(), tabCloses)) CreateNewTab(settings_.DefaultProfile());
+            // Looked for again: they can have changed during the question, and closing one runs messages too.
+            for (auto it = tabs_.begin(); (it = std::find_if(tabs_.begin(), tabs_.end(), tabCloses)) != tabs_.end();)
+                CloseTab(static_cast<size_t>(it - tabs_.begin()));
+            for (auto it = detached_.begin(); (it = std::find_if(detached_.begin(), detached_.end(), windowCloses)) != detached_.end();)
+                OnDetachedWindowClosed(it->get());
         }
         if (!plugins_->Unload(id, error)) return false;
     }
