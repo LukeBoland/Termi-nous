@@ -189,7 +189,7 @@ The *AI Assistant* window that asks before the assistant runs a command is descr
 
 ## Commands and shortcuts
 
-Commands appear in the command palette. Their ids, for `keybindings` and **Settings > Shortcuts**, are the plugin's id and the command's: `assistant.open` and so on.
+Commands appear in the command palette. Their ids, for `keybindings` in `settings.json`, are the plugin's id and the command's: `assistant.open` and so on. **Settings > Shortcuts** doesn't list them.
 
 | Command (palette) | Id | Default shortcut | What it does |
 |---|---|---|---|
@@ -378,8 +378,8 @@ To send more session output to Ollama than its default context holds, raise it w
 
 **Not yet tested** (from [remaining_tests.MD](../../remaining_tests.MD)):
 
-- Running commands in the real program: granting a session (box and palette), *Run it* and *Don't run it*, a risky command defaulting to *Don't run it*, *Don't ask again in this chat*, a command typed into the granted session while another is in use, finishing at the next prompt in PowerShell, Command Prompt and WSL bash and by a still screen without shell integration, the exit code sent back, the 2-minute limit, *Stop* while a command runs, the granted session closing, 25 commands for one message, `assistant.log` being written, and tool calls through Claude, Gemini and a local model. (The request and stream parts are unit tested, and one approved command through a stand-in local server is covered by the secrets live test.)
-- The Markdown and *Send to terminal* in the real program: real answers from each provider while they stream; *Send to terminal* in PowerShell, Command Prompt and WSL bash; risky and multi-line commands asking; a link opening the browser; theme and text size changes with a chat shown; *New chat*; a monitor at 150%. (Tried only in a stand-in host with a stand-in local server.)
+- Running commands and pressing keys with Claude and Gemini (tested live with a stand-in model and with a real local one); granting a session from the command palette; a command typed into the granted session while another is in use; a program using the Kitty keyboard protocol.
+- The Markdown and *Send to terminal* in the real program: real answers from Claude and Gemini (a local model's is laid out in the live test); *Send to terminal* in PowerShell, Command Prompt and WSL bash; risky and multi-line commands asking; a link opening the browser; theme and text size changes with a chat shown; *New chat*; a monitor at 150%.
 - LM Studio itself (found on port 1234 and with its API key required), a local server on another computer, the first answer after a big model has to load, and a server too old for `response_format`.
 - A refusal and Claude's server-side fallback; a wrong or revoked key; no network; *Forget the saved key*; *Type it* with typing to all panes turned on; the light and high contrast themes; the last command's text (`TN_TEXT_LAST_COMMAND`) in PowerShell and WSL (tried in Command Prompt).
 
@@ -412,6 +412,10 @@ Host API functions it uses: `Setting` / `SetSetting`, `Theme`, `SetSidePanel`, `
 **Live tests** (in the running program; see [../../tests/live_harness.py](../../tests/live_harness.py)):
 
 - [../../tests/live_assistant_secrets_test.py](../../tests/live_assistant_secrets_test.py): a fake local model server records every request while a session full of made-up secrets (and a token in its folder's name) is sent by a question with output included, by *Explain*, and through an approved `run_command`; no secret may reach a request.
+- [../../tests/live_assistant_commands_test.py](../../tests/live_assistant_commands_test.py): commands run in a granted session: declined, approved, *Don't ask again in this chat*, risky ones still asked about, the limit of 25, and *Stop*.
+- [../../tests/live_assistant_keys_test.py](../../tests/live_assistant_keys_test.py), [../../tests/live_assistant_keys_shells_test.py](../../tests/live_assistant_keys_shells_test.py) and [../../tests/live_assistant_keys_ssh_test.py](../../tests/live_assistant_keys_ssh_test.py): keys pressed and the screen read, in Command Prompt, PowerShell and WSL, and in nano, vim and less over SSH.
+- [../../tests/live_assistant_per_terminal_test.py](../../tests/live_assistant_per_terminal_test.py) and [../../tests/live_assistant_split_panes_test.py](../../tests/live_assistant_split_panes_test.py): a chat for each terminal, and for each pane of a split tab.
+- [../../tests/live_assistant_real_model_test.py](../../tests/live_assistant_real_model_test.py): a real local model using the tools, and its Markdown laid out.
 - [../../tests/live_assistant_slide_test.py](../../tests/live_assistant_slide_test.py): the panel drawn whole, and the keyboard back in its box, after the terminal slides away and back.
 - [../../tests/live_ollama_test.py](../../tests/live_ollama_test.py): Ollama in Docker: finding it with no server or model set, two turns, *List models*, *Suggest a Command...*, a thinking model's thinking hidden, a missing model, the server stopped mid-answer and restarted, a server set by address.
 - [../../tests/live_local_models_test.py](../../tests/live_local_models_test.py): a plain web page on port 8080 not taken for a model server (`webpage`), and llama.cpp's server started from the AI Agents tab found and answering (`server`).

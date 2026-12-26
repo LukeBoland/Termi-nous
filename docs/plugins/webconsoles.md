@@ -127,7 +127,7 @@ An address opened this way never has its own certificate accepted (only the loca
 | *Web Consoles...* | `webconsoles.manage` | none | Opens the *Web Consoles* list |
 | *Web Consoles: Reload Active Page* | `webconsoles.reload` | none | Reloads the page in the web console in use, like *Reload* on its toolbar. If the session in use isn't a web console, a banner says *The active pane isn't a web console.* |
 
-Give them shortcuts under **Settings > Shortcuts**, or in `keybindings` in `settings.json`, such as `"keybindings": { "webconsoles.reload": "ctrl+alt+r" }`.
+Give them shortcuts in `keybindings` in `settings.json` (**Settings > Shortcuts** doesn't list them), such as `"keybindings": { "webconsoles.reload": "ctrl+alt+r" }`.
 
 While a web page has the keyboard, the keys go to the page.
 
@@ -246,7 +246,7 @@ The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: 
 Not yet tested (from [remaining_tests.MD](../../remaining_tests.MD)):
 
 - **DevTools off**, typed for real: `Ctrl+Shift+J`, `Ctrl+Shift+I`, `Ctrl+Shift+C` and `F12` opening nothing, and *Inspect* gone from the right-click menu.
-- **The dialogs and menu, live:** *Add a web console...*, the editor (name, address, the certificate box refused for an `http://` address, timezone, production), *Web Consoles...* with *Edit* and *Remove* and the local network box, and *Web Page* asking for an address. Only the saved-page path is tested live; the local network setting is tested live through `settings.json`.
+
 - **A real device:** a router, NAS, Proxmox or iLO with a self-signed certificate, signing in, and the sign-in remembered after a restart.
 - **Favicons from real devices:** ICO or SVG favicons, a page that changes its favicon, and a page behind a sign-in page.
 - **Favicons in menus** at 150% or 200% scaling, and in the light and high-contrast themes.
@@ -275,6 +275,7 @@ Each pane's callbacks check a shared `alive_` flag, so nothing arrives after `Cl
 - **Plugin contract:** [../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp) loads and unloads every plugin DLL, this one included, against a stand-in host with bad and long inputs.
 - **Live tests:**
   - [../../tests/live_web_consoles_test.py](../../tests/live_web_consoles_test.py) runs its own https server with a self-signed certificate: a page off the local network refused; a `localhost` page accepted with no toolbar warning, with an image from `127.0.0.1` accepted and one from another host refused; a page allowing its own certificate accepted with the warning; the local network setting turned off; and the favicon saved and shown in the menu.
+  - [../../tests/live_editors_test.py](../../tests/live_editors_test.py): a page added, edited and removed in *Web Consoles...*, and an address opened once with *Web Page*.
   - [../../tests/live_embedded_focus_test.py](../../tests/live_embedded_focus_test.py) checks that the keyboard leaves a web console's hidden web view when another tab opens.
 
 ## See also

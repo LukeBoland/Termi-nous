@@ -169,7 +169,7 @@ At least one of the profile and the region is needed.
 | *Look for Hyper-V VMs and Cloud Targets* | `cloud.refresh` | none | Finds the tools again and looks for machines |
 | *Cloud Hosts, Profiles & Regions...* | `cloud.settings` | none | Opens the Cloud & VMs window |
 
-You can give either one a shortcut under **Settings > Shortcuts**.
+You can give either one a shortcut in `keybindings` in `settings.json`, by its command name. **Settings > Shortcuts** doesn't list them.
 
 ## Settings
 

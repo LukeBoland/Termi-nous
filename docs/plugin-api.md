@@ -240,7 +240,7 @@ void (*RunCommand)(const char* commandId);
 void (*BarMarkClicked)(const char* markId);
 ```
 
-- **`Commands`** gives commands for the command palette, as [TnCommand](#tncommand)s. In `keybindings` in settings.json, and under **Settings > Shortcuts**, a command is `<plugin id>.<command id>`.
+- **`Commands`** gives commands for the command palette, as [TnCommand](#tncommand)s. In `keybindings` in settings.json, a command is `<plugin id>.<command id>`. **Settings > Shortcuts** lists only Termi-nous's own actions, not plugins' commands.
 - **`RunCommand`** runs one, by its `id` without the plugin's.
 - **`BarMarkClicked`** is called when a mark set with `SetBarMark` is clicked.
 

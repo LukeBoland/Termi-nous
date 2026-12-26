@@ -129,7 +129,7 @@ The send commands open Windows' file picker, titled *Files to send* (several can
 
 ## Commands and shortcuts
 
-None of the commands has a default shortcut. Give them one under **Settings > Shortcuts**, or in `keybindings`, by their action names, which start with `serial.`.
+None of the commands has a default shortcut. Give them one in `keybindings` in `settings.json`, by their action names, which start with `serial.`. **Settings > Shortcuts** doesn't list them.
 
 | Command palette | Action name | What it does |
 |---|---|---|
@@ -284,7 +284,7 @@ Transfer endings (in red at the end of the transfer):
 
 - **No device has been tested.** The dev PC has no COM port, so sessions on a real port, flow control, the delays, local echo, transfers over a real line (with RTS/CTS and XON/XOFF) and the hex view of a device's output are untested. Only the configurations, their checks and errors have been tried, and the transfer protocols over telnet.
 - **No transfers with other programs yet:** only Termi-nous's own protocols against each other have been tested, not `sz`/`rz`, Tera Term or a boot loader.
-- **Untested in the running program:** sending several files at once from the picker, *Receive a File with XMODEM...*, `autoZmodem` off and `folder` set, unloading or closing the tab during a transfer, a large file, closing serial sessions under load (their reader thread is stopped before the port is closed, untried on a port), Sixel images from a serial session, and a serial session's text reflowed when the pane is resized. *Ports in Device Manager...* opened Device Manager in one run but couldn't be checked again.
+- **Untested in the running program:** sending several files at once from the picker, *Receive a File with XMODEM...*, unloading or closing the tab during a transfer (over telnet both are tested), closing serial sessions under load (their reader thread is stopped before the port is closed, untried on a port), Sixel images from a serial session, and a serial session's text reflowed when the pane is resized. *Ports in Device Manager...* opened Device Manager in one run but couldn't be checked again.
 - **No BREAK, and no manual DTR or RTS:** there is no command to send a serial break or to raise and lower the control lines.
 - **Local echo shows the keys as typed,** except that `Enter` is shown as a new line (CR LF) whatever *Enter sends* is. Local echo also goes through the hex view when it is on.
 - **The hex view** shows each batch of bytes as it arrived, so a line may hold fewer than 16 bytes.
@@ -321,7 +321,7 @@ Robustness and fuzzing ([../../tests/fuzz_targets.h](../../tests/fuzz_targets.h)
 
 [../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp) calls the plugin's table with null pointers and guarded buffers, and checks it loads and unloads cleanly. Closing serial sessions under load isn't covered, as it needs a port.
 
-Live: [../../tests/live_connection_book_test.py](../../tests/live_connection_book_test.py) checks a `serialPorts` entry synced from a connection book, and [../../tests/live_wsl_test.py](../../tests/live_wsl_test.py) opens the *Serial* tab's *Ports in Device Manager...* row and checks Device Manager appears (skipped when Device Manager is already open). The transfer protocols were tried in the running program over telnet against [../../tests/xfer_peer.cpp](../../tests/xfer_peer.cpp) (see the Telnet plugin's [README](telnet.md)). What is still untested is listed in [../../remaining_tests.MD](../../remaining_tests.MD).
+Live: [../../tests/live_connection_book_test.py](../../tests/live_connection_book_test.py) checks a `serialPorts` entry synced from a connection book, and [../../tests/live_wsl_test.py](../../tests/live_wsl_test.py) opens the *Serial* tab's *Ports in Device Manager...* row and checks Device Manager appears (skipped when Device Manager is already open). The transfer protocols were tried in the running program over telnet against [../../tests/xfer_peer.cpp](../../tests/xfer_peer.cpp), with `folder` and `autoZmodem` set too ([../../tests/live_transfers_test.py](../../tests/live_transfers_test.py); see the Telnet plugin's [reference](telnet.md)). What is still untested is listed in [../../remaining_tests.MD](../../remaining_tests.MD).
 
 ## See also
 

@@ -124,14 +124,14 @@ Windows' password box (with sign-in through Windows first) and the certificate w
 | Command or key | Where | Default shortcut | What it does |
 |---|---|---|---|
 | The RDP tab | Tab bar | `Ctrl+Alt+F1` to `F12`, by its place on the bar | Opens the tab's menu |
-| *Remote Desktop Hosts...* | Command palette | None | Opens the *Remote Desktop Hosts* window |
+| *Remote Desktop Hosts...* | Command palette (`rdp.hosts`) | None | Opens the *Remote Desktop Hosts* window |
 | *Add a host...* | RDP tab's menu | None | Opens *Remote Desktop Hosts* and starts adding a host |
 | *Remote Desktop Connection > Connect to \<address\>* | RDP tab's menu | None | Connects to a computer from Remote Desktop Connection's recent list |
 | *Remote Desktop Connection > Another computer...* | RDP tab's menu | None | Asks for an address and connects |
 | *Remote Desktop on this PC...* | RDP tab's menu | None | Opens Windows' Remote Desktop settings |
 | *Pop Out or Put Back the Window in This Pane* | Command palette (Termi-nous's own) | None | Makes the session a window of its own, or puts it back |
 
-You can give *Remote Desktop Hosts...* a shortcut of your own, as with any other command.
+You can give *Remote Desktop Hosts...* a shortcut in `keybindings` in `settings.json`, as `rdp.hosts`. **Settings > Shortcuts** doesn't list it.
 
 ## Settings
 
@@ -257,7 +257,7 @@ The *Remote Desktop Connection* box says `Enter a computer's name or IP address,
 - **Not yet tested** (from [remaining_tests.MD](../../remaining_tests.MD)). Tested with xrdp only, as Windows Home can't be connected to:
   - A Windows computer: sign-in through Windows first (the password box, and the password saved), the administrative session, a Remote Desktop Gateway, full screen from the popped-out window, zooming a pane, and a computer that can't be reached.
   - *Password from* with NLA, where Windows would otherwise ask.
-  - The *Password from* box and *...* chooser in the RDP host editor (VNC's, which is the same chooser, is tested).
+  - The *...* chooser beside *Password from* in the RDP host editor (the box itself is tested live, and so is VNC's chooser, which is the same one).
   - A password manager entry for RDP (1Password, Bitwarden, Dashlane and Keeper CLIs weren't installed), and a locked KeePass database or Bitwarden asking for its master password as a session starts.
   - The keyboard given back to the terminal when an RDP tab is left, live (the same code is tested with a web console).
   - The host clock over the remote desktop at 150% display scaling.
@@ -283,6 +283,7 @@ The *Remote Desktop Connection* box says `Enter a computer's name or IP address,
 - **Plugin contract tests** in [../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp) load and call every plugin, this one included, through the plugin interface.
 - **Live tests** (the running program, see `live_harness.py`):
   - [../../tests/live_rdp_saved_password_test.py](../../tests/live_rdp_saved_password_test.py) (`saved`, `missing`, `load`), against xrdp in Docker: a host with `passwordFrom` signing in by itself; a missing entry leaving the sign-in to xrdp's screen with the user name filled in; tabs closed under load (while connecting, after the certificate question, and signed in), with and without another RDP session open. Run on the release and AddressSanitizer builds.
+  - [../../tests/live_editors_test.py](../../tests/live_editors_test.py): the host editor's *Password from*.
   - [../../tests/live_host_clock_test.py](../../tests/live_host_clock_test.py) (`rdp`, `embedded-split rdp`): the timezone clock over a Remote Desktop screen.
   - [../../tests/live_connection_book_test.py](../../tests/live_connection_book_test.py): connection books, which carry `rdpHosts`.
   - [../../tests/live_wsl_test.py](../../tests/live_wsl_test.py) opens the RDP menu's *Windows* row.

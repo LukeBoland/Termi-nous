@@ -103,7 +103,7 @@ When you start a DOSBox (not a saved game), a list asks which folder becomes `C:
 | *Add a DOSBox Game...* | none | Opens [Add a DOSBox Game](#add-a-dosbox-game). |
 | *Pop Out or Put Back the Window in This Pane* (Termi-nous's own) | none | Makes DOSBox's window a window of its own, or puts it back in its pane. |
 
-The plugin's command can be given a shortcut under **Settings > Shortcuts**, or in `keybindings` as `dosbox.addGame`.
+The plugin's command can be given a shortcut in `keybindings` in `settings.json`, as `dosbox.addGame`. **Settings > Shortcuts** doesn't list it.
 
 Inside the pane:
 

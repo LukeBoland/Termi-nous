@@ -125,7 +125,7 @@ Windows' file box, described under [Adding a KeePass database](#adding-a-keepass
 
 ## Commands and shortcuts
 
-You can change or remove the shortcut in **Settings > Shortcuts**, or in `keybindings` in `settings.json` by its action id.
+You can change or remove the shortcut in `keybindings` in `settings.json`, by its action id. **Settings > Shortcuts** doesn't list it.
 
 | Command palette | Action id | Default shortcut | Settings page button |
 |---|---|---|---|
