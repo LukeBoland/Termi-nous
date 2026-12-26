@@ -651,6 +651,8 @@ struct PrSyncDialogState {
                             std::lock_guard<std::mutex> g(activeSftpLock);
                             activeSftp.reset();
                         }
+                        // Ends the job if it outran its time limit: it writes to the variables here.
+                        conn.reset();
 
                         if (!ok) {
                             error = sftpErr.empty() ? "SFTP comparison failed." : sftpErr;
@@ -811,6 +813,7 @@ struct PrSyncDialogState {
                     std::lock_guard<std::mutex> g(activeSftpLock);
                     activeSftp.reset();
                 }
+                conn.reset();  // as when comparing
 
                 {
                     std::lock_guard<std::mutex> g(msgLock);

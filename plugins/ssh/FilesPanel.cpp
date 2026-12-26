@@ -108,6 +108,14 @@ struct Active {
 std::function<void()> g_wake;
 std::function<std::string(const std::string&)> g_savedPassword;
 std::map<std::string, std::unique_ptr<RemoteBrowser>> g_browsers;  // by SFTP command line
+// While one is used across a menu, a box or a drag, which run messages, none is let go of.
+int g_inUse = 0;
+struct InUse {
+    InUse() { ++g_inUse; }
+    ~InUse() { --g_inUse; }
+    InUse(const InUse&) = delete;
+    InUse& operator=(const InUse&) = delete;
+};
 bool g_on = false;
 HWND g_hwnd = nullptr;
 int g_width = 0;  // as given to the host, in device-independent pixels; 0 while hidden
@@ -362,8 +370,8 @@ void RunJob(RemoteBrowser& b, const std::string& doing, SftpConnection::Job job,
     Redraw();
 }
 
-void DownloadEntry(RemoteBrowser& b, const SftpEntry& e, const std::filesystem::path& to) {
-    const std::string remote = SftpJoin(b.folder, e.name);
+void DownloadEntry(RemoteBrowser& b, const std::string& from, const SftpEntry& e, const std::filesystem::path& to) {
+    const std::string remote = SftpJoin(from, e.name);
     const bool folder = e.attrs.isDirectory();
     auto progress = std::make_shared<RemoteBrowser::Progress>();
     progress->total = folder ? 0 : e.attrs.size;
@@ -583,6 +591,7 @@ void OpenRow(RemoteBrowser& b, int row) {
         auto isFolder = std::make_shared<bool>(false);
         RemoteBrowser* target = &b;
         const SftpEntry entry = *e;
+        const std::string from = b.folder;
         b.connection->Queue(
             [path, isFolder](SftpClient& client, std::string& error) {
                 SftpAttrs a;
@@ -590,7 +599,7 @@ void OpenRow(RemoteBrowser& b, int row) {
                 *isFolder = a.isDirectory();
                 return true;
             },
-            [target, path, isFolder, entry](bool ok, const std::string& error) {
+            [target, path, from, isFolder, entry](bool ok, const std::string& error) {
                 if (!ok) {
                     target->message = error;
                     target->error = true;
@@ -598,18 +607,22 @@ void OpenRow(RemoteBrowser& b, int row) {
                 } else if (*isFolder) {
                     BrowseTo(*target, path);
                 } else {
-                    DownloadEntry(*target, entry, FreeName(DownloadsFolder(), WindowsFileName(entry.name)));
+                    DownloadEntry(*target, from, entry, FreeName(DownloadsFolder(), WindowsFileName(entry.name)));
                 }
                 Redraw();
             });
     } else {
-        DownloadEntry(b, *e, FreeName(DownloadsFolder(), WindowsFileName(e->name)));
+        DownloadEntry(b, b.folder, *e, FreeName(DownloadsFolder(), WindowsFileName(e->name)));
     }
 }
 
 void ShowMenu(RemoteBrowser& b, int row) {
     enum { kOpen = 1, kDownload, kDownloadTo, kRename, kDelete, kUpload, kUploadFolder, kNewFolder, kRefresh, kCopyPath };
-    const SftpEntry* e = b.EntryAt(row);
+    // Copies: a listing that comes while the menu or a box is open replaces the entries.
+    const SftpEntry* listed = b.EntryAt(row);
+    const SftpEntry entry = listed ? *listed : SftpEntry{};
+    const SftpEntry* e = listed ? &entry : nullptr;
+    const std::string folderPath = b.folder;
     const bool folder = e && e->attrs.isDirectory();
     HMENU menu = CreatePopupMenu();
     if (e) {
@@ -629,17 +642,16 @@ void ShowMenu(RemoteBrowser& b, int row) {
     GetCursorPos(&pt);
     const int choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, g_hwnd, nullptr);
     DestroyMenu(menu);
-    if (b.folder.empty()) return;
-    const std::string folderPath = b.folder;
+    if (folderPath.empty() || b.folder != folderPath) return;  // the panel has gone to another folder meanwhile
     switch (choice) {
-        case kOpen: OpenRow(b, row); break;
-        case kDownload: if (e) DownloadEntry(b, *e, FreeName(DownloadsFolder(), WindowsFileName(e->name))); break;
+        case kOpen: if (e) BrowseTo(b, SftpJoin(folderPath, e->name)); break;
+        case kDownload: if (e) DownloadEntry(b, folderPath, *e, FreeName(DownloadsFolder(), WindowsFileName(e->name))); break;
         case kDownloadTo: {
             if (!e) break;
             if (folder) {
                 std::filesystem::path into;
                 if (PickFolder(Owner(), L"Download " + Utf8ToWide(e->name) + L" into", into))
-                    DownloadEntry(b, *e, FreeName(into, WindowsFileName(e->name)));
+                    DownloadEntry(b, folderPath, *e, FreeName(into, WindowsFileName(e->name)));
                 break;
             }
             std::wstring path = Utf8ToWide(WindowsFileName(e->name));
@@ -652,7 +664,7 @@ void ShowMenu(RemoteBrowser& b, int row) {
             ofn.nMaxFile = static_cast<DWORD>(path.size());
             ofn.lpstrTitle = L"Download to";
             ofn.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
-            if (GetSaveFileNameW(&ofn)) DownloadEntry(b, *e, std::filesystem::path(path.c_str()));
+            if (GetSaveFileNameW(&ofn)) DownloadEntry(b, folderPath, *e, std::filesystem::path(path.c_str()));
             break;
         }
         case kRename: {
@@ -770,14 +782,14 @@ D2D1_COLOR_F Color(uint32_t rgb) {
 }
 
 bool MakeFormats() {
-    if (g_textFormat) return true;
+    if (g_textFormat && g_rightFormat && g_iconFormat) return true;
     if (!g_dwrite) return false;
     g_dwrite->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-                               DWRITE_FONT_STRETCH_NORMAL, 12.0f, L"en-us", g_textFormat.GetAddressOf());
+                               DWRITE_FONT_STRETCH_NORMAL, 12.0f, L"en-us", g_textFormat.ReleaseAndGetAddressOf());
     g_dwrite->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-                               DWRITE_FONT_STRETCH_NORMAL, 12.0f, L"en-us", g_rightFormat.GetAddressOf());
+                               DWRITE_FONT_STRETCH_NORMAL, 12.0f, L"en-us", g_rightFormat.ReleaseAndGetAddressOf());
     g_dwrite->CreateTextFormat(L"Segoe MDL2 Assets", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-                               DWRITE_FONT_STRETCH_NORMAL, 12.0f, L"en-us", g_iconFormat.GetAddressOf());
+                               DWRITE_FONT_STRETCH_NORMAL, 12.0f, L"en-us", g_iconFormat.ReleaseAndGetAddressOf());
     if (!g_textFormat || !g_rightFormat || !g_iconFormat) return false;
     for (IDWriteTextFormat* f : {g_textFormat.Get(), g_rightFormat.Get(), g_iconFormat.Get()}) {
         f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -793,7 +805,7 @@ bool MakeFormats() {
 }
 
 bool MakeTarget() {
-    if (g_target) return true;
+    if (g_target && g_brush) return true;
     if (!g_d2d || !MakeFormats()) return false;
     RECT rc{};
     GetClientRect(g_hwnd, &rc);
@@ -801,9 +813,9 @@ bool MakeTarget() {
     const auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(), dpi, dpi);
     if (FAILED(g_d2d->CreateHwndRenderTarget(
             props, D2D1::HwndRenderTargetProperties(g_hwnd, D2D1::SizeU(static_cast<UINT32>(rc.right), static_cast<UINT32>(rc.bottom))),
-            g_target.GetAddressOf())))
+            g_target.ReleaseAndGetAddressOf())))
         return false;
-    g_target->CreateSolidColorBrush(Color(0), g_brush.GetAddressOf());
+    g_target->CreateSolidColorBrush(Color(0), g_brush.ReleaseAndGetAddressOf());
     return g_brush != nullptr;
 }
 
@@ -891,6 +903,7 @@ void Paint() {
         if (g_target->EndDraw() == D2DERR_RECREATE_TARGET) {
             g_brush.Reset();
             g_target.Reset();
+            Redraw();
         }
     }
     EndPaint(g_hwnd, &ps);
@@ -954,7 +967,7 @@ void Update() {
     const ULONGLONG now = GetTickCount64();
     b->lastShown = now;
     // Now and then, let go of hosts that haven't been looked at for a while.
-    if (now - g_pruned > 5000) {
+    if (now - g_pruned > 5000 && !g_inUse) {
         g_pruned = now;
         for (auto it = g_browsers.begin(); it != g_browsers.end();) {
             const bool keep = it->second.get() == b || it->second->connection->busy() || now - it->second->lastShown < 60000;
@@ -975,12 +988,15 @@ void Update() {
 void OnMouseDown(float x, float y, bool rightButton, bool doubleClick) {
     RemoteBrowser* b = Shown();
     if (!b) return;
-    for (const Hit& hit : g_hits) {
-        if (!hit.contains(x, y)) continue;
+    for (const Hit& h : g_hits) {
+        if (!h.contains(x, y)) continue;
+        const Hit hit = h;  // drawing fills the list again
         if (hit.action == "close") {
             Toggle();
             return;
-        } else if (hit.action == "up") {
+        }
+        const InUse hold;
+        if (hit.action == "up") {
             if (!b->folder.empty() && b->folder != "/") BrowseTo(*b, SftpParent(b->folder));
         } else if (hit.action == "refresh") {
             BrowseTo(*b, b->folder.empty() ? "." : b->folder);
@@ -1008,6 +1024,7 @@ void OnMouseDown(float x, float y, bool rightButton, bool doubleClick) {
     }
     // Below the last row: a right click still offers what applies to the folder.
     if (rightButton) {
+        const InUse hold;
         b->selected = -1;
         Present(*b);
         ShowMenu(*b, -1);
@@ -1023,6 +1040,7 @@ void OnDrop(HDROP drop) {
         items.emplace_back(path);
     }
     DragFinish(drop);
+    const InUse hold;
     if (RemoteBrowser* b = Shown()) UploadFiles(*b, std::move(items));
 }
 
@@ -1119,7 +1137,7 @@ void Toggle() {
     if (!g_on) {
         // Connections that aren't busy can go; a transfer carries on.
         for (auto it = g_browsers.begin(); it != g_browsers.end();)
-            it = it->second->connection->busy() ? std::next(it) : g_browsers.erase(it);
+            it = g_inUse || it->second->connection->busy() ? std::next(it) : g_browsers.erase(it);
     } else {
         const Active a = GetActive();
         if (!a.any || a.kind != "ssh")
@@ -1167,12 +1185,16 @@ bool UploadToActive(std::vector<std::filesystem::path> items, std::string& error
             error = "The remote files sidebar is still connecting to " + a.name + ". Send them again once it shows a folder.";
         return false;
     }
+    const InUse hold;
     UploadFiles(*b, std::move(items));  // asks first, as a drop on the sidebar does
     return true;
 }
 
 void Poll() {
-    for (auto& [command, b] : g_browsers) b->connection->Poll();
+    {
+        const InUse hold;  // what has finished may ask something
+        for (auto& [command, b] : g_browsers) b->connection->Poll();
+    }
     Update();
     Redraw();
 }
