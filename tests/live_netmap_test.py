@@ -988,6 +988,51 @@ def version_2c():
     return failures + t.failures
 
 
+def closing():
+    """Closing the popped-out map closes its tab, or its pane of a split tab."""
+    base = {'hostLookup': HOSTS, 'networkMap': None, 'disabledPlugins': []}
+    failures = 0
+    for split, box in ((False, True), (True, False)):
+        with Live(tabs=[pane('Command Prompt')], start_wait=5, settings=base) as t:
+            def press(vk, mods, wait=0.8):
+                t.give_back_foreground()
+                t.press(vk, mods, wait)
+            canvas = open_map(t)
+            outer = user32.GetParent(canvas)
+            if split:
+                t.give_back_foreground()
+                palette(t, 'Split Pane Right')
+                time.sleep(1.5)
+                press(0x4F, CTRL + SHIFT)  # Focus Next Pane: the map's again
+            t.give_back_foreground()
+            palette(t, 'Pop Out or Put Back')
+            t.check(wait_until(lambda: not user32.IsChild(t.hwnd, outer), 5.0), 'the map is popped out' + (' of a split tab' if split else ''))
+            if box:
+                click(outer, CONTROLLERS)
+                d = window('Network Map: Controllers')
+                t.check(bool(d), 'a box of the map is open')
+            user32.PostMessageW(outer, 0x0010, 0, 0)  # WM_CLOSE
+            t.check(wait_until(lambda: not user32.IsWindow(outer), 3.0), 'its window closes')
+            time.sleep(1.0)
+            if box and d:
+                t.check(user32.IsWindow(d) and t.proc.poll() is None, 'the box stays open')
+                click(d, 2)  # Cancel
+                t.check(closed(d), 'and closes')
+                time.sleep(1.0)
+            t.shot('netmap-closed-split' if split else 'netmap-closed')
+            # What is left: the Command Prompt's tab, and that of the split. The program ends with the last.
+            if split:
+                press(0x57, CTRL + SHIFT, 1.5)
+                t.check(t.proc.poll() is None, 'the other pane of the split was left, and its tab closes')
+            try:
+                press(0x57, CTRL + SHIFT, 1.5)
+            except RuntimeError:  # it has ended before answering: its exit code tells how
+                pass
+            t.check(wait_until(lambda: t.proc.poll() == 0, 8.0), 'no tab of the map was left', repr(t.proc.poll()))
+        failures += t.failures
+    return failures
+
+
 def main():
     for name, secret in SECRETS.items():
         blob = ctypes.create_string_buffer(secret.encode(), len(secret))
@@ -997,7 +1042,7 @@ def main():
             raise SystemExit('CredWrite failed (%d)' % ctypes.get_last_error())
     try:
         failures = 0
-        for part in (by_hand, stripes, refreshing, windows, version_2c):
+        for part in (by_hand, closing, stripes, refreshing, windows, version_2c):
             if len(sys.argv) < 2 or part.__name__ in sys.argv[1:]:
                 print('--- ' + part.__name__, flush=True)
                 failures += part()

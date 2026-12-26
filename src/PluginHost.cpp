@@ -149,6 +149,13 @@ void AppWindow::LayoutEmbedded() {
         if (IsWindow(it->first)) {
             ++it;
         } else {
+            if (it->second.poppedOut && plugins_ && plugins_->dialogs().contains(it->first)) {
+                if (!IsWindowEnabled(hwnd_)) {  // a box of the plugin's is open, and may still need the session: later
+                    ++it;
+                    continue;
+                }
+                PostMessageW(hwnd_, WM_APP_POPOUT_CLOSED, reinterpret_cast<WPARAM>(it->first), 0);
+            }
             DebugLog("gone " + Hex(it->first));
             it = embedded_.erase(it);
         }

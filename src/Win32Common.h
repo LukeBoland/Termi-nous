@@ -42,6 +42,8 @@ constexpr WPARAM kDetachedActionMergeTab = 2;
 constexpr WPARAM kDetachedActionMergePane = 3;
 // Posted by the update check's and download's threads (AppUpdate.cpp): wParam = what, lParam = its result.
 constexpr UINT WM_APP_UPDATE = WM_APP + 6;
+// A plugin's own window, popped out of its pane, was closed: its pane closes too. wParam is the window, gone by then.
+constexpr UINT WM_APP_POPOUT_CLOSED = WM_APP + 7;
 // The registered message a second copy of Termi-nous posts to the running one, to show it before it exits.
 inline constexpr const wchar_t* kShowRunningInstance = L"TermiNous.ShowRunningInstance";
 

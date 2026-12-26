@@ -108,7 +108,7 @@ Choosing one saves the host for that plugin in the host lookup list, if it isn't
 
 ## Accessibility
 
-Everything can be done from the keyboard. Termi-nous's own shortcuts with `Ctrl` or `Alt`, such as `Ctrl+Shift+P`, work in the map too, except those for the text size. With the map popped out, they bring the panel forward with the map's tab in use, and `Esc` in the command palette goes back to the map. The map's text for screen readers is the device selected: its name, kind, address and what it is connected to. That says the type, speed and ports of its connections in words too. Colours follow the light or dark theme, and those of the stripes were checked for the common kinds of colour blindness.
+Everything can be done from the keyboard. Termi-nous's own shortcuts with `Ctrl` or `Alt`, such as `Ctrl+Shift+P`, work in the map too, except those for the text size. With the map popped out, they bring the panel forward with the map's tab in use, and `Esc` in the command palette goes back to the map. Closing the popped-out map closes its tab too. The map's text for screen readers is the device selected: its name, kind, address and what it is connected to. That says the type, speed and ports of its connections in words too. Colours follow the light or dark theme, and those of the stripes were checked for the common kinds of colour blindness.
 
 ## Files
 

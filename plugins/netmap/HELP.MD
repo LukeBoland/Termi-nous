@@ -35,6 +35,7 @@ How to use each part of the Network Map plugin, what to type in its windows, and
 | Look for a device's ports again | Right-click it, *Look for open ports again*. What was found is kept, also after a restart, and the menu says when that was. |
 | Scan all the usual ports of a device | Right-click it, *Port Scan...*. The [Network Scanner](../scanner/HELP.MD) opens and scans that one device. The item is only there while that plugin is on. |
 | Move around | Drag an empty part of the map. The mouse wheel, `+` and `-` zoom. *Fit* or `0` shows all of it. |
+| Have it in a window of its own | *Pop Out or Put Back the Window in This Pane* in the command palette. The same command puts it back; closing the window closes the tab too. |
 | Tidy up | *Arrange* places every device anew, after asking if you placed some yourself. |
 
 With the keyboard alone: the arrow keys go from device to device, `Home` to the first, `Enter` or the menu key opens a device's menu, `F5` refreshes, `Esc` cancels, and `Tab` goes to the buttons. Termi-nous's shortcuts, such as `Ctrl+Shift+P`, work here too, also while the map is popped out: `Esc` in the command palette then goes back to it.

@@ -51,6 +51,7 @@ private:
     void CreateElevatedTab(ElevatedShell shell, const std::string& target = {});
     void CloseTab(size_t index);
     void CloseActivePane();
+    void ClosePane(size_t tabIndex, PaneSession* closing);
     void SplitActivePane(SplitAxis axis, const Profile* profileOverride = nullptr);
     void DuplicateActivePane();
     void FocusDirection(int dx, int dy);

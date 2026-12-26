@@ -652,6 +652,19 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             OnHotkey(static_cast<int>(wParam));
             return 0;
 
+        case WM_APP_POPOUT_CLOSED:
+            for (size_t i = 0; i < tabs_.size(); ++i) {
+                std::vector<PaneSession*> panes;
+                CollectPanes(tabs_[i]->root.get(), panes);
+                const auto pane = std::find_if(panes.begin(), panes.end(), [&](PaneSession* p) {
+                    return p->embeddedWindow() == reinterpret_cast<void*>(wParam);
+                });
+                if (pane == panes.end()) continue;
+                ClosePane(i, *pane);
+                break;
+            }
+            return 0;
+
         case WM_CLOSE:
             if (settings_.restoreSession) SaveWorkspaceState();
             DestroyWindow(hwnd_);
@@ -835,19 +848,22 @@ void AppWindow::CloseTab(size_t index) {
 
 void AppWindow::CloseActivePane() {
     Tab* tab = ActiveTab();
-    if (!tab || !tab->activePane) return;
+    if (tab && tab->activePane) ClosePane(activeTab_, tab->activePane);
+}
+
+void AppWindow::ClosePane(size_t tabIndex, PaneSession* closing) {
+    Tab* tab = tabs_[tabIndex].get();
     if (tab->root->isLeaf()) {
-        CloseTab(activeTab_);
+        CloseTab(tabIndex);
         return;
     }
     ForgetLayout();
-    PaneSession* closing = tab->activePane;
     if (tab->zoomedPane == closing) tab->zoomedPane = nullptr;
     // Out of the tree, and no longer the active pane, before it goes: closing it can send this window messages.
     if (std::shared_ptr<PaneSession> gone = ExtractPaneNode(tab->root, closing)) {
         std::vector<PaneSession*> remaining;
         CollectPanes(tab->root.get(), remaining);
-        tab->activePane = remaining.empty() ? nullptr : remaining.front();
+        if (tab->activePane == closing) tab->activePane = remaining.empty() ? nullptr : remaining.front();
         gone.reset();
         ResizeAllPanesToLayout();
         InvalidateRect(hwnd_, nullptr, FALSE);
