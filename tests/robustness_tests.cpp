@@ -253,6 +253,7 @@ int main(int argc, char** argv) {
         const auto start = std::chrono::steady_clock::now();
 #if defined(_DEBUG) && !defined(__SANITIZE_ADDRESS__)
         for (const std::string& seed : t.seeds) Run(t, seed);  // what it keeps for good is made now
+        (void)tn::Json()[""];  // and the one empty value that every missing key gives
         _CrtMemState before{}, after{}, diff{};
         _CrtMemCheckpoint(&before);
 #endif

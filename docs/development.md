@@ -44,7 +44,7 @@ Three test programs look for buffer overruns, leaks, use after free and null poi
   - megabyte inputs;
   - 2000 mutations (set `TN_FUZZ_ITERATIONS` for more).
 
-  Each input is in a block of exactly its size, so AddressSanitizer sees a read of even one byte past the end. In a Debug build the CRT heap is checked after each target for overruns and leaks. A failed assertion prints the input and saves it to `robustness-failure.bin`. Rerun it with `robustness_tests --input <target> <file>`. To run only some targets, name them (`robustness_tests terminal json`); groups can run side by side, each from its own folder. A full AddressSanitizer run in one process takes about 20 minutes.
+  Each input is in a block of exactly its size, so AddressSanitizer sees a read of even one byte past the end. In a Debug build the CRT heap is checked after each target for overruns and leaks. A failed assertion prints the input and saves it to `robustness-failure.bin`. Rerun it with `robustness_tests --input <target> <file>`. To run only some targets, name them (`robustness_tests terminal json`); groups can run side by side, each from its own folder. A full AddressSanitizer run in one process takes about half an hour.
 - `plugin_contract_tests` loads and unloads every plugin six times against a stand-in host. It calls every function with:
   - null, empty, unknown, invalid UTF-8 and 70,000-character strings;
   - error buffers of 0 to 7 bytes, with guard bytes after them.
