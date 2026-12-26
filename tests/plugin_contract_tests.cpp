@@ -91,15 +91,32 @@ struct Holdings {
     DWORD handles = 0, gdi = 0, user = 0, threads = 0, windows = 0;
 };
 
-DWORD ThreadCount() {
-    DWORD n = 0;
+// The module each thread began in. Not those of ntdll: they are Windows' thread pool, which starts them for loading DLLs
+// and looking up names, and ends them when it likes. (So work that a plugin leaves in the pool isn't seen.)
+std::vector<std::string> ThreadStarts() {
+    using Query = LONG(NTAPI*)(HANDLE, int, void*, ULONG, ULONG*);
+    static const auto query = reinterpret_cast<Query>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationThread")));
+    std::vector<std::string> out;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
     THREADENTRY32 te{sizeof(te)};
-    for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te))
-        if (te.th32OwnerProcessID == GetCurrentProcessId()) ++n;
+    for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te)) {
+        if (te.th32OwnerProcessID != GetCurrentProcessId()) continue;
+        void* start = nullptr;
+        if (HANDLE thread = OpenThread(THREAD_QUERY_INFORMATION, FALSE, te.th32ThreadID)) {
+            if (query) query(thread, 9 /* ThreadQuerySetWin32StartAddress */, &start, sizeof(start), nullptr);
+            CloseHandle(thread);
+        }
+        HMODULE module = nullptr;
+        char name[MAX_PATH] = "?";
+        if (start && GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(start), &module))
+            GetModuleBaseNameA(GetCurrentProcess(), module, name, MAX_PATH);
+        if (_stricmp(name, "ntdll.dll") != 0) out.push_back(name);
+    }
     CloseHandle(snap);
-    return n;
+    return out;
 }
+
+DWORD ThreadCount() { return static_cast<DWORD>(ThreadStarts().size()); }
 
 // The process's top-level and message-only windows.
 std::vector<HWND> Windows() {
@@ -501,12 +518,14 @@ void TestPlugin(const std::filesystem::path& dll) {
 #endif
     Holdings after = Now();
     // Threads that Windows made for the plugin (COM, WebView2) take a moment to end.
+    std::string starts;
     for (int i = 0; i < 20 && after.threads > before.threads; ++i) after = Now();
+    for (const std::string& start : ThreadStarts()) starts += " " + start;
     // Windows of Windows' own (text services, COM's) may stay once the thread has used them: what counts is growth.
     Check(after.windows <= settled.windows, name + ": windows grew over the later rounds (" +
                                                 NewWindowClasses(windowsBefore, Windows()) + ")");
     Check(after.threads <= before.threads, name + ": left threads running (" + std::to_string(before.threads) + " -> " +
-                                               std::to_string(after.threads) + ")");
+                                               std::to_string(after.threads) + ":" + starts + ")");
     // Handles and GDI and USER objects may be kept by Windows once a DLL has used something (Winsock, a font, a theme,
     // a COM class): what counts is growth over the rounds after the first two (two handles of slack for what Windows
     // opens on its own time; one leaked in each round is four).
