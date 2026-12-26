@@ -85,6 +85,7 @@ def detached_pane(t, pid, problems):
         if not wait_until(lambda: not user32.IsWindow(detached[0]), 6.0):
             problems.append('the detached pane did not merge back')
         time.sleep(0.5)
+        t.give_back_foreground()
         palette(t, 'Close Active Pane', 0.8)
     else:
         problems.append('no window for the detached pane')
@@ -111,6 +112,7 @@ CHOSEN = [PARTS[n] for n in CHOSEN_NAMES] if CHOSEN_NAMES else list(PARTS.values
 def round_of(t, pid, problems):
     for part in CHOSEN:
         part(t, pid, problems)
+        t.give_back_foreground()  # Windows can put Termi-nous in front as a window of its own goes
 
 
 def main():
