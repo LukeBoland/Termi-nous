@@ -174,6 +174,14 @@ Fn Slot(IUnknown* object, size_t slot) {
     return reinterpret_cast<Fn>((*reinterpret_cast<void***>(object))[slot]);
 }
 
+// The handlers WebView2 still holds. It can keep one past its pane, such as one closed while WebView2 was starting, and
+// calls it later.
+std::atomic<int> g_handlers{0};
+struct Counted {
+    Counted() { ++g_handlers; }
+    ~Counted() { --g_handlers; }
+};
+
 class CertificateErrorHandler final : public ICoreWebView2ServerCertificateErrorDetectedEventHandler {
 public:
     CertificateErrorHandler(std::shared_ptr<std::atomic<bool>> alive, std::function<bool(const std::string&)> accept)
@@ -210,6 +218,7 @@ public:
 
 private:
     std::atomic<ULONG> refs_{1};
+    Counted counted_;
     std::shared_ptr<std::atomic<bool>> alive_;
     std::function<bool(const std::string&)> accept_;
 };
@@ -270,6 +279,7 @@ public:
 
 private:
     std::atomic<ULONG> refs_{1};
+    Counted counted_;
     GUID iid_;
     std::shared_ptr<std::atomic<bool>> alive_;
     std::function<void(Args...)> cb_;
@@ -354,6 +364,7 @@ public:
 
 private:
     std::atomic<ULONG> refs_{1};
+    Counted counted_;
     std::shared_ptr<std::atomic<bool>> alive_;
     std::function<void(HRESULT, ICoreWebView2Environment*)> cb_;
 };
@@ -387,6 +398,7 @@ public:
 
 private:
     std::atomic<ULONG> refs_{1};
+    Counted counted_;
     std::shared_ptr<std::atomic<bool>> alive_;
     std::function<void(HRESULT, ICoreWebView2Controller*)> cb_;
 };
@@ -517,7 +529,9 @@ struct WebConsoleView::WebViewState {
             env = nullptr;
         }
         if (dll) {
-            FreeLibrary(dll);
+            // As Microsoft's own loader does: only once nothing of it is at work, such as a start still under way.
+            const auto done = reinterpret_cast<HRESULT(STDAPICALLTYPE*)()>(GetProcAddress(dll, "DllCanUnloadNow"));
+            if (done && done() == S_OK) FreeLibrary(dll);
             dll = nullptr;
         }
         if (comOwned) {
@@ -543,6 +557,10 @@ void WebConsoleView::UnregisterWindowClass() {
     HINSTANCE mod = ThisModule();
     UnregisterClassW(kClass, mod);
     UnregisterClassW(kHostClass, mod);
+    // The plugin's code stays while WebView2 can still call it.
+    if (g_handlers)
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                           reinterpret_cast<LPCWSTR>(&ThisModule), &mod);
 }
 
 bool WebConsoleView::Start(HWND owner, std::string& error) {
@@ -617,6 +635,7 @@ void WebConsoleView::Reload() {
         wv_->webview->Reload();
     } else if (webViewFailed_) {
         webViewFailed_ = false;
+        wv_->ReleaseAll();  // what the start that failed had got
         StartWebView();
     }
 }

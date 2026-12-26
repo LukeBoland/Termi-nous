@@ -484,7 +484,7 @@ void VncView::Key(UINT msg, WPARAM vk, LPARAM lParam) {
     if (keysym == 0) {
         // A character key: the character it makes with Shift (and Caps Lock) as they are, Ctrl and Alt left out, so
         // that Ctrl+C is Control and "c". With Ctrl and Alt both down (AltGr), the character AltGr makes, if any.
-        BYTE state[256];
+        BYTE state[256] = {};
         GetKeyboardState(state);
         const HKL layout = GetKeyboardLayout(0);
         wchar_t chars[4] = {};
@@ -629,9 +629,14 @@ LRESULT VncView::OnMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             bool remember = false;
             // Owned by Termi-nous's window, not this one's top level: until the pane has taken this window in, that
             // is this (hidden) window itself, and closing the box would then leave nothing active.
+            const HWND me = hwnd_;
             HWND owner = owner_ && IsWindow(owner_) ? owner_ : GetAncestor(hwnd_, GA_ROOT);
             const bool given = askPassword_ && askPassword_(owner, connection_.host + ":" + std::to_string(connection_.port),
                                                             retry, password, remember);
+            if (!IsWindow(me)) {  // the pane was closed while it asked, and this went with it
+                SecureZeroMemory(password.data(), password.size());
+                return 0;
+            }
             {
                 std::lock_guard<std::mutex> hold(lock_);
                 passwordGiven_ = given;

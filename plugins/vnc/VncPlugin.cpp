@@ -202,8 +202,10 @@ int OpenSession(const char* profileId, const char* variant, int, int, const TnSe
         return Start(VncAddress(host, port), host, port, false, "", io, out, error, errorSize);
     }
     for (const VncHost& h : g_hosts)
-        if (id == "host:" + h.name)
-            return Start(h.name, h.host, h.port, h.viewOnly, h.passwordFrom, io, out, error, errorSize);
+        if (id == "host:" + h.name) {
+            const VncHost host = h;  // the list can be read again while a password is asked for
+            return Start(host.name, host.host, host.port, host.viewOnly, host.passwordFrom, io, out, error, errorSize);
+        }
     plugin::CopyOut("That VNC host is no longer saved.", error, errorSize);
     return 0;
 }
