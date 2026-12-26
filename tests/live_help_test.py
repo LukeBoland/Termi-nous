@@ -100,6 +100,7 @@ def test_boxes():
         for box, _ in boxes:
             time.sleep(1.0)  # drawn, for its picture
             shot_window('help_box', box)
+            t.check(user32.GetDpiForWindow(box) == user32.GetDpiForSystem(), 'the box is scaled whole, with no grey band')
             t.check(click_button(box, 'Help'), 'the box has a Help button')
             helped(t, 'the box', 'Telnet', 'Each host', 'help_telnet')
             t.check(t.proc.poll() is None, 'Termi-nous still runs')

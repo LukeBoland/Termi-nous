@@ -465,6 +465,8 @@ void FillText() {
     SendMessageW(g_text_, EM_SETTARGETDEVICE, 0, g_parsed.format == Format::Markdown ? 0 : 1);
     SETTEXTEX set{ST_DEFAULT, CP_UTF8};
     SendMessageW(g_text_, EM_SETTEXTEX, reinterpret_cast<WPARAM>(&set), reinterpret_cast<LPARAM>(text.c_str()));
+    // The control draws at the scaling Windows started with, whatever that of the monitor it is on. After the text, which resets it.
+    SendMessageW(g_text_, EM_SETZOOM, std::max<UINT>(96, GetDpiForWindow(g_panel)), static_cast<LPARAM>(GetDpiForSystem()));
     MarkMatches();
     if (!g_matches) {
         CHARRANGE top{0, 0};

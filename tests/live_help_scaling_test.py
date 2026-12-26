@@ -1,5 +1,6 @@
 # Live test of the Help buttons on errors on a monitor scaled to 150% (see live_help_test.py, whose tests it runs):
-# the banner's button, those of boxes and windows, and the help window at its section, with pictures to look at.
+# the banner's button, those of boxes and windows, the help window at its section, and the Output Inspector's text, with
+# pictures to look at.
 #
 # It changes the scaling of the monitor the panel is on (DISPLAY1), as Settings > Display does, and puts it back
 # afterwards, whatever happens. Other windows on that monitor change size meanwhile. Nothing is changed with --restore,
@@ -16,7 +17,8 @@ from ctypes import wintypes
 ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 
 import live_help_test as tests
-from live_dialogs import Remote, wait_until
+from live_dialogs import Remote, shot_window, wait_until
+from live_inspector_text_test import child, choose, panel_of
 from live_harness import Live, pane, user32
 
 user32.WindowFromPoint.argtypes = [wintypes.POINT]
@@ -58,6 +60,25 @@ def scale_to(percent):
     print('%s is at %d%%' % (MONITOR, scaling()[0]), flush=True)
 
 
+def text_scaled(t, rich, what):
+    with Remote(t.proc.pid, 8) as mem:
+        user32.SendMessageW(rich, 0x04E0, mem.addr, mem.addr + 4)  # EM_GETZOOM
+        num, den = (ord(mem.read_text(offset, 1) or '\0') for offset in (0, 4))
+    t.check(den and num * user32.GetDpiForSystem() == den * 144, what, '%d/%d' % (num, den))
+
+
+def inspector():
+    with Live(tabs=[pane('Windows PowerShell')], start_wait=6, settings={'shellIntegration': True}) as t:
+        t.run("'# Heading'; ''; 'Some **bold** text.'", wait=2.0)
+        panel = t.press_until(0x49, [0x11, 0x10], lambda: panel_of(t.hwnd))  # Ctrl+Shift+I
+        t.check(bool(panel), 'the Output Inspector opens')
+        if panel:
+            choose(panel, 101, 5)  # as Markdown
+            shot_window('help150_inspector', panel)
+            text_scaled(t, child(panel, cls='RICHEDIT50W'), "the Inspector's text is at 150%")
+    return t.failures
+
+
 def panel_and_help():
     """The help window opened on the scaled monitor itself, from the banner."""
     settings = {'telnetHosts': [{'name': 'tn-live', 'host': '127.0.0.1', 'port': tests.closed_port()}]}
@@ -94,10 +115,7 @@ def panel_and_help():
             h = wait_until(tests.help_window, 6.0)
             t.check(bool(h) and user32.GetDpiForWindow(h) == 144, 'the help window is at 150%',
                     str(h and user32.GetDpiForWindow(h)))
-            with Remote(t.proc.pid, 8) as mem:
-                user32.SendMessageW(tests.children(h)[0], 0x04E0, mem.addr, mem.addr + 4)  # EM_GETZOOM
-                num, den = (ord(mem.read_text(offset, 1) or '\0') for offset in (0, 4))
-            t.check(den and num * user32.GetDpiForSystem() == den * 144, 'and its text too', '%d/%d' % (num, den))
+            text_scaled(t, tests.children(h)[0], 'and its text too')
             tests.helped(t, 'the banner', 'Telnet', tests.TROUBLE, 'help150_window')
         t.give_back_foreground()
     return t.failures
@@ -111,7 +129,7 @@ def main():
     failures = 0
     try:
         scale_to(150)
-        failures += panel_and_help()
+        failures += panel_and_help() + inspector()
         for name in sys.argv[1:] or ('boxes', 'rdp', 'windows'):
             print('--- ' + name, flush=True)
             failures += getattr(tests, 'test_' + name)()

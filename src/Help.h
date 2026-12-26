@@ -43,8 +43,16 @@ inline int ErrorBox(HWND owner, const std::wstring& text, const HelpAt& help, co
     box.lpszText = text.c_str();
     box.lpszCaption = title;
     box.dwStyle = flags | (OpenHelpWith() ? MB_HELP : 0);
-    box.lpfnMsgBoxCallback = [](HELPINFO*) { OpenHelp(*current); };
+    box.lpfnMsgBoxCallback = [](HELPINFO*) {
+        const auto ofBox = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        OpenHelp(*current);
+        SetThreadDpiAwarenessContext(ofBox);
+    };
+    // Scaled as a whole by Windows, as MessageBoxW's boxes are. Left to scale itself, this call's box has a stray grey
+    // band under its text on a monitor whose scaling isn't the one Windows started with.
+    const auto callers = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
     const int button = MessageBoxIndirectW(&box);
+    SetThreadDpiAwarenessContext(callers);
     current = before;
     return button;
 }
