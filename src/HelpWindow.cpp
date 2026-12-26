@@ -94,6 +94,8 @@ void Fill() {
     SendMessageW(g_text, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(margin, margin));
     SETTEXTEX set{ST_DEFAULT, CP_UTF8};
     SendMessageW(g_text, EM_SETTEXTEX, reinterpret_cast<WPARAM>(&set), reinterpret_cast<LPARAM>(rich.c_str()));
+    // The control draws at the scaling Windows started with, whatever that of the monitor it is on. After the text, which resets it.
+    SendMessageW(g_text, EM_SETZOOM, static_cast<WPARAM>(dpi), static_cast<LPARAM>(GetDpiForSystem()));
     GoToSection(HelpHeading(document, g_section));
     SendMessageW(g_text, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(g_text, nullptr, TRUE);

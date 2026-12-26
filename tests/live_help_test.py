@@ -98,8 +98,9 @@ def test_boxes():
         boxes = wait_until(lambda: message_boxes(t.proc.pid), 5.0) or []
         t.check(bool(boxes), 'an empty host is refused')
         for box, _ in boxes:
-            t.check(click_button(box, 'Help'), 'the box has a Help button')
+            time.sleep(1.0)  # drawn, for its picture
             shot_window('help_box', box)
+            t.check(click_button(box, 'Help'), 'the box has a Help button')
             helped(t, 'the box', 'Telnet', 'Each host', 'help_telnet')
             t.check(t.proc.poll() is None, 'Termi-nous still runs')
             t.check(user32.IsWindow(box) and user32.IsWindowVisible(box), 'the box is still up')
@@ -296,11 +297,15 @@ def test_update():
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def real_f1(box):
-    """F1 on the real keyboard, as a message box takes no posted one; False if the PC is in use or the box can't be in front."""
+def pc_idle():
     info = LASTINPUTINFO(ctypes.sizeof(LASTINPUTINFO), 0)
     user32.GetLastInputInfo(ctypes.byref(info))
-    idle = kernel32.GetTickCount() - info.dwTime >= 2000
+    return kernel32.GetTickCount() - info.dwTime >= 2000
+
+
+def real_f1(box):
+    """F1 on the real keyboard, as a message box takes no posted one; False if the PC is in use or the box can't be in front."""
+    idle = pc_idle()
     if idle:
         user32.SetForegroundWindow(box)
         time.sleep(0.5)
