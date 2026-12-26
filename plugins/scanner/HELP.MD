@@ -1,6 +1,6 @@
 # Network Scanner: help
 
-How to use each part of the Network Scanner plugin, what to type in its window, and what it is good for. The [readme](README.MD) has the full details.
+How to use each part of the Network Scanner plugin, what to type in its window, and what it is good for. The [reference](../../docs/plugins/scanner.md) has the full details.
 
 **Scan only networks that are yours, or that you have been told you may scan.** Trying many ports looks like an attack to whoever watches the network, and many workplaces and providers forbid it. Nothing is scanned until you choose *Scan*.
 

@@ -1,6 +1,6 @@
 # Remaining Tests
 
-Tests that haven't been done yet, in the running program unless it says otherwise. When one is done, it moves from here to the testing table in [progress.MD](progress.MD); anything built without being tried is added here.
+Tests that haven't been done yet, in the running program unless it says otherwise. When one is done, it moves from here to the testing table in `progress.MD` (kept locally, not in the repository); anything built without being tried is added here.
 
 Live tests may use every monitor and the real keyboard, mouse and clipboard (allowed since 2026-12-04); the clipboard's text is put back afterwards. Each needs only Termi-nous's own test copy running, and restores `settings.json`, `workspace.json` and `known_hosts` afterwards.
 

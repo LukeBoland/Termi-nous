@@ -195,7 +195,7 @@ def refresh(panel):
 def run_dark():
     links_path = os.path.join(FOLDER, 'inspector_links.md')
     big_path = os.path.join(FOLDER, 'inspector_big.md')
-    readmes = sorted(glob.glob(os.path.join(ROOT, 'plugins', '*', 'README.MD')))
+    readmes = sorted(glob.glob(os.path.join(ROOT, 'docs', 'plugins', '*.md')))
     with open(links_path, 'w', newline='\r\n') as f:
         f.write(LINKS)
     with open(big_path, 'w', encoding='utf-8', newline='') as out:
@@ -261,7 +261,7 @@ def run_dark():
             got = get_clipboard() or ''
             t.check('[webpage](https://example.com/w)' in got and '```python' in got, 'Copy Markdown, from the keyboard', ascii(got[:200]))
             # A long real answer: the AI Agents plugin's README.
-            open_text(t, os.path.join(ROOT, 'plugins', 'agents', 'README.MD'))
+            open_text(t, os.path.join(ROOT, 'docs', 'plugins', 'agents.md'))
             took = refresh(panel)
             body = text_of(rich)
             t.check(text_of(status).startswith('Markdown') and 'AI Agents' in body and '```' not in body and '| --- |' not in body,

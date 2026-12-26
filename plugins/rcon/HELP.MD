@@ -1,6 +1,6 @@
 # RCON: help
 
-How to use each part of the RCON plugin, what to type in its settings, and what it is good for. The [readme](README.MD) has the full details.
+How to use each part of the RCON plugin, what to type in its settings, and what it is good for. The [reference](../../docs/plugins/rcon.md) has the full details.
 
 **RCON isn't encrypted.** The password and commands can be read on the way, so reach servers on the internet through a VPN or an SSH tunnel.
 

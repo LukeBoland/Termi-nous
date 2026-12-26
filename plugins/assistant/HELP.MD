@@ -1,6 +1,6 @@
 # AI Assistant: help
 
-How to use each part of the AI Assistant plugin, what to type in its settings, and what it is good for. The [readme](README.MD) has the full details.
+How to use each part of the AI Assistant plugin, what to type in its settings, and what it is good for. The [reference](../../docs/plugins/assistant.md) has the full details.
 
 **What leaves this PC:** what you type, and the session's output if you include it, go to the provider you chose. Secrets are masked by how they look, which can miss some. With a local model, nothing leaves the server you named.
 

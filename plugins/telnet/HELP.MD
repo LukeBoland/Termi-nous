@@ -1,6 +1,6 @@
 # Telnet: help
 
-How to use each part of the Telnet plugin, what to type in its settings, and what it is good for. The [readme](README.MD) has the full details.
+How to use each part of the Telnet plugin, what to type in its settings, and what it is good for. The [reference](../../docs/plugins/telnet.md) has the full details.
 
 **Telnet isn't encrypted.** Anyone on the network path can read what you type, passwords included. Use SSH where the device offers it.
 
@@ -64,7 +64,7 @@ The commands other than *Telnet Hosts...* work on the session in use. None has a
 | *Telnet host X was skipped: ...* | That entry in `settings.json` breaks a rule above. The message says which. |
 | The connection is refused or times out | Check the address and port, that telnet is turned on at the device, and that no firewall is in the way. |
 | *Switch to a telnet session first.* | The command works on a telnet session. Click one, then choose it again. |
-| What you type shows twice, or not at all | The server decides who echoes. See *Limitations* in the [readme](README.MD). |
+| What you type shows twice, or not at all | The server decides who echoes. See *Limitations* in the [reference](../../docs/plugins/telnet.md). |
 | A transfer never starts | Start the other side first, and use the same protocol on both. |
 
 *Open Error Log* in the command palette shows the reasons for recent failures, with their times.

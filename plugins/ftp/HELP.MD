@@ -1,6 +1,6 @@
 # FTP: help
 
-How to use each part of the FTP plugin, what to type in its settings, and what it is good for. The [readme](README.MD) has the full details.
+How to use each part of the FTP plugin, what to type in its settings, and what it is good for. The [reference](../../docs/plugins/ftp.md) has the full details.
 
 ## What it's good for
 

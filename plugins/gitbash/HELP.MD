@@ -1,6 +1,6 @@
 # Git Bash: help
 
-How to use each part of the Git Bash plugin, and what it is good for. The [readme](README.MD) has the full details.
+How to use each part of the Git Bash plugin, and what it is good for. The [reference](../../docs/plugins/gitbash.md) has the full details.
 
 ## What it's good for
 

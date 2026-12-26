@@ -1,0 +1,133 @@
+# Building and development
+
+Termi-nous uses no third-party libraries. Next to the program it ships Microsoft's own build of ConPTY (`conpty.dll` and `OpenConsole.exe`, MIT-licensed, as Windows Terminal uses it; see [third_party/conpty](../third_party/conpty/README.md)), and uses the older one built into Windows if they are missing.
+
+- [Requirements](#requirements)
+- [Building](#building)
+- [Development](#development)
+
+## Requirements
+
+- 64-bit Windows 10 version 1809 or later, or Windows 11. Development and testing are done on Windows 11.
+- To build: Visual Studio 2026, or the Visual Studio Build Tools, with the **Desktop development with C++** workload.
+
+Optional: Git for Windows in Program Files for Git Bash, the OpenSSH client for SSH, and WSL for Linux.
+
+## Building
+
+Prebuilt Windows x64 MSI installers are available on the [GitHub Releases](https://github.com/LukeBoland/Termi-nous/releases) page. To build from source:
+
+### Visual Studio
+
+Open `Termi-nous.sln`, choose `Release | x64` and build. The program is written to `x64\Release\Termi-nous.exe`, and its plugins to `x64\Release\plugins`.
+
+### CMake
+
+From a *Developer Command Prompt for VS*, with CMake 3.21 or later and Ninja (both come with the C++ workload):
+
+```bat
+cmake --preset windows-x64-release
+cmake --build out/build/windows-x64-release
+ctest --test-dir out/build/windows-x64-release --output-on-failure
+```
+
+Use `windows-x64-debug` for a debug build. The plugins are written to `plugins` in the build folder.
+
+#### Memory-safety tests
+
+Three test programs look for buffer overruns, leaks, use after free and null pointers. All of them run with `ctest`:
+
+- `robustness_tests` covers every parser of outside input. That's 26 targets: the terminal, settings and the other files and keys of JSON (connection books, icon packs, Windows Terminal's settings), `~/.ssh/config`, Sixel, telnet, FTP, SFTP, VNC, TFTP, file transfers, AI streams, Markdown, password-manager output, Everything's replies and more ([tests/fuzz_targets.h](../tests/fuzz_targets.h)). Each target gets:
+  - no input;
+  - every single byte;
+  - every prefix of its sample inputs, and each byte set to 0x00 and 0xFF;
+  - megabyte inputs;
+  - 2000 mutations (set `TN_FUZZ_ITERATIONS` for more).
+
+  In a Debug build the CRT heap is checked after each target for overruns and leaks. A failed assertion prints the input and saves it to `robustness-failure.bin`. Rerun it with `robustness_tests --input <target> <file>`.
+- `plugin_contract_tests` loads and unloads every plugin six times against a stand-in host. It calls every function with:
+  - null, empty, unknown, invalid UTF-8 and 70,000-character strings;
+  - error buffers of 0 to 7 bytes, with guard bytes after them.
+
+  It checks for crashes, writes past the buffer, a missing NUL, heap leaks, and windows whose procedure is in the unloaded DLL. It also checks for threads left running, and for growth in handles, GDI objects and USER objects. Telnet sessions are opened against a local server that floods them with output. They are closed while connecting and while output is arriving, and some are left open for Unload to close. No callback may arrive after a session is closed. Termi-nous's own side of the API is called the same way, through a probe plugin.
+- `plugin_contract_tests --self-test` shows that each check works. It runs the probe plugin with seven deliberate faults (`TN_PROBE_FAULT`) and expects each one to be reported.
+
+Build with AddressSanitizer to catch any out-of-bounds read or write, on the heap or the stack, and any use after free:
+
+```bat
+cmake --preset windows-x64-asan
+cmake --build out/build/windows-x64-asan --target robustness_tests plugin_contract_tests core_tests
+ctest --test-dir out/build/windows-x64-asan --output-on-failure
+```
+
+To fuzz with libFuzzer, configure with `-DTERMINOUS_FUZZ=ON` and build `fuzz_targets`. Choose a target with `TN_FUZZ_TARGET`, for example `set TN_FUZZ_TARGET=terminal` and then `fuzz_targets corpus\terminal -max_total_time=600`.
+
+The program's own windows are checked live by `python tests\live_window_leaks_test.py [rounds] [parts]`. It opens and closes tabs, split panes, the settings dialog, the palette and find overlay, and detached panes and tabs, 15 rounds by default. The program's GDI objects, USER objects, kernel handles and top-level windows must not grow. When handles grow, it names the types and named objects there are more of ([tests/handle_types.py](../tests/handle_types.py)). Handles that NVIDIA's capture module (`nvspcap64.dll`) opens for each Direct3D device and never closes aren't counted. `python tests\live_ssh_flood_test.py [rounds]` does the same for SSH sessions: a local server floods every shell, and a duplicated SSH pane is closed while connecting, as the flood begins and after seconds of it. Each pane's `ssh.exe` must end and the server must see it go.
+
+`Termi-nous.exe` runs portably from wherever you put it, with its `plugins` folder beside it. To package a release build as a Windows Installer (`.msi`) with WiX (.NET tool v4/v5 and `WixToolset.UI.wixext` installed):
+
+```bat
+cmake --preset windows-x64-release
+cmake --build out/build/windows-x64-release
+cpack --config out/build/windows-x64-release/CPackConfig.cmake -G WIX -B out/packages
+```
+
+## Development
+
+| File | Contents |
+|---|---|
+| `src/Terminal` | Terminal emulator (portable) |
+| `src/Json`, `src/Utf.h` | JSON with comments, text encoding (portable) |
+| `src/Config`, `src/Timezone` | Settings, profiles, shortcuts, finding shells, and per-server remote timezone clock formatting |
+| `src/FindFiles`, `src/FileSearch`, `src/ShellPaths` | The Find Files window, Windows Search and the folder scan, and paths as each shell wants them |
+| `src/Workspace` | Tabs, sections, split panes, saving the workspace |
+| `src/Session`, `src/PacedWriter` | Panes, and shells in a pseudoconsole |
+| `src/Elevated` | Administrator shells and their helper |
+| `src/KeyHook` | Shortcuts that other programs hold |
+| `src/Renderer` | Drawing with Direct2D and DirectWrite (including cached tab bar icons) |
+| `src/AppWindow`, `src/TabBar`, `src/DetachedWindow` | The terminal window, drop-down tab bar, hotkeys, and standalone detached tab/pane windows |
+| `src/SettingsDialog`, `src/DialogKit.h`, `src/PluginIcons.h`, `src/icons/` | Unified scrollable Settings & About dialog, dialog helpers, and multi-resolution `.ico` assets |
+| `src/Theme`, `src/IconPack`, `src/Accessibility` | UI chrome palettes (`dark`/`light`/`highContrast`), background pictures, scheme import/export, icon packs, and Windows UI Automation screen reader support |
+| `src/SecretVault`, `src/SecretVaultDialog`, `src/AuditLog`, `src/ConnectionBook` | Built-in Credential Manager Secret Vault (`vault:<name>`), structured `audit.jsonl` logging, and shared JSONC connection books |
+| `src/HostLookup` | The host lookup list: computers shared by the plugins, joined with their own lists and split again on saving |
+| `src/Plugins`, `src/PluginHost` | Loading plugins, and what Termi-nous does for them |
+| `include/TermiNousPlugin.h` | The plugin interface (API v13) |
+| `plugins/PluginKit.h` | C++ helpers for plugins |
+| `plugins/agents` | AI agents: finding them, natively and in WSL, and choosing a folder; Ollama's and llama.cpp's local models |
+| `plugins/cloud` | Cloud & VMs: Hyper-V VMs, AWS SSM, Azure Bastion / Azure CLI, GCP IAP discovery, named scopes and saved cloud hosts |
+| `plugins/containers` | Docker and Podman containers |
+| `plugins/inspector` | The Output Inspector: reading JSON, YAML, CSV, column tables and Markdown (`Structured`), and its panel |
+| `plugins/dosbox` | DOSBox: finding it, games, and its command line |
+| `plugins/FolderKit` | Folders for plugins: a terminal's folder as a Windows one, and recent folders |
+| `tests/fake_dosbox.cpp` | A stand-in for DOSBox, for testing the plugin where DOSBox isn't installed |
+| `tests/xfer_peer.cpp` | A telnet server on loopback that sends and receives files, for testing transfers without a device |
+| `plugins/everything` | Searching with Everything (its IPC), answering Find Files through `SearchFiles` |
+| `plugins/gitbash` | Git Bash |
+| `plugins/webconsoles` | Web Consoles: saved web pages in WebView2 panes, and which untrusted certificates are accepted (local network, or a page's opt-in) |
+| `plugins/scanner` | The Network Scanner: reading ranges and ports, the scan, its window, and adding hosts |
+| `plugins/rcon` | RCON: Source/Minecraft/Factorio/CS2/Ark game server RCON protocol, sessions, and server manager |
+| `plugins/vault` | Password managers: reading and saving across Credential Manager, 1Password, Bitwarden, KeePassXC, Dashlane and Keeper |
+| `plugins/serial` | Serial ports: finding them, configurations, sessions and their window |
+| `plugins/ssh` | SSH hosts, keys and `known_hosts`, tunnels, SFTP, the files sidebar, and PR diff selective upload (`PrSync`) |
+| `plugins/telnet` | Telnet protocol, sessions and hosts |
+| `plugins/ftp` | The FTP client (TLS through SChannel) and its window |
+| `plugins/tftp` | The TFTP server and its window |
+| `plugins/assistant` | AI Assistant: secrets masked, Claude's, Gemini's and local models' requests and streamed answers, HTTP(S), and the panel |
+| `plugins/vnc` | VNC: the RFB protocol (sign-in, screen updates including ZRLE, keys), zlib decompression, hosts and addresses, and the session's window |
+| `plugins/rdp` | Remote Desktop: hosts and addresses, and the Remote Desktop control hosted in a window of its own, shown in the pane |
+| `plugins/transfer` | XMODEM, YMODEM and ZMODEM, running a transfer over a line, and the commands the Serial and Telnet plugins share |
+| `tools/powertoys-run` | The PowerToys Run plugin (C#, .NET 10): reading `launchers.json`, searching it, and starting Termi-nous with `--profile` or `--workspace`; `install.py` builds and installs it |
+| `src/Help.h`, `src/HelpWindow.cpp`, `HELP.MD` | The Help button on errors, the window it opens, and Termi-nous' own help file (each plugin's is `plugins/<id>/HELP.MD`) |
+| `tests/core_tests.cpp` | Unit tests |
+| `tests/robustness_tests.cpp`, `tests/fuzz_targets.h` | Every input parser given edge cases and seeded mutations, with heap checks (and libFuzzer's entry, `tests/fuzz_main.cpp`) |
+| `tests/plugin_contract_tests.cpp`, `tests/probe_plugin.cpp` | The plugin API on both sides: null pointers, guarded buffers, leaks, sessions closed under load, and a self-test with deliberate faults |
+
+Setting `TN_DEBUG_LOG` to a file name makes Termi-nous write to it what it does with windows shown in panes.
+
+The tests cover the emulator, settings, sections, shortcuts, the workspace, and the plugins' workings: SSH hosts and tunnels, SFTP, telnet, serial configurations and TFTP. Each plugin's workings are also built as a static library for them. On Windows they also run real shells, telnet connections and a TFTP server on the local machine. A test-only CMake build is meant to work on other systems:
+
+```sh
+cmake -B build -DTERMINOUS_TESTS_ONLY=ON
+cmake --build build
+ctest --test-dir build
+```

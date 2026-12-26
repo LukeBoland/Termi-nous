@@ -1,6 +1,6 @@
 # Termi-nous: help
 
-This is what the *Help* button opens for errors from Termi-nous itself. Each plugin has a help file of its own. The [README](readme.MD) describes everything Termi-nous does.
+This is what the *Help* button opens for errors from Termi-nous itself. Each plugin has a help file of its own. The [readme](readme.MD) introduces Termi-nous and lists the rest of its documentation.
 
 ## If something goes wrong
 

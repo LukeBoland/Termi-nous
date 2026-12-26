@@ -1,6 +1,6 @@
 # TFTP Server: help
 
-How to use each part of the TFTP Server plugin, what to type in its settings, and what it is good for. The [readme](README.MD) has the full details.
+How to use each part of the TFTP Server plugin, what to type in its settings, and what it is good for. The [reference](../../docs/plugins/tftp.md) has the full details.
 
 **TFTP has no passwords.** Anyone who can reach the server can read the folder, and add to it while uploads are allowed. Serve a folder made for the purpose, and stop the server when you have finished.
 

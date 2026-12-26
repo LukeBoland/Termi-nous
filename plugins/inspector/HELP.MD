@@ -1,6 +1,6 @@
 # Output Inspector: help
 
-How to use each part of the Output Inspector plugin, what it reads and doesn't, and what it is good for. The [readme](README.MD) has the full details.
+How to use each part of the Output Inspector plugin, what it reads and doesn't, and what it is good for. The [reference](../../docs/plugins/inspector.md) has the full details.
 
 ## What it's good for
 
@@ -48,7 +48,7 @@ It has none in `settings.json`: it follows Termi-nous's theme. Its shortcuts can
 |---|---|
 | *Nothing in ... reads as JSON, YAML, ...* | Select just the data, without the prompt, or choose the format yourself. |
 | Only the end of a long answer | The rest has scrolled away. Choose *Whole session*, or run the command again. |
-| It reads the screen, not the command's output | The shell doesn't mark its commands. Turn on shell integration (see the main [readme](../../readme.MD)). |
+| It reads the screen, not the command's output | The shell doesn't mark its commands. Turn on shell integration (see [Shell integration](../../docs/using.md#shell-integration-and-folding-output)). |
 | Long lines come out broken | The program cut them to the window's width. Ask it for JSON, or widen the window. |
 | *There is no session to inspect.* | Open one first. |
 

@@ -1,6 +1,6 @@
 # Everything Search: help
 
-How to use the Everything Search plugin, what to type in its setting, and what it is good for. The [readme](README.MD) has the full details.
+How to use the Everything Search plugin, what to type in its setting, and what it is good for. The [reference](../../docs/plugins/everything.md) has the full details.
 
 ## What it's good for
 

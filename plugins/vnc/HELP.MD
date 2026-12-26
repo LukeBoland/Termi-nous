@@ -1,6 +1,6 @@
 # VNC: help
 
-How to use each part of the VNC plugin, what to type in its settings, and what it is good for. The [readme](README.MD) has the full details.
+How to use each part of the VNC plugin, what to type in its settings, and what it is good for. The [reference](../../docs/plugins/vnc.md) has the full details.
 
 **A VNC session isn't encrypted.** Outside a network you trust, go through an SSH tunnel to the VNC port and connect to `localhost`.
 

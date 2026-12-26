@@ -102,7 +102,7 @@ void Fill() {
 }
 
 // A link's address is in the field before its text, hidden: HYPERLINK "address". A file next to the help file in the
-// source, such as a plugin's README.MD, isn't installed: it is opened on GitHub.
+// source, such as a plugin's page in docs, isn't installed: it is opened on GitHub.
 void OpenLink(const CHARRANGE& link) {
     const std::wstring text = TextOf(std::max<LONG>(0, link.cpMin - 2048), link.cpMax);
     const std::wstring field = L"HYPERLINK \"";

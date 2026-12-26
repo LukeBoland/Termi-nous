@@ -342,7 +342,7 @@ def test_prompt():
 
 
 def test_link():
-    """The last section's "readme" link, clicked: the browser shows the plugin's README on GitHub."""
+    """The last section's "reference" link, clicked: the browser shows the plugin's page on GitHub."""
     def titles():
         out = []
         each = user32.EnumWindows.argtypes[0](
@@ -359,22 +359,22 @@ def test_link():
                 buf = ctypes.create_string_buffer(8)
                 kernel32.ReadProcessMemory(mem.proc, ctypes.c_void_p(mem.addr + offset), buf, ctypes.c_size_t(8), None)
                 return struct.unpack('<ii', buf.raw)
-            mem.write(ctypes.create_unicode_buffer('readme'), 64)
-            at, found = 0, None  # the last "readme"
+            mem.write(ctypes.create_unicode_buffer('reference'), 64)
+            at, found = 0, None  # the last "reference"
             while True:
                 mem.write(ctypes.create_string_buffer(struct.pack('<iiQii', at, -1, mem.addr + 64, 0, 0), 24))  # FINDTEXTEXW
                 if user32.SendMessageW(edit, 0x047C, 1, mem.addr) < 0:  # EM_FINDTEXTEXW, FR_DOWN
                     break
                 found = pair(16)
                 at = found[1]
-            t.check(bool(found), 'the help has a link to the readme')
+            t.check(bool(found), 'the help has a link to the reference')
             user32.SendMessageW(edit, 0x00D6, mem.addr, found[0] + 2)  # EM_POSFROMCHAR
             x, y = pair(0)
         where = (y + 6) << 16 | (x + 2)
         for message, keys in ((0x0200, 0), (0x0201, 1), (0x0202, 0)):
             user32.PostMessageW(edit, message, keys, where)
-        got = wait_until(lambda: [n for n in titles() if 'Termi-nous/plugins/telnet/README.MD' in n], 20.0)
-        t.check(bool(got), 'the browser opened the plugin\'s README on GitHub', repr([n for n in titles() if 'GitHub' in n or 'github' in n]))
+        got = wait_until(lambda: [n for n in titles() if 'Termi-nous/docs/plugins/telnet.md' in n], 20.0)
+        t.check(bool(got), 'the browser opened the plugin\'s page on GitHub', repr([n for n in titles() if 'GitHub' in n or 'github' in n]))
         user32.PostMessageW(edit, WM_KEYDOWN, VK_ESCAPE, 0)
     return t.failures
 
