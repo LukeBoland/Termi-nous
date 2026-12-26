@@ -8583,6 +8583,8 @@ static void TestSettingsRepositorySecrets() {
         "assistant": {"maxTokens": 4096},
         "networkMap": {"communityFrom": "vault:snmp"},
         "triggers": [{"pattern": "[Pp]assword:"}],
+        "passwordManagers": {"keepassDatabases": ["C:\\Me\\Passwords.kdbx", {"database": "D:\\Lab.kdbx", "keyFile": "D:\\Lab.keyx", "yubikey": "2:12345678", "noPassword": true}],
+                             "keeperConfig": "C:\\Me\\.keeper\\config.json"},
         "webConsoles": [{"url": "https://192.0.2.2/login?next=/"}], /* nothing here */
     })JSON";
     CHECK(found(fine).empty());
@@ -8597,6 +8599,7 @@ static void TestSettingsRepositorySecrets() {
         {R"({"x": {"passwords": ["hunter2"]}})", "x.passwords[0] (line 1)"},
         {R"({"x": {"credentials": {"value": "hunter2"}}})", "x.credentials.value (line 1)"},
         {R"({"passwordFrom": "hunter2"})", "passwordFrom (line 1)"},
+        {R"({"passwordManagers": {"password": "hunter2"}})", "passwordManagers.password (line 1)"},
         {R"({"password": "hunter2", "password": "vault:a"})", "password (line 1)"},  // Json keeps only the last
         {R"({"pass\u0077ord": "hunter2"})", "password (line 1)"},
         {R"({"commands": [{"command": "tool --password hunter2"}]})", "commands[0].command (line 1)"},

@@ -93,6 +93,7 @@ bool LooksSecret(const std::string& text) {
 bool IsSecretName(const std::string& name, bool environment) {
     if (IsSecretKeyName(name)) return true;
     const std::string n = Lower(name);
+    if (n == "passwordmanagers") return false;  // the paths of their databases; what is under it is looked at by its own name
     for (const char* word : {"password", "passwd", "passphrase", "pwd", "secret", "token", "apikey", "api_key", "api-key", "accesskey",
                              "access_key", "access-key", "privatekey", "private_key", "private-key", "credential", "community"})
         if (n.find(word) != std::string::npos) return true;
