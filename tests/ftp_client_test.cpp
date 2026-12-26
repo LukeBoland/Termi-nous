@@ -105,8 +105,20 @@ int main(int argc, char** argv) {
         none.port = ntohs(at.sin_port);
         CHECK_E(!client.Connect(none, "tn-ftp-pass", error) && error.find("doesn't offer TLS") != std::string::npos,
                 mode + "a server that refuses TLS and hangs up: said, and no crash");
-        closesocket(listener);
         refuses.join();
+        // A server whose first reply has no end: given up, not kept until memory runs out.
+        std::thread endless([listener] {
+            const SOCKET s = accept(listener, nullptr, nullptr);
+            std::string lines = "220-hello\r\n";
+            while (lines.size() < 60000) lines += "220-and more\r\n";
+            for (int i = 0; i < 2000 && send(s, lines.data(), static_cast<int>(lines.size()), 0) > 0; ++i) {
+            }
+            closesocket(s);
+        });
+        CHECK_E(!client.Connect(none, "tn-ftp-pass", error) && error.find("too long") != std::string::npos,
+                mode + "a server whose reply never ends: given up");
+        endless.join();
+        closesocket(listener);
         // A certificate Windows doesn't trust (made for the test), then trusted by its fingerprint.
         CHECK_E(!client.Connect(site, "tn-ftp-pass", error) && client.failure() == Failure::kUntrustedCertificate &&
                   client.fingerprint().size() == 95, mode + "an untrusted certificate stops it, with its fingerprint");
