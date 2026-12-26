@@ -35,9 +35,9 @@ std::string RedactSecrets(const std::string& text, int* count) {
         R"(|glpat-[A-Za-z0-9_\-]{20,}|(AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_\-]{35}|xox[abprs]-[A-Za-z0-9\-]{10,})"
         R"(|(sk|rk)_(live|test)_[A-Za-z0-9]{16,}|eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}))",
         ecma);
-    static const regex authorization(R"(((?:authorization|proxy-authorization)\s*[:=]\s*(?:bearer|basic|token|digest)?\s*)[^\s"',;]+)", icase);
+    static const regex authorization(R"(((?:authorization|proxy-authorization)\s*[:=]\s*(?:(?:bearer|basic|token|digest)\s+)?)[^\s"',;]+)", icase);
     static const regex bearer(R"((\bbearer\s+)[A-Za-z0-9._~+/=\-]{12,})", icase);
-    static const regex urlPassword(R"(([a-z0-9+.\-]://[^\s:/@]+:)[^\s@/]+@)", icase);
+    static const regex urlPassword(R"(([a-z0-9+.\-]://[^\s:/@]*:)[^\s@/]+@)", icase);
     static const regex option(R"((--?(?:password|passwd|pass|token|secret|api-?key|access-?key|client-?secret)(?:=|\s+))(?!\[REDACTED\])("[^"\n]*"|'[^'\n]*'|[^\s"']+))", icase);
     // What comes before the word, such as DB_ (or a URL's scheme, above), isn't matched: looking for it would make a long unbroken run of letters
     // (such as base64) take time that grows with its square, until the search gives up by throwing.

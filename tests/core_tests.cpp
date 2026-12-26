@@ -4687,7 +4687,11 @@ static void TestInspectorText() {
         (void)md::Parse(open + "a" + close);
         (void)md::Parse(std::string(20000, '<') + std::string(20000, '&'));
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+#ifdef __SANITIZE_ADDRESS__
+        CHECK(ms < 60000);  // about 7 s
+#else
         CHECK(ms < 5000);
+#endif
     }
     CHECK(md::Language("Python {.x}") == "python" && md::Language("").empty());
 
@@ -8642,6 +8646,10 @@ static void TestSettingsRepositorySecrets() {
         "passwordManagers": {"keepassDatabases": ["C:\\Me\\Passwords.kdbx", {"database": "D:\\Lab.kdbx", "keyFile": "D:\\Lab.keyx", "yubikey": "2:12345678", "noPassword": true}],
                              "keeperConfig": "C:\\Me\\.keeper\\config.json"},
         "webConsoles": [{"url": "https://192.0.2.2/login?next=/"}], /* nothing here */
+        "commands": [{"command": "mytool --token vault:deploy_token"}, {"command": "mytool --password \"\""}, {"command": "mysql -u root -p mydb"},
+                     {"command": "git -c credential.helper=manager fetch"}, {"command": "for /f \"tokens=1,2\" %a in (list.txt) do echo %a"}],
+        "aiAgents": {"flags": {"claude": "--max-tokens=4096"}},
+        "sshHosts": [{"options": ["GSSAPIDelegateCredentials=no"], "environment": {"PWD": "/work", "OLDPWD": "/", "SSH_PUBLIC_KEY": "~/.ssh/id.pub", "BYPASS": "1"}}],
     })JSON";
     CHECK(found(fine).empty());
     if (!found(fine).empty()) std::printf("found: %s\n", found(fine).c_str());
@@ -8665,6 +8673,14 @@ static void TestSettingsRepositorySecrets() {
         {R"({"commands": [{"command": "curl -u me:hunter2 https://example.com"}]})", "commands[0].command (line 1)"},
         {R"({"commands": [{"command": "wfreerdp /v:a /p:hunter2"}]})", "commands[0].command (line 1)"},
         {R"({"url": "https://me:hunter2@example.com"})", "url (line 1)"},
+        {R"({"environment": {"REDIS_URL": "redis://:hunter2@192.0.2.5:6379/0"}})", "environment.REDIS_URL (line 1)"},
+        {R"({"environment": {"SSHPASS": "hunter2"}})", "environment.SSHPASS (line 1)"},
+        {R"({"environment": {"AUTHORIZATION": "Basic aHVudGVyMg=="}})", "environment.AUTHORIZATION (line 1)"},
+        {R"({"commands": [{"command": "SSHPASS=hunter2 sshpass -e ssh a"}]})", "commands[0].command (line 1)"},
+        {R"({"commands": [{"command": "mysql -phunter2 mydb"}]})", "commands[0].command (line 1)"},
+        {R"({"commands": [{"command": "mysql -u root -p'hunter2' mydb"}]})", "commands[0].command (line 1)"},
+        {R"({"commands": [{"command": "curl -u :hunter2 https://example.com"}]})", "commands[0].command (line 1)"},
+        {R"({"commands": [{"command": "git -c credential.helper=manager -c http.extraHeader='Authorization: Basic aHVudGVyMg==' fetch"}]})", "commands[0].command (line 1)"},
         {R"({"url": "https://cred:hunter2@example.com"})", "url (line 1)"},
         {R"({"note": "ghp_0123456789abcdefghijABCDEFGHIJ012345"})", "note (line 1)"},
         {R"({"note": "-----BEGIN OPENSSH PRIVATE KEY-----\nhunter2"})", "note (line 1)"},
@@ -8679,6 +8695,11 @@ static void TestSettingsRepositorySecrets() {
             std::printf("in %s\n  found: %s\n", text, found(text).c_str());
             CHECK(false);
         }
+    // Long runs of spaces: in time that doesn't grow with their square, and not taken for a secret.
+    const std::string spaces(20000, ' ');
+    CHECK(found("{\"a\": \"PasswordAuthentication" + spaces + "x\"}").empty());
+    CHECK(found("{\"a\": \"authorization:" + spaces + "\"}").empty());
+    CHECK(RedactSecrets("Authorization: Basic aHVudGVyMg==") == "Authorization: Basic [REDACTED]" && RedactSecrets("authorization=hunter2") == "authorization=[REDACTED]");
 }
 
 // What comes out of a repository: what is refused, and what the user is told of it.

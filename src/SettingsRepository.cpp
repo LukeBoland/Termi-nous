@@ -64,26 +64,29 @@ std::vector<std::string> Split(const std::string& s, char at) {
 bool LooksSecret(const std::string& text) {
     using std::regex;
     constexpr auto icase = regex::ECMAScript | regex::icase;
-    // Neither is a secret, though RedactSecrets would mask it: a reference to a saved one (or nothing at all), and
-    // ssh's options about passwords.
+    // None is a secret, though RedactSecrets would mask it: a reference to a saved one (or nothing at all), ssh's options
+    // about passwords, a number of tokens, and git's credential helper.
     static const regex reference(
         R"((^|[\s=(:\[,{])(["'](?:vault|cred|op|bw|dashlane|keeper|keepass):[^"'\n]*["']|(?:vault|cred|op|bw|dashlane|keeper|keepass):[^"'\s,;@]+(?=[\s,;)}\]]|$)|""|''))",
         icase);
-    static const regex sshOption(R"(\b(?:PasswordAuthentication|NumberOfPasswordPrompts)\s*[=\s]\s*(?:yes|no|\d{1,2})(?=["'\s,;]|$))", icase);
+    static const regex harmless(
+        R"(\b(?:(?:PasswordAuthentication|NumberOfPasswordPrompts|GSSAPIDelegateCredentials)(?:\s{0,4}=\s{0,4}|\s{1,4})(?:yes|no|\d{1,2}))"
+        R"(|tokens(?:=|\s{1,4})[\d,*\-]{1,9}|credential\.helper(?:=|\s{1,4})[\w\-]{1,40})(?=["'\s,;]|$))",
+        icase);
     // Passwords that programs take in ways RedactSecrets doesn't know, and names such as DB_PASS.
     static const regex others(
         R"((?:sshpass\s+-p|\s-pw\s)\s*[^\s<])"
-        R"(|\b(?:mysql|mariadb)\w{0,16}\s[^\n]{0,500}\s-p[^\s"'])"
-        R"(|\bcurl\S{0,8}\s[^\n]{0,500}(?:-u|--user)[\s=]*["']?[^\s:"']{1,200}:[^\s"'])"
+        R"(|\b(?:mysql|mariadb)\w{0,16}\s(?:[^\n]{0,500}\s)?-p(?:[^\s"']|'[^'\n]|"[^"\s,}\]]))"
+        R"(|\bcurl\S{0,8}\s[^\n]{0,500}(?:-u|--user)[\s=]*["']?[^\s:"']{0,200}:[^\s"'])"
         R"(|(?:^|[\s"'])/(?:p|pass):[^\s"'])"
-        R"(|\b(?:\w{1,64}_)?(?:pass|passphrase|passcode)["']?\s*[:=]\s*["']?[^\s<,;"'{}\]])"
+        R"(|\b(?:\w{1,64}_|ssh|pg|db)?(?:pass|passphrase|passcode)["']?\s*[:=]\s*["']?[^\s<,;"'{}\]])"
         R"(|\b\w{1,64}_(?:key|pat|pw|auth)["']?\s*[:=]\s*["']?(?!~|[a-z]:[\\/]|%)[^\s<,;"'{}\]])",
         icase);
     try {
-        const std::string rest = std::regex_replace(std::regex_replace(text, reference, "$1<>"), sshOption, "");
+        const std::string rest = std::regex_replace(text, harmless, "");
         int count = 0;
-        RedactSecrets(rest, &count);
-        return count > 0 || std::regex_search(rest, others);
+        RedactSecrets(std::regex_replace(rest, reference, "$1[REDACTED]"), &count);  // what it leaves alone
+        return count > 0 || std::regex_search(std::regex_replace(rest, reference, "$1<>"), others);
     } catch (const std::regex_error&) {
         return true;  // text that can't be searched isn't passed on unsearched
     }
@@ -93,12 +96,14 @@ bool LooksSecret(const std::string& text) {
 bool IsSecretName(const std::string& name, bool environment) {
     if (IsSecretKeyName(name)) return true;
     const std::string n = Lower(name);
+    if (environment && (n == "pwd" || n == "oldpwd" || n.ends_with("public_key"))) return false;  // folders, and a key that isn't secret
     if (n == "passwordmanagers") return false;  // the paths of their databases; what is under it is looked at by its own name
     for (const char* word : {"password", "passwd", "passphrase", "pwd", "secret", "token", "apikey", "api_key", "api-key", "accesskey",
-                             "access_key", "access-key", "privatekey", "private_key", "private-key", "credential", "community"})
+                             "access_key", "access-key", "privatekey", "private_key", "private-key", "credential", "community", "authorization"})
         if (n.find(word) != std::string::npos) return true;
     if (n == "authfrom" || n == "privacyfrom") return true;  // SNMP's, references as a rule
     if (!environment) return false;
+    if (n.ends_with("pass") && !n.ends_with("bypass")) return true;  // SSHPASS
     for (const std::string end : {"pass", "key", "pat", "pw", "auth"})
         if (n == end || (n.size() > end.size() && n.compare(n.size() - end.size() - 1, std::string::npos, "_" + end) == 0)) return true;
     return false;
