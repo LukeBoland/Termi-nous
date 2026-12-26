@@ -4,6 +4,7 @@
 #include "AuditLog.h"
 #include "ConnectionBook.h"
 #include "SecretVaultDialog.h"
+#include "SettingsRepositoryDialog.h"
 #include "KittyKeys.h"
 
 #include <algorithm>
@@ -1125,6 +1126,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "toggleRecording") { ToggleSessionRecording(); return true; }
     if (action == "openLogsFolder") { OpenLogsFolder(); return true; }
     if (action == "secretVault") { ShowSecretVaultDialog(hwnd_); return true; }
+    if (action == "uploadSettings") { ShowSettingsRepositoryDialog(hwnd_); return true; }
     if (action == "exportConnectionBook") { ExportConnectionBook(); return true; }
     if (action == "importConnectionBook") { ImportConnectionBook(); return true; }
     if (action == "syncConnectionBooks") { SyncConnectionBooks(); return true; }
@@ -1459,6 +1461,7 @@ void AppWindow::RebuildOverlayItems() {
             {"Toggle Session Recording (Asciicast)", "toggleRecording"},
             {"Open Session Logs Folder", "openLogsFolder"},
             {"Secret Vault...", "secretVault"},
+            {"Upload Settings to a Git Repository...", "uploadSettings"},
             {"Export Connection Book to File...", "exportConnectionBook"},
             {"Import Connection Book from File...", "importConnectionBook"},
             {"Sync Shared Connection Books", "syncConnectionBooks"},

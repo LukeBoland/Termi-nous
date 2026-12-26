@@ -95,6 +95,23 @@ Recordings, exported text, colour schemes and named workspaces are files you can
 | There are no saved passwords | Add one with *Secret Vault...* in the command palette. |
 | A password manager's entry can't be read | Unlock the password manager and try again. See the help of the Password Managers plugin. |
 
+## Uploading the settings to a git repository
+
+*Upload Settings to a Git Repository...*, in the command palette, copies the settings files you tick into a repository, with the git on this PC. See [how it works](docs/settings.md#uploading-the-settings-to-a-git-repository).
+
+| What you see | What to do |
+|---|---|
+| Git isn't installed | Install [Git for Windows](https://git-scm.com/download/win), then try again. |
+| The address is refused | Use `https://example.com/you/settings.git`, `ssh://git@example.com/you/settings.git`, `git@example.com:you/settings.git` or a full path such as `C:\Backup\settings.git`. Leave out user names and passwords in an `https://` address: git signs in by itself. |
+| There seems to be a secret | The message names each setting, such as `profiles[2].environment.API_KEY` (the first profile is 0), and its line. Put the secret in the Secret Vault, and `"vault:<name>"` in its place. Look through the comments too. |
+| Git doesn't know who you are | Every commit has a name and an e-mail address. Set them with the two `git config` commands shown. |
+| *Authentication failed*, *Permission denied* or *Host key verification failed* | Run `git ls-remote` with the address in a terminal, and sign in or accept the server's key there. Then try again. An SSH key with a passphrase must be added to the SSH agent first (`ssh-add`). |
+| The repository isn't found | Check the address, and that you may see it. Make a new repository on the server first: Termi-nous doesn't. |
+| There is no branch of that name | Make it in the repository, or leave the branch empty. |
+| It is a link, or something else that isn't a folder | That name is taken in the repository. Choose another folder. |
+| *refusing to update checked out branch* | The folder is a working copy. Use a bare repository (`git init --bare`). |
+| Git took too long | It is stopped after five minutes. Check the connection, and whether git's sign-in window is waiting behind another. |
+
 ## Updates
 
 | What you see | What to do |

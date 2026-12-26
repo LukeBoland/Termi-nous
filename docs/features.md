@@ -55,6 +55,7 @@
 ## Passwords and safety
 
 - **[Passwords](plugins/vault.md)** (plugin): `Ctrl+Shift+U` types a password or user name from a password manager into the session in use, such as at a login or `sudo` prompt, and lets you save new credentials directly into Windows Credential Manager, Secret Vault, 1Password, Bitwarden, KeePassXC or Keeper. See [Password managers](passwords-and-logs.md#password-managers).
+- **Settings in a git repository:** *Upload Settings to a Git Repository...* copies the settings files to a private repository when you ask, after checking them for secrets. See [Uploading the settings](settings.md#uploading-the-settings-to-a-git-repository).
 - **Safer pasting:** a warning before pasting several lines or risky commands.
 
 ## Plugins

@@ -74,6 +74,7 @@ const ShortcutInfo kShortcuts[] = {
     {"toggleRecording", "none", "Toggle session recording (asciicast)"},
     {"openLogsFolder", "none", "Open session logs folder"},
     {"secretVault", "none", "Secret Vault"},
+    {"uploadSettings", "none", "Upload settings to a git repository"},
     {"exportConnectionBook", "none", "Export connection book to a file"},
     {"importConnectionBook", "none", "Import connection book from a file"},
     {"syncConnectionBooks", "none", "Sync shared connection books"},

@@ -8,6 +8,7 @@
 - [Commands in the palette](#commands-in-the-palette)
 - [Colour schemes](#colour-schemes)
 - [Icon packs](#icon-packs)
+- [Uploading the settings to a git repository](#uploading-the-settings-to-a-git-repository)
 
 ## The Settings window
 
@@ -66,6 +67,7 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `logDirectory` | `Documents\Termi-nous Logs` | Where asciicast recordings and `audit.jsonl` go |
 | `auditLogging` | `false` | Append timestamped session lifecycle and redacted command events to `audit.jsonl` (also per-profile) |
 | `connectionBooks` | `[]` | Shared JSONC connection book files synced on startup and via *Sync Shared Connection Books* |
+| `settingsRepository` | | Where [*Upload Settings to a Git Repository...*](#uploading-the-settings-to-a-git-repository) puts the files: `address`, `branch`, `folder`, and `files`, a list of names |
 | `cloud` | `{}` | Settings for the [Cloud & VMs](plugins/cloud.md) plugin (`hyperv`, `awsSsm`, `azure`, `gcp`, `hypervMode`, `awsProfile`, `awsRegion`, `azureBastion`, `azureBastionResourceGroup`, `azureAuthType`, `azureUser`, `gcpProject`, `gcpZone`, `scopes`, `hosts`) |
 | [`hosts`](plugins/ssh.md), [`tunnels`](plugins/ssh.md), [`telnetHosts`](plugins/telnet.md), [`serialPorts`](plugins/serial.md), [`rdpHosts`](plugins/rdp.md), [`vncHosts`](plugins/vnc.md), [`ftpSites`](plugins/ftp.md), [`rconServers`](plugins/rcon.md), [`webConsoles`](plugins/webconsoles.md), [`tftp`](plugins/tftp.md) | | Written by the plugins' windows |
 | `hostLookup` | `[]` | [Computers the plugins share](remote.md#the-host-lookup-list), added by the Network Scanner |
@@ -172,3 +174,40 @@ Each of `schemes` has a `name`, `foreground`, `background`, `cursorColor`, `sele
 ## Icon packs
 
 *Choose Icon Pack...* in the command palette switches between built-in icon packs (`none`, `minimal` Unicode symbols, `emoji` colour glyphs, and `nerd` Nerd Font glyphs) and any custom packs defined in `"iconPacks"` or imported via *Import Icon Pack from a File...*. Icons appear on section tabs and pane headers (resolution order: pack profile override → profile's `"icon"` → pack section → pack kind → pack fallback).
+
+## Uploading the settings to a git repository
+
+*Upload Settings to a Git Repository...*, in the command palette, puts copies of Termi-nous' settings files into a git repository of yours, as a backup or to use on another computer. It only does so when you choose it.
+
+It needs [Git for Windows](https://git-scm.com/download/win), and signs in the way git does: with Git Credential Manager, which opens its own window if it has to, or with an SSH key (one with a passphrase must be in the SSH agent, and the server must be in `known_hosts` already). Termi-nous never asks for, keeps or passes on a password.
+
+1. Enter the repository's address: `https://...`, `ssh://...`, `user@host:path`, or the full path of a bare repository in a folder on this PC or the network. A new, empty repository is fine.
+2. Enter a branch, or leave it empty for the repository's default. It must exist, unless the repository is empty.
+3. Enter a folder inside the repository, such as `pcs/laptop`, or leave it empty for its top. It is made if it isn't there.
+4. Tick the files, choose *Upload...*, and check the question that shows which files go where.
+
+| File | Holds | Ticked at first |
+|---|---|---|
+| `settings.json` | Everything on this page | Yes |
+| `launchers.json` | What PowerToys Run can open. Termi-nous writes it again on each computer | Yes |
+| `workspaces.json` | Named workspaces | Yes |
+| `workspace.json` | The open tabs and their folders | No |
+
+The files hold host names, addresses, user names and folder names, so **use a private repository**.
+
+**Secrets:** before anything is sent, the files are searched, comments included, for passwords, tokens and keys. If something looks like one, nothing is uploaded, and the message names the setting. Put it in the [Secret Vault](passwords-and-logs.md#secret-vault) and `vault:<name>` in its place. The search knows the usual forms, not every secret: one in a setting with an ordinary name can get past it.
+
+What it never does:
+
+- Upload by itself, or download or restore anything.
+- Upload logs, backups, browser data or the Secret Vault. Icon packs' and pictures' own files, and shared connection books, stay behind too.
+- Change other files in the repository, or push over somebody else's changes: if the branch changed during the upload, it starts again from the new state, once.
+- Run the repository's hooks or filters, or follow its links and submodules.
+
+The commit is in your own name, as git knows it, and says *Termi-nous settings*. If the files are the same as those in the repository, no commit is made.
+
+**To use the files on another computer**, put them back by hand:
+
+1. Start Termi-nous there once, then exit it (*Exit Termi-nous* in the command palette), as it writes `workspace.json` when it closes.
+2. Clone or download the repository, and copy the files into `%APPDATA%\Termi-nous`, over those there. Leave out `launchers.json`.
+3. Start Termi-nous. Add the secrets that `vault:` and `cred:` name to the Secret Vault and Credential Manager of that computer, and correct paths that differ.
