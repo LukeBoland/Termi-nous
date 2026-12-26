@@ -1,6 +1,7 @@
 // The FTP plugin: a window for the files on an FTP server, over TLS (FTPS) unless a site is set to plain FTP. Sites are
 // saved under "ftpSites" in settings.json; passwords are asked for, or read from the saved entry a site names (passwordFrom),
 // and kept in memory only while connected.
+#include <algorithm>
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
@@ -52,7 +53,7 @@ HWND g_window = nullptr;
 plugin::Mailbox g_mailbox;
 std::vector<Site> g_sites;
 std::vector<Json> g_unreadSites;  // entries of ftpSites that couldn't be read: written back as they were, not dropped
-int g_site = -1;              // the site connected to, or being connected to
+Site g_at;                    // the site connected to: a copy, as the settings can change while it is
 std::string g_password;       // its password, while connected, to connect again after the server drops an idle one
 bool g_connected = false;
 std::string g_folder;         // the folder shown
@@ -102,8 +103,7 @@ void Layout();
 void SetStatus(const std::string& text);
 
 const Site* ActiveSite() {
-    if (g_connected && g_site >= 0 && g_site < static_cast<int>(g_sites.size()))
-        return &g_sites[static_cast<size_t>(g_site)];
+    if (g_connected) return &g_at;
     if (!g_window) return nullptr;
     const int sel = static_cast<int>(SendMessageW(GetDlgItem(g_window, kIdSite), CB_GETCURSEL, 0, 0));
     return sel >= 0 && sel < static_cast<int>(g_sites.size()) ? &g_sites[static_cast<size_t>(sel)] : nullptr;
@@ -336,9 +336,9 @@ bool Ready(const Site& site, const std::string& password, std::string& error) {
 // Lists `folder` and shows it, or says why not. `after`, if given, is shown once it is listed, in place of how many
 // items there are: the result of what changed it.
 void Open(const std::string& folder, const std::string& after = std::string()) {
-    if (g_site < 0) return;
+    if (!g_connected) return;
     SetStatus("Reading " + folder + "...");
-    Run([site = g_sites[static_cast<size_t>(g_site)], password = g_password, folder, after]() mutable {
+    Run([site = g_at, password = g_password, folder, after]() mutable {
         std::string error;
         std::vector<Entry> entries;
         const bool ok = Ready(site, password, error) && g_client->List(folder, entries, error);
@@ -432,7 +432,6 @@ void Connect(const std::string& passwordGiven = std::string(), bool asked = fals
                      Utf8ToWide(site.host) + L":", true, password))
             return;
     }
-    g_site = index;
     SetStatus("Connecting to " + site.host + "...");
     Run([site, password, fromRef]() mutable {
         std::string error;
@@ -442,6 +441,7 @@ void Connect(const std::string& passwordGiven = std::string(), bool asked = fals
         const bool tls = site.security != Security::kNone, windowsTrusted = g_client->windowsTrusted();
         Hand([ok, error, failure, fingerprint, home, site, password, tls, windowsTrusted, fromRef]() mutable {
             if (ok) {
+                g_at = site;
                 g_password = password;
                 g_connected = true;
                 SetStatus("Connected" + std::string(tls ? (windowsTrusted ? ", over TLS." : ", over TLS (a certificate you trusted).")
@@ -501,7 +501,7 @@ std::wstring DownloadsFolder() {
 
 void Download() {
     const std::vector<int> rows = SelectedRows();
-    if (rows.empty() || g_site < 0) return;
+    if (rows.empty() || !g_connected) return;
     std::wstring folder = g_downloadFolder.empty() ? DownloadsFolder() : g_downloadFolder;
     if (!plugin::PickFolder(g_window, L"Download to", folder)) return;
     g_downloadFolder = folder;
@@ -523,7 +523,7 @@ void Download() {
                                   L" already in " + folder + L". Replace " + (existing == 1 ? L"it?" : L"them?");
         if (MessageBoxW(g_window, text.c_str(), L"FTP: Download", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
     }
-    Run([site = g_sites[static_cast<size_t>(g_site)], password = g_password, items, folder, from = g_folder]() mutable {
+    Run([site = g_at, password = g_password, items, folder, from = g_folder]() mutable {
         std::string error;
         int files = 0, folders = 0, skipped = 0;
         bool ok = Ready(site, password, error);
@@ -555,7 +555,7 @@ void Download() {
 
 // Uploads local files and folders into the folder shown.
 void Upload(const std::vector<std::wstring>& paths) {
-    if (paths.empty() || g_site < 0 || !g_connected) return;
+    if (paths.empty() || !g_connected) return;
     int existing = 0;
     for (const std::wstring& p : paths) {
         const std::string name = WideToUtf8(std::filesystem::path(p).filename().wstring());
@@ -568,7 +568,7 @@ void Upload(const std::vector<std::wstring>& paths) {
                                   (existing == 1 ? L"it?" : L"them?");
         if (MessageBoxW(g_window, text.c_str(), L"FTP: Upload", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
     }
-    Run([site = g_sites[static_cast<size_t>(g_site)], password = g_password, paths, to = g_folder]() mutable {
+    Run([site = g_at, password = g_password, paths, to = g_folder]() mutable {
         std::string error;
         int files = 0, folders = 0, skipped = 0;
         bool ok = Ready(site, password, error);
@@ -621,9 +621,9 @@ void ChooseUploads() {
 
 // One operation on the server, then the folder read again.
 void Change(const std::string& doing, std::function<bool(std::string& error)> what) {
-    if (g_site < 0) return;
+    if (!g_connected) return;
     SetStatus(doing + "...");
-    Run([site = g_sites[static_cast<size_t>(g_site)], password = g_password, what, folder = g_folder, doing]() mutable {
+    Run([site = g_at, password = g_password, what, folder = g_folder, doing]() mutable {
         std::string error;
         const bool ok = Ready(site, password, error) && what(error);
         SecureZeroMemory(password.data(), password.size());
@@ -771,6 +771,7 @@ bool EditSite(int index) {
         }
     } box;
     if (index >= 0) box.site = g_sites[static_cast<size_t>(index)];
+    const Site was = box.site;
     TemplateBuilder t(index >= 0 ? L"Edit FTP Site" : L"New FTP Site", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME,
                       0, 0, 252, 218);
     const short lx = 8, fx = 72, fw = 172;
@@ -802,11 +803,15 @@ bool EditSite(int index) {
     t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 190, 196, 54, 15);
     if (DialogBoxIndirectParamW(plugin::Module(), t.get(), g_window, GuardedDialogProc<Box::Proc>, reinterpret_cast<LPARAM>(&box)) != IDOK)
         return false;
-    if (index >= 0) g_sites[static_cast<size_t>(index)] = box.site;
-    else g_sites.push_back(box.site);
+    // Found again: the settings can have been read while the box was open.
+    auto at = index >= 0 ? std::find(g_sites.begin(), g_sites.end(), was) : g_sites.end();
+    if (at == g_sites.end()) at = g_sites.insert(at, box.site);
+    else *at = box.site;
+    if (index >= 0 && g_connected && g_at == was) g_at = box.site;
+    const auto chosen = static_cast<WPARAM>(at - g_sites.begin());
     if (!SaveSites()) return false;
     FillSites();
-    SendMessageW(Item(kIdSite), CB_SETCURSEL, index >= 0 ? static_cast<WPARAM>(index) : g_sites.size() - 1, 0);
+    SendMessageW(Item(kIdSite), CB_SETCURSEL, chosen, 0);
     UpdateButtons();
     return true;
 }
@@ -814,11 +819,13 @@ bool EditSite(int index) {
 void RemoveSite() {
     const int index = static_cast<int>(SendMessageW(Item(kIdSite), CB_GETCURSEL, 0, 0));
     if (index < 0 || index >= static_cast<int>(g_sites.size())) return;
-    const std::wstring text = L"Remove the site \"" + Utf8ToWide(g_sites[static_cast<size_t>(index)].name) + L"\"?";
+    const Site site = g_sites[static_cast<size_t>(index)];
+    const std::wstring text = L"Remove the site \"" + Utf8ToWide(site.name) + L"\"?";
     if (MessageBoxW(g_window, text.c_str(), L"FTP", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
-    if (g_connected && g_site == index) Disconnect();
-    g_sites.erase(g_sites.begin() + index);
-    if (g_site > index) --g_site;
+    const auto at = std::find(g_sites.begin(), g_sites.end(), site);  // as in EditSite
+    if (at == g_sites.end()) return;
+    if (g_connected && g_at == site) Disconnect();
+    g_sites.erase(at);
     SaveSites();
     FillSites();
 }
@@ -1154,8 +1161,8 @@ void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*))
     }
     std::vector<std::pair<std::string, std::string>> items;
     items.push_back({"Saved FTP sites", std::to_string(sites.size())});
-    items.push_back({"Connection", g_connected && g_site >= 0 && g_site < static_cast<int>(g_sites.size())
-                                       ? ("Connected to " + g_sites[static_cast<size_t>(g_site)].name)
+    items.push_back({"Connection", g_connected
+                                       ? ("Connected to " + g_at.name)
                                        : "Not connected"});
     for (const Site& s : sites) {
         std::string v = std::string(s.security == Security::kNone ? "ftp://" : "ftps://") + s.host + ":" +
