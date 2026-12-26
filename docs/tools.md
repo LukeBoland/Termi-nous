@@ -7,6 +7,8 @@
 
 ## AI agents
 
+*An overview. The full reference: [AI Agents](plugins/agents.md).*
+
 The *AI Agents* tab lists the AI coding agents and terminal harnesses that are installed: Claude Code (`claude`), OpenAI Codex CLI (`codex`), Gemini CLI (`gemini`), Google's Antigravity CLI (`agy`), GitHub Copilot CLI (`copilot`), Aider (`aider`), OpenCode (`opencode`), Hermes (`hermes`), OpenClaw (`openclaw`), Goose (`goose`), OpenHands (`openhands`), Crush (`crush`), Amp (`amp`), Kimi CLI (`kimi`), Qwen Code (`qwen`), DeepSeek (`deepseek`) and the OmniRoute AI router (`omniroute`, which starts its server). In Windows they are found on the `PATH` and where their installers put them, such as `%APPDATA%\npm`, `%USERPROFILE%\.local\bin` and `%LOCALAPPDATA%\agy\bin` (where Antigravity CLI's installer puts it), and on the `PATH` as Windows has it now, so that one installed with winget while Termi-nous runs is found too. The tab's menu looks again each time it opens.
 
 Starting one asks where: the folder of the session you are in, a folder you used recently, your home folder, or *Choose a folder...*. Its sessions are named after the agent and the folder, such as *Claude Code - shop*. A session in WSL can start a Windows agent in its folder, through `\\wsl.localhost`.
@@ -40,6 +42,8 @@ Agents installed inside WSL are found when you choose *Look for agents in WSL* i
 
 ## AI Assistant
 
+*An overview. The full reference: [AI Assistant](plugins/assistant.md).*
+
 `Ctrl+Shift+X` (or *AI Assistant* in the command palette) opens a chat with Claude (Anthropic), Gemini (Google) or a local model (Ollama, LM Studio, Foundry Local, llama.cpp) in a panel beside the terminal. Ask about commands, errors, scripts and tools; it knows which kind of session is active and its folder.
 
 - Answers are shown as Markdown as they arrive: headings, **bold**, *italic*, `code`, lists, quotes, tables, rules and links (which open in your browser). Under each command in an answer (a code block for a shell, such as `bash`, `powershell` or `cmd`, or a one-line block with no language) is a **▶ Send to terminal** button, which types it at the prompt of the active session without pressing Enter (or put the caret on it and press Enter). From a block that shows a session (`$ ls` and its output) only the commands go. A risky command asks first, as *Type it* does, and so does one of several lines, as some shells run each line as soon as it arrives. While an answer arrives, the panel follows its end unless you have scrolled up to read.
@@ -61,6 +65,8 @@ Agents installed inside WSL are found when you choose *Look for agents in WSL* i
 
 ## Output Inspector
 
+*An overview. The full reference: [Output Inspector](plugins/inspector.md).*
+
 `Ctrl+Shift+I` (or *Inspect Output (JSON, YAML, CSV)* in the command palette) reads the session you are in and shows what it finds in a panel beside the terminal:
 
 - **What it reads:** what is selected; or else the last command's output, where the shell marks its commands (OSC 133 shell integration); or else the screen, and the whole scrollback if nothing on the screen reads. The list at the top chooses one of them instead.
@@ -73,6 +79,8 @@ Agents installed inside WSL are found when you choose *Look for agents in WSL* i
 `Refresh` reads again, and `Esc` or the close button puts it away. The panel shares the right of the window with the remote files sidebar: the latest one opened is shown, and closing it brings back the one under it.
 
 ## DOSBox
+
+*An overview. The full reference: [DOSBox](plugins/dosbox.md).*
 
 The *DOSBox* tab offers each of DOSBox Staging, DOSBox-X and DOSBox that is installed. Starting one asks which folder to mount as `C:`: the folder of the session you are in, a recent one, or *Choose a folder...*. *Add a game...* saves a game: its folder, a name, and the DOS commands to start it with, such as `KEEN1`; it is then started from the tab in one step.
 

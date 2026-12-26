@@ -243,3 +243,10 @@ It uses [../FolderKit.h](../../plugins/FolderKit.h) for the session's folder as 
 - **Fuzz target** `settings-more` in [../../tests/fuzz_targets.h](../../tests/fuzz_targets.h) runs `ParseEmulators` and `ParseGames` on `dosbox` from fuzzed settings, run by `robustness_tests` and [../../tests/run_fuzz.py](../../tests/run_fuzz.py).
 - **Stand-in:** [../../tests/fake_dosbox.cpp](../../tests/fake_dosbox.cpp) builds a program that writes the arguments it was given and the folder it started in to the file named by `TN_FAKE_DOSBOX_LOG`, opens a window on the monitor named by `TN_FAKE_DOSBOX_MONITOR`, and writes `closed` when asked to close; name it under `emulators` to test the plugin where DOSBox isn't installed.
 - **Live tests:** there is no live test script for this plugin. `progress.MD` (kept locally, not in the repository) records what was tested by hand in the running program with DOSBox Staging 0.83.1, DOSBox-X 2026.12.01 and DOSBox 0.74-3: each found; a saved game's folder (with a space in its name) as `C:` and its command run; the window in the pane at the pane's size, on Termi-nous's monitor only; popped out and put back; hidden with its tab; closing the tab closing it; `exitAfter` ending the session; a recent folder as `C:`; two side by side in a split tab; a pane zoomed; keys typed into each after a click, and `Ctrl+Alt+F1` working while DOSBox has the keyboard; with the stand-in and `"embed": false`, `Enter` bringing its window forward.
+
+## See also
+
+- [Serial](serial.md): real serial ports, for old hardware
+- [DOSBox](../tools.md#dosbox): an overview
+- [Plugins](../plugins.md): all of them, and turning them on and off
+- [Plugin API](../plugin-api.md): how a plugin like this one is written

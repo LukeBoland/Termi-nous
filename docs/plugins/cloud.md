@@ -357,3 +357,13 @@ The host and scope editors refuse a value with one of these:
 - **Live test:** [../../tests/live_cloud_test.py](../../tests/live_cloud_test.py) puts stand-in `aws.cmd`, `az.cmd` and `gcloud.cmd` first on the `PATH`, starts Termi-nous with Hyper-V turned off, checks that AWS SSM, Azure Bastion (picked automatically) and GCP IAP machines are listed and stopped ones aren't, opens each with `--profile` and checks the exact arguments each CLI got, then changes the GCP list and runs *Look for Hyper-V VMs and Cloud Targets* from the command palette to see the new machine.
 - **Fuzzing** ([../../tests/fuzz_targets.h](../../tests/fuzz_targets.h)): `cloud-and-containers` feeds every parser (`ParseHyperVVms`, `ParseAwsSsmInstances`, `ParseAzureBastions`, `ParseAzureVms`, `ParseGcpInstances`) and `TimezoneForCloudRegion`; `settings-more` feeds `ParseCloudSettings` and `CloudSettingsToJson`.
 - **Plugin contract tests** ([../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp)) load `cloud.dll` against a stand-in host, call each function with null pointers, small buffers and unknown ids, and check for leaks over repeated loading and unloading.
+
+## See also
+
+- [Containers](containers.md): shells in containers on this PC
+- [SSH](ssh.md): machines you reach by address
+- [Remote Desktop](rdp.md): the desktops of virtual machines
+- [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones): what the *Production* mark and a timezone do
+- [The host lookup list](../remote.md#the-host-lookup-list): computers that several plugins share
+- [Plugins](../plugins.md): all of them, and turning them on and off
+- [Plugin API](../plugin-api.md): how a plugin like this one is written

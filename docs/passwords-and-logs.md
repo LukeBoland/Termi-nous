@@ -9,6 +9,8 @@
 
 ## Password managers
 
+*An overview. The full reference: [Password Managers](plugins/vault.md).*
+
 Press `Ctrl+Shift+U` at a password prompt, find the entry, and choose *Type password* (or *Password and Enter*, or *Type user name*). It is typed into the session you are in, as keystrokes. The entries come from:
 
 - **Windows Credential Manager:** its generic credentials, as other programs and `cmdkey` save them. Always there.

@@ -47,3 +47,11 @@ It needs no administrator rights and no other program.
 | [../../src/HostLookup.cpp](../../src/HostLookup.cpp) | The host lookup list, in Termi-nous itself |
 
 `core_tests` covers the addresses, ports, port services and entries, scans of its own servers on loopback, computers added by hand, and the host lookup list. `tests/live_scanner_test.py` does the same in the running program, with servers of its own on loopback, and finds what it adds in the other plugins.
+
+## See also
+
+- [SSH](ssh.md): and [Remote Desktop](rdp.md), [VNC](vnc.md), [Telnet](telnet.md), [FTP](ftp.md), [RCON](rcon.md) and [Web Consoles](webconsoles.md), which the computers found can be added to
+- [The host lookup list](../remote.md#the-host-lookup-list): computers that several plugins share
+- [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones): marking what you add
+- [Plugins](../plugins.md): all of them, and turning them on and off
+- [Plugin API](../plugin-api.md): how a plugin like this one is written

@@ -91,7 +91,7 @@ cpack --config out/build/windows-x64-release/CPackConfig.cmake -G WIX -B out/pac
 | `src/SecretVault`, `src/SecretVaultDialog`, `src/AuditLog`, `src/ConnectionBook` | Built-in Credential Manager Secret Vault (`vault:<name>`), structured `audit.jsonl` logging, and shared JSONC connection books |
 | `src/HostLookup` | The host lookup list: computers shared by the plugins, joined with their own lists and split again on saving |
 | `src/Plugins`, `src/PluginHost` | Loading plugins, and what Termi-nous does for them |
-| `include/TermiNousPlugin.h` | The plugin interface (API v13) |
+| `include/TermiNousPlugin.h` | The [plugin interface](plugin-api.md) (API v13) |
 | `plugins/PluginKit.h` | C++ helpers for plugins |
 | `plugins/agents` | AI agents: finding them, natively and in WSL, and choosing a folder; Ollama's and llama.cpp's local models |
 | `plugins/cloud` | Cloud & VMs: Hyper-V VMs, AWS SSM, Azure Bastion / Azure CLI, GCP IAP discovery, named scopes and saved cloud hosts |

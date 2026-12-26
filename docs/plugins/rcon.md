@@ -273,3 +273,14 @@ A session's `Close` sets `stopping_`, shuts the socket and joins the thread, so 
 - **Fuzz target:** `rcon` in [../../tests/fuzz_targets.h](../../tests/fuzz_targets.h): the packet decoder (fed in two pieces), `TranslateGameColors` and `LoadRconServers` on any input. Run by `robustness_tests`, or with libFuzzer through [../../tests/run_fuzz.py](../../tests/run_fuzz.py).
 - **Plugin contract:** [../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp) loads and unloads every plugin DLL, this one included, against a stand-in host with bad and long inputs.
 - **Live tests:** none.
+
+## See also
+
+- [Web Consoles](webconsoles.md): the web panels of game servers
+- [SSH](ssh.md): the machine the server runs on
+- [Network Scanner](scanner.md): finds computers on the network and adds them here
+- [Password Managers](vault.md): signs in with a password from your password manager
+- [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones): what the *Production* mark and a timezone do
+- [The host lookup list](../remote.md#the-host-lookup-list): computers that several plugins share
+- [Plugins](../plugins.md): all of them, and turning them on and off
+- [Plugin API](../plugin-api.md): how a plugin like this one is written

@@ -322,3 +322,12 @@ Robustness and fuzzing ([../../tests/fuzz_targets.h](../../tests/fuzz_targets.h)
 [../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp) calls the plugin's table with null pointers and guarded buffers, and checks it loads and unloads cleanly. Closing serial sessions under load isn't covered, as it needs a port.
 
 Live: [../../tests/live_connection_book_test.py](../../tests/live_connection_book_test.py) checks a `serialPorts` entry synced from a connection book, and [../../tests/live_wsl_test.py](../../tests/live_wsl_test.py) opens the *Serial* tab's *Ports in Device Manager...* row and checks Device Manager appears (skipped when Device Manager is already open). The transfer protocols were tried in the running program over telnet against [../../tests/xfer_peer.cpp](../../tests/xfer_peer.cpp) (see the Telnet plugin's [README](telnet.md)). What is still untested is listed in [../../remaining_tests.MD](../../remaining_tests.MD).
+
+## See also
+
+- [Telnet](telnet.md): the same file transfers, over a network
+- [TFTP Server](tftp.md): loading firmware over the network
+- [File transfers over serial and telnet](../remote.md#file-transfers-over-serial-and-telnet): an overview
+- [Shared connection books](../remote.md#shared-connection-books): sharing saved hosts with a team
+- [Plugins](../plugins.md): all of them, and turning them on and off
+- [Plugin API](../plugin-api.md): how a plugin like this one is written

@@ -1,5 +1,8 @@
 # Using Termi-nous
 
+- [The panel](#the-panel)
+- [Session names](#session-names)
+- [Selecting and pasting](#selecting-and-pasting)
 - [Shell integration and folding output](#shell-integration-and-folding-output)
 - [Comparing panes](#comparing-panes)
 - [Named workspaces](#named-workspaces)
@@ -11,6 +14,8 @@
 - [Accessibility (screen readers)](#accessibility-screen-readers)
 - [Updates](#updates)
 - [Limitations](#limitations)
+
+## The panel
 
 Start `Termi-nous.exe` and the panel slides down. Only one copy runs at a time: starting it again shows the one that is running.
 
@@ -41,11 +46,11 @@ Drag the sides, the bottom edge or the bottom corners of the panel to resize it.
 
 Windows may put the notification area icon behind the `^` arrow. Drag it onto the taskbar to keep it in view.
 
-### Session names
+## Session names
 
 WSL sessions are named after their distribution, PowerShell sessions after their version, and SSH, telnet and serial sessions after the name you gave them. When several share a name they are numbered, such as *Web (1)* and *Web (2)*. Other sessions show the title their shell sets. `Ctrl+Shift+R` gives any session a name of your own.
 
-### Selecting and pasting
+## Selecting and pasting
 
 - Drag to select. Hold `Alt` while dragging to select a block.
 - Right-click copies the selection, or pastes if there is none.

@@ -1,6 +1,11 @@
 # Settings
 
+- [The Settings window](#the-settings-window)
+- [settings.json](#settingsjson)
+- [Background pictures and colour schemes](#background-pictures-and-colour-schemes)
 - [Icon packs](#icon-packs)
+
+## The Settings window
 
 Press `Ctrl+Alt+Space`. All core settings and loaded plugins are unified in a single dialog with a scrollable vertical navigation list and 24×24 icons:
 
@@ -12,17 +17,17 @@ Press `Ctrl+Alt+Space`. All core settings and loaded plugins are unified in a si
 
 Plugins also open focused editor dialogs from their settings tabs, the command palette, or their tab's submenu:
 
-- **SSH Hosts and Tunnels:** SSH hosts, with an optional user name, key file, jump hosts (*Jump via*, as `ssh -J` takes them: `[user@]host[:port]`, several separated by commas), agent forwarding, production warning, remote timezone, and port forwards through them. The jump hosts' keys come from `~/.ssh/config`, the SSH agent or the usual key files (`~/.ssh/id_*`), as ssh uses the key file for the host itself only. Tunnels and the files sidebar go through the jump hosts too. *SSH options* adds more of ssh's settings, as `-o` takes them (`Key=Value`, separated by spaces, such as `MACs=hmac-sha2-256-etm@openssh.com ServerAliveInterval=30`), to the session, its tunnels and its files sidebar; they are saved as `"options"`, a list. Options that run a program or load code on this computer (`ProxyCommand`, `LocalCommand`, `PermitLocalCommand`, `KnownHostsCommand`, `PKCS11Provider`, `SecurityKeyProvider`), and those that read settings from elsewhere (`Include`, `Match`, `Host`), are refused, also in a [shared hosts file](remote.md#shared-connection-books), which could otherwise run a program on everyone's computer; put those in `~/.ssh/config`. A `RemoteCommand` is for the terminal only: tunnels and the files sidebar leave it out. Passwords are never stored. See [SSH tunnels](remote.md#ssh-tunnels).
+- **[SSH](plugins/ssh.md) Hosts and Tunnels:** SSH hosts, with an optional user name, key file, jump hosts (*Jump via*, as `ssh -J` takes them: `[user@]host[:port]`, several separated by commas), agent forwarding, production warning, remote timezone, and port forwards through them. The jump hosts' keys come from `~/.ssh/config`, the SSH agent or the usual key files (`~/.ssh/id_*`), as ssh uses the key file for the host itself only. Tunnels and the files sidebar go through the jump hosts too. *SSH options* adds more of ssh's settings, as `-o` takes them (`Key=Value`, separated by spaces, such as `MACs=hmac-sha2-256-etm@openssh.com ServerAliveInterval=30`), to the session, its tunnels and its files sidebar; they are saved as `"options"`, a list. Options that run a program or load code on this computer (`ProxyCommand`, `LocalCommand`, `PermitLocalCommand`, `KnownHostsCommand`, `PKCS11Provider`, `SecurityKeyProvider`), and those that read settings from elsewhere (`Include`, `Match`, `Host`), are refused, also in a [shared hosts file](remote.md#shared-connection-books), which could otherwise run a program on everyone's computer; put those in `~/.ssh/config`. A `RemoteCommand` is for the terminal only: tunnels and the files sidebar leave it out. Passwords are never stored. See [SSH tunnels](remote.md#ssh-tunnels).
 - **SSH Keys & Known Hosts** (*SSH Keys & Known Hosts...* in the SSH menu, *SSH Keys and Known Hosts...* in the command palette): lists private keys in `~/.ssh` (or the folder named in `"sshDirectory"`) with their algorithm, passphrase protection, SHA-256 fingerprint and comment; generates Ed25519, RSA 4096, ECDSA 256, and FIDO2 (`ed25519-sk`, `ecdsa-sk`) keys through `ssh-keygen`; imports existing private keys with owner-only Windows file permissions (deriving `.pub` automatically when unencrypted); copies public keys to the clipboard; deletes keys after asking; and lists or removes entries from `known_hosts` without touching comments or other hosts.
-- **Telnet Hosts:** telnet hosts, ports, production warnings and remote timezones.
-- **Serial Ports:** named serial configurations, with a fixed port or *Ask each time*.
-- **Cloud & VMs:** named cloud scopes (AWS profiles/regions, Azure subscriptions/locations, GCP projects/zones) and saved Cloud hosts. An Azure session's resource group, Bastion and user come from a saved host or the `cloud` settings.
+- **[Telnet](plugins/telnet.md) Hosts:** telnet hosts, ports, production warnings and remote timezones.
+- **[Serial](plugins/serial.md) Ports:** named serial configurations, with a fixed port or *Ask each time*.
+- **[Cloud & VMs](plugins/cloud.md):** named cloud scopes (AWS profiles/regions, Azure subscriptions/locations, GCP projects/zones) and saved Cloud hosts. An Azure session's resource group, Bastion and user come from a saved host or the `cloud` settings.
 - **RCON Servers & Web Consoles:** see [RCON (Game Servers)](remote.md#rcon-game-servers) and [Web Consoles](remote.md#web-consoles).
 - **TFTP Server:** see [TFTP server](remote.md#tftp-server).
 
 Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain comments and trailing commas. The dialog changes only the settings you change. Use *Reload settings.json* in the command palette after editing the file by hand (this applies `panelWidthPercent` and `panelHeightPercent` too). The open tabs are kept in `workspace.json` next to it.
 
-### settings.json
+## settings.json
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -52,22 +57,22 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `sectionOrder`, `hiddenSections` | | Lists of tab names |
 | `tabSwitchFKeys`, `tabSwitchModifier` | `true`, `"ctrl+alt"` | Keys held with F1 to F12. `none` or just `shift` work only in the panel |
 | `globalHotkey`, `settingsHotkey` | `` "ctrl+alt+`" ``, `"ctrl+alt+space"` | Or `"none"` |
-| `keybindings` | | Action to shortcut, or `"none"` |
+| `keybindings` | | Action to [shortcut](keyboard-shortcuts.md), or `"none"` |
 | `editorCommand` | `code -g "{path}:{line}"` | Used to open files that are clicked |
 | `logDirectory` | `Documents\Termi-nous Logs` | Where asciicast recordings and `audit.jsonl` go |
 | `auditLogging` | `false` | Append timestamped session lifecycle and redacted command events to `audit.jsonl` (also per-profile) |
 | `connectionBooks` | `[]` | Shared JSONC connection book files synced on startup and via *Sync Shared Connection Books* |
-| `cloud` | `{}` | Settings for the Cloud & VMs plugin (`hyperv`, `awsSsm`, `azure`, `gcp`, `hypervMode`, `awsProfile`, `awsRegion`, `azureBastion`, `azureBastionResourceGroup`, `azureAuthType`, `azureUser`, `gcpProject`, `scopes`, `hosts`) |
-| `hosts`, `tunnels`, `telnetHosts`, `serialPorts`, `rdpHosts`, `vncHosts`, `ftpSites`, `rconServers`, `webConsoles`, `tftp` | | Written by the plugins' windows |
+| `cloud` | `{}` | Settings for the [Cloud & VMs](plugins/cloud.md) plugin (`hyperv`, `awsSsm`, `azure`, `gcp`, `hypervMode`, `awsProfile`, `awsRegion`, `azureBastion`, `azureBastionResourceGroup`, `azureAuthType`, `azureUser`, `gcpProject`, `scopes`, `hosts`) |
+| [`hosts`](plugins/ssh.md), [`tunnels`](plugins/ssh.md), [`telnetHosts`](plugins/telnet.md), [`serialPorts`](plugins/serial.md), [`rdpHosts`](plugins/rdp.md), [`vncHosts`](plugins/vnc.md), [`ftpSites`](plugins/ftp.md), [`rconServers`](plugins/rcon.md), [`webConsoles`](plugins/webconsoles.md), [`tftp`](plugins/tftp.md) | | Written by the plugins' windows |
 | `hostLookup` | `[]` | [Computers the plugins share](remote.md#the-host-lookup-list), added by the Network Scanner |
 | `portServices` | | What each port is probably for, [edited in the Network Scanner](../plugins/scanner/HELP.MD#what-each-port-is-for); without it, the built-in list |
-| `disabledPlugins` | | Plugins not to load, by id, written by the Plugins page |
+| `disabledPlugins` | | [Plugins](plugins.md) not to load, by id, written by the Plugins page |
 | `profiles`, `defaults` | | Your own profiles, and settings they all share |
 | `schemes` | | Your own colour schemes. *Campbell*, *One Half Light*, *High Contrast* and *Dracula* are built in |
 | `triggers` | | Regular expressions to highlight or be notified about |
 | `commands` | | Commands to list in the palette |
 
-### Background pictures and colour schemes
+## Background pictures and colour schemes
 
 *Choose a Background Picture...*, in the command palette, puts a picture (PNG, JPEG, BMP, GIF, TIFF or WebP) behind the text of every pane, and *Remove the Background Picture* takes it away; `backgroundImageOpacity` and `backgroundImageStretch` say how it shows, and a profile can have a picture of its own or `"backgroundImage": "none"`.
 

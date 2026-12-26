@@ -305,3 +305,15 @@ The *VNC Connection* box says `Enter a computer's name or IP address, with :disp
   - [../../tests/live_host_clock_test.py](../../tests/live_host_clock_test.py) (`vnc`, `embedded-split vnc`): the timezone clock over a VNC screen (x11vnc in Docker).
   - [../../tests/live_connection_book_test.py](../../tests/live_connection_book_test.py): connection books, which carry `vncHosts`.
   - Sessions against TigerVNC and x11vnc in Docker with the real keyboard and mouse (the hosts window, input, clipboard, view only, ZRLE, dead keys, popping out) are recorded in `progress.MD` (kept locally, not in the repository).
+
+## See also
+
+- [Remote Desktop](rdp.md): Windows' own remote screens
+- [SSH](ssh.md): a tunnel, as VNC isn't encrypted
+- [Network Scanner](scanner.md): finds computers on the network and adds them here
+- [Password Managers](vault.md): signs in with a password from your password manager
+- [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones): what the *Production* mark and a timezone do
+- [The host lookup list](../remote.md#the-host-lookup-list): computers that several plugins share
+- [Shared connection books](../remote.md#shared-connection-books): sharing saved hosts with a team
+- [Plugins](../plugins.md): all of them, and turning them on and off
+- [Plugin API](../plugin-api.md): how a plugin like this one is written

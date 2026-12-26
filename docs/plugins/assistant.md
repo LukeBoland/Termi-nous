@@ -419,3 +419,12 @@ Host API functions it uses: `Setting` / `SetSetting`, `Theme`, `SetSidePanel`, `
 - [../../tests/foundry_local_test.py](../../tests/foundry_local_test.py): unit tests of the Foundry Local script itself.
 
 What has been tested, and how, is recorded in `progress.MD` (kept locally, not in the repository); what hasn't, in [../../remaining_tests.MD](../../remaining_tests.MD).
+
+## See also
+
+- [AI Agents](agents.md): coding agents in tabs of their own, and local models
+- [Output Inspector](inspector.md): reads JSON and tables without AI
+- [Shell integration](../using.md#shell-integration-and-folding-output): how the assistant knows a command has finished
+- [AI Assistant](../tools.md#ai-assistant): an overview
+- [Plugins](../plugins.md): all of them, and turning them on and off
+- [Plugin API](../plugin-api.md): how a plugin like this one is written

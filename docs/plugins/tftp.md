@@ -267,3 +267,11 @@ An option with a value these don't allow (a block size under 8, a timeout of 0 o
 - **Fuzzing:** the `tftp` target in [../../tests/fuzz_targets.h](../../tests/fuzz_targets.h) (requests, option agreement, ERROR packets, netascii and `ResolvePath` given any bytes), run by `robustness_tests` and by libFuzzer ([../../tests/fuzz_main.cpp](../../tests/fuzz_main.cpp)).
 - **Plugin contract:** [../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp) loads `tftp.dll` against a stand-in host, calls every function with null pointers and tiny buffers, and checks that loading and unloading leaves nothing behind.
 - **In the running program:** `progress.MD` (kept locally, not in the repository) records the window, the bar mark, the banners and unloading (the port freed) as checked in the running program. There is no live test script for the window in `tests`.
+
+## See also
+
+- [Serial](serial.md): and [Telnet](telnet.md), for the console of the device being loaded
+- [FTP](ftp.md): files on FTP servers
+- [TFTP server](../remote.md#tftp-server): an overview
+- [Plugins](../plugins.md): all of them, and turning them on and off
+- [Plugin API](../plugin-api.md): how a plugin like this one is written

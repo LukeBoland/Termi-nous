@@ -67,7 +67,7 @@ Each can be turned on and off in Settings while Termi-nous runs.
 | [VNC](docs/plugins/vnc.md) | VNC sessions in panes |
 | [Web Consoles](docs/plugins/webconsoles.md) | Web pages for managing routers, NAS boxes and servers, in panes |
 
-Each page is the plugin's full reference, and links to its shorter help. You can also [write your own](docs/plugins.md#writing-a-plugin).
+Each page is the plugin's full reference, and links to its shorter help. You can also [write your own](docs/plugin-api.md).
 
 ## Documentation
 
@@ -79,7 +79,8 @@ Each page is the plugin's full reference, and links to its shorter help. You can
 | [Remote hosts and files](docs/remote.md) | SSH, tunnels, SFTP, Remote Desktop, VNC, RCON, Web Consoles, FTP, TFTP and serial transfers; production warnings; sharing hosts with a team |
 | [Passwords and logs](docs/passwords-and-logs.md) | Password managers, the Secret Vault, session recording, audit logs, and the error log |
 | [AI, Output Inspector and DOSBox](docs/tools.md) | AI agents, the AI Assistant, reading JSON and tables, and running DOS games |
-| [Plugins](docs/plugins.md) | How plugins load and unload, each one's help, and how to write one |
+| [Plugins](docs/plugins.md) | How plugins load and unload, and each one's help |
+| [Plugin API](docs/plugin-api.md) | Writing a plugin: a first one to try, the rules, and every function |
 | [Building and development](docs/development.md) | Building, packaging, tests, and what is in each source file |
 
 **When something goes wrong,** press *Help* on the error, or look in the [help file](HELP.MD). *Open Error Log* in the command palette shows the reasons for recent failures.

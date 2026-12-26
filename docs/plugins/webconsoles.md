@@ -276,3 +276,13 @@ Each pane's callbacks check a shared `alive_` flag, so nothing arrives after `Cl
 - **Live tests:**
   - [../../tests/live_web_consoles_test.py](../../tests/live_web_consoles_test.py) runs its own https server with a self-signed certificate: a page off the local network refused; a `localhost` page accepted with no toolbar warning, with an image from `127.0.0.1` accepted and one from another host refused; a page allowing its own certificate accepted with the warning; the local network setting turned off; and the favicon saved and shown in the menu.
   - [../../tests/live_embedded_focus_test.py](../../tests/live_embedded_focus_test.py) checks that the keyboard leaves a web console's hidden web view when another tab opens.
+
+## See also
+
+- [RCON](rcon.md): consoles of game servers
+- [SSH](ssh.md): a shell on the same device
+- [Network Scanner](scanner.md): finds computers on the network and adds them here
+- [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones): what the *Production* mark and a timezone do
+- [The host lookup list](../remote.md#the-host-lookup-list): computers that several plugins share
+- [Plugins](../plugins.md): all of them, and turning them on and off
+- [Plugin API](../plugin-api.md): how a plugin like this one is written

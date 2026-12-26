@@ -36,6 +36,8 @@ Share the host lookup list, SSH hosts, SSH tunnels, RDP/VNC/Telnet hosts, serial
 
 ## Remote files (SFTP)
 
+*An overview. The full reference: [SSH](plugins/ssh.md).*
+
 Press `Ctrl+Shift+L` in an SSH session, or choose *Toggle Remote Files Sidebar (SFTP)* in the command palette, to show the files on its host beside the terminal. The sidebar follows the shell: when you `cd`, it goes there too. It knows where the shell is from OSC 7, or from the `user@host: ~/folder` title that most Linux prompts set. You can browse elsewhere in the meantime; the next `cd` brings it back.
 
 - **Double-click** a folder to open it, or a file to download it to your Downloads folder. A name that is already there gets a number, such as *report (2).pdf*.
@@ -55,6 +57,8 @@ Choose *Diff PR & Upload Changed Files...* in the SSH submenu (*SSH: Diff PR wit
 - **Selective upload:** uploads the checked files over SFTP directly into their matching relative paths on the SSH host, creating remote parent directories as needed.
 
 ## SSH tunnels
+
+*An overview. The full reference: [SSH](plugins/ssh.md).*
 
 A tunnel forwards a port through one of your saved SSH hosts, without a terminal:
 
@@ -78,6 +82,8 @@ A tunnel that needs a password, a key's passphrase or a decision about a new hos
 
 ## Remote Desktop
 
+*An overview. The full reference: [Remote Desktop](plugins/rdp.md).*
+
 The *RDP* tab (its `Ctrl+Alt+F` key, by its place on the bar) opens Remote Desktop sessions in panes. *Remote Desktop Connection* offers the computers Remote Desktop Connection has connected to lately, and *Another computer...* asks for one (`name`, `name:port` or `[IPv6]:port`). *Add a host...* in the tab's menu and *Remote Desktop Hosts...* in the command palette keep hosts with a name, the port, a user name to suggest, a saved password to sign in with, the administrative session (`/admin`) and whether to sign in through Windows first.
 
 It is Windows' own Remote Desktop control (`mstscax.dll`, what Remote Desktop Connection itself is built on) at work, in the pane:
@@ -99,6 +105,8 @@ It is Windows' own Remote Desktop control (`mstscax.dll`, what Remote Desktop Co
 
 ## VNC
 
+*An overview. The full reference: [VNC](plugins/vnc.md).*
+
 The *VNC* tab (its `Ctrl+Alt+F` key, by its place on the bar) opens VNC sessions in panes, with a VNC client of Termi-nous's own. *VNC Connection > Another computer...* asks for a computer, written as VNC writes it: `name` (display 0, port 5900), `name:1` (display 1, port 5901), `name::5999` (a port), and IPv6 in brackets (`[fe80::1]:1`). *Add a host...* in the tab's menu and *VNC Hosts...* in the command palette keep hosts with a name, the port, a saved password, and whether to only view the screen.
 
 - The remote screen is scaled to fit the pane, keeping its shape, with black bands around it where the shapes differ. *Pop Out or Put Back the Window in This Pane* makes it a window of its own, which can be resized or maximized.
@@ -119,12 +127,16 @@ The *VNC* tab (its `Ctrl+Alt+F` key, by its place on the bar) opens VNC sessions
 
 ## RCON (Game Servers)
 
+*An overview. The full reference: [RCON](plugins/rcon.md).*
+
 The *RCON* tab connects to Source RCON game servers (Minecraft, Counter-Strike 2, Factorio, Ark: Survival Evolved, TF2, Palworld and other Source RCON-compatible servers) directly inside a terminal pane with a native RCON TCP client (`rcon.dll`):
 
 - Save servers under *RCON Servers...* (or *Add an RCON server...* in the RCON submenu) with host, port (default `25575` / `27015`), optional saved password reference (`vault:`, `cred:`, or password manager entry), production warning, and per-server remote timezone.
 - Prints each answer packet as it arrives (a long answer split into several packets isn't joined), command history, and masked password prompts if no credential reference is configured.
 
 ## Web Consoles
+
+*An overview. The full reference: [Web Consoles](plugins/webconsoles.md).*
 
 The *Web Consoles* tab keeps the web pages you manage things with (a router, a NAS, Proxmox or ESXi, iLO or iDRAC, a printer, Home Assistant) one click away. Each opens in a Termi-nous pane with Windows' Edge WebView2 Runtime (`webconsoles.dll`), under a toolbar with *Back*, *Reload*, *Home* and *Open in Browser*. Sign-ins are remembered between sessions.
 
@@ -142,6 +154,8 @@ The *Web Consoles* tab keeps the web pages you manage things with (a router, a N
 
 ## FTP
 
+*An overview. The full reference: [FTP](plugins/ftp.md).*
+
 Choose *FTP Sites...* in the command palette, or *FTP sites...* in the SSH tab's menu, to browse the files on an FTP server in a window of their own. *New Site...* saves a site: its host and port, a user name (empty to log in as anonymous), how it is protected, a folder to start in, and where its password is saved, if it is. Sites are kept under `ftpSites` in `settings.json`. Passwords aren't saved there: *Connect* asks for one, or reads the one the site's *Password from* names (a Secret Vault entry, `vault:<name>`, a generic Windows Credential Manager entry, `cred:<name>`, as `cmdkey /generic` saves them, or a password manager's entry, as for [Remote Desktop hosts](#remote-desktop); the *...* button chooses one; `"passwordFrom"`), asking instead if the server refuses it. Termi-nous keeps the password in memory only while connected, to connect again when the server drops an idle connection.
 
 - **Protection:** *FTP over TLS, required* (explicit FTPS, `AUTH TLS`, the default) won't go on if the server doesn't offer TLS. *FTP over TLS from the start* is implicit FTPS, usually on port 990. *Plain FTP* sends the password and files unprotected, so choose it only for a server that offers nothing else, on a network you trust. TLS is Windows' own, and covers the files as well as the commands.
@@ -150,6 +164,8 @@ Choose *FTP Sites...* in the command palette, or *FTP sites...* in the SSH tab's
 - Passive mode only, binary transfers. Links on the server are listed but not followed when copying folders.
 
 ## TFTP server
+
+*An overview. The full reference: [TFTP Server](plugins/tftp.md).*
 
 Choose *TFTP Server...* in the command palette to serve a folder over TFTP, for switches, routers, phones and other devices that load firmware and configurations that way, or save them back.
 
@@ -163,6 +179,8 @@ Choose *TFTP Server...* in the command palette to serve a folder over TFTP, for 
 Larger blocks, transfer size, timeout and window size are agreed with devices that ask for them, which makes big images much quicker. Binary (octet) and text (netascii) modes are both supported. If another TFTP server already has the port, Termi-nous says so.
 
 ## File transfers over serial and telnet
+
+*An overview. The full reference: [Serial](plugins/serial.md) and [Telnet](plugins/telnet.md).*
 
 In a serial or telnet session, the command palette has *Send Files with ZMODEM...*, *Send Files with YMODEM...*, *Send a File with XMODEM...*, *Receive Files with ZMODEM*, *Receive Files with YMODEM* and *Receive a File with XMODEM...*, each starting with *Serial:* or *Telnet:*.
 

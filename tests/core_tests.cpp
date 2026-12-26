@@ -8288,6 +8288,28 @@ Json ParsedJson(const std::string& text) {
     return j;
 }
 
+// docs/plugin-api.md names every type, field, function and constant of the plugin interface.
+void TestPluginApiReference() {
+    const auto read = [](const char* path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    const std::string header = std::regex_replace(read(TN_SOURCE_DIR "/include/TermiNousPlugin.h"),
+                                                  std::regex(R"(/\*[^*]*\*+([^/*][^*]*\*+)*/)"), "");
+    const std::string reference = read(TN_SOURCE_DIR "/docs/plugin-api.md");
+    std::set<std::string> known;
+    const std::regex word(R"(\w+)"), name(R"(\b(T[Nn]_?\w+)|\(\*(\w+)\)|(\w+);)");
+    for (std::sregex_iterator it(reference.begin(), reference.end(), word), end; it != end; ++it) known.insert(it->str());
+    size_t names = 0;
+    for (std::sregex_iterator it(header.begin(), header.end(), name), end; it != end; ++it) {
+        const std::string n = (*it)[1].matched ? (*it)[1] : (*it)[2].matched ? (*it)[2] : (*it)[3];
+        ++names;
+        if (!known.count(n)) std::printf("docs/plugin-api.md doesn't mention %s\n", n.c_str());
+        CHECK(known.count(n));
+    }
+    CHECK(names > 150);
+}
+
 // The plugins' HELP.MD: its settings examples are read without a complaint, and the values it calls correct and
 // incorrect are taken and refused.
 Json HelpExample(const char* plugin, int which = 0) {
@@ -8957,6 +8979,7 @@ int main() {
     TestInspectorText();
     TestPython();
     TestHelpFiles();
+    TestPluginApiReference();
     TestHelpButtons();
     TestFileTransfer();
     TestFolds();

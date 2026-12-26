@@ -147,3 +147,10 @@ The *Find Files* window, the built-in Windows Search and the folder scan are not
   - [../../tests/live_everything_fallback_test.py](../../tests/live_everything_fallback_test.py), with `"useEverything": false`: the built-in search's hint, new unindexed files found in the session's folder, `ext:log` and `folder:`, *Copy path* and *Insert path*.
   - [../../tests/live_everything_upload_test.py](../../tests/live_everything_upload_test.py): *Upload to SFTP* of a file and a folder found by Everything, against the WSL test sshd.
   - [../../tests/live_plugins_reload_test.py](../../tests/live_plugins_reload_test.py): the plugin unloaded and loaded again from **Settings > Plugins**, and *Find Files* answered by the built-in search while it is unloaded.
+
+## See also
+
+- [SSH](ssh.md): *Upload to SFTP* from the search results
+- [Keyboard shortcuts](../keyboard-shortcuts.md): opening *Find Files*
+- [Plugins](../plugins.md): all of them, and turning them on and off
+- [Plugin API](../plugin-api.md): how a plugin like this one is written

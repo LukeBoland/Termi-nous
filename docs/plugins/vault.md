@@ -333,3 +333,11 @@ Live tests, run against the program (see [../../tests/live_harness.py](../../tes
 - Related, in Termi-nous rather than the plugin: [../../tests/live_secret_vault_test.py](../../tests/live_secret_vault_test.py), [../../tests/live_askpass_saved_test.py](../../tests/live_askpass_saved_test.py), [../../tests/live_saved_passwords_test.py](../../tests/live_saved_passwords_test.py) and [../../tests/live_rdp_saved_password_test.py](../../tests/live_rdp_saved_password_test.py) (Secret Vault and Credential Manager references).
 
 After changing the code, run `graphify update .` to keep the knowledge graph current.
+
+## See also
+
+- [SSH](ssh.md): and [Remote Desktop](rdp.md), [VNC](vnc.md), [FTP](ftp.md) and [RCON](rcon.md), whose hosts can sign in with a saved password
+- [Secret Vault](../passwords-and-logs.md#secret-vault): Termi-nous' own store
+- [Passwords for tunnels and files](../passwords-and-logs.md#passwords-for-tunnels-and-files): saving a password for a host safely
+- [Plugins](../plugins.md): all of them, and turning them on and off
+- [Plugin API](../plugin-api.md): how a plugin like this one is written

@@ -389,3 +389,12 @@ Live tests, run against the program (see [../../tests/live_harness.py](../../tes
 - [../../tests/live_cursor_focus_test.py](../../tests/live_cursor_focus_test.py) and [../../tests/live_visual_test.py](../../tests/live_visual_test.py): how Termi-nous draws agents' own cursors and input boxes (with [fake_agent.ps1](../../tests/fake_agent.ps1)); these test the terminal, not the plugin.
 
 After changing the code, run `graphify update .` to keep the knowledge graph current.
+
+## See also
+
+- [AI Assistant](assistant.md): a chat beside the terminal, which can use the same local models
+- [Output Inspector](inspector.md): reads the Markdown agents print
+- [Git Bash](gitbash.md): the shell some agents need on Windows
+- [AI agents](../tools.md#ai-agents): an overview
+- [Plugins](../plugins.md): all of them, and turning them on and off
+- [Plugin API](../plugin-api.md): how a plugin like this one is written

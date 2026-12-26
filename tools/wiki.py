@@ -10,12 +10,33 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = 'https://github.com/LukeBoland/Termi-nous'
-ORDER = ['using', 'keyboard-shortcuts', 'settings', 'remote', 'passwords-and-logs', 'tools', 'plugins', 'development', 'features']
+ORDER = ['using', 'keyboard-shortcuts', 'settings', 'remote', 'passwords-and-logs', 'tools', 'plugins', 'plugin-api', 'development', 'features']
 
 
 def read(path):
     with open(os.path.join(ROOT, path), encoding='utf-8-sig') as f:
         return f.read()
+
+
+def with_index(text):
+    """The page with an index of its headings at the top, in place of one written by hand."""
+    first = re.search(r'^## ', text, re.M)
+    if first:
+        top = re.sub(r'(^- \[[^\n]*\]\(#[^)\s]+\)\n)+\n?', '', text[:first.start()], flags=re.M)
+        text = top + text[first.start():]
+    rows, seen, code = [], {}, False
+    for line in text.split('\n'):
+        if line.startswith('```'):
+            code = not code
+        m = re.match(r'(##+) (.*)', line)
+        if code or not m:
+            continue
+        title = re.sub(r'\[([^]]*)\]\([^)]*\)', r'\1', m[2]).strip()
+        slug = re.sub(r'[^\w\- ]', '', title.lower()).replace(' ', '-')  # as GitHub makes it
+        n = seen[slug] = seen.get(slug, -1) + 1
+        if len(m[1]) < 4:
+            rows.append('%s- [%s](#%s%s)' % ('  ' * (len(m[1]) - 2), title, slug, '-%d' % n if n else ''))
+    return '**On this page**\n\n%s\n\n%s' % ('\n'.join(rows), text) if rows else text
 
 
 def main(out):
@@ -45,7 +66,7 @@ def main(out):
                 sys.exit('%s links to %s, which is not there' % (source, m[1]))
             return '](%s/blob/main/%s%s)' % (REPO, target, heading)
         # Not in code, where it is an example. A code block's fences are at the start of a line.
-        parts = re.split(r'(^```.*?^```|`[^`\n]+`(?!\]))', text, flags=re.S | re.M)
+        parts = re.split(r'(^```.*?^```|`[^`\n]+`)', text, flags=re.S | re.M)
         return ''.join(p if i % 2 else re.sub(r'\]\(([^)\s]+)\)', link, p) for i, p in enumerate(parts))
 
     def write(name, text):
@@ -54,7 +75,7 @@ def main(out):
 
     for f in ['readme.MD'] + docs:
         body = read(f).split('\n', 1)[1].lstrip('\n')  # the wiki shows the title itself
-        write(names[f], convert(f, body))
+        write(names[f], convert(f, with_index(body)))
     item = '- [%s](' + REPO + '/wiki/%s)'
     write('_Sidebar', '\n'.join(
         [item % ('Home', 'Home')] + [item % (titles[f], names[f]) for f in docs if not f.startswith('docs/plugins/')] +

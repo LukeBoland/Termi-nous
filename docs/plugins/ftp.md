@@ -341,3 +341,15 @@ It uses the plugin API through [../PluginKit.h](../../plugins/PluginKit.h): `Rea
 - **Live, in the running program:** [../../tests/live_ftp_test.py](../../tests/live_ftp_test.py): a site from the settings, *Connect* asking for the password, the certificate trusted, browsing, *New Folder*, *Rename*, *Delete*, *Download* (and asking before replacing) and *Upload* through Windows' boxes, and *Disconnect*. [../../tests/live_saved_passwords_test.py](../../tests/live_saved_passwords_test.py) connects with a site's `cred:` entry, and with a wrong one that is refused and then asked for.
 - **Fuzzing:** the `ftp-replies` and `ftp-listing` targets in [../../tests/fuzz_targets.h](../../tests/fuzz_targets.h), run by `robustness_tests` and by libFuzzer ([../../tests/fuzz_main.cpp](../../tests/fuzz_main.cpp)).
 - **Plugin contract:** [../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp) loads `ftp.dll` against a stand-in host, calls every function with null pointers and tiny buffers, and checks that loading and unloading leaves nothing behind.
+
+## See also
+
+- [SSH](ssh.md): files over SFTP, which is encrypted
+- [TFTP Server](tftp.md): serving files to network devices
+- [Network Scanner](scanner.md): finds computers on the network and adds them here
+- [Password Managers](vault.md): signs in with a password from your password manager
+- [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones): what the *Production* mark and a timezone do
+- [The host lookup list](../remote.md#the-host-lookup-list): computers that several plugins share
+- [Shared connection books](../remote.md#shared-connection-books): sharing saved hosts with a team
+- [Plugins](../plugins.md): all of them, and turning them on and off
+- [Plugin API](../plugin-api.md): how a plugin like this one is written

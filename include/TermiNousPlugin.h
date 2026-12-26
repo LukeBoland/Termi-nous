@@ -1,4 +1,4 @@
-/* The Termi-nous plugin API.
+/* The Termi-nous plugin API. docs/plugin-api.md explains it, with an example.
  *
  * A plugin is a DLL in the "plugins" folder next to Termi-nous.exe that exports
  *

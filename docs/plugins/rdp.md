@@ -287,3 +287,16 @@ The *Remote Desktop Connection* box says `Enter a computer's name or IP address,
   - [../../tests/live_connection_book_test.py](../../tests/live_connection_book_test.py): connection books, which carry `rdpHosts`.
   - [../../tests/live_wsl_test.py](../../tests/live_wsl_test.py) opens the RDP menu's *Windows* row.
   - Sessions against xrdp with the real keyboard and mouse (the hosts window, the certificate warning, xrdp's sign-in, typing, popping out and resizing, the clipboard, closing and reconnecting, signing out there, the recent list) are recorded in `progress.MD` (kept locally, not in the repository).
+
+## See also
+
+- [VNC](vnc.md): screens of computers without Remote Desktop
+- [SSH](ssh.md): a tunnel to a computer behind another
+- [Cloud & VMs](cloud.md): virtual machines
+- [Network Scanner](scanner.md): finds computers on the network and adds them here
+- [Password Managers](vault.md): signs in with a password from your password manager
+- [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones): what the *Production* mark and a timezone do
+- [The host lookup list](../remote.md#the-host-lookup-list): computers that several plugins share
+- [Shared connection books](../remote.md#shared-connection-books): sharing saved hosts with a team
+- [Plugins](../plugins.md): all of them, and turning them on and off
+- [Plugin API](../plugin-api.md): how a plugin like this one is written

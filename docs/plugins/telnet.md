@@ -327,3 +327,15 @@ Robustness and fuzzing ([../../tests/fuzz_targets.h](../../tests/fuzz_targets.h)
 Test servers: [../../tests/xfer_peer.cpp](../../tests/xfer_peer.cpp) is a telnet server on loopback that sends files (`send-z`, `send-y`, `send-x`), receives them (`recv-z`, `recv-y`), sends text, or echoes, with telnet framing on its side. [../../tests/fake_telnetd.py](../../tests/fake_telnetd.py) is a small telnet server with bash behind it, run in WSL by [../../tests/wsl_test_servers.sh](../../tests/wsl_test_servers.sh).
 
 Live: [../../tests/live_wsl_test.py](../../tests/live_wsl_test.py) opens a *Telnet* tab to `fake_telnetd.py` in Ubuntu and runs `vim` through a zoom, the window size going by NAWS. Transfers were run in the program against `xfer_peer` (a ZMODEM send received by itself, a YMODEM batch, the hex view, a receive cancelled with `Ctrl+C`, a transfer ended by the connection closing, and the three send commands); those runs are recorded in `progress.MD` (kept locally, not in the repository). What is still untested is listed in [../../remaining_tests.MD](../../remaining_tests.MD).
+
+## See also
+
+- [SSH](ssh.md): the encrypted way, where the other side has it
+- [Serial](serial.md): the same equipment by cable
+- [TFTP Server](tftp.md): loading firmware and configurations
+- [Network Scanner](scanner.md): finds computers on the network and adds them here
+- [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones): what the *Production* mark and a timezone do
+- [The host lookup list](../remote.md#the-host-lookup-list): computers that several plugins share
+- [Shared connection books](../remote.md#shared-connection-books): sharing saved hosts with a team
+- [Plugins](../plugins.md): all of them, and turning them on and off
+- [Plugin API](../plugin-api.md): how a plugin like this one is written

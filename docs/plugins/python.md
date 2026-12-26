@@ -161,3 +161,11 @@ Profile ids are `win-` and a hash of the lower-cased path of `python.exe`, or `w
 - **Unit tests:** `TestPython` in [../../tests/core_tests.cpp](../../tests/core_tests.cpp): comparing versions, versions in text and folder names, the Store's family name, safe distribution names and paths (with `;`, `..`, spaces, `$()` and backticks refused), the WSL probe (no single quote in it) and its answer read back (a greeting, a repeat, unsafe paths and extra words left out), conda's list, conda's command line and the characters that make it fall back, the order and names of a mixed list, ids, and alike names told apart.
 - **Fuzz target** `pythons` in [../../tests/fuzz_targets.h](../../tests/fuzz_targets.h), run by `robustness_tests`: the WSL answer, conda's list and versions, checking that a WSL command line is never more than `wsl.exe -d <name> --cd ~ -- <path>` with a safe name and path.
 - **Live test:** [../../tests/live_python_test.py](../../tests/live_python_test.py), with the Pythons on the test PC. The Settings page lists the Store's Python 3.12.10 and the conda environment Whisper, and not a removed miniconda or an empty `Python311` folder. Each opened from the tab answers with its version; the conda one has `CONDA_PREFIX` set and imports `ssl`; Ctrl+C stops a running command and the prompt carries on. *Look for Python in WSL* finds Python 3.14.4 in Ubuntu and 3.15.0 in FedoraLinux-45, keeps them in settings.json, and the Ubuntu one opened from the tab answers. The distributions it started are stopped again.
+
+## See also
+
+- [Git Bash](gitbash.md): another shell found on the PC
+- [Output Inspector](inspector.md): lays out the values Python prints
+- [AI Agents](agents.md): coding agents
+- [Plugins](../plugins.md): all of them, and turning them on and off
+- [Plugin API](../plugin-api.md): how a plugin like this one is written

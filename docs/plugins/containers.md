@@ -167,3 +167,11 @@ The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: 
   - [../../tests/live_plugins_reload_test.py](../../tests/live_plugins_reload_test.py) unloads and loads the plugin again while Termi-nous runs.
 - **Fuzzing** ([../../tests/fuzz_targets.h](../../tests/fuzz_targets.h)): `cloud-and-containers` feeds `ParsePs` and `EngineFailure`.
 - **Plugin contract tests** ([../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp)) load `containers.dll` against a stand-in host, call each function with null pointers, small buffers and unknown ids, and check for leaks over repeated loading and unloading.
+
+## See also
+
+- [Cloud & VMs](cloud.md): virtual machines and cloud machines
+- [Output Inspector](inspector.md): shows what `docker ps` and `docker inspect` print as tables and trees
+- [Web Consoles](webconsoles.md): the web pages of what runs in containers
+- [Plugins](../plugins.md): all of them, and turning them on and off
+- [Plugin API](../plugin-api.md): how a plugin like this one is written

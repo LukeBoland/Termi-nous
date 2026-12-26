@@ -504,3 +504,17 @@ In the CMake build, the parts without windows (`SshConfig`, `Tunnels`, `SshCommo
 Tunnels against a test server, the files sidebar, the askpass box with both OpenSSH clients, and unloading and loading the plugin were tested in the running program without a script of their own; `progress.MD` (kept locally, not in the repository) says what was checked.
 
 What has been tested by hand, and how, is in `progress.MD` (kept locally, not in the repository); what hasn't is in [../../remaining_tests.MD](../../remaining_tests.MD).
+
+## See also
+
+- [FTP](ftp.md): files on servers without SSH
+- [Telnet](telnet.md): equipment without SSH
+- [VNC](vnc.md): and [Remote Desktop](rdp.md), which can go through a tunnel
+- [Network Scanner](scanner.md): finds computers on the network and adds them here
+- [Password Managers](vault.md): signs in with a password from your password manager
+- [Remote files](../remote.md#remote-files-sftp): and [tunnels](../remote.md#ssh-tunnels), in short
+- [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones): what the *Production* mark and a timezone do
+- [The host lookup list](../remote.md#the-host-lookup-list): computers that several plugins share
+- [Shared connection books](../remote.md#shared-connection-books): sharing saved hosts with a team
+- [Plugins](../plugins.md): all of them, and turning them on and off
+- [Plugin API](../plugin-api.md): how a plugin like this one is written

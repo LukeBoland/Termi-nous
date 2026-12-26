@@ -109,3 +109,11 @@ What runs as administrator is decided by Termi-nous, not the plugin: see `kShell
 - **Unit tests** in [../../tests/core_tests.cpp](../../tests/core_tests.cpp): `TestSections` (a `bash.exe --login -i` command line belongs to the *Git Bash* section), `TestHiddenSections` (hiding the *Git Bash* tab) and `TestShellPaths` (paths for Git Bash, such as `/c/work`).
 - **Live tests:** [../../tests/live_everything_test.py](../../tests/live_everything_test.py) inserts a path into a Git Bash session and checks bash finds the file. Administrator shells, Git Bash among them, and Git Bash sessions surviving the plugin being unloaded, were tested in the running program (see `progress.MD` (kept locally, not in the repository)).
 - **Plugin contract tests** ([../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp)) load `gitbash.dll` against a stand-in host, call each function with null pointers, small buffers and unknown ids, and check for leaks over repeated loading and unloading.
+
+## See also
+
+- [Python](python.md): the other plugin that starts programs found on the PC
+- [AI Agents](agents.md): coding agents, some of which need Git Bash
+- [Administrator shells](../using.md#administrator-shells): how they work, and what to know first
+- [Plugins](../plugins.md): all of them, and turning them on and off
+- [Plugin API](../plugin-api.md): how a plugin like this one is written
