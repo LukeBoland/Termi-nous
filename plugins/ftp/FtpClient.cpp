@@ -394,7 +394,7 @@ void Client::Quit() {
         Reply r;
         std::string error;
         Command("QUIT", r, error);
-        control_->Close();
+        if (control_) control_->Close();  // gone if the server had closed the connection already
     }
     std::lock_guard<std::mutex> lock(abortLock_);
     control_.reset();

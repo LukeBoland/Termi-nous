@@ -3,6 +3,8 @@
 // cancelling and stopping a transfer, and carrying on afterwards.
 //
 //   ftp_client_test PORT tls|plain SERVER_ROOT WORK_FOLDER
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 
 #include <atomic>
@@ -80,6 +82,31 @@ int main(int argc, char** argv) {
 
     Client client;
     if (tls) {
+        // A server without TLS that says so and closes the connection, so that QUIT finds it gone.
+        WSADATA wsa;
+        Check(WSAStartup(MAKEWORD(2, 2), &wsa) == 0, mode + "networking started");
+        const SOCKET listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        sockaddr_in at{};
+        at.sin_family = AF_INET;
+        at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        int size = sizeof(at);
+        const bool up = bind(listener, reinterpret_cast<sockaddr*>(&at), size) == 0 && listen(listener, 1) == 0 &&
+                        getsockname(listener, reinterpret_cast<sockaddr*>(&at), &size) == 0;
+        Check(up, mode + "a server without TLS started");
+        std::thread refuses([listener] {
+            const SOCKET s = accept(listener, nullptr, nullptr);
+            char buf[64];
+            send(s, "220 ready\r\n", 11, 0);
+            recv(s, buf, sizeof(buf), 0);
+            send(s, "500 no\r\n", 8, 0);
+            closesocket(s);
+        });
+        Site none = site;
+        none.port = ntohs(at.sin_port);
+        CHECK_E(!client.Connect(none, "tn-ftp-pass", error) && error.find("doesn't offer TLS") != std::string::npos,
+                mode + "a server that refuses TLS and hangs up: said, and no crash");
+        closesocket(listener);
+        refuses.join();
         // A certificate Windows doesn't trust (made for the test), then trusted by its fingerprint.
         CHECK_E(!client.Connect(site, "tn-ftp-pass", error) && client.failure() == Failure::kUntrustedCertificate &&
                   client.fingerprint().size() == 95, mode + "an untrusted certificate stops it, with its fingerprint");
