@@ -37,7 +37,7 @@ Use `windows-x64-debug` for a debug build. The plugins are written to `plugins` 
 
 Three test programs look for buffer overruns, leaks, use after free and null pointers. All of them run with `ctest`:
 
-- `robustness_tests` covers every parser of outside input. That's 39 targets: the terminal and what is read back from it (copying, searching, folding, comparing), text that goes into a shell or a file's name, settings, saved layouts and the other files and keys of JSON (connection books, icon packs, Windows Terminal's settings), `~/.ssh/config`, Sixel, telnet, FTP, SFTP and its downloads, VNC, TFTP, file transfers, AI streams, Markdown, password-manager output, Everything's replies, SNMP and network controllers' answers and more ([tests/fuzz_targets.h](../tests/fuzz_targets.h)). Each target gets:
+- `robustness_tests` covers every parser of outside input. That's 41 targets: the terminal and what is read back from it (copying, searching, folding, comparing), text that goes into a shell or a file's name, settings (restored from a git repository too), saved layouts and the other files and keys of JSON (connection books, icon packs, Windows Terminal's settings), `~/.ssh/config`, Sixel, telnet, FTP, SFTP and its downloads, VNC, TFTP, file transfers, AI streams, Markdown, password-manager output, Everything's replies, SNMP and network controllers' answers and more ([tests/fuzz_targets.h](../tests/fuzz_targets.h)). Each target gets:
   - no input;
   - every single byte;
   - every prefix of its sample inputs, and each byte set to 0x00 and 0xFF;

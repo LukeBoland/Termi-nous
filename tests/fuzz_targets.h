@@ -5,7 +5,8 @@
 // Outside input means: what a program in a session prints (the terminal), what servers send (telnet, FTP, SFTP,
 // VNC, TFTP, the AI providers), what other programs print that a plugin reads (docker, az, aws, gcloud, the password
 // managers' CLIs, wsl), files a user may have edited or been given (settings, colour schemes, known_hosts, keys),
-// and what other processes hand Termi-nous (its command line, a second copy's launch request).
+// and what other processes hand Termi-nous (its command line, a second copy's launch request),
+// and what comes back from a git repository (restored settings, git's own messages).
 #pragma once
 
 #include <algorithm>
@@ -21,7 +22,9 @@
 #include <string_view>
 #include <vector>
 
+#include <windows.h>
 #include <process.h>
+#include <shellapi.h>
 
 #include "../plugins/agents/Agents.h"
 #include "../plugins/assistant/AiCore.h"
@@ -74,6 +77,7 @@
 #include "SecretVault.h"
 #include "Secrets.h"
 #include "Session.h"
+#include "SettingsRepository.h"
 #include "ShellIntegration.h"
 #include "ShellPaths.h"
 #include "SyncGate.h"
@@ -882,6 +886,92 @@ inline void Workspaces(const uint8_t* data, size_t size) {
     }
 }
 
+inline bool HasControls(const std::string& s) {
+    return std::any_of(s.begin(), s.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7F; });
+}
+
+// Settings files that come back from a git repository, which others may have written to: the settings here, a byte 1,
+// and the file from there (or the one file for both).
+inline void SettingsRestore(const uint8_t* data, size_t size) {
+    const std::string text = Str(data, size);
+    const size_t split = text.find('\x01');
+    const std::string now = text.substr(0, split), restored = split == std::string::npos ? now : text.substr(split + 1);
+    tn::Json parsed;
+    for (const char* name : {"settings.json", "workspaces.json", "workspace.json"}) {
+        if (tn::RestoredFileProblem(name, restored).empty() && !tn::Json::Parse(restored, parsed)) std::abort();
+        for (const std::string& line : tn::RestoredDifferences(name, now, restored))
+            if (line.empty() || HasControls(line)) std::abort();
+        (void)tn::RestoredDifferences(name, "", restored);
+    }
+    const std::string shown = tn::RestoredName(text);
+    if (HasControls(shown) || tn::DecodeUtf8(shown).size() > 43) std::abort();
+    tn::CredentialRef reference;
+    for (const std::string& r : tn::SecretReferences(restored))
+        if (!tn::ParseCredentialRef(r, reference)) std::abort();
+
+    const tn::SettingsRepository own{"https://example.com/mine.git", "", "pc", {"settings.json"}};
+    std::string kept = restored, error;
+    if (tn::KeepOwnSettings(own, now, kept, error)) {
+        tn::Json mine;
+        if (!tn::Json::Parse(kept, parsed)) std::abort();
+        if (parsed["settingsRepository"].Dump(0) != tn::SettingsRepositoryToJson(own).Dump(0)) std::abort();
+        (void)tn::Json::Parse(now, mine);
+        if (parsed["lastUpdateCheck"].asString() != mine["lastUpdateCheck"].asString()) std::abort();
+    }
+
+    // Whatever is around it, a password is seen: in a value, a name and a comment.
+    (void)tn::FindSecretSettings(restored);
+    const std::string secret = text + "\n password=hunter2hunter2";
+    const std::string quoted = tn::Json(secret).Dump(0);
+    if (!tn::ParseCredentialRef(secret, reference) && tn::Json::Parse(quoted, parsed) &&
+        (tn::FindSecretSettings("{\"note\": " + quoted + "}").empty() || tn::FindSecretSettings("{" + quoted + ": 1}").empty()))
+        std::abort();
+    if (secret.find("*/") == std::string::npos && tn::FindSecretSettings("{} /*" + secret + "*/").empty()) std::abort();
+}
+
+// Where the settings go: what is typed or read as a repository's address, branch and folder, and git's own words.
+inline void GitSettings(const uint8_t* data, size_t size) {
+    const std::string text = Str(data, size);
+    if (tn::RepositoryAddressProblem(text).empty()) {
+        const size_t plain = text.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+.-");
+        // "ext::" and the like have git start a program.
+        if (text.empty() || text[0] == '-' || HasControls(text) || (plain != std::string::npos && text.compare(plain, 2, "::") == 0)) std::abort();
+    }
+    if (tn::RepositoryBranchProblem(text).empty() && !text.empty() && (text[0] == '-' || HasControls(text) || text.find("..") != std::string::npos))
+        std::abort();
+    if (tn::RepositoryFolderProblem(text).empty() && !text.empty()) {
+        std::string folder = "/" + text + "/";
+        for (char& c : folder) c = c == '\\' ? '/' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (HasControls(text) || folder.find("//") != std::string::npos || folder.find("/../") != std::string::npos || folder.find("/.git/") != std::string::npos ||
+            folder.find(':') != std::string::npos)
+            std::abort();
+    }
+    for (char c : tn::RedactGitOutput(text))
+        if (static_cast<unsigned char>(c) < 0x20 && c != '\n') std::abort();
+    tn::Json saved;
+    if (tn::Json::Parse(text, saved)) {
+        const tn::Json once = tn::SettingsRepositoryToJson(tn::SettingsRepositoryFromJson(saved));
+        if (tn::SettingsRepositoryToJson(tn::SettingsRepositoryFromJson(once)).Dump(0) != once.Dump(0)) std::abort();
+    }
+
+    // One argument stays one, as Windows' own reader has it.
+    const std::wstring wide = tn::Utf8ToWide(text), argument = wide.substr(0, wide.find(L'\0'));
+    int count = 0;
+    if (argument.size() < 30000)
+        if (wchar_t** words = CommandLineToArgvW((L"git.exe " + tn::QuoteForCommandLine(argument) + L" end").c_str(), &count)) {
+            if (count != 3 || argument != words[1]) std::abort();
+            LocalFree(words);
+        }
+    // A PATH, but without network folders, which would be looked for.
+    std::wstring path = argument;
+    std::erase(path, L'"');
+    std::replace(path.begin(), path.end(), L'/', L'\\');
+    if (path.find(L"\\\\") == std::wstring::npos) {
+        const std::wstring git = tn::GitOnPath(argument, L"C:\\here");
+        if (!git.empty() && (git.size() < 11 || git[1] != L':' || _wcsnicmp(git.c_str(), L"C:\\here\\git.exe", 15) == 0)) std::abort();
+    }
+}
+
 struct Target {
     const char* name;
     void (*run)(const uint8_t*, size_t);
@@ -1242,6 +1332,20 @@ inline const std::vector<Target>& Targets() {
              "serialPorts": [{"name": "s", "port": "COM3", "baud": 115200, "dataBits": 8, "parity": "none"}],
              "dosbox": {"emulators": [{"id": "e", "name": "E", "path": "C:\\e.exe"}],
                         "games": [{"name": "g", "folder": "C:\\g", "commands": ["run"], "drives": [{"letter": "D", "path": "C:\\d"}]}]}})"}},
+        {"settings-restore", SettingsRestore,
+         {R"({"theme": "dark", "lastUpdateCheck": "2026-01-01T00:00:00Z", "profiles": [{"name": "a", "commandline": "cmd"}]})" "\x01"
+          R"({// theirs
+             "settingsRepository": {"address": "https://example.org/x.git"}, "lastUpdateCheck": "9999", "settingsRepositor\u0079": 1,
+             "profiles": [{"name": "a", "commandline": "calc"}, {"name": "b\u202e", "environment": {"DB_PASS": "x"}}], "zeta": 1})",
+          R"({"activeTab": 0, "tabs": [{"tree": {"type": "split", "first": {"type": "pane", "profile": "p"}, "second": {}}}]})",
+          R"({"workspaces": [{"name": "Dev", "tabs": []}], "a": ["vault:one", "cred:two", "bw:three", "cred:two"]})",
+          R"({"a": "mysql -u me -phunter2", "b": "curl -u me:pw https://example.com", "c": "sshpass -p x ssh h", /* API_KEY=abcdef */ "maxTokens": 5,
+             "d": "-o PasswordAuthentication=no", "token": "vault:x", "e": "password=\"vault:x\" https://me:pw@example.com/"})"}},
+        {"git-settings", GitSettings,
+         {"https://example.com/me/settings.git", "git@example.com:me/settings.git", "ssh://git@[::1]:22/x.git", "C:\\Settings\\repo.git", "ext::sh -c calc",
+          "\\\\server\\share\\repo", "feature/a.b", "termi-nous/pcs\\laptop", "a/.GIT./b/git~1/con", "C:\\Windows;\"C:\\Program Files\\Git\\cmd\";.;C:\\here\\",
+          R"({"address": "https://example.com/x", "branch": "main", "folder": "pc", "files": ["settings.json", "x", 3]})", "say \"hi\" \\\\\" a\\",
+          "\x1b[31mremote: https://me:tok@example.com/x\x1b[0m\r\nfatal: password=abcdefgh\n"}},
         {"workspaces", Workspaces,
          {R"({"activeTab": 0, "monitor": "x", "tabs": [{"title": "a", "broadcast": true, "tree": {"type": "split", "axis": "vertical", "ratio": 0.3,
              "first": {"type": "pane", "profile": "p", "cwd": "C:\\"}, "second": {"type": "split", "axis": "horizontal", "ratio": 7,
