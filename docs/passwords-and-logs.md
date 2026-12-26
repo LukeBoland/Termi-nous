@@ -50,7 +50,7 @@ Errors have a *Help* button that opens the help at the section about them: on ba
 
 *Help on the Last Error*, in the command palette, opens the help for the last banner after it has gone (the action `lastErrorHelp`, which has no shortcut until you give it one).
 
-The help files are in the `help` folder next to `Termi-nous.exe`. A link in one to a file that isn't installed, such as a plugin's README, opens on GitHub.
+The help files are in the `help` folder next to `Termi-nous.exe`. A link in one to a file that isn't installed, such as a plugin's reference, opens on GitHub.
 
 ## Error log
 

@@ -19,7 +19,7 @@ Prebuilt Windows x64 MSI installers are available on the [GitHub Releases](https
 
 ### Visual Studio
 
-Open `Termi-nous.sln`, choose `Release | x64` and build. The program is written to `x64\Release\Termi-nous.exe`, and its plugins to `x64\Release\plugins`.
+Open `Termi-nous.sln`, choose `Release | x64` and build. The program is written to `x64\Release\Termi-nous.exe`, and its plugins to `x64\Release\plugins`. The RCON and Web Consoles plugins and the test programs aren't in the solution; build them with CMake.
 
 ### CMake
 
@@ -87,6 +87,15 @@ cpack --config out/build/windows-x64-release/CPackConfig.cmake -G WIX -B out/pac
 | `src/Renderer` | Drawing with Direct2D and DirectWrite (including cached tab bar icons) |
 | `src/AppWindow`, `src/TabBar`, `src/DetachedWindow` | The terminal window, drop-down tab bar, hotkeys, and standalone detached tab/pane windows |
 | `src/SettingsDialog`, `src/DialogKit.h`, `src/PluginIcons.h`, `src/icons/` | Unified scrollable Settings & About dialog, dialog helpers, and multi-resolution `.ico` assets |
+| `src/PaneGrid`, `src/BannerLayout`, `src/HostClockWindow` | Where a pane's grid, the banners and a remote host's clock go |
+| `src/Folds`, `src/PaneDiff`, `src/SearchAll` | Folding command output, comparing panes, and finding in all sessions |
+| `src/Images`, `src/KittyKeys`, `src/SyncGate`, `src/Paste` | Inline images, the Kitty keyboard protocol, synchronized output, and what is pasted |
+| `src/LoadingScreen` | The window shown while plugins load |
+| `src/Updater`, `src/AppUpdate.cpp` | Updates from the GitHub releases, and their boxes and banner |
+| `src/ShellIntegration`, `src/Autostart` | The command line and *Open in Termi-nous* in Explorer, and starting at sign-in |
+| `src/WtImport` | Importing from Windows Terminal's settings |
+| `src/ErrorLog`, `src/GuardedProc.h`, `src/Secrets` | `errors.log`, window procedures no exception gets out of, and masking secrets |
+| `src/SettingsDirectory.cpp`, `src/FileNames.h`, `src/Win32Common.h` | Where the settings are, names for local files, and shared Windows includes |
 | `src/Theme`, `src/IconPack`, `src/Accessibility` | UI chrome palettes (`dark`/`light`/`highContrast`), background pictures, scheme import/export, icon packs, and Windows UI Automation screen reader support |
 | `src/SecretVault`, `src/SecretVaultDialog`, `src/AuditLog`, `src/ConnectionBook` | Built-in Credential Manager Secret Vault (`vault:<name>`), structured `audit.jsonl` logging, and shared JSONC connection books |
 | `src/HostLookup` | The host lookup list: computers shared by the plugins, joined with their own lists and split again on saving |
@@ -103,6 +112,7 @@ cpack --config out/build/windows-x64-release/CPackConfig.cmake -G WIX -B out/pac
 | `tests/xfer_peer.cpp` | A telnet server on loopback that sends and receives files, for testing transfers without a device |
 | `plugins/everything` | Searching with Everything (its IPC), answering Find Files through `SearchFiles` |
 | `plugins/gitbash` | Git Bash |
+| `plugins/python` | Python: finding every version, in Windows and in WSL |
 | `plugins/webconsoles` | Web Consoles: saved web pages in WebView2 panes, and which untrusted certificates are accepted (local network, or a page's opt-in) |
 | `plugins/scanner` | The Network Scanner: reading ranges and ports, the scan, its window, and adding hosts |
 | `plugins/netmap` | The Network Map: the map and what is reported onto it, SNMP, UniFi and Omada controllers, its window and dialogs |
@@ -123,8 +133,37 @@ cpack --config out/build/windows-x64-release/CPackConfig.cmake -G WIX -B out/pac
 | `.github/workflows/build.yml` | The build on GitHub: builds, tests and packages every push to `main`, pull request and version tag |
 | `src/plugin.rc.in` | The version information of each plugin's DLL |
 | `tests/core_tests.cpp` | Unit tests |
+| `tests/visual_tests.cpp` | What a pane shows, checked without a window |
+| `tests/markdown_spec.cpp` | The Markdown reader against the CommonMark specification's examples (run by hand) |
+| `tests/ftp_client_test.py`, `tests/ftp_client_test.cpp` | The FTP client against a local pyftpdlib server (run by hand) |
+| `tests/live_*.py` | [Live tests](#live-tests), in the running program |
 | `tests/robustness_tests.cpp`, `tests/fuzz_targets.h` | Every input parser given edge cases and seeded mutations, with heap checks (and libFuzzer's entry, `tests/fuzz_main.cpp`) |
 | `tests/plugin_contract_tests.cpp`, `tests/probe_plugin.cpp` | The plugin API on both sides: null pointers, guarded buffers, leaks, sessions closed under load, and a self-test with deliberate faults |
+
+### Live tests
+
+These start the built program and work it, and look at what it does. `ctest` and GitHub don't run them. Run one from the repository's folder, in a terminal outside Termi-nous:
+
+```bat
+python tests\live_folding_test.py
+```
+
+- No Termi-nous may be running.
+- `settings.json` and `workspace.json` are put back afterwards, so let a test finish.
+- Most post their keys to the window, so you can go on using the PC. A few use the real mouse and keyboard.
+- The comment at the top of each file says what it checks and what it needs. Shared code is in `tests/live_harness.py` and `tests/live_dialogs.py`.
+
+| Area | Tests (`tests/live_<name>_test.py`) |
+|---|---|
+| Panel, tabs and windows | `bar_scroll`, `current_marker`, `cursor_focus`, `detach`, `drag_reorder`, `embedded_focus`, `focus_banner`, `lists_click`, `loading`, `notification`, `palette_hover`, `workspaces`, `window_leaks` |
+| Text and shells | `blocks`, `compare`, `findall`, `fold_select`, `folding`, `images`, `images_more`, `programs_drops`, `ps_prompt`, `redact`, `reflow`, `selections`, `visual`, `wsl` (needs Ubuntu in WSL) |
+| Settings, looks and Windows | `accessibility`, `autostart`, `connection_book`, `icon_pack`, `powertoys_run`, `settings_keys`, `shell`, `theme`, `themes`, `timezones` |
+| Errors, logs and help | `audit_recording`, `errors`, `help`, `help_scaling` |
+| Updates | `update`, `update_check_fail`, `update_failures`, `update_install` (these last three change the installed copy or the firewall: read them first) |
+| Passwords | `askpass_saved`, `keepass`, `keeper`, `manager_passwords`, `password_chooser`, `saved_passwords`, `secret_vault`, `vault` |
+| SSH | `jump`, `ssh_config`, `ssh_flood`, `ssh_keys`, `ssh_manager_password`, `ssh_options`, `ssh_password`, `ssh_sidebar_tunnel` |
+| Other plugins | `cloud`, `containers`, `editors`, `everything`, `everything_fallback`, `everything_upload`, `ftp`, `ftp_unread_site`, `gitbash_shortcut_row`, `host_clock`, `netmap`, `plugins_reload`, `podman`, `python`, `rcon`, `rdp_saved_password`, `scanner`, `transfers`, `web_consoles` |
+| AI | `agents_broken`, `custom_agents`, `foundry`, `local_models`, `ollama`, `omniroute`, and those starting with `assistant_` and `inspector_` |
 
 Setting `TN_DEBUG_LOG` to a file name makes Termi-nous write to it what it does with windows shown in panes.
 

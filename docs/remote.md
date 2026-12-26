@@ -53,7 +53,7 @@ The sidebar opens its own SSH connection, with the same host, user, port and key
 Choose *Diff PR & Upload Changed Files...* in the SSH submenu (*SSH: Diff PR with Host & Upload Changed Files...* in the command palette) to compare a pull request's changed files against a remote directory over SSH and upload only what changed:
 
 - **Source of file list:** fetch a GitHub PR's changed files via `gh pr view <number> --json files` (or PR URL), diff your local git branch against a base ref (`git diff --name-status`), or read a file list on disk (`gh` or GitHub JSON, `git diff` output, or one path a line).
-- **Remote comparison:** compares each PR file with the same file in the remote directory, by SHA-256 through `sha256sum` over ssh (*Compare exact SHA-256 on remote*, on by default), or else by size and time. Each file is *New*, *Changed*, *Unchanged*, *Deleted in PR* or *Missing locally*, and only new and changed files are pre-selected. See [plugins/ssh/README.MD](plugins/ssh.md).
+- **Remote comparison:** compares each PR file with the same file in the remote directory, by SHA-256 through `sha256sum` over ssh (*Compare exact SHA-256 on remote*, on by default), or else by size and time. Each file is *New*, *Changed*, *Unchanged*, *Deleted in PR* or *Missing locally*, and only new and changed files are pre-selected. See the [SSH reference](plugins/ssh.md).
 - **Selective upload:** uploads the checked files over SFTP directly into their matching relative paths on the SSH host, creating remote parent directories as needed.
 
 ## SSH tunnels
