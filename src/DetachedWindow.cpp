@@ -116,8 +116,16 @@ void DetachedWindow::DestroySilently() {
     hwnd_ = nullptr;
 }
 
+// As AppWindow::ForgetLayout.
+void DetachedWindow::ForgetLayout() {
+    renderState_.paneLayouts.clear();
+    renderState_.dividerHits.clear();
+    if (hwnd_ && GetCapture() == hwnd_) ReleaseCapture();
+}
+
 std::unique_ptr<Tab> DetachedWindow::TakeTab() {
     if (tabs_.empty()) return nullptr;
+    ForgetLayout();
     std::unique_ptr<Tab> out = std::move(tabs_[0]);
     tabs_.clear();
     return out;
@@ -565,7 +573,11 @@ void DetachedWindow::PasteFromClipboard() {
     CloseClipboard();
     text = TrimPastedLine(text);  // one line copied with a line break after it: without it
     if (text.empty()) return;
+    // It may ask, and this window or the pane be closed or merged back meanwhile.
+    const HWND me = hwnd_;
+    const uint64_t id = p->id();
     if (host_.checkPasteSafety && !host_.checkPasteSafety(text)) return;
+    if (!IsWindow(me) || !activePane() || activePane()->id() != id) return;
     std::string utf8 = WideToUtf8(text);
     if (p->terminal().bracketedPaste()) utf8 = "\x1b[200~" + utf8 + "\x1b[201~";
     p->ScrollToBottom();
@@ -578,7 +590,12 @@ void DetachedWindow::SplitActive(SplitAxis axis) {
     if (!t || !t->activePane || !host_.createPane) return;
     const Profile& prof = t->activePane->profile();
     const std::string cwd = t->activePane->terminal().workingDirectory();
+    const HWND me = hwnd_;
+    const uint64_t from = t->activePane->id();
     auto newPane = host_.createPane(prof, cwd);
+    // As in AppWindow::SplitActivePane, and this window may be gone too.
+    if (!IsWindow(me) || !activePane() || activePane()->id() != from) return;
+    t = tab();
     if (SplitPaneNode(t->root.get(), t->activePane, axis, newPane)) {
         t->zoomedPane = nullptr;
         t->activePane = newPane.get();
@@ -595,6 +612,7 @@ void DetachedWindow::CloseActivePane() {
         PostMessageW(hwnd_, WM_CLOSE, 0, 0);
         return;
     }
+    ForgetLayout();
     PaneSession* closing = t->activePane;
     if (t->zoomedPane == closing) t->zoomedPane = nullptr;
     // Out of the tree, and no longer the active pane, before it goes: closing it can send messages that walk them.

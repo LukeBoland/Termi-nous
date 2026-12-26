@@ -1193,6 +1193,48 @@ void TestThrowingPlugin(const std::filesystem::path& probeFolder) {
     std::filesystem::remove_all(folder, ec);
 }
 
+// What must not happen under a plugin's feet: its code going while a call into it, or a box over Termi-nous, is still
+// open. And a session that ends before OpenSession returns stays ended.
+void TestLifetimes(const std::filesystem::path& probeFolder) {
+    struct Unloading : FakePluginHost {
+        tn::PluginManager* manager = nullptr;
+        bool unloaded = false;
+        std::string why;
+        void ShowBanner(const std::string& text, int milliseconds) override {
+            FakePluginHost::ShowBanner(text, milliseconds);
+            unloaded = manager->Unload("probe", why);
+        }
+    } fake;
+    tn::PluginManager manager(fake);
+    fake.manager = &manager;
+    manager.LoadFolder(probeFolder, {});
+
+    tn::Profile profile;
+    profile.type = tn::ProfileType::Plugin;
+    profile.plugin = "probe";
+    profile.pluginProfile = "ends";
+    int code = -1;
+    auto session = manager.CreateSession(profile, [](const char*, size_t) {}, [&](int c) { code = c; });
+    std::string why;
+    Check(session && session->Start(80, 24, &why) && code == 7, "lifetimes: the probe's session starts, and ends at once");
+    Check(session && !session->IsAlive() && session->ExitCode() == 7, "lifetimes: a session that ended as it started is over");
+    session.reset();
+
+    Check(manager.RunCommand("probe.banner") && !fake.said.empty(), "lifetimes: the probe's command says something");
+    Check(!fake.unloaded && !fake.why.empty() && manager.Find("probe")->loaded, "lifetimes: a plugin isn't unloaded during a call into it");
+
+    const HWND box = CreateWindowExW(0, L"TermiNousContractTestMain", L"box", WS_POPUP, 0, 0, 10, 10, g_main, nullptr,
+                                     GetModuleHandleW(nullptr), nullptr);
+    ShowWindow(box, SW_SHOWNOACTIVATE);
+    why.clear();
+    Check(manager.CanUnload("probe", why), "lifetimes: a window that isn't modal doesn't keep a plugin: " + why);
+    EnableWindow(g_main, FALSE);  // as a modal box does with its owner
+    Check(!manager.Unload("probe", why) && !why.empty(), "lifetimes: a plugin isn't unloaded while a modal box is open");
+    EnableWindow(g_main, TRUE);
+    DestroyWindow(box);
+    Check(manager.Unload("probe", why) && !manager.Find("probe")->loaded, "lifetimes: and is once it has closed");
+}
+
 // Runs this program on the probe plugin alone with TN_PROBE_FAULT set: its exit code, and what it printed.
 int RunFaulty(const std::filesystem::path& self, const std::filesystem::path& folder, const char* fault, std::string& out) {
     SetEnvironmentVariableA("TN_PROBE_FAULT", fault);
@@ -1311,6 +1353,8 @@ int main(int argc, char** argv) {
     std::printf("ok     host side (PluginManager, through the probe plugin)\n");
     TestThrowingPlugin(here / "test_plugins");
     std::printf("ok     plugins that throw or can't be loaded\n");
+    TestLifetimes(here / "test_plugins");
+    std::printf("ok     plugins and their sessions ending at awkward moments\n");
     DestroyWindow(g_main);
     std::printf("%d plugins, %d checks, %d failed\n", plugins, g_checks, g_failures);
     return g_failures ? 1 : 0;

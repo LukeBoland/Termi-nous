@@ -5,10 +5,12 @@
 - [Selecting and pasting](#selecting-and-pasting)
 - [Shell integration and folding output](#shell-integration-and-folding-output)
 - [Comparing panes](#comparing-panes)
+- [Detached windows](#detached-windows)
 - [Named workspaces](#named-workspaces)
 - [Saving sessions as text](#saving-sessions-as-text)
 - [PowerShell versions](#powershell-versions)
 - [Administrator shells](#administrator-shells)
+- [Installing WSL](#installing-wsl)
 - [Command line](#command-line)
 - [Coming from Windows Terminal](#coming-from-windows-terminal)
 - [Accessibility (screen readers)](#accessibility-screen-readers)
@@ -74,6 +76,20 @@ How: PowerShell is started with `-NoExit -EncodedCommand`, which wraps its `prom
 
 **Selections across panes:** a selection made in one pane stays when you select in another, so several panes can each have one (a click in a pane clears its own). *Copy the Selections of All Panes* copies them together, the active session's panes first, each under a line naming its pane (`--- name ---`) with a blank line between; *Compare the Selections of Two Panes* opens the same kind of comparison for just the selected parts, such as one command's output in each, when exactly two panes have a selection. Neither has a shortcut at first; give them one under *Shortcuts* in Settings.
 
+## Detached windows
+
+A tab or a pane can be moved into a window of its own, with a title bar, and put back later. The sessions go on running.
+
+| To | Do this |
+|---|---|
+| Detach a tab | *Detach Active Tab into New Window* in the command palette, or drag the tab off the bar |
+| Detach a pane | *Detach Active Pane into New Window*, or drag the pane's header outside the panel |
+| Put a window back as a tab | `Ctrl+Shift+M` in it, or *Merge Back into Main Window* in the menu of its title bar |
+| Put it back as a split pane | *Merge into Active Tab as Split Pane* in the same menu |
+| Put them all back | *Merge All Detached Windows Back* in the command palette |
+
+Closing a detached window ends its sessions. It has [a few shortcuts of its own](keyboard-shortcuts.md#in-a-detached-window), which can't be changed, and no command palette.
+
 ## Named workspaces
 
 *Save the Open Sessions as a Workspace...*, in the command palette, asks for a name and keeps every open session under it: its tabs, split panes, folders, titles and profiles. *Open Workspace: name* then opens them all again, alongside the sessions already open, so a workspace is also a group of sessions to start together (the morning's servers, a project's shells). Saving under a name that is there already replaces it; *Delete Workspace: name* removes one, leaving its sessions open. They are kept in `%APPDATA%\Termi-nous\workspaces.json`, apart from `workspace.json`, which holds the sessions open when Termi-nous last closed.
@@ -118,7 +134,7 @@ Before relying on this, know that:
 
 When no WSL distribution is found, the *WSL* section's menu has *Install WSL...*. After Windows asks for administrator approval, it runs `wsl --install` in a window of its own, which installs WSL and, normally, Ubuntu. That window stays open, because Windows may ask you to restart the PC. Then choose *Reload settings.json* in the command palette, or restart Termi-nous, and the distribution is listed.
 
-On older versions of Windows that don't have that command, use *Turn on WSL in Windows Features...* below it.
+On older versions of Windows that don't have that command, use *Turn on WSL in Windows Features...* below it. When WSL's own settings app is installed, the row there is *WSL Settings...* instead, and it stays in the menu once you have a distribution.
 
 ## Command line
 
@@ -160,4 +176,4 @@ With `checkForUpdates` on (the default; *Check for updates when Termi-nous start
 
 - **Telnet isn't encrypted.** Anyone on the network path can read it, including passwords.
 - **Serial sessions** haven't been tested with real hardware.
-- **SSH passwords** are asked for by the OpenSSH client. Key passphrases have been tested, in SSH tabs and through the password box for tunnels and the sidebar; password logins themselves haven't.
+- **SSH passwords** are asked for by the OpenSSH client, not by Termi-nous, unless the host names a saved one.

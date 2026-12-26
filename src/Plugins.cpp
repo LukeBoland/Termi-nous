@@ -43,10 +43,22 @@ std::string ReadSetting(const std::string& key) {
 
 PluginManager* Self(void* host) { return static_cast<PluginManager*>(host); }
 
+// How many calls into each plugin are running now, all on the window's thread. One that shows a box runs messages, and the
+// plugin can't be unloaded from under it.
+std::map<std::string, int>& Running() {
+    static std::map<std::string, int> running;
+    return running;
+}
+
 // Every call into a plugin goes through here: an exception it lets out is logged, with the reason in `why`, instead of
 // ending Termi-nous.
 template <typename Call>
 bool CallPlugin(const std::string& id, const char* doing, Call&& call, std::string* why = nullptr) {
+    struct Count {
+        int& calls;
+        explicit Count(int& c) : calls(c) { ++calls; }
+        ~Count() { --calls; }
+    } count(Running()[id]);
     try {
         call();
         return true;
@@ -56,6 +68,17 @@ bool CallPlugin(const std::string& id, const char* doing, Call&& call, std::stri
         if (why) *why = "The " + id + " plugin had an unexpected error: " + text;
         return false;
     }
+}
+
+// Whether a message box or another modal window is open on this thread: one whose owner is disabled meanwhile.
+bool ModalOpen() {
+    bool found = false;
+    EnumThreadWindows(GetCurrentThreadId(), [](HWND w, LPARAM out) -> BOOL {
+        const HWND owner = GetWindow(w, GW_OWNER);
+        if (owner && !IsWindowEnabled(owner) && IsWindowEnabled(w) && IsWindowVisible(w)) *reinterpret_cast<bool*>(out) = true;
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&found));
+    return found;
 }
 
 // A plugin's session, as PaneSession expects one.
@@ -101,15 +124,16 @@ public:
         char error[512] = {};
         int opened = 0;
         std::string why;
+        alive_ = true;  // before the call: a session can end before OpenSession returns
         CallPlugin(profile_.plugin, "starting a session", [&] {
             opened = plugin_->OpenSession(profile_.pluginProfile.c_str(), profile_.variant.c_str(), cols, rows, &io_, &session_,
                                           error, sizeof(error));
         }, &why);
         if (!opened) {
+            alive_ = false;
             if (errorOut) *errorOut = !why.empty() ? why : error[0] ? error : "The " + profile_.plugin + " plugin didn't say why.";
             return false;
         }
-        alive_ = true;
         open_ = true;
         return true;
     }
@@ -479,7 +503,13 @@ bool PluginManager::Load(const std::string& id, std::string& error) {
 
 bool PluginManager::CanUnload(const std::string& id, std::string& why) const {
     Module* m = LoadedModule(id);
-    if (!m || !m->plugin->CanUnload) return true;
+    if (!m) return true;
+    // A box of the plugin's own, or one it asked for, would return into code that is gone.
+    if (Running()[id] || ModalOpen()) {
+        why = "Close the box that is open in Termi-nous first.";
+        return false;
+    }
+    if (!m->plugin->CanUnload) return true;
     char reason[512] = {};
     int can = 1;  // one that can't even say isn't kept for it
     CallPlugin(id, "saying whether it can stop", [&] { can = m->plugin->CanUnload(reason, sizeof(reason)); });

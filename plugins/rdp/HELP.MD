@@ -14,7 +14,7 @@ The computer you connect to must accept Remote Desktop. Windows Home can connect
 
 | To do this | Do this |
 |---|---|
-| Save a host | *Remote Desktop Hosts...* in the command palette, *Add...*, fill in *Computer*, *OK*, then *OK* in the list. |
+| Save a host | *Remote Desktop Hosts...* in the command palette, *Add...* (or *Add a host...* in the tab's menu), fill in *Computer*, *OK*, then *OK* in the list. |
 | Connect to a saved host | Open the *RDP* tab's menu and choose it. |
 | Connect once, without saving | *Remote Desktop Connection > Another computer...* in the tab's menu. |
 | Connect to a computer you used in Windows' own Remote Desktop | *Remote Desktop Connection > Connect to ...* in the tab's menu. |

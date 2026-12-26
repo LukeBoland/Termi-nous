@@ -131,8 +131,8 @@ Asked when a server wants a password that the plugin doesn't have (see [Password
 | Command or key | Where | Default shortcut | What it does |
 |---|---|---|---|
 | The VNC tab | Tab bar | `Ctrl+Alt+F1` to `F12`, by its place on the bar | Opens the tab's menu |
-| *VNC Hosts...* | Command palette | None | Opens the *VNC Hosts* window |
-| *VNC: Send Ctrl+Alt+Del* | Command palette | None | Sends Ctrl+Alt+Del to the active VNC pane. If the active pane isn't a VNC session, a banner says `The active pane isn't a VNC session.` Does nothing for a view-only host or before the session has signed in |
+| *VNC Hosts...* | Command palette (`vnc.hosts`) | None | Opens the *VNC Hosts* window |
+| *VNC: Send Ctrl+Alt+Del* | Command palette (`vnc.cad`) | None | Sends Ctrl+Alt+Del to the active VNC pane. If the active pane isn't a VNC session, a banner says `The active pane isn't a VNC session.` Does nothing for a view-only host or before the session has signed in |
 | *Add a host...* | VNC tab's menu | None | Opens *VNC Hosts* and starts adding a host |
 | *VNC Connection > Another computer...* | VNC tab's menu | None | Asks for an address and connects |
 | *Pop Out or Put Back the Window in This Pane* | Command palette (Termi-nous's own) | None | Makes the session a window of its own, or puts it back |
@@ -155,7 +155,7 @@ An array of saved hosts, written by the *VNC Hosts* window. Each host is an obje
 | `production` | boolean | `false` | Show the production warning on the session |
 | `timezone` | string | none | IANA name, Windows timezone name, or UTC offset, for the clock on the pane |
 
-Fields left at their defaults aren't written. A host that fails these checks, or has the same name as one before it, is skipped when the settings are read, and a banner says so (for the first one), such as `VNC host Lab was skipped: The port must be between 1 and 65535.` Editing `settings.json` by hand takes effect when it is saved.
+Fields left at their defaults aren't written. A host that fails these checks, or has the same name as one before it, is skipped when the settings are read, and a banner says so (for the first one), such as `VNC host Lab was skipped: The port must be between 1 and 65535.` After editing `settings.json` by hand, use *Reload settings.json* in the command palette.
 
 ```jsonc
 "vncHosts": [

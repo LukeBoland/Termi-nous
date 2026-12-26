@@ -6,6 +6,16 @@ New to it? Its [help](../../plugins/netmap/HELP.MD) says how to do each thing, w
 
 It is `netmap.dll` in the `plugins` folder next to `Termi-nous.exe`, and adds the *Network Map* tab, commands in the command palette and a page to the Settings dialog. Its plugin id is `netmap`.
 
+## Menu and commands
+
+| Command | Action name | What it does |
+|---|---|---|
+| *Network Map* | `netmap.open` | Opens the map in a tab |
+| *Network Map: Controllers...* | `netmap.controllers` | The UniFi and Omada controllers to read |
+| *Network Map: SNMP Sign-in...* | `netmap.snmp` | The sign-in for all the devices asked with SNMP |
+
+None has a shortcut at first. Give them one in `keybindings` in `settings.json` (*Settings > Shortcuts* doesn't list plugins' commands). The tab's menu has *+ New Network Map*, *Controllers (UniFi, Omada)...* and *SNMP sign-in...*. The map can be open in several tabs: they show the same map.
+
 ## What is on the map
 
 - **The hosts of the [host lookup list](../remote.md#the-host-lookup-list).** They come and go with the list. A host that is renamed there, or gets another address, keeps its place, kind and connections.
@@ -38,6 +48,8 @@ Each source is known by its name, and what it reported is replaced by what it sa
 | set a connection's type, speed or ports | doesn't change them |
 | take a connection away | doesn't bring it back, until you connect the two yourself |
 | hide a device | leaves it hidden |
+
+Device kinds that aren't set by hand are a guess from the name and description, such as *printer* for "LaserJet".
 
 A source that fails changes nothing: what it said before stays. Removing a controller, or turning *Ask with SNMP* off for a device, takes away what only it reported.
 
@@ -105,6 +117,7 @@ Everything can be done from the keyboard. The map's text for screen readers is t
 | [Controllers.cpp](../../plugins/netmap/Controllers.cpp), [Controllers.h](../../plugins/netmap/Controllers.h) | Reading UniFi and Omada controllers, and HTTPS with the certificate check (`PinnedHttps`) |
 | [MapView.cpp](../../plugins/netmap/MapView.cpp) | The map's window: drawing, mouse, keyboard and menus |
 | [MapDialogs.cpp](../../plugins/netmap/MapDialogs.cpp) | The windows for controllers, SNMP, one device and one connection |
+| [Netmap.h](../../plugins/netmap/Netmap.h) | What the window, the dialogs and the plugin share |
 | [NetmapPlugin.cpp](../../plugins/netmap/NetmapPlugin.cpp) | Refreshing, looking for ports and opening them, and the plugin's `TnPlugin` table |
 
 `core_tests` covers the map, SNMP (with the examples of RFC 3414) and the controllers' answers, malformed ones too, and `robustness_tests` gives all three damaged input. `tests/live_netmap_test.py` drives the running program against an SNMP agent, a UniFi and an Omada controller of its own on loopback. No real controller or SNMP device has been tried yet.

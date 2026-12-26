@@ -86,7 +86,7 @@ The plugin has no windows of its own. The only box is the question before stoppi
 |---|---|---|---|
 | *Look for Running Containers* | `containers.refresh` | none | Asks the engines found for their containers again |
 
-You can give it a shortcut under **Settings > Shortcuts**. Starting and stopping are in the tab's menu only.
+You can give it a shortcut in `keybindings` in `settings.json`: `"containers.refresh": "ctrl+alt+k"`. **Settings > Shortcuts** doesn't list it. Starting and stopping are in the tab's menu only.
 
 ## Settings
 

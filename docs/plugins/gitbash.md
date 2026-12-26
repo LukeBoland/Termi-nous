@@ -45,7 +45,7 @@ The plugin has no windows or dialogs.
 |---|---|---|---|
 | *New Git Bash as Administrator* | `gitbash.admin` | `Ctrl+Shift+G` | Opens Git Bash from Program Files as administrator |
 
-The shortcut works while the terminal is shown, and can be changed under **Settings > Shortcuts**.
+The shortcut works while the terminal is shown. Change it in `keybindings` in `settings.json`: `"gitbash.admin": "ctrl+alt+g"`, or `"none"` for no shortcut. **Settings > Shortcuts** doesn't list it.
 
 ## Settings
 
@@ -59,7 +59,7 @@ The *Git Bash* page (`Ctrl+Alt+Space`, then *Git Bash* on the left) says *Auto-d
 |---|---|
 | *Detected Git Bash installs* | How many were found (0, 1 or 2) |
 | *Git Bash*, *Git Bash (for this user)* | Each one's command line, with *(elevatable)* after the one that can run as administrator |
-| *Admin shortcut* | The shortcut for *New Git Bash as Administrator*, as set under **Settings > Shortcuts** (*Ctrl+Shift+G* unless changed; *None* if removed) |
+| *Admin shortcut* | The shortcut for *New Git Bash as Administrator*, as set in `keybindings` (*Ctrl+Shift+G* unless changed; *None* if removed) |
 
 Its button, ***Rescan Git Bash***, looks for Git for Windows again and updates the tab.
 
@@ -107,7 +107,7 @@ What runs as administrator is decided by Termi-nous, not the plugin: see `kShell
 ### Tests
 
 - **Unit tests** in [../../tests/core_tests.cpp](../../tests/core_tests.cpp): `TestSections` (a `bash.exe --login -i` command line belongs to the *Git Bash* section), `TestHiddenSections` (hiding the *Git Bash* tab) and `TestShellPaths` (paths for Git Bash, such as `/c/work`).
-- **Live tests:** [../../tests/live_everything_test.py](../../tests/live_everything_test.py) inserts a path into a Git Bash session and checks bash finds the file. Administrator shells, Git Bash among them, and Git Bash sessions surviving the plugin being unloaded, were tested in the running program (see `progress.MD` (kept locally, not in the repository)).
+- **Live tests:** [../../tests/live_everything_test.py](../../tests/live_everything_test.py) inserts a path into a Git Bash session and checks bash finds the file. [../../tests/live_gitbash_shortcut_row_test.py](../../tests/live_gitbash_shortcut_row_test.py) checks the Settings page's *Admin shortcut* row. Administrator shells, Git Bash among them, and Git Bash sessions surviving the plugin being unloaded, were tested in the running program (see `progress.MD` (kept locally, not in the repository)).
 - **Plugin contract tests** ([../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp)) load `gitbash.dll` against a stand-in host, call each function with null pointers, small buffers and unknown ids, and check for leaks over repeated loading and unloading.
 
 ## See also

@@ -30,10 +30,13 @@ How to use each part of the Network Map plugin, what to type in its windows, and
 | See hidden devices again | Right-click an empty part of the map, *Show hidden devices*. |
 | Read a UniFi or Omada controller | *Controllers...*, then *Refresh*. See [Controllers](#controllers). |
 | Ask a device with SNMP | *SNMP...* once, then right-click the device, *Ask with SNMP*, then *Refresh*. See [SNMP](#snmp). |
+| Leave out phones and other clients | Right-click an empty part of the map, turn off *Show clients that aren't in the host list*, then *Refresh*. |
+| Stop a refresh | *Stop*, which is where *Refresh* was. The map stays as it was. |
+| Look for a device's ports again | Right-click it, *Look for open ports again*. What was found is otherwise kept for 5 minutes. |
 | Move around | Drag an empty part of the map. The mouse wheel, `+` and `-` zoom. *Fit* or `0` shows all of it. |
 | Tidy up | *Arrange* places every device anew, after asking if you placed some yourself. |
 
-With the keyboard alone: the arrow keys go from device to device, `Enter` or the menu key opens a device's menu, `F5` refreshes, `Esc` cancels, and `Tab` goes to the buttons.
+With the keyboard alone: the arrow keys go from device to device, `Home` to the first, `Enter` or the menu key opens a device's menu, `F5` refreshes, `Esc` cancels, and `Tab` goes to the buttons.
 
 A line has three stripes. The outer two say what the connection is: copper, fibre or wireless, which has dashes too. The inner one says how fast it is. Grey is not known. The legend in the corner has the colours. The small text at each end of a line is the port of the device there, shortened: `4` is port 4, `Gi1/0/4` is GigabitEthernet1/0/4. Its full name is read out by screen readers and is in *Edit Connection*.
 
@@ -134,13 +137,27 @@ A device says its name, what it is, and which neighbours it hears of (LLDP and C
 
 | Setting | Correct | Incorrect | Why |
 |---|---|---|---|
-| `kind` | `router`, `switch`, `accessPoint`, `server`, `storage`, `computer`, `phone`, `printer`, `camera`, `tv`, `other` | `toaster` | One of these. Left out, it isn't known. |
 | `id`, `from`, `to` | `1` | `"1"`, `0` | Whole numbers from 1, each device's its own. |
+| `lookup` | `nas` | | Its name in the [host lookup list](../scanner/HELP.MD#the-host-lookup-list). Left out for a device that is only on the map, which has a `name`. |
+| `kind` | `router`, `switch`, `accessPoint`, `server`, `storage`, `computer`, `phone`, `printer`, `camera`, `tv`, `other` | `toaster` | One of these. Left out, it isn't known. |
+| `mac` | `00:11:22:33:44:55` | `00:11:22` | Six pairs. |
+| `byHand`, `nameByHand`, `kindByHand`, `macByHand` | `true` | `"yes"` | You added the device, or set its name, kind or MAC address, so *Refresh* leaves it. |
+| `x`, `y`, `placed` | `0`, `120`, `true` | `"left"` | Where it stands. `placed` means that you put it there. |
+| `hidden`, `snmp` | `true` | `"yes"` | Taken off the map, and asked with SNMP. |
 | `port`, `farPort` | `port 4` | `4` | Text. `port` is the one of `from`, `farPort` the one of `to`. |
 | `type` | `copper`, `fibre`, `wireless` | `cat6` | One of these. Left out, it isn't known. |
 | `speed` | `1000` | `"1 Gbps"` | In Mbps, up to 1000000. |
 | `legend` | `topLeft`, `topRight`, `bottomLeft`, `bottomRight` | `off` | The corner. It is always shown. |
+| `showClients` | `true` (the default), `false` | `"no"` | Whether clients that aren't in the host list are put on the map. |
+| `type` of a controller | `unifi`, `omada` | `UniFi Network` | One of these. |
+| `omadacId`, `clientId` | as in *Controllers...* | | For Omada only. |
 | `secretFrom` | `vault:unifi`, `cred:unifi` | the key | A saved password's place. |
+| `version`, `port` of `snmp` | `2` or `3`, `161` | `"2c"` | `2` is version 2c, and is used if this is left out. |
+| `communityFrom` | `vault:snmp` | `public` | Version 2c: where the community is saved. |
+| `auth` | `none`, `md5`, `sha1`, `sha256`, `sha512` | `sha-256` | Version 3. `authFrom` is where its password is saved. |
+| `privacy` | `none`, `des`, `aes` | `aes256` | Version 3. `privacyFrom` is where its password is saved. |
+
+Termi-nous writes some more itself: `details` and `seen` (what a source said of a device, and which source), `by` (which source reported a connection), `cut` (connections you took away) and `certificate` (the fingerprint you trusted for a controller). Leave those as they are.
 
 What can't be used is skipped, with a message.
 
@@ -158,6 +175,6 @@ What can't be used is skipped, with a message.
 | A computer moved, and has two lines | One of them you made. Take it away with *Disconnect from*. |
 | *No open ports found* | Only the ports for plugins are looked for. Add others in the scanner's [*Port Services...*](../scanner/HELP.MD#what-each-port-is-for), or use *Open with*. |
 | It is saved for a plugin that is turned off | Tick the plugin in *Settings > Plugins*, then try again. |
-| Phones and other clients crowd the map | Right-click an empty part of the map and turn off *Show clients that aren't in the host list*. |
+| Phones and other clients crowd the map | Right-click an empty part of the map, turn off *Show clients that aren't in the host list*, then *Refresh*. |
 
 If only one device or controller fails, the others are still read, and what the failed one said before stays on the map. *Open Error Log* in the command palette shows the reasons for recent failures, with their times.

@@ -34,7 +34,7 @@ Comments and a comma after the last item are fine. After editing the file, choos
 ## Keyboard shortcuts
 
 - **A shortcut is refused in Settings:** letters and numbers need `Ctrl`, `Alt` or the Windows key held with them, and so does any shortcut that works in every program. The keys that switch tabs must be `F1` to `F12` with something held.
-- **Shortcut conflict:** two actions have the same keys. Change one under *Settings > Shortcuts*, or give it `"none"` in `keybindings`.
+- **Shortcut conflict:** two actions have the same keys. Change one under *Settings > Shortcuts*, or give it `"none"` in `keybindings`. A plugin's command isn't listed there: change it in `keybindings`, by its [name](docs/keyboard-shortcuts.md#every-command-and-its-name).
 - **Some shortcuts are unavailable:** Windows didn't let Termi-nous listen for keys. Restart Termi-nous. Security software can also block this.
 
 ## Sessions that don't start
@@ -94,6 +94,27 @@ Recordings, exported text, colour schemes and named workspaces are files you can
 | A saved password can't be read | It was deleted or renamed. Choose it again in the host's editor, under *Password from*. |
 | There are no saved passwords | Add one with *Secret Vault...* in the command palette. |
 | A password manager's entry can't be read | Unlock the password manager and try again. See the help of the Password Managers plugin. |
+
+## Settings in a git repository
+
+*Upload Settings to a Git Repository...* and *Restore Settings from a Git Repository...*, in the command palette, copy the settings files you tick to a repository and back, with the git on this PC. See [how it works](docs/settings.md#settings-in-a-git-repository), with [moving to another computer](docs/settings.md#moving-to-another-computer) and [undoing a restore](docs/settings.md#undoing-a-restore).
+
+| What you see | What to do |
+|---|---|
+| Git isn't installed | Install [Git for Windows](https://git-scm.com/download/win), then try again. |
+| The address is refused | Use `https://example.com/you/settings.git`, `ssh://git@example.com/you/settings.git`, `git@example.com:you/settings.git` or a full path such as `C:\Backup\settings.git`. Leave out user names and passwords in an `https://` address: git signs in by itself. |
+| There seems to be a secret | The message names each setting, such as `profiles[2].environment.API_KEY` (the first profile is 0), and its line. Put the secret in the Secret Vault, and `"vault:<name>"` in its place. Look through the comments too. |
+| Git doesn't know who you are | Every commit has a name and an e-mail address. Set them with the two `git config` commands shown. |
+| *Authentication failed*, *Permission denied* or *Host key verification failed* | Run `git ls-remote` with the address in a terminal, and sign in or accept the server's key there. Then try again. An SSH key with a passphrase must be added to the SSH agent first (`ssh-add`). |
+| The repository isn't found | Check the address, and that you may see it. Make a new repository on the server first: Termi-nous doesn't. |
+| There is no branch or folder of that name | Correct it. For the repository's default branch, leave the branch empty. |
+| It is a link, or something else that isn't a folder or file | That name is taken in the repository. Choose another folder. |
+| *refusing to update checked out branch* | The folder is a working copy. Use a bare repository (`git init --bare`). |
+| Git took too long | It is stopped after five minutes. Check the connection, and whether git's sign-in window is waiting behind another. |
+| None of the ticked files is there | Check the folder and the branch, and that the files were uploaded. |
+| A file in the repository isn't valid JSON, is too large, or isn't what Termi-nous writes | Nothing was changed. Correct the file in the repository, or upload it again. |
+| A file can't be copied or replaced | Close the program that has it open, such as an editor, and try again. The files are as they were, unless the message says otherwise and names the copies. |
+| Passwords that aren't saved on this computer | They are never in the repository. Add each `vault:` name with *Secret Vault...*, and each `cred:` name in Windows' Credential Manager. |
 
 ## Updates
 

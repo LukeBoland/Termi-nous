@@ -188,7 +188,7 @@ Title: *AI Agents: Your Agents*.
 
 ## Commands and shortcuts
 
-None of these has a default shortcut. You can give one any shortcut in **Settings > Shortcuts**, or in `keybindings` in `settings.json` by its action id.
+None of these has a default shortcut. Give one a shortcut in `keybindings` in `settings.json`, by its action id (**Settings > Shortcuts** lists only Termi-nous's own actions).
 
 | Command palette | Action id | Tab menu | Settings page button |
 |---|---|---|---|
@@ -204,7 +204,7 @@ The tab's menu also has, at its end, a row for each broken install or missing pr
 
 ### `aiAgents` in settings.json
 
-The plugin writes this key itself when you choose a folder, finish looking in WSL, or press *OK* in its windows. You can also edit it by hand; Termi-nous reads it again when `settings.json` changes. When the plugin saves, it writes its own fields again and keeps anything else under `aiAgents` as it was.
+The plugin writes this key itself when you choose a folder, finish looking in WSL, or press *OK* in its windows. You can also edit it by hand, then use *Reload settings.json* in the command palette. When the plugin saves, it writes its own fields again and keeps anything else under `aiAgents` as it was.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -344,7 +344,7 @@ The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: 
 - A WSL session's folder offered through `\\wsl.localhost`, and a Windows agent starting there.
 - Antigravity CLI's sign-in and a prompt, installed by its own installer (`%LOCALAPPDATA%\agy\bin`) rather than winget, and in WSL.
 - The real Ollama: its models listed and `ollama run` from the real `ollama.exe` (tested with a stand-in, [tests/fake_ollama.cpp](../../tests/fake_ollama.cpp)); Ollama inside WSL.
-- In *Command lines and flags*: flags for a native agent (such as Gemini CLI's `.cmd`) and a WSL agent, and a command line of its own for a llama.cpp chat or server (unit-tested; live only for Ollama's models).
+- In *Command lines and flags*: flags for a WSL agent, and a command line of its own for a llama.cpp chat or server (unit-tested; live only for Ollama's models).
 - Agents you add: *Browse...* in the file box; one that asks for a project folder, opened from the tab and started in the folder chosen; `wsl.exe` as the program; the *(program not found)* row and its banner.
 - The input box of Claude Code, Gemini CLI and Codex through the text sizes (a stand-in agent passed).
 
@@ -385,6 +385,7 @@ Live tests, run against the program (see [../../tests/live_harness.py](../../tes
 - [../../tests/live_agents_broken_test.py](../../tests/live_agents_broken_test.py): broken installs in the menu, their banners, and the rows going once fixed.
 - [../../tests/live_custom_agents_test.py](../../tests/live_custom_agents_test.py): `add`, `manage` and `run`, with stand-ins (a program in a folder with a space, and a `.cmd` on the `PATH`).
 - [../../tests/live_local_models_test.py](../../tests/live_local_models_test.py): `ollama` (a stand-in [fake_ollama.cpp](../../tests/fake_ollama.cpp) with made-up manifests, and the *Command lines and flags* window), `webpage`, `server` and `chat` with a real llama.cpp model.
+- [../../tests/live_omniroute_test.py](../../tests/live_omniroute_test.py): the real OmniRoute, its server started with the flags `serve --no-open`, and stopped when its session closes.
 - [../../tests/live_plugins_reload_test.py](../../tests/live_plugins_reload_test.py): the plugin unloaded and loaded again, and refused while looking in WSL.
 - [../../tests/live_cursor_focus_test.py](../../tests/live_cursor_focus_test.py) and [../../tests/live_visual_test.py](../../tests/live_visual_test.py): how Termi-nous draws agents' own cursors and input boxes (with [fake_agent.ps1](../../tests/fake_agent.ps1)); these test the terminal, not the plugin.
 

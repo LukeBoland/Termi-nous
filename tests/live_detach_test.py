@@ -138,6 +138,7 @@ def main():
             t.check(wait_until(lambda: not user32.IsWindow(dw), 6.0),
                     'detached pane window closed after merging back as split pane')
             time.sleep(0.6)
+            t.give_back_foreground()  # Windows can put Termi-nous in front as a window of its own goes
             t.run('echo MERGED_PANE_STILL_ALIVE > "' + f2 + '"', wait=1.5)
             t.check(wait_file_contains(f2, 'MERGED_PANE_STILL_ALIVE', 6.0),
                     'merged split pane remains alive in main window')
@@ -152,6 +153,7 @@ def main():
                 t.check(wait_until(lambda: not user32.IsWindow(dw2), 6.0),
                         'detached tab window closed after merging back as tab')
                 time.sleep(0.6)
+                t.give_back_foreground()
                 t.run('echo MERGED_TAB_OK > "' + f3 + '"', wait=1.5)
                 t.check(wait_file_contains(f3, 'MERGED_TAB_OK', 6.0),
                         'merged tab remains alive in main window')

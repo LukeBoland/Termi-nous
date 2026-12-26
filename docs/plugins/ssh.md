@@ -247,7 +247,7 @@ Messages: *Select an SSH host first.*, *Choose an existing local repository fold
 
 ## Commands and shortcuts
 
-Command palette entries. Their ids, for `keybindings` and *Settings > Shortcuts*, start with `ssh.`.
+Command palette entries. Their ids, for `keybindings` in `settings.json`, start with `ssh.`. *Settings > Shortcuts* doesn't list them.
 
 | Command | Id | Default shortcut | What it does |
 |---|---|---|---|
@@ -340,7 +340,7 @@ Buttons: *Manage Hosts & Tunnels...*, *Add Host...*, *Add Tunnel...*, *SSH Keys.
 ### Files it reads and writes
 
 - **`settings.json`** (`%APPDATA%\Termi-nous`): `hosts`, `tunnels` and `sshDirectory`, read when the plugin loads and whenever settings change; `hosts` and `tunnels` written by the *SSH Hosts and Tunnels* window.
-- **`%USERPROFILE%\.ssh\config`**: read for its `Host` names when the plugin loads and when settings change. Names with `*`, `?` or `!` (patterns) are left out. Only that file is read, not files it includes.
+- **`%USERPROFILE%\.ssh\config`**: read for its `Host` names when the plugin loads, and again every few seconds. Names with `*`, `?` or `!` (patterns) are left out. The files its `Include` lines name are read too (up to 64 files, 8 deep).
 - **The keys folder** (`%USERPROFILE%\.ssh`, or `"sshDirectory"`): private keys and `.pub` files listed, generated, imported and deleted by the keys window; `known_hosts` read and, to remove an entry, rewritten through `known_hosts.tmp`.
 - **`known_hosts`** is also added to by `ssh` itself when you accept a new host key.
 - **Your Downloads folder**, or where you choose: files downloaded from the sidebar, written as `name.part` first.
@@ -444,12 +444,10 @@ The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: 
 - **Importing a key** keeps its file name, and is refused if a key of that name is already in the folder.
 - **Not yet tested** (from [remaining_tests.MD](../../remaining_tests.MD)):
   - FIDO2 keys (`ed25519-sk`, `ecdsa-sk`) generated with a real security key.
-  - Agent forwarding with an agent running, and a jump host that asks for a password.
-  - A host's SSH options on a running tunnel and on the files sidebar (unit-tested only).
-  - Dropping files from Explorer onto the sidebar, and a real mouse drag out of it.
-  - The files sidebar in the light theme.
+  - Agent forwarding with an agent other than Windows' own (1Password's, Pageant's), and a jump host that asks for a password.
+  - A real mouse drag from Explorer onto the sidebar (tested by posting the drop), and out of it.
   - A locked password manager asking for its master password over the askpass box, and 1Password, Bitwarden, Dashlane and Keeper entries for SSH.
-- **The PR window** has unit tests for its parsing and comparison, but no live test, and isn't listed in `remaining_tests.MD`.
+- **The PR window** has unit tests for its parsing and comparison, but no live test.
 
 ## For developers
 
@@ -501,7 +499,10 @@ In the CMake build, the parts without windows (`SshConfig`, `Tunnels`, `SshCommo
 - [live_everything_upload_test.py](../../tests/live_everything_upload_test.py): *Upload to SFTP* from Everything Search through the `upload` action.
 - [live_timezones_test.py](../../tests/live_timezones_test.py) and [live_connection_book_test.py](../../tests/live_connection_book_test.py) also cover the host box's *Timezone* list and SSH hosts from connection books.
 
-Tunnels against a test server, the files sidebar, the askpass box with both OpenSSH clients, and unloading and loading the plugin were tested in the running program without a script of their own; `progress.MD` (kept locally, not in the repository) says what was checked.
+- [live_ssh_sidebar_tunnel_test.py](../../tests/live_ssh_sidebar_tunnel_test.py): a host's own options on its tunnel and in the sidebar, files dropped on the sidebar, the Output Inspector taking its place and giving it back, and Windows' SSH agent forwarded; in the light theme.
+- [live_ssh_config_test.py](../../tests/live_ssh_config_test.py): hosts added to `~/.ssh/config`, and to a file it includes, listed within a few seconds.
+
+The askpass box with both OpenSSH clients, and unloading and loading the plugin, were tested in the running program without a script of their own; `progress.MD` (kept locally, not in the repository) says what was checked.
 
 What has been tested by hand, and how, is in `progress.MD` (kept locally, not in the repository); what hasn't is in [../../remaining_tests.MD](../../remaining_tests.MD).
 

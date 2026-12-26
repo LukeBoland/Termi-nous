@@ -391,6 +391,7 @@ struct MapView::State {
         const Device* d = app.map.Find(selected);
         if (!d || d->hidden) selected = 0;
         if (const Device* c = app.map.Find(connecting); !c || c->hidden) connecting = 0;
+        if (const Device* o = app.map.Find(dropOn); !o || o->hidden) dropOn = 0;
         size_t shown = 0, hidden = 0;
         for (const Device& o : app.map.devices) ++(o.hidden ? hidden : shown);
         const std::string count = std::to_string(shown) + (shown == 1 ? " device" : " devices") + (hidden ? ", " + std::to_string(hidden) + " hidden" : "");
@@ -422,12 +423,12 @@ struct MapView::State {
     // --- Drawing
 
     bool MakeTarget() {
-        if (target) return true;
+        if (target && brush) return true;
         if (!d2d && FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf()))) return false;
         if (!dwrite && FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                                                   reinterpret_cast<IUnknown**>(dwrite.GetAddressOf()))))
             return false;
-        if (!nameFormat) {
+        if (!legendFormat) {  // the last made
             const auto format = [&](const wchar_t* face, float size, ComPtr<IDWriteTextFormat>& out) {
                 if (FAILED(dwrite->CreateTextFormat(face, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
                                                     size, L"en-us", out.ReleaseAndGetAddressOf())))
@@ -490,7 +491,10 @@ struct MapView::State {
         if (MakeTarget()) {
             target->BeginDraw();
             DrawMap();
-            if (target->EndDraw() == D2DERR_RECREATE_TARGET) DropTarget();
+            if (target->EndDraw() == D2DERR_RECREATE_TARGET) {
+                DropTarget();
+                Draw();
+            }
         }
         EndPaint(canvas, &ps);
     }
@@ -659,15 +663,16 @@ struct MapView::State {
     }
     void AddDevice(const POINT* at) {
         Device d;
+        double x = 0, y = 0;
+        if (at) ToMap(*at, x, y);
+        const HWND me = canvas;  // the tab can be closed while the dialog is open, and this with it
         if (!ShowDeviceDialog(plugin::MainWindow(), d, true)) return;
         Map& map = TheApp().map;
         if (map.devices.size() >= kMostDevices) return SetStatus("The map is full: it can have " + std::to_string(kMostDevices) + " devices.");
         d.id = map.NewId();
         d.byHand = true;
         d.nameByHand = !d.name.empty();
-        double x = 0, y = 0;
         if (at) {
-            ToMap(*at, x, y);
             d.x = std::round(x);
             d.y = std::round(y);
             d.positioned = d.placed = true;
@@ -675,7 +680,7 @@ struct MapView::State {
         map.devices.push_back(d);
         Place(map, Arrange::Missing);
         TheApp().status = d.Name() + " is added. Drop it on another device to connect them.";
-        selected = d.id;
+        if (IsWindow(me)) selected = d.id;
         Changed();
     }
     void ArrangeAll() const {

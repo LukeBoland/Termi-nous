@@ -143,7 +143,7 @@ The send commands open Windows' file picker, titled *Files to send* (several can
 
 ## Commands and shortcuts
 
-None of the commands has a default shortcut. Give them one under **Settings > Shortcuts**, or in `keybindings`, by their action names, which start with `telnet.`.
+None of the commands has a default shortcut. Give them one in `keybindings` in `settings.json`, by their action names, which start with `telnet.`. **Settings > Shortcuts** doesn't list them.
 
 | Command palette | Action name | What it does |
 |---|---|---|
@@ -289,7 +289,7 @@ Transfer endings (in red at the end of the transfer):
 - **The plugin only answers options;** it never asks for one. A server that waits to be asked (to echo, say) gets local echo instead. There is no binary mode, no LINEMODE, no environment (NEW-ENVIRON) and no way to send Break, Are You There or Interrupt Process.
 - **The terminal type is always `xterm-256color`.**
 - **No transfers with other programs yet:** only Termi-nous's own protocols against each other have been tested (over telnet, to the test peer), not `sz`/`rz`, Tera Term or a device's boot loader.
-- **Untested in the running program:** sending several files at once from the picker, *Receive a File with XMODEM...*, `autoZmodem` off and `folder` set, unloading or closing the tab during a transfer, and a large file (speed, and the progress line). Real programs using Kitty graphics over telnet are untested too.
+- **Untested in the running program:** sending several files at once from the picker, and *Receive a File with XMODEM...*. Real programs using Kitty graphics over telnet are untested too.
 - **The hex view** shows each batch of bytes as it arrived, so a line may hold fewer than 16 bytes.
 - **No ZMODEM resume or overwrite:** a file received again is saved under a new name, never continued or replaced. File dates and modes aren't sent or kept.
 - **Files over 4 GB** can't go by ZMODEM, whose positions are 32-bit.
@@ -326,7 +326,7 @@ Robustness and fuzzing ([../../tests/fuzz_targets.h](../../tests/fuzz_targets.h)
 
 Test servers: [../../tests/xfer_peer.cpp](../../tests/xfer_peer.cpp) is a telnet server on loopback that sends files (`send-z`, `send-y`, `send-x`), receives them (`recv-z`, `recv-y`), sends text, or echoes, with telnet framing on its side. [../../tests/fake_telnetd.py](../../tests/fake_telnetd.py) is a small telnet server with bash behind it, run in WSL by [../../tests/wsl_test_servers.sh](../../tests/wsl_test_servers.sh).
 
-Live: [../../tests/live_wsl_test.py](../../tests/live_wsl_test.py) opens a *Telnet* tab to `fake_telnetd.py` in Ubuntu and runs `vim` through a zoom, the window size going by NAWS. Transfers were run in the program against `xfer_peer` (a ZMODEM send received by itself, a YMODEM batch, the hex view, a receive cancelled with `Ctrl+C`, a transfer ended by the connection closing, and the three send commands); those runs are recorded in `progress.MD` (kept locally, not in the repository). What is still untested is listed in [../../remaining_tests.MD](../../remaining_tests.MD).
+Live: [../../tests/live_wsl_test.py](../../tests/live_wsl_test.py) opens a *Telnet* tab to `fake_telnetd.py` in Ubuntu and runs `vim` through a zoom, the window size going by NAWS. [../../tests/live_transfers_test.py](../../tests/live_transfers_test.py) checks `folder`, `autoZmodem` off, a 30 MB file, and the tab closed and the plugin unloaded during a transfer. Other transfers were run in the program against `xfer_peer` (a ZMODEM send received by itself, a YMODEM batch, the hex view, a receive cancelled with `Ctrl+C`, a transfer ended by the connection closing, and the three send commands); those runs are recorded in `progress.MD` (kept locally, not in the repository). What is still untested is listed in [../../remaining_tests.MD](../../remaining_tests.MD).
 
 ## See also
 

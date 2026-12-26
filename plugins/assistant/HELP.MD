@@ -21,11 +21,13 @@ How to use each part of the AI Assistant plugin, what to type in its settings, a
 | Explain an error | *AI: Explain the Last Command's Output* in the command palette. |
 | Get a command | *AI: Suggest a Command...*, describe what you want, *Suggest*. |
 | Use a command it gave | *Send to terminal* under it, or *Type it*. It is typed at the prompt; you press `Enter`. |
-| Let it run commands | Tick *Let it run commands in this session (you approve each one)*. For each command you choose *Run it* or *Don't run it*. |
+| Let it run commands | Tick *Let it run commands in this session (you approve each one)*, or choose *AI: Let the Assistant Run Commands in This Session* in the command palette. For each command you choose *Run it* or *Don't run it*. |
+| Let it use a program that asks things | With the same box ticked, it can also press keys and read the screen. You approve the keys too. |
 | Take that back | Untick the box, or *AI: Stop the Assistant Running Commands*. |
 | Stop an answer or a wait | *Stop*. A command already started goes on running. |
 | Start again | *New chat*. Chats aren't saved. |
 | Choose the model or key | *AI Assistant Settings...*. *List models* shows what your key or server offers. |
+| Remove a saved key | *Forget the saved key* in the same window. |
 
 Read each command before you approve it. *Don't ask again in this chat* skips the question for commands that don't look risky, which is judged from a list of patterns.
 

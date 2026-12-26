@@ -67,6 +67,7 @@ add_library(terminous_core STATIC
     src/AuditLog.cpp
     src/ErrorLog.cpp
     src/ConnectionBook.cpp
+    src/SettingsRepository.cpp
     src/HostLookup.cpp
     src/ShellIntegration.cpp
     src/WtImport.cpp
@@ -219,6 +220,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         src/Plugins.cpp
         src/FindFiles.cpp
         src/SecretVaultDialog.cpp
+        src/SettingsRepositoryDialog.cpp
         src/SettingsDialog.cpp
         src/TabBar.cpp
         src/Renderer.cpp

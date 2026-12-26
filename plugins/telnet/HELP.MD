@@ -16,7 +16,7 @@ How to use each part of the Telnet plugin, what to type in its settings, and wha
 
 | To do this | Do this |
 |---|---|
-| Save a host | *Telnet Hosts...* in the command palette, *Add...*, fill in *Host*, *OK*, then *OK* in the list. Nothing is saved until the second *OK*. |
+| Save a host | *Telnet Hosts...* in the command palette, *Add...* (or *Add a host...* in the tab's menu), fill in *Host*, *OK*, then *OK* in the list. Nothing is saved until the second *OK*. |
 | Connect | Open the *Telnet* tab's menu and choose the host. |
 | Change or remove a host | *Telnet Hosts...*, choose it, *Edit...* or *Remove*. *Remove* doesn't ask first; *Cancel* undoes it. |
 | Send files | Start the receiving program on the device (`rz` for ZMODEM), then *Telnet: Send Files with ZMODEM...* and choose the files. |
@@ -26,7 +26,7 @@ How to use each part of the Telnet plugin, what to type in its settings, and wha
 | Stop a transfer | *Telnet: Cancel the File Transfer*. |
 | See the bytes received | *Telnet: Show Received Bytes in Hex, or as Text*. Choose it again to go back. |
 
-The commands other than *Telnet Hosts...* work on the session in use. None has a shortcut until you give it one in **Settings > Shortcuts**.
+The commands other than *Telnet Hosts...* work on the session in use. None has a shortcut until you give it one in `keybindings` in `settings.json`, such as `"telnet.hosts": "ctrl+alt+t"`. **Settings > Shortcuts** doesn't list them.
 
 ## Settings: correct and incorrect values
 

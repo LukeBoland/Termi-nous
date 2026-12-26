@@ -63,6 +63,7 @@ public:
     void ResizePanesToLayout();
 
 private:
+    void ForgetLayout();
     static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT WndProc(UINT msg, WPARAM wParam, LPARAM lParam);
 

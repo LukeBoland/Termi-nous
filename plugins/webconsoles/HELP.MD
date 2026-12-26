@@ -14,7 +14,7 @@ It isn't a general browser: there is no address bar.
 
 | To do this | Do this |
 |---|---|
-| Save a page | *Web Consoles...* in the command palette, *Add...*, fill in *Address*, *OK*, then *OK* in the list. |
+| Save a page | *Web Consoles...* in the command palette, *Add...* (or *Add a web console...* in the tab's menu), fill in *Address*, *OK*, then *OK* in the list. |
 | Open a saved page | Open the *Web Consoles* tab's menu and choose it. |
 | Open a page once, without saving | *Web Page > Open a web page...* in the tab's menu. |
 | Reload the page | *Reload* on its toolbar, or *Web Consoles: Reload Active Page* in the command palette. |

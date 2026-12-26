@@ -89,7 +89,7 @@ All are titled *TFTP Server*.
 | *Stop Server* | **Settings > TFTP Server**, while it runs | | |
 | The **TFTP** mark | The end of the tab bar, while it runs | | Click to open the window |
 
-You can give `tftp.open` and `tftp.stop` shortcuts under **Settings > Shortcuts**, or in `keybindings` in `settings.json`. *Stop TFTP Server* does nothing when the server isn't running.
+You can give `tftp.open` and `tftp.stop` shortcuts in `keybindings` in `settings.json`. **Settings > Shortcuts** doesn't list them. *Stop TFTP Server* does nothing when the server isn't running.
 
 ## Settings
 

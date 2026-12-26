@@ -28,11 +28,6 @@ std::string LowerAscii(std::string s) {
     return s;
 }
 
-bool IsSecretKeyName(const std::string& key) {
-    const std::string k = LowerAscii(key);
-    return k == "password" || k == "passphrase" || k == "secret" || k == "token" || k == "apikey" || k == "api_key";
-}
-
 // Defensive copy of a host/command object with any secret-like keys removed so books never leak credentials.
 Json SanitizeBookEntry(const Json& entry) {
     if (!entry.isObject()) return entry;
@@ -69,6 +64,11 @@ bool ReadFileUtf8(const std::wstring& path, std::string& textOut, std::string& e
 }
 
 }  // namespace
+
+bool IsSecretKeyName(const std::string& key) {
+    const std::string k = LowerAscii(key);
+    return k == "password" || k == "passphrase" || k == "secret" || k == "token" || k == "apikey" || k == "api_key";
+}
 
 const std::vector<std::string>& ConnectionBookKeys() {
     static const std::vector<std::string> kKeys = {

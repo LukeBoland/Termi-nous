@@ -15,7 +15,7 @@ You need DOSBox Staging, DOSBox-X or DOSBox installed. DOSBox Staging fits a pan
 | To do this | Do this |
 |---|---|
 | Open a DOS prompt | Open the *DOSBox* tab's menu, choose a DOSBox, then the folder to be `C:`. |
-| Save a game | *Add a DOSBox Game...* in the command palette: its folder, a name, and the commands that start it. |
+| Save a game | *Add a game...* in the tab's menu, or *Add a DOSBox Game...* in the command palette: its folder, a name, and the commands that start it. |
 | Start a saved game | Choose it in the tab's menu. |
 | Play full screen | *Pop Out or Put Back the Window in This Pane*, then `Alt+Enter`. |
 | Find a popped-out window | Press `Enter` in its pane. |

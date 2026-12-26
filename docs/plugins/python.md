@@ -68,7 +68,7 @@ The plugin has no windows of its own. What it finds is listed on its page in Set
 |---|---|---|
 | *Look for Python in WSL* | none | Looks for Python in each WSL distribution, as above. |
 
-A shortcut can be given to it under **Settings > Shortcuts**, or in `keybindings` as `python.scanWsl`. The tab's own `Ctrl+Alt+F1` to `F12` key opens its menu.
+A shortcut can be given to it in `keybindings` in `settings.json`, as `python.scanWsl`. **Settings > Shortcuts** doesn't list it. The tab's own `Ctrl+Alt+F1` to `F12` key opens its menu.
 
 ## Settings
 

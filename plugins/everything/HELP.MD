@@ -15,6 +15,7 @@ You need [Everything](https://www.voidtools.com/) installed and running. Without
 | To do this | Do this |
 |---|---|
 | Start Everything | *Start Everything* in the command palette. |
+| Use Windows Search instead | *Disable Everything Search* on its page in Settings. *Enable Everything Search* puts it back. |
 | Search | `Ctrl+Shift+J`, then type part of a name. |
 | Put a path into the terminal | Choose the result, *Insert path*. It is quoted for the shell in use. |
 | Do something else with it | *Open*, *Show in folder*, *Copy path*, *New session there*, and in an SSH session *Upload to SFTP*. |
@@ -53,6 +54,6 @@ Set it to `false` to keep using Windows Search even while Everything runs.
 | *Search provider: Windows Search* though Everything is installed | It isn't running, or `useEverything` is `false`. |
 | *Start Everything* can't find it | It is installed somewhere other than Program Files. Start it yourself: searching works all the same. |
 | A new file isn't found | Its drive isn't in Everything's index. Add it in Everything's own options. |
-| Nothing is found while Everything runs as administrator | Run Everything and Termi-nous in the same way. |
+| Everything 1.5 alpha runs, but isn't used | It runs under an instance name of its own, which the plugin doesn't look for. Use Everything 1.4, or run 1.5 without an instance name. |
 
 *Open Error Log* in the command palette shows the reasons for recent failures, with their times.

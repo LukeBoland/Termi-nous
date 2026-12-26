@@ -7,7 +7,7 @@
 - **Split panes** with zoom, resizing, pane swapping (drag a pane's header onto another pane, or *Swap Active Pane with Next Pane*), and typing into several panes at once.
 - **Detached windows:** tear out any tab (*Detach Active Tab into New Window*) or split pane (drag a pane's header outside the panel, or *Detach Active Pane into New Window*) into its own resizable Windows 11 window (with native title bar, Snap Layouts, per-monitor DPI, split panes, selection, clipboard, drag-and-drop and UI Automation), and merge it back as a tab (`Ctrl+Shift+M`, system menu, or *Merge Detached Window Back into Main Window* / *Merge All Detached Windows Back*) or as a split pane into the active tab (*Merge Detached Window into Active Tab as Split Pane*). Detached sessions are included when saving `workspace.json` on exit.
 - **Workspace restore:** your tabs, splits and directories come back when you start again.
-- **Shortcuts you can change**, with a check for conflicts.
+- **[Shortcuts you can change](keyboard-shortcuts.md)**, with a check for conflicts.
 - **Unified Settings & About screen:** scrollable vertical navigation rail with 24×24 icons uniting General, searchable Shortcuts, Plugins, About (GNU GPLv3 link, copyright and third-party licenses), and every loaded plugin's own settings tab.
 - **Updates** from the GitHub releases: *Check for Updates...* shows what changed, then downloads the installer, checks its SHA-256 and installs it, Termi-nous closing while it runs and starting again afterwards. It also looks when it starts, at most once a day, and says *Click here to update* when there is one. See [Updates](using.md#updates).
 
@@ -55,6 +55,7 @@
 ## Passwords and safety
 
 - **[Passwords](plugins/vault.md)** (plugin): `Ctrl+Shift+U` types a password or user name from a password manager into the session in use, such as at a login or `sudo` prompt, and lets you save new credentials directly into Windows Credential Manager, Secret Vault, 1Password, Bitwarden, KeePassXC or Keeper. See [Password managers](passwords-and-logs.md#password-managers).
+- **Settings in a git repository:** upload the settings files to a private repository when you ask, after a check for secrets, and restore them from it, on this computer or another, after a look at what changes and with copies of the old files. See [Settings in a git repository](settings.md#settings-in-a-git-repository).
 - **Safer pasting:** a warning before pasting several lines or risky commands.
 
 ## Plugins

@@ -227,6 +227,7 @@ private:
 
     std::mutex outMutex_;
     std::string pendingOut_;
+    std::string auditCwd_;  // under outMutex_: term_'s folder, for the thread that notes the session's end
     std::condition_variable outSpace_;  // pendingOut_ drained below kMaxPendingOutput, or closing_
     bool closing_ = false;              // under outMutex_: a reader waiting for room stops waiting
     std::thread::id uiThread_;          // output written there (a plugin echoing typing) is never held up

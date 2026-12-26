@@ -48,7 +48,7 @@ The plugin has no windows or dialogs of its own. It answers the host's *Find Fil
 | *Start Everything* | none | Starts Everything (`Everything.exe -startup`) if it is installed in one of the places above and not running. If it is running already, or isn't found, it says so. |
 | *Find Files...* (Termi-nous's own) | `Ctrl+Shift+J` | Opens *Find Files*, which searches with Everything while this plugin answers. |
 
-The plugin's command can be given a shortcut under **Settings > Shortcuts**, or in `keybindings` as `everything.start`.
+The plugin's command can be given a shortcut in `keybindings` in `settings.json`, as `everything.start`. **Settings > Shortcuts** doesn't list it.
 
 ## Settings
 

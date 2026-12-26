@@ -4,7 +4,7 @@ The Network Scanner plugin looks for computers on the network and for open ports
 
 New to it? Its [help](../../plugins/scanner/HELP.MD) says how to do each thing, which values to give and which not to, and what it is good for.
 
-It is `scanner.dll` in the `plugins` folder next to `Termi-nous.exe`, and adds *Network Scanner...* to the command palette and a page to the Settings dialog. Its plugin id is `scanner`.
+It is `scanner.dll` in the `plugins` folder next to `Termi-nous.exe`, and adds *Network Scanner...* (`scanner.open`) to the command palette and a page to the Settings dialog. Its plugin id is `scanner`.
 
 ## What a scan does
 

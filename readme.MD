@@ -38,7 +38,7 @@ Start Termi-nous and the panel slides down.
 | Open settings | `Ctrl+Alt+Space` |
 | Exit | Right-click the notification area icon |
 
-All the [keyboard shortcuts](docs/keyboard-shortcuts.md) can be changed in Settings.
+All the [keyboard shortcuts](docs/keyboard-shortcuts.md) can be changed.
 
 ## Plugins
 

@@ -261,7 +261,7 @@ int g_pressedHot = -1;
 LONG g_baseHeight = 180;  // the text's size in twips, as the control has it from the panel's font
 std::wstring g_bodyFace = L"Segoe UI", g_monoFace = L"Cascadia Mono";
 
-void SendCommand(const std::string& command);
+void SendCommand(std::string command);
 
 struct Look {
     bool bold = false, italic = false, underline = false, strike = false, mono = false;
@@ -1919,7 +1919,8 @@ void StopJob() {
 // Types a command at the active session's prompt, for the user to run with Enter: "Type it", and a "Send to terminal"
 // button in the chat. Asks first when it could do harm, or when it has several lines (which some shells run one by one
 // as they arrive).
-void SendCommand(const std::string& command) {
+// By value: g_command can change while it asks, and what is typed must be what was shown.
+void SendCommand(std::string command) {
     if (command.empty()) return;
     std::string risk;
     size_t lines = 1;

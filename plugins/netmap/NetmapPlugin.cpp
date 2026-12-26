@@ -222,6 +222,15 @@ struct Refresh {
             if (stop) return;
             open.insert(&https);
         }
+        // However this ends, by an exception too: Stop closes what is listed.
+        struct Listed {
+            Refresh& refresh;
+            PinnedHttps& https;
+            ~Listed() {
+                std::lock_guard<std::mutex> hold(refresh.lock);
+                refresh.open.erase(&https);
+            }
+        } listed{*this, https};
         Report report;
         bool ok = https.Check(untrusted, error);
         if (ok)
@@ -232,7 +241,6 @@ struct Refresh {
                                 },
                                 report, error);
         std::lock_guard<std::mutex> hold(lock);
-        open.erase(&https);
         if (stop) return;
         if (ok) {
             results.reports.push_back(std::move(report));
@@ -400,7 +408,7 @@ void StartRefresh(const std::string& onlyController) {
     std::sort(r->names.begin(), r->names.end());
     r->names.erase(std::unique(r->names.begin(), r->names.end()), r->names.end());
     if (!r->hosts.empty()) {
-        const SnmpSettings& s = g_app.snmp;
+        const SnmpSettings s = g_app.snmp;  // a copy, as the controllers below: a password box runs messages, and the settings can be read again
         r->port = s.port;
         r->login.version = s.version;
         r->login.user = s.user;
@@ -419,7 +427,8 @@ void StartRefresh(const std::string& onlyController) {
             r->hosts.clear();
         }
     }
-    for (const Controller& c : g_app.controllers) {
+    const std::vector<Controller> controllers = g_app.controllers;
+    for (const Controller& c : controllers) {
         if (!all && c.name != onlyController) continue;
         Refresh::Source source{c, ""};
         std::string why;
@@ -429,6 +438,7 @@ void StartRefresh(const std::string& onlyController) {
             problems.push_back({c.name, why});
         WipeString(source.secret);
     }
+    if (g_app.refreshing) return;  // begun meanwhile
     if (r->hosts.empty() && r->controllers.empty()) {
         for (const Problem& p : problems) LogError("Refreshing the network map: " + p.what, p.why);
         SetStatus(problems.empty() ? "There is nothing to ask yet. Add a controller with Controllers..., or right-click a device and choose Ask with SNMP."
@@ -437,15 +447,15 @@ void StartRefresh(const std::string& onlyController) {
     }
     const size_t count = r->hosts.size() + r->controllers.size();
     r->results.problems = std::move(problems);
-    g_refresh = std::move(r);
-    g_app.refreshing = true;
-    Refresh* const refresh = g_refresh.get();
+    Refresh* const refresh = r.get();
     refresh->thread = std::thread([refresh] {
         std::string why;
         if (!Guarded("Refreshing the network map", [&] { refresh->Run(); }, &why)) refresh->Failed("The refresh", "it ended early: " + why);
         refresh->done = true;
         g_mailbox.Post();
     });
+    g_refresh = std::move(r);
+    g_app.refreshing = true;
     SetStatus("Asking " + Count(count, "device or controller", "devices and controllers") + "...");
 }
 

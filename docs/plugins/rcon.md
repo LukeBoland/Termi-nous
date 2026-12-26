@@ -139,7 +139,7 @@ Asked for by *RCON Connection* > *Another game server...*.
 |---|---|---|---|
 | *RCON Servers...* | `rcon.servers` | none | Opens the *RCON Game Servers* list |
 
-Give it a shortcut under **Settings > Shortcuts**, or in `keybindings` in `settings.json`, such as `"keybindings": { "rcon.servers": "ctrl+alt+g" }`.
+Give it a shortcut in `keybindings` in `settings.json` (**Settings > Shortcuts** doesn't list it), such as `"keybindings": { "rcon.servers": "ctrl+alt+g" }`.
 
 Inside an RCON pane, see [Typing commands](#typing-commands) for the keys.
 

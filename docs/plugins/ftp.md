@@ -152,7 +152,7 @@ Changing a site's host or port forgets the certificate trusted for it.
 | *FTP sites...* | The SSH tab's menu | | |
 | *Open FTP Sites Window...* | **Settings > FTP** | | |
 
-You can give `ftp.open` a shortcut under **Settings > Shortcuts**, or in `keybindings` in `settings.json`.
+You can give `ftp.open` a shortcut in `keybindings` in `settings.json`. **Settings > Shortcuts** doesn't list it.
 
 Keys in the FTP window:
 
@@ -317,7 +317,7 @@ Messages show in the window's status line unless said otherwise.
 - **Not yet tested** ([remaining_tests.MD](../../remaining_tests.MD)):
   - implicit TLS (port 990): the test server, pyftpdlib, has no implicit mode;
   - other servers: IIS (its `LIST` format, no `MLSD`), vsftpd and FileZilla Server, which may require the TLS session to be reused on the data connection, and a server behind NAT giving a private address in `PASV`;
-  - the *Password from* box and its *...* chooser in the site box;
+  - the *...* chooser beside *Password from* in the site box (the box itself, choosing a saved entry, is tested live);
   - a password manager's entry as a site's saved password.
 - The live test doesn't cover dropping files onto the window, the window's *Cancel* button, the production banner or the *Timezone* (the client's cancelling is tested on its own).
 
@@ -338,7 +338,7 @@ It uses the plugin API through [../PluginKit.h](../../plugins/PluginKit.h): `Rea
 
 - **Unit tests:** `TestFtpParsing` in [../../tests/core_tests.cpp](../../tests/core_tests.cpp): replies of one line and several, `PASV` and `EPSV`, `PWD`, `FEAT`, `MLSD` and `LIST` listings (Unix with and without a group, a year or a time, links; IIS), times, names that can be sent, paths, sites as saved (defaults, bad sites left out, `passwordFrom` kept or dropped), and fingerprints.
 - **Against a real server:** [../../tests/ftp_client_test.cpp](../../tests/ftp_client_test.cpp) (the `ftp_client_test` executable), run by [../../tests/ftp_client_test.py](../../tests/ftp_client_test.py) against pyftpdlib ([../../tests/ftp_test_server.py](../../tests/ftp_test_server.py)), once with TLS required and once plain: an untrusted certificate, then trusted by its fingerprint, and another refused; a server that refuses TLS and hangs up; a wrong password; listing; large files up and down byte for byte; folders; renaming and deleting; cancelling a download and an upload part of the way; stopping from another thread and connecting again; anonymous. It needs `pyftpdlib`, `pyopenssl` and `cryptography` in `out\pydeps`.
-- **Live, in the running program:** [../../tests/live_ftp_test.py](../../tests/live_ftp_test.py): a site from the settings, *Connect* asking for the password, the certificate trusted, browsing, *New Folder*, *Rename*, *Delete*, *Download* (and asking before replacing) and *Upload* through Windows' boxes, and *Disconnect*. [../../tests/live_saved_passwords_test.py](../../tests/live_saved_passwords_test.py) connects with a site's `cred:` entry, and with a wrong one that is refused and then asked for.
+- **Live, in the running program:** [../../tests/live_ftp_test.py](../../tests/live_ftp_test.py): a site from the settings, *Connect* asking for the password, the certificate trusted, browsing, *New Folder*, *Rename*, *Delete*, *Download* (and asking before replacing) and *Upload* through Windows' boxes, and *Disconnect*. [../../tests/live_saved_passwords_test.py](../../tests/live_saved_passwords_test.py) connects with a site's `cred:` entry, and with a wrong one that is refused and then asked for. [../../tests/live_ftp_unread_site_test.py](../../tests/live_ftp_unread_site_test.py) checks that a site the window can't read stays in `settings.json`, and [../../tests/live_editors_test.py](../../tests/live_editors_test.py) the site editor's *Password from*.
 - **Fuzzing:** the `ftp-replies` and `ftp-listing` targets in [../../tests/fuzz_targets.h](../../tests/fuzz_targets.h), run by `robustness_tests` and by libFuzzer ([../../tests/fuzz_main.cpp](../../tests/fuzz_main.cpp)).
 - **Plugin contract:** [../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp) loads `ftp.dll` against a stand-in host, calls every function with null pointers and tiny buffers, and checks that loading and unloading leaves nothing behind.
 
