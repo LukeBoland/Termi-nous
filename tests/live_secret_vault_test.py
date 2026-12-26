@@ -168,8 +168,8 @@ def main():
         set_clipboard(saved_clip)
         if os.path.exists(out_file):
             os.remove(out_file)
-        subprocess.run(['cmdkey', '/delete:Termi-nous Secret: ' + secret_name],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        # Not cmdkey: it refuses a name with spaces in it. Nothing to delete when every step above passed.
+        ctypes.WinDLL('advapi32').CredDeleteW(ctypes.c_wchar_p('Termi-nous Secret: ' + secret_name), 1, 0)
 
 
 if __name__ == '__main__':
