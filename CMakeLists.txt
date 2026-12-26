@@ -67,7 +67,7 @@ add_library(terminous_core STATIC
     src/AuditLog.cpp
     src/ErrorLog.cpp
     src/ConnectionBook.cpp
-    src/HostDirectory.cpp
+    src/HostLookup.cpp
     src/ShellIntegration.cpp
     src/WtImport.cpp
     src/Workspace.cpp
@@ -196,7 +196,7 @@ terminous_warnings(tn_webconsoles)
 
 add_library(tn_scanner STATIC plugins/scanner/Scan.cpp)
 target_include_directories(tn_scanner PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/scanner)
-target_link_libraries(tn_scanner PUBLIC terminous_core ws2_32 iphlpapi dnsapi)
+target_link_libraries(tn_scanner PUBLIC terminous_core ws2_32 iphlpapi dnsapi winhttp)
 terminous_warnings(tn_scanner)
 
 # Native Win32 + Direct2D/DirectWrite GUI executable (Windows only).
@@ -314,7 +314,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     target_link_libraries(plugin_rcon PRIVATE tn_rcon ws2_32 advapi32)
     terminous_plugin(plugin_webconsoles webconsoles plugins/webconsoles/WcPlugin.cpp plugins/webconsoles/WcView.cpp plugins/webconsoles/WcDialog.cpp)
     target_link_libraries(plugin_webconsoles PRIVATE tn_webconsoles advapi32)
-    terminous_plugin(plugin_scanner scanner plugins/scanner/ScannerPlugin.cpp)
+    terminous_plugin(plugin_scanner scanner plugins/scanner/ScannerPlugin.cpp plugins/scanner/ServicesDialog.cpp)
     target_link_libraries(plugin_scanner PRIVATE tn_scanner)
 endif()
 

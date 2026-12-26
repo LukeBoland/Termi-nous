@@ -55,7 +55,7 @@ The commands other than *Telnet Hosts...* work on the session in use. None has a
 "fileTransfers": { "folder": "D:\\Received", "autoZmodem": true }
 ```
 
-**From the hosts directory:** computers added by the *Network Scanner* are among your hosts too. Edit or remove them here like the others; their address, *Production* mark and timezone are shared with the other plugins that have them. Its help says [how they are kept](../scanner/HELP.MD#the-hosts-directory).
+**From the host lookup list:** computers added by the *Network Scanner* are among your hosts too. Edit or remove them here like the others; their address, *Production* mark and timezone are shared with the other plugins that have them. Its help says [how they are kept](../scanner/HELP.MD#the-host-lookup-list).
 
 ## If something goes wrong
 

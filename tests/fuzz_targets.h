@@ -51,7 +51,7 @@
 #include "../plugins/vnc/VncHosts.h"
 #include "Config.h"
 #include "ConnectionBook.h"
-#include "HostDirectory.h"
+#include "HostLookup.h"
 #include "FileSearch.h"
 #include "IconPack.h"
 #include "Images.h"
@@ -517,6 +517,7 @@ inline void SettingsMore(const uint8_t* data, size_t size) {
     std::vector<int> ports;
     (void)tn::scan::ParseTargets(Str(data, size), targets, error);
     (void)tn::scan::ParsePorts(Str(data, size), ports, error);
+    (void)tn::scan::ServicesToJson(tn::scan::LoadServices(j["portServices"], nullptr));
     tn::IconPack pack;
     (void)tn::ParseIconPackJson(j, pack, &error);
     (void)tn::ParseIconPacksJson(j, &error);
@@ -782,9 +783,10 @@ inline const std::vector<Target>& Targets() {
          {R"({"version": 1, "name": "Team", "hosts": [{"name": "a", "host": "a.example", "port": 22}],
              "telnetHosts": [{"name": "t", "host": "t.example", "port": 23}], "rdpHosts": [{"name": "r", "host": "r"}],
              "connectionBooks": ["%USERPROFILE%\\book.jsonc", {"path": "x.jsonc", "overwrite": true}]})",
-          R"({"hostDirectory": [{"name": "nas", "host": "fd00::5", "production": true, "plugins": {"ssh": {"port": 22}, "rdp": {"name": "x"},
+          R"({"hostLookup": [{"name": "nas", "host": "fd00::5", "production": true, "plugins": {"ssh": {"port": 22}, "rdp": {"name": "x"},
              "webconsoles": {"url": "https://{host}:5001/"}}}], "hosts": [{"name": "nas", "host": "a"}], "rdpHosts": [{"host": "[::1]"}]})",
           "192.168.1.0/24, 10.0.0.1-50 nas.lan 22 8000-8100",
+          R"({"portServices": [{"port": 2022, "name": "SSH", "plugin": "ssh"}, {"port": 9443, "name": "Router", "plugin": "webconsoles", "https": true}]})",
           R"({"name": "Pack", "icons": {"powershell": "P", "ssh": "\ud83d\udd12"}, "packs": [{"name": "p2", "icons": {}}]})",
           R"({"profiles": {"defaults": {}, "list": [{"name": "WT", "commandline": "cmd.exe", "startingDirectory": "%USERPROFILE%",
              "colorScheme": "Campbell", "hidden": false}]}, "schemes": [{"name": "Campbell", "background": "#0C0C0C"}]})",

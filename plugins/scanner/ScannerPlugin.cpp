@@ -1,13 +1,16 @@
 // The Network Scanner plugin: a window that looks for computers on the network and for open ports on them, and adds
-// what it finds to the hosts directory for the other plugins.
+// what it finds to the host lookup list for the other plugins.
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
+
+#include <algorithm>
 
 #include "../PluginKit.h"
 #include "DialogKit.h"
 #include "GuardedProc.h"
 #include "Scan.h"
+#include "ServicesDialog.h"
 
 #pragma comment(lib, "iphlpapi.lib")
 
@@ -16,16 +19,28 @@ namespace {
 using namespace tn;
 using namespace tn::scan;
 
-enum : WORD { kIdRange = 400, kIdPorts, kIdScan, kIdProgress, kIdStatus, kIdHosts, kIdAddAs, kIdAdd };
+enum : WORD { kIdRange = 400, kIdPorts, kIdScan, kIdProgress, kIdStatus, kIdHosts, kIdAddAs, kIdAdd, kIdServices, kIdHand, kIdHandAdd, kIdScanOne };
 constexpr UINT_PTR kTimer = 1;
+constexpr char kServicesKey[] = "portServices";
 
 Scanner* g_scanner = nullptr;
 HWND g_window = nullptr;
 std::vector<Found> g_found;     // behind the list's rows
+std::vector<Service> g_services;  // what is usually on each port
 std::vector<Choice> g_choices;  // behind the ways to add the host selected
 HelpAt g_help = kHelpTrouble;   // what the Help button opens
 bool g_scanning = false;        // as last shown
 std::string g_problem;          // of the scan, kept for its last line
+int g_boxes = 0;                // windows open over this one: the plugin can't be unloaded from under them
+
+struct BoxOpen {
+    BoxOpen() { ++g_boxes; }
+    ~BoxOpen() { --g_boxes; }
+};
+void Refuse(const std::string& error, const char* section) {
+    BoxOpen open;
+    ErrorBox(g_window, Utf8ToWide(error), HelpAt{section}, L"Network Scanner");
+}
 
 HWND Item(int id) { return GetDlgItem(g_window, id); }
 
@@ -56,33 +71,38 @@ int Selected() { return static_cast<int>(SendMessageW(Item(kIdHosts), LVM_GETNEX
 void FillChoices() {
     const int row = Selected();
     std::vector<Choice> choices;
-    if (row >= 0 && row < static_cast<int>(g_found.size())) choices = Choices(g_found[static_cast<size_t>(row)].ports);
+    if (row >= 0 && row < static_cast<int>(g_found.size())) choices = Choices(g_found[static_cast<size_t>(row)].ports, g_services);
     HWND combo = Item(kIdAddAs);
-    const bool same = choices.size() == g_choices.size() &&
-                      std::equal(choices.begin(), choices.end(), g_choices.begin(), [](const Choice& a, const Choice& b) { return a.label == b.label; });
-    if (!same) {
+    if (choices != g_choices) {
+        // One the user has chosen stays so when the scan finds another port; the first makes way for a likelier one.
+        size_t chosen = 0;
+        if (const LRESULT was = SendMessageW(combo, CB_GETCURSEL, 0, 0); was > 0 && was < static_cast<LRESULT>(g_choices.size()))
+            chosen = static_cast<size_t>(std::find(choices.begin(), choices.end(), g_choices[static_cast<size_t>(was)]) - choices.begin());
+        if (chosen >= choices.size()) chosen = 0;
         SendMessageW(combo, CB_RESETCONTENT, 0, 0);
         for (const Choice& c : choices) SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(c.label).c_str()));
-        SendMessageW(combo, CB_SETCURSEL, 0, 0);
+        SendMessageW(combo, CB_SETCURSEL, chosen, 0);
         g_choices = std::move(choices);
     }
     EnableWindow(combo, !g_choices.empty());
     EnableWindow(Item(kIdAdd), !g_choices.empty());
+    EnableWindow(Item(kIdScanOne), row >= 0 && !g_scanning);
 }
 
-std::wstring PortsText(const std::vector<int>& ports) {
+std::wstring PortsText(const std::vector<OpenPort>& ports) {
     std::string out;
     size_t shown = 0;
-    for (int p : ports) {
+    for (const OpenPort& p : ports) {
         if (++shown > 30) {
             out += ", and " + std::to_string(ports.size() - 30) + " more";
             break;
         }
-        const char* service = ServiceName(p);
-        out += (out.empty() ? "" : ", ") + std::to_string(p) + (service ? std::string(" ") + service : "");
+        out += (out.empty() ? "" : ", ") + PortText(p, g_services);
     }
     return Utf8ToWide(out);
 }
+
+std::wstring AddressShown(const Found& f) { return f.address ? Utf8ToWide(AddressText(f.address)) : std::wstring(); }
 
 // What the scan has found and how far it is. Rows are only added, so the selection stays.
 void Refresh() {
@@ -91,12 +111,13 @@ void Refresh() {
     HWND list = Item(kIdHosts);
     bool changed = false;
     for (size_t i = 0; i < now.size(); ++i) {
-        if (i < g_found.size() && now[i].name == g_found[i].name && now[i].ports == g_found[i].ports) continue;
+        if (i < g_found.size() && now[i] == g_found[i]) continue;
         changed = true;
-        const std::wstring address = Utf8ToWide(AddressText(now[i].address)), name = Utf8ToWide(now[i].name), ports = PortsText(now[i].ports);
+        const std::wstring address = AddressShown(now[i]), name = Utf8ToWide(now[i].name), ports = PortsText(now[i].ports);
         if (i >= g_found.size()) {
             SetRow(list, static_cast<int>(i), {address, name, ports});
         } else {
+            ListView_SetItemText(list, static_cast<int>(i), 0, const_cast<wchar_t*>(address.c_str()));
             ListView_SetItemText(list, static_cast<int>(i), 1, const_cast<wchar_t*>(name.c_str()));
             ListView_SetItemText(list, static_cast<int>(i), 2, const_cast<wchar_t*>(ports.c_str()));
         }
@@ -113,13 +134,27 @@ void Refresh() {
     SendMessageW(Item(kIdProgress), PBM_SETPOS, done * 1000 / total, 0);
     const std::string hosts = std::to_string(now.size()) + (now.size() == 1 ? " computer" : " computers");
     if (scanning) {
-        SetStatus("Scanning: " + std::to_string(done * 100 / total) + "%, " + hosts + " so far." + g_problem);
+        SetStatus("Scanning: " + std::to_string(done * 100 / total) + "%, " + hosts + " in the list." + g_problem);
     } else {
         g_scanning = false;
         KillTimer(g_window, kTimer);
         SetDlgItemTextW(g_window, kIdScan, L"&Scan");
-        SetStatus((done < total ? "Stopped. Found " : "Finished. Found ") + hosts + "." + g_problem);
+        FillChoices();
+        SetStatus((done < total ? "Stopped: " : "Finished: ") + hosts + " in the list." + g_problem);
     }
+}
+
+void Start(std::vector<Target> targets, std::vector<int> ports, std::vector<Found> kept) {
+    g_problem.clear();
+    g_help = kHelpTrouble;
+    std::set<int> known;
+    for (const Service& s : g_services) known.insert(s.port);
+    g_scanner->Start(std::move(targets), std::move(ports), std::move(known), std::move(kept));
+    g_scanning = true;
+    SetDlgItemTextW(g_window, kIdScan, L"&Stop");
+    SetTimer(g_window, kTimer, 150, nullptr);
+    Refresh();
+    FillChoices();
 }
 
 void StartOrStop() {
@@ -138,20 +173,69 @@ void StartOrStop() {
             error = std::to_string(targets.size()) + " addresses with " + std::to_string(ports.size()) +
                     " ports each is too much for one scan. Scan fewer addresses, or fewer ports.";
     }
-    if (!error.empty()) {
-        ErrorBox(g_window, Utf8ToWide(error), HelpAt{section}, L"Network Scanner");
-        return;
-    }
+    if (!error.empty()) return Refuse(error, section);
+    std::vector<Found> kept = g_scanner->Results();
+    std::erase_if(kept, [](const Found& f) { return !f.byHand; });
     SendMessageW(Item(kIdHosts), LVM_DELETEALLITEMS, 0, 0);
     g_found.clear();
-    g_problem.clear();
-    g_help = kHelpTrouble;
-    FillChoices();
-    g_scanner->Start(std::move(targets), std::move(ports));
-    g_scanning = true;
-    SetDlgItemTextW(g_window, kIdScan, L"&Stop");
-    SetTimer(g_window, kTimer, 150, nullptr);
+    Start(std::move(targets), std::move(ports), std::move(kept));
+}
+
+// The ports of the computer selected, whether it answers a ping or not. The others stay as they are.
+void ScanSelected() {
+    const int row = Selected();
+    if (g_scanner->running() || row < 0 || row >= static_cast<int>(g_found.size())) return;
+    std::vector<int> ports;
+    std::string error;
+    if (!ParsePorts(GetText(g_window, kIdPorts), ports, error)) return Refuse(error, "Ports to look for");
+    const Found& f = g_found[static_cast<size_t>(row)];
+    Start({{f.typed, f.typed.empty() ? f.address : 0}}, std::move(ports), g_scanner->Results());
+}
+
+void AddByHand() {
+    Target target;
+    std::string error;
+    if (!ParseHost(GetText(g_window, kIdHand), target, error)) return Refuse(error, "Adding a computer by hand");
+    bool already = false;
+    const size_t row = g_scanner->Add(target, already);
     Refresh();
+    SelectRow(Item(kIdHosts), static_cast<int>(row), static_cast<int>(g_found.size()));
+    const std::string name = target.name.empty() ? AddressText(target.address) : target.name;
+    g_help = HelpAt{"Adding a computer by hand"};
+    SetText(g_window, kIdHand, "");
+    SetStatus(already ? name + " is in the list already: it is selected."
+                      : name + " is in the list. Choose Scan Selected to look at its ports, or Add to save it for a plugin.");
+}
+
+// The settings may have been changed by hand too.
+void ReadServices(bool tell) {
+    std::vector<std::string> warnings;
+    g_services = LoadServices(plugin::Setting(kServicesKey), &warnings);
+    if (tell) plugin::Warn(warnings);
+}
+
+void ShowServicesChanged() {
+    if (!g_window) return;
+    for (size_t i = 0; i < g_found.size(); ++i)
+        ListView_SetItemText(Item(kIdHosts), static_cast<int>(i), 2, const_cast<wchar_t*>(PortsText(g_found[i].ports).c_str()));
+    FillChoices();
+}
+
+void EditServiceList() {
+    std::vector<Service> edited = g_services;
+    BoxOpen open;
+    const std::string usual = UsualPorts(g_services);
+    if (!EditServices(g_window, edited) || edited == g_services) return;
+    std::string error;
+    if (!plugin::SaveSetting(kServicesKey, ServicesToJson(edited), &error)) {
+        LogError("Saving the port services", error);
+        ErrorBox(g_window, Utf8ToWide("The list couldn't be saved: " + error), kHelpTrouble, L"Network Scanner");
+        return;
+    }
+    g_services = std::move(edited);
+    // The ports to look for follow the list, unless others were typed.
+    if (GetText(g_window, kIdPorts) == usual) SetText(g_window, kIdPorts, UsualPorts(g_services));
+    ShowServicesChanged();
 }
 
 void AddSelected() {
@@ -185,10 +269,10 @@ INT_PTR CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_INITDIALOG: {
             g_window = hwnd;
             plugin::Host()->AddDialog(plugin::Host()->host, hwnd);
-            SetColumns(Item(kIdHosts), {{L"Address", 20}, {L"Name", 30}, {L"Open ports", 50}});
+            SetColumns(Item(kIdHosts), {{L"Address", 20}, {L"Name", 30}, {L"Open ports, and what is probably on them", 50}});
             SendMessageW(Item(kIdProgress), PBM_SETRANGE32, 0, 1000);
             SetText(hwnd, kIdRange, SuggestRange());
-            SetText(hwnd, kIdPorts, kUsualPorts);
+            SetText(hwnd, kIdPorts, UsualPorts(g_services));
             SetStatus("Nothing is scanned until you choose Scan. Scan only networks that are yours, or that you may scan.");
             FillChoices();
             MONITORINFO mi{sizeof(mi)};
@@ -211,6 +295,13 @@ INT_PTR CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             switch (LOWORD(wParam)) {
                 case kIdScan: StartOrStop(); return TRUE;
                 case kIdAdd: AddSelected(); return TRUE;
+                case kIdServices: EditServiceList(); return TRUE;
+                case kIdHandAdd: AddByHand(); return TRUE;
+                case kIdScanOne: ScanSelected(); return TRUE;
+                case kIdHand:  // Enter there adds what is typed, rather than scan
+                    if (HIWORD(wParam) == EN_SETFOCUS) SendMessageW(hwnd, DM_SETDEFID, kIdHandAdd, 0);
+                    else if (HIWORD(wParam) == EN_KILLFOCUS) SendMessageW(hwnd, DM_SETDEFID, kIdScan, 0);
+                    return TRUE;
                 case IDHELP: OpenHelp(g_help); return TRUE;
                 case IDCANCEL: DestroyWindow(hwnd); return TRUE;
             }
@@ -237,22 +328,27 @@ void Show() {
     if (!g_window) {
         INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES | ICC_PROGRESS_CLASS};
         InitCommonControlsEx(&icc);
-        TemplateBuilder t(L"Network Scanner", WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | DS_MODALFRAME, 0, 0, 400, 262);
+        TemplateBuilder t(L"Network Scanner", WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | DS_MODALFRAME, 0, 0, 400, 284);
         t.Add(kStatic, L"&Addresses:", kNoId, SS_LEFT, 8, 10, 44, 9);
         t.Add(kEditBox, L"", kIdRange, WS_TABSTOP | ES_AUTOHSCROLL, 56, 8, 270, 13, WS_EX_CLIENTEDGE);
         t.Add(kStatic, L"&Ports:", kNoId, SS_LEFT, 8, 28, 44, 9);
         t.Add(kEditBox, L"", kIdPorts, WS_TABSTOP | ES_AUTOHSCROLL, 56, 26, 270, 13, WS_EX_CLIENTEDGE);
         t.Add(kButton, L"&Scan", kIdScan, WS_TABSTOP | BS_DEFPUSHBUTTON, 332, 7, 60, 15);
+        t.Add(kButton, L"Port Ser&vices...", kIdServices, WS_TABSTOP | BS_PUSHBUTTON, 332, 25, 60, 15);
         t.Add(PROGRESS_CLASSW, L"", kIdProgress, 0, 8, 45, 384, 7);
         t.Add(kStatic, L"", kIdStatus, SS_LEFT | SS_NOPREFIX, 8, 56, 384, 19);
         t.Add(kStatic, L"&Computers found:", kNoId, SS_LEFT, 8, 78, 100, 9);
         t.Add(WC_LISTVIEWW, L"", kIdHosts,
               WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 89, 384, 145);
-        t.Add(kStatic, L"Add &to:", kNoId, SS_LEFT, 8, 243, 28, 9);
-        t.Add(kComboBox, L"", kIdAddAs, WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, 38, 241, 140, 160);
-        t.Add(kButton, L"A&dd", kIdAdd, WS_TABSTOP | BS_PUSHBUTTON, 182, 240, 50, 15);
-        t.Add(kButton, L"&Help", IDHELP, WS_TABSTOP | BS_PUSHBUTTON, 280, 240, 54, 15);
-        t.Add(kButton, L"Close", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 338, 240, 54, 15);
+        t.Add(kStatic, L"&Not found? Name or address:", kNoId, SS_LEFT, 8, 241, 98, 9);
+        t.Add(kEditBox, L"", kIdHand, WS_TABSTOP | ES_AUTOHSCROLL, 108, 239, 146, 13, WS_EX_CLIENTEDGE);
+        t.Add(kButton, L"Add &by Hand", kIdHandAdd, WS_TABSTOP | BS_PUSHBUTTON, 260, 238, 62, 15);
+        t.Add(kButton, L"Scan Se&lected", kIdScanOne, WS_TABSTOP | BS_PUSHBUTTON, 328, 238, 64, 15);
+        t.Add(kStatic, L"Add &to:", kNoId, SS_LEFT, 8, 265, 28, 9);
+        t.Add(kComboBox, L"", kIdAddAs, WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, 38, 263, 140, 160);
+        t.Add(kButton, L"A&dd", kIdAdd, WS_TABSTOP | BS_PUSHBUTTON, 182, 262, 50, 15);
+        t.Add(kButton, L"&Help", IDHELP, WS_TABSTOP | BS_PUSHBUTTON, 280, 262, 54, 15);
+        t.Add(kButton, L"Close", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 338, 262, 54, 15);
         CreateDialogIndirectParamW(GetModuleHandleW(nullptr), t.get(), nullptr, GuardedDialogProc<Proc>, 0);
     }
     if (!g_window) return plugin::ErrorBanner("The Network Scanner window couldn't be opened: " + WideToUtf8(LastErrorMessage()));
@@ -263,12 +359,25 @@ void Show() {
 int Load(const TnHostApi* host, char*, size_t) {
     plugin::Host() = host;
     g_scanner = new Scanner;
+    ReadServices(true);
     return 1;
+}
+
+int CanUnload(char* why, size_t whySize) {
+    if (g_boxes == 0) return 1;
+    plugin::CopyOut("Close the window that is open over the Network Scanner, then try again.", why, whySize);
+    return 0;
+}
+
+void SettingsChanged() {
+    ReadServices(true);
+    ShowServicesChanged();
 }
 
 void Unload() {
     if (g_window) DestroyWindow(g_window);
     delete g_scanner;  // stops it, and waits for its threads
+    Sleep(50);         // one of WinHTTP's may still be on its way out of the callback here
     g_scanner = nullptr;
     plugin::Host() = nullptr;
 }
@@ -289,7 +398,8 @@ void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*))
     plugin::ProvideSettingsTab(
         context, provide, "Network Scanner",
         "Finds computers on the network and their open ports, and adds them as hosts for the other plugins.",
-        "What it adds is kept in the hosts directory, \"hostDirectory\" in settings.json, which those plugins read.",
+        "What it adds is kept in the host lookup list, \"hostLookup\" in settings.json, where those plugins look their hosts up. "
+        "What each port is for is kept in \"portServices\", if you have changed it.",
         {{"This computer's network", SuggestRange()}, {"Scanning", g_scanner && g_scanner->running() ? "Yes" : "No"}},
         {{"open", "Open Network Scanner..."}});
 }
@@ -307,7 +417,7 @@ const TnPlugin kPlugin = {
     "Finds computers on the network and the ports open on them, and adds them as hosts for the other plugins.",
     "1.0",
     Load,
-    nullptr,  // CanUnload: a scan is stopped
+    CanUnload,
     Unload,
     nullptr,  // sections
     nullptr,  // profiles
@@ -319,7 +429,7 @@ const TnPlugin kPlugin = {
     RunCommand,
     ShowSettings,
     nullptr,  // BarMarkClicked
-    nullptr,  // SettingsChanged
+    SettingsChanged,
     nullptr,  // VariantChosen
     nullptr,  // HandleAction
     nullptr,  // SearchFiles

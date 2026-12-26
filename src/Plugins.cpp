@@ -7,7 +7,7 @@
 
 #include "ErrorLog.h"
 #include "DialogKit.h"
-#include "HostDirectory.h"
+#include "HostLookup.h"
 #include "Json.h"
 #include "SecretVault.h"
 #include "Utf.h"

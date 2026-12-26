@@ -20,13 +20,16 @@ How to use each part of the Network Scanner plugin, what to type in its window, 
 | Look for other ports | Change *Ports* before you choose *Scan*. |
 | Only see who is there | Empty *Ports*: computers are only pinged. |
 | Stop | *Stop*, or close the window. What was found stays in the list after *Stop*. |
+| See what a port is probably for | The last column says, from [a list you can edit](#what-each-port-is-for). |
+| List a computer that doesn't answer | Type its name or address in *Not found?*, then *Add by Hand*. See [Adding a computer by hand](#adding-a-computer-by-hand). |
+| Look at one computer's ports | Select it, then *Scan Selected*. The rest of the list stays. |
 | Save a computer for another plugin | Select it, choose what for in *Add to*, then *Add*. See [Adding a host](#adding-a-host). |
 
 A computer is listed when it answers a ping, or when one of the ports answers, even to say that it is closed. *Name* is what the network calls it, if it has a name there.
 
 ## Settings: correct and incorrect values
 
-The plugin has no settings to save: these are the boxes at the top of its window, which start afresh each time.
+The list of what each port is for is saved. The boxes at the top of the window start afresh each time.
 
 ### Addresses to scan
 
@@ -52,11 +55,56 @@ Several can be given, with commas or spaces between them, up to 4096 addresses i
 
 A scan makes at most 1,000,000 checks: addresses times ports. Every port of one computer takes some minutes; every port of a whole network is refused.
 
-The ports to begin with are the usual ones of the plugins that hosts can be added to: FTP 21 and 990, SSH 22 and 2222, Telnet 23, web pages 80, 443, 8006, 8080 and 8443, Remote Desktop 3389, VNC 5900 and 5901, and RCON 25575 and 27015. A port's service is a guess from its number.
+The ports to begin with are those in the list below that are for a plugin: FTP 21 and 990, SSH 22 and 2222, Telnet 23, web pages 80, 443, 8006, 8080 and 8443, Remote Desktop 3389, VNC 5900 and 5901, RCON 25575 and 27015, and any you add there for a plugin.
+
+### What each port is for
+
+*Port Services...* has the list of what is usually on each port, such as 22 for SSH and 3306 for MySQL. It is a guess from the number: any program can use any port. Add, change and remove entries there, then choose *OK*. *Built-in List* goes back to the one Termi-nous comes with (*Cancel* undoes that too).
+
+An entry's *Add hosts to* decides which plugin *Add to* offers first for that port. If your SSH server is on port 7022, add 7022 as *SSH*, for *SSH*.
+
+Your changes are kept in `portServices` in `settings.json`, as the whole list:
+
+```json
+"portServices": [
+  { "port": 22, "name": "SSH", "plugin": "ssh" },
+  { "port": 3306, "name": "MySQL" },
+  { "port": 7022, "name": "SSH", "plugin": "ssh" },
+  { "port": 9443, "name": "Router", "plugin": "webconsoles", "https": true }
+]
+```
+
+| Setting | Correct | Incorrect | Why |
+|---|---|---|---|
+| *Port* / `port` | `22`, `7022` | `0`, `70000`, `"22"`, a port that is there already | A number from 1 to 65535, each once. |
+| *Service* / `name` | `SSH`, `Router page` | empty | Up to 60 characters. |
+| *Add hosts to* / `plugin` | `ssh`, `rdp`, `vnc`, `webconsoles`, `ftp`, `telnet`, `rcon`, or left out | `SSH server` | The plugin's id. Left out, the port is only named. |
+| `https` | `true` | `"yes"` | For `webconsoles`: the page's address starts with `https://`. |
+
+An entry that can't be used is skipped, with a message, and is gone once you save the list from the window. Take `portServices` out of the file for the built-in list.
+
+**Open ports that aren't in the list** are asked for a web page: an ordinary request for `/`, then the same over HTTPS if that gets none. If one answers, the port is shown as a *web page* and *Add to* offers *Web Consoles* with the right address. Any certificate will do for this check, and none is saved as trusted: Web Consoles asks about it when you open the page. Redirects aren't followed and no passwords or cookies are sent. Each request has 2 seconds, and at most 100 ports of one computer are asked.
+
+**Keep printers and industrial devices in the list.** Some printers print whatever is sent to port 9100, and old machine controllers can be upset by a request they don't know. Their usual ports (9100 to 9102, 102, 502, 20000, 44818) are in the built-in list, so they aren't asked. If you remove them, they are.
+
+## Adding a computer by hand
+
+Many computers don't answer pings, Windows' own firewall among the reasons. Type the name or address of one in *Not found?* and choose *Add by Hand* (or press Enter). Nothing is sent to it. It is then in the list like the others, and stays there through later scans until you close the window:
+
+- *Scan Selected* looks at its ports, those in *Ports*, whether it answers a ping or not.
+- *Add* saves it for a plugin, with an open port or the plugin's usual one.
+
+| Correct | Incorrect | Why |
+|---|---|---|
+| `nas.lan`, `nas`, `192.168.1.5` | `192.168.1.0/24`, `nas, router` | One computer at a time. |
+| | `http://nas.lan`, `nas.lan:22` | The name or address alone. |
+| | `fd00::12` | Only IPv4 addresses. |
+
+If it is in the list already, it is selected there instead.
 
 ## Adding a host
 
-*Add to* starts with the plugins that suit the ports found open, the likeliest first. After them come the open ports that aren't known, for each plugin, then every plugin with its usual port, for a computer whose port wasn't looked for. Double-clicking a computer adds it to the one shown.
+*Add to* starts with the plugins that suit the ports found open, going by [the list](#what-each-port-is-for) and by which ports served a web page. After them come the other open ports, for each plugin, then every plugin with its usual port, for a computer whose port wasn't looked for. Double-clicking a computer adds it to the one shown.
 
 What is added is there at once in the plugin's tab and in its window of hosts, where you can add a user name, a saved password and the rest.
 
@@ -67,12 +115,12 @@ What is added is there at once in the plugin's tab and in its window of hosts, w
 | *... is saved for Telnet, which is turned off.* | It will be in the Telnet tab once you tick *Telnet* in *Settings > Plugins*. |
 | *Close the window that is open in Termi-nous first.* | A window such as *SSH Hosts* is open. Saving it would undo this. |
 
-### The hosts directory
+### The host lookup list
 
-Computers added here are kept in one list, `hostDirectory` in `settings.json`, that the other plugins read next to their own lists. A computer added to several plugins is there once: its address, *Production* mark and timezone are shared, so changing them in one plugin's window changes them for all. The user name, port, saved password and everything else belong to each plugin. Removing it in one plugin's window leaves it in the others.
+The host lookup list is one list of computers, like a phone book, in which the other plugins look up their hosts next to those in their own lists. It is a part of `settings.json` called `hostLookup`, not a folder. Computers added here go into it. A computer added to several plugins is there once: its address, *Production* mark and timezone are shared, so changing them in one plugin's window changes them for all. The user name, port, saved password and everything else belong to each plugin. Removing it in one plugin's window leaves it in the others.
 
 ```json
-"hostDirectory": [
+"hostLookup": [
   { "name": "nas", "host": "192.168.1.20", "timezone": "Europe/London",
     "plugins": { "ssh": { "port": 22, "user": "me" }, "webconsoles": { "url": "https://{host}:5001/" } } }
 ]
@@ -90,7 +138,9 @@ Hosts you saved before stay in the plugins' own lists, and so do those you add i
 
 | What you see | What to do |
 |---|---|
-| A computer that is on isn't listed | Its firewall may ignore pings and drop the ports looked for, as Windows does by default. Add a port that you know is open on it. |
+| A computer that is on isn't listed | Its firewall may ignore pings and drop the ports looked for, as Windows does by default. [Add it by hand](#adding-a-computer-by-hand), or look for a port that you know is open on it. |
+| A port is named wrongly | The name is a guess from the number. Change it in *Port Services...*. |
+| A web page's port has no name | It took more than 2 seconds to answer, or wants something other than a request for `/`. Use *Scan Selected* to ask again. |
 | An open port isn't shown | It was slow to answer: each has 0.7 seconds, once. Scan that computer alone. |
 | *There is no computer called ...* | Check the name, or use the address. A name in `~/.ssh/config` isn't known to the network. |
 | *Addresses* is empty at the start | This PC isn't on a network with a way out. Type the range yourself. |

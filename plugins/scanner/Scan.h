@@ -5,8 +5,10 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "Json.h"
@@ -35,38 +37,74 @@ std::string LocalRange(uint32_t address, int prefix);
 // A name from the network as it can be shown and saved: letters, digits, '.', '-' and '_' only; empty if it isn't one.
 std::string CleanName(std::string name);
 
-// The ports looked for to begin with.
-inline constexpr char kUsualPorts[] = "21-23, 80, 443, 990, 2222, 3389, 5900-5901, 8006, 8080, 8443, 25575, 27015";
-// What is usually on a port ("SSH"), or null.
-const char* ServiceName(int port);
+// One computer's name or address, typed to add it by hand. False with why.
+bool ParseHost(const std::string& text, Target& out, std::string& error);
+
+// What is usually on a port. The list is the user's to edit: "portServices" in settings.json, if it was.
+struct Service {
+    int port = 0;
+    std::string name;    // "SSH"
+    std::string plugin;  // the id of the one it is for; empty for none
+    bool https = false;  // for webconsoles
+    bool operator==(const Service&) const = default;
+};
+const std::vector<Service>& BuiltInServices();
+const Service* FindService(const std::vector<Service>& services, int port);
+// What is wrong with an entry at `index` in the list (-1 for a new one); empty if nothing.
+std::string ServiceError(const Service& service, const std::vector<Service>& services, int index);
+// The saved list, in order of port, without the entries that can't be used; the built-in one if none is saved.
+std::vector<Service> LoadServices(const Json& saved, std::vector<std::string>* warnings);
+// Null for the built-in list, so that one never edited gets what later versions add.
+Json ServicesToJson(const std::vector<Service>& services);
+// The ports to look for to begin with: those of the services that hosts can be added for.
+std::string UsualPorts(const std::vector<Service>& services);
+
+// What a request for a web page said about a port that isn't in the list.
+enum class Web { NotAsked, No, Http, Https };
+struct OpenPort {
+    int port = 0;
+    Web web = Web::NotAsked;
+    bool operator==(const OpenPort&) const = default;
+};
+// "22 SSH", "9000 web page", "7000".
+std::string PortText(const OpenPort& port, const std::vector<Service>& services);
 
 // A way to add a host: for which plugin, and which of its ports (0 for the plugin's usual one).
 struct Choice {
     std::string plugin;
     int port = 0;
     std::string label;  // "SSH, port 22"
+    bool https = false;  // for webconsoles
+    bool operator==(const Choice&) const = default;
 };
-// The likeliest first: open ports whose service is known, then the other open ports for each plugin, then every plugin
-// with its usual port.
-std::vector<Choice> Choices(const std::vector<int>& openPorts);
+// The likeliest first: open ports whose use is known, then the other open ports for each plugin, then every plugin with
+// its usual port.
+std::vector<Choice> Choices(const std::vector<OpenPort>& open, const std::vector<Service>& services);
+// The plugins hosts can be added to: their ids and names.
+const std::vector<std::pair<std::string, std::string>>& Plugins();
 // The plugin's name as shown ("Remote Desktop").
 std::string PluginName(const std::string& plugin);
 // The host as the plugin's own list has it, for TnHostApi::AddHost.
 Json HostEntry(const Choice& choice, const std::string& host, const std::string& name);
 
 struct Found {
-    uint32_t address = 0;
-    std::string typed;  // the name it was looked for by, if it was
-    std::string name;   // that, or what the network calls it; may be empty
-    std::vector<int> ports;  // open
+    uint32_t address = 0;  // 0 for a name that hasn't been looked up
+    std::string typed;     // the name it was looked for by, if it was
+    std::string name;      // that, or what the network calls it; may be empty
+    std::vector<OpenPort> ports;
+    bool byHand = false;   // added by the user, answering or not
+    bool operator==(const Found&) const = default;
 };
 
 // One scan at a time, on threads of its own. The functions are for one thread, such as the window's.
 class Scanner {
 public:
     ~Scanner() { Stop(); }
-    // Stops one that is running first.
-    void Start(std::vector<Target> targets, std::vector<int> ports);
+    // Stops one that is running first. An open port that isn't `known` is asked for a web page. The results go on from
+    // `kept`.
+    void Start(std::vector<Target> targets, std::vector<int> ports, std::set<int> known, std::vector<Found> kept = {});
+    // Lists a computer whether it answers or not, during a scan too. Its place in Results(); `already` if it was there.
+    size_t Add(const Target& target, bool& already);
     void Stop();  // and waits for its threads: a second or so at most
     bool running() const { return running_; }
     size_t done() const { return done_; }
@@ -77,14 +115,19 @@ public:
     std::vector<std::string> TakeProblems();
 
 private:
-    void Run(std::vector<Target> targets, const std::vector<int>& ports);
-    void Check(const Target& target, size_t index, int port, std::vector<int>& rows);
+    struct Row {  // of a target
+        int found = -1;  // its place in found_
+        bool answered = false;
+        int asked = 0;   // ports asked for a web page
+    };
+    void Run(std::vector<Target> targets, const std::vector<int>& ports, const std::set<int>& known);
+    void Check(const Target& target, Row& row, int port, bool known);
     void Problem(const std::string& text);
 
     std::thread thread_;
     std::atomic<bool> stop_{false}, running_{false};
     std::atomic<size_t> next_{0}, done_{0}, total_{0};
-    mutable std::mutex lock_;  // for the ones below, and Run's `rows`
+    mutable std::mutex lock_;  // for the ones below, and Run's rows
     std::vector<Found> found_;
     std::vector<std::string> problems_;
 };

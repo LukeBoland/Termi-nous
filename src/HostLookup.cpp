@@ -1,4 +1,4 @@
-#include "HostDirectory.h"
+#include "HostLookup.h"
 
 #include <algorithm>
 #include <cctype>
@@ -107,7 +107,7 @@ Json With(const Json& object, const std::string& key, const Json& value, bool th
     return out;
 }
 
-// A machine of the directory as the plugin's own list would have it.
+// A machine of the lookup list as the plugin's own list would have it.
 Json AsPluginHost(const PluginHosts& p, const Json& machine) {
     const Json& part = machine["plugins"][p.plugin];
     const std::string address = Written(p, machine["host"].asString());
@@ -184,7 +184,7 @@ Json HostsFor(const Json& settings, const std::string& plugin) {
     const PluginHosts* p = Find(plugin);
     if (!p) return {};
     std::vector<Json> machines;
-    for (const Json& machine : Items(settings[kHostDirectoryKey]))
+    for (const Json& machine : Items(settings[kHostLookupKey]))
         if (UsedBy(machine, *p)) machines.push_back(AsPluginHost(*p, machine));
     if (machines.empty()) return OwnList(settings, *p);  // as it is, even if it isn't a list: the plugin says so
     std::vector<Json> all = Items(OwnList(settings, *p));
@@ -199,8 +199,8 @@ bool HostsSaved(const Json& settings, const std::string& plugin, const Json& hos
     std::set<std::string> ownNames;
     for (const Json& host : Items(OwnList(settings, *p))) ownNames.insert(NameOf(host));
 
-    // The directory's hosts that the plugin could have shown: not those whose name one before them has.
-    std::vector<Json> machines = Items(settings[kHostDirectoryKey]);
+    // The lookup list's hosts that the plugin could have shown: not those whose name one before them has.
+    std::vector<Json> machines = Items(settings[kHostLookupKey]);
     struct Shown {
         size_t machine;
         Json before;
@@ -258,7 +258,7 @@ bool HostsSaved(const Json& settings, const std::string& plugin, const Json& hos
         std::vector<Json> kept;
         for (size_t i = 0; i < machines.size(); ++i)
             if (!gone[i]) kept.push_back(machines[i]);
-        Change(settings, kHostDirectoryKey, List(kept), changes);
+        Change(settings, kHostLookupKey, List(kept), changes);
     }
     return true;
 }
@@ -288,8 +288,8 @@ HostAdded AddHost(const Json& settings, const std::string& plugin, const Json& h
         error = "The name is empty, too long, or has characters that can't be used.";
         return HostAdded::No;
     }
-    if (!settings[kHostDirectoryKey].isNull() && !settings[kHostDirectoryKey].isArray()) {
-        error = "\"hostDirectory\" in settings.json should be a list: correct it first.";
+    if (!settings[kHostLookupKey].isNull() && !settings[kHostLookupKey].isArray()) {
+        error = "\"hostLookup\" in settings.json should be a list: correct it first.";
         return HostAdded::No;
     }
 
@@ -302,14 +302,14 @@ HostAdded AddHost(const Json& settings, const std::string& plugin, const Json& h
         taken.insert(NameOf(h));
     }
 
-    std::vector<Json> machines = Items(settings[kHostDirectoryKey]);
+    std::vector<Json> machines = Items(settings[kHostLookupKey]);
     for (Json& machine : machines) {
         if (UsedBy(machine, *p) || Lower(Bare(machine["host"].asString())) != Lower(address) || taken.count(NameOf(machine))) continue;
         name = NameOf(machine);
         Json added = host;
         for (const char* shared : {"production", "timezone"}) added = With(added, shared, machine[shared], machine.has(shared));
         machine = WithPluginHost(*p, machine, added, "");
-        Change(settings, kHostDirectoryKey, List(machines), changes);
+        Change(settings, kHostLookupKey, List(machines), changes);
         return HostAdded::Yes;
     }
 
@@ -324,7 +324,7 @@ HostAdded AddHost(const Json& settings, const std::string& plugin, const Json& h
     machine.set("name", name);
     machine.set("host", address);
     machines.push_back(WithPluginHost(*p, machine, host, ""));
-    Change(settings, kHostDirectoryKey, List(machines), changes);
+    Change(settings, kHostLookupKey, List(machines), changes);
     return HostAdded::Yes;
 }
 

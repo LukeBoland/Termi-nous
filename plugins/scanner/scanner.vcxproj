@@ -34,10 +34,12 @@
     <ClCompile Include="..\..\src\Secrets.cpp" />
     <ClCompile Include="ScannerPlugin.cpp" />
     <ClCompile Include="Scan.cpp" />
+    <ClCompile Include="ServicesDialog.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Scan.h" />
+    <ClInclude Include="ServicesDialog.h" />
     <ClInclude Include="..\PluginKit.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

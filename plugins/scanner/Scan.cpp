@@ -6,6 +6,7 @@
 #include <iphlpapi.h>
 #include <icmpapi.h>
 #include <windns.h>
+#include <winhttp.h>
 
 #include <algorithm>
 #include <cctype>
@@ -19,6 +20,7 @@
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "iphlpapi.lib")
 #pragma comment(lib, "dnsapi.lib")
+#pragma comment(lib, "winhttp.lib")
 
 namespace tn::scan {
 
@@ -26,31 +28,13 @@ namespace {
 
 constexpr DWORD kTimeoutMs = 700;  // for an answer from one port, or to a ping
 constexpr DWORD kNameMs = 3000;    // for a name
+constexpr DWORD kWebMs = 2000;     // for a web page, all in all
+constexpr int kMostAsked = 100;    // ports of one computer asked for a web page: with more, something answers for them all
 
-struct Service {
-    int port;
-    const char* name;
-    const char* plugin;
-    bool https = false;
-};
-constexpr Service kServices[] = {
-    {21, "FTP", "ftp"},           {22, "SSH", "ssh"},           {23, "Telnet", "telnet"},
-    {80, "HTTP", "webconsoles"},  {443, "HTTPS", "webconsoles", true},
-    {990, "FTPS", "ftp"},         {2222, "SSH", "ssh"},         {3389, "Remote Desktop", "rdp"},
-    {5900, "VNC", "vnc"},         {5901, "VNC", "vnc"},         {8006, "HTTPS", "webconsoles", true},
-    {8080, "HTTP", "webconsoles"}, {8443, "HTTPS", "webconsoles", true},
-    {25575, "RCON", "rcon"},      {27015, "RCON", "rcon"},
-};
-const Service* FindService(int port) {
-    for (const Service& s : kServices)
-        if (s.port == port) return &s;
-    return nullptr;
+std::string Lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
 }
-
-constexpr std::pair<const char*, const char*> kPlugins[] = {
-    {"ssh", "SSH"}, {"rdp", "Remote Desktop"}, {"vnc", "VNC"}, {"webconsoles", "Web Consoles"},
-    {"ftp", "FTP"}, {"telnet", "Telnet"},      {"rcon", "RCON"},
-};
 
 bool Digits(const std::string& s) {
     return !s.empty() && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); });
@@ -143,6 +127,77 @@ bool Pings(uint32_t address) {
     const DWORD replies = IcmpSendEcho(icmp, htonl(address), data, sizeof(data), nullptr, reply, sizeof(reply), kTimeoutMs);
     IcmpCloseHandle(icmp);
     return replies > 0 && reinterpret_cast<const ICMP_ECHO_REPLY*>(reply)->Status == IP_SUCCESS;
+}
+
+// One request for a web page, on WinHTTP's threads.
+struct Request {
+    HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    HANDLE closed = CreateEventW(nullptr, TRUE, FALSE, nullptr);  // WinHTTP is through with this
+    std::atomic<DWORD> status{0};
+    ~Request() {
+        if (done) CloseHandle(done);
+        if (closed) CloseHandle(closed);
+    }
+    static void CALLBACK Told(HINTERNET h, DWORD_PTR context, DWORD what, void*, DWORD) {
+        auto* self = reinterpret_cast<Request*>(context);
+        if (!self) return;
+        if (what == WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE) {
+            if (!WinHttpReceiveResponse(h, nullptr)) SetEvent(self->done);
+        } else if (what == WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE) {
+            DWORD status = 0, size = sizeof(status);
+            WinHttpQueryHeaders(h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &size,
+                                WINHTTP_NO_HEADER_INDEX);
+            self->status = status;
+            SetEvent(self->done);
+        } else if (what == WINHTTP_CALLBACK_STATUS_REQUEST_ERROR) {
+            SetEvent(self->done);
+        } else if (what == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING) {
+            SetEvent(self->closed);
+        }
+    }
+};
+
+// The status a web server there gives "/", or 0 if none answers in time. Only the headers are read. The certificate
+// isn't checked, for this request alone: nothing is sent but the request, and what comes back is only that it came.
+DWORD WebStatus(const std::wstring& host, int port, bool https, const std::atomic<bool>& stop) {
+    Request r;
+    const HINTERNET session = WinHttpOpen(L"Termi-nous", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS,
+                                          WINHTTP_FLAG_ASYNC);
+    const HINTERNET connection = session ? WinHttpConnect(session, host.c_str(), static_cast<INTERNET_PORT>(port), 0) : nullptr;
+    const HINTERNET request = connection ? WinHttpOpenRequest(connection, L"GET", L"/", nullptr, WINHTTP_NO_REFERER,
+                                                              WINHTTP_DEFAULT_ACCEPT_TYPES, https ? WINHTTP_FLAG_SECURE : 0)
+                                         : nullptr;
+    if (request) {
+        const auto set = [&](DWORD option, DWORD value) { return WinHttpSetOption(request, option, &value, sizeof(value)) != FALSE; };
+        DWORD_PTR context = reinterpret_cast<DWORD_PTR>(&r);
+        const bool told = r.done && r.closed && WinHttpSetOption(request, WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof(context)) &&
+                          WinHttpSetStatusCallback(request, Request::Told, WINHTTP_CALLBACK_FLAG_ALL_NOTIFICATIONS, 0) !=
+                              WINHTTP_INVALID_STATUS_CALLBACK;
+        const bool safe = set(WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION) &&
+                          set(WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE, 16 * 1024);
+        if (https) {
+            set(WINHTTP_OPTION_SECURITY_FLAGS, SECURITY_FLAG_IGNORE_UNKNOWN_CA | SECURITY_FLAG_IGNORE_CERT_DATE_INVALID |
+                                                   SECURITY_FLAG_IGNORE_CERT_CN_INVALID | SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE);
+            WinHttpSetOption(request, WINHTTP_OPTION_CLIENT_CERT_CONTEXT, WINHTTP_NO_CLIENT_CERT_CONTEXT, 0);
+        }
+        if (told && safe && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, context)) {
+            for (DWORD waited = 0; waited < kWebMs && !stop && WaitForSingleObject(r.done, 50) == WAIT_TIMEOUT;) waited += 50;
+        }
+        WinHttpCloseHandle(request);
+        if (told) WaitForSingleObject(r.closed, INFINITE);  // it is told of the closing at once
+    }
+    if (connection) WinHttpCloseHandle(connection);
+    if (session) WinHttpCloseHandle(session);
+    return r.status;
+}
+
+Web AskForPage(const std::string& host, int port, const std::atomic<bool>& stop) {
+    const std::wstring wide = Utf8ToWide(host);
+    const DWORD plain = WebStatus(wide, port, false, stop);
+    // 400 is also how an HTTPS server answers one that didn't start with TLS.
+    if (plain && plain != 400) return Web::Http;
+    if (!stop && WebStatus(wide, port, true, stop)) return Web::Https;
+    return plain ? Web::Http : stop ? Web::NotAsked : Web::No;
 }
 
 enum class Port { Silent, Closed, Open };
@@ -250,6 +305,21 @@ bool ParseTargets(const std::string& text, std::vector<Target>& out, std::string
     return true;
 }
 
+bool ParseHost(const std::string& text, Target& out, std::string& error) {
+    std::vector<Target> targets;
+    if (Words(text).empty()) {
+        error = "Type the name or address of the computer to add, such as nas.lan or 192.168.1.5.";
+        return false;
+    }
+    if (!ParseTargets(text, targets, error)) return false;
+    if (targets.size() != 1) {
+        error = "Type the name or address of one computer. To look through several, use Addresses and Scan.";
+        return false;
+    }
+    out = targets[0];
+    return true;
+}
+
 bool ParsePorts(const std::string& text, std::vector<int>& out, std::string& error) {
     std::set<int> ports;
     for (const std::string& word : Words(text)) {
@@ -271,38 +341,178 @@ bool ParsePorts(const std::string& text, std::vector<int>& out, std::string& err
     return true;
 }
 
-const char* ServiceName(int port) {
-    const Service* s = FindService(port);
-    return s ? s->name : nullptr;
+const std::vector<Service>& BuiltInServices() {
+    // Those that would take a request for a web page badly are here too: a printer prints it (9100), and machines'
+    // controllers may stop (102, 502, 20000, 44818).
+    static const std::vector<Service> services = {
+        {21, "FTP", "ftp"},
+        {22, "SSH", "ssh"},
+        {23, "Telnet", "telnet"},
+        {25, "Mail (SMTP)", ""},
+        {53, "DNS", ""},
+        {80, "Web page", "webconsoles"},
+        {88, "Kerberos", ""},
+        {102, "Siemens S7", ""},
+        {110, "Mail (POP3)", ""},
+        {111, "RPC", ""},
+        {135, "Windows RPC", ""},
+        {139, "File sharing (NetBIOS)", ""},
+        {143, "Mail (IMAP)", ""},
+        {389, "LDAP", ""},
+        {443, "Web page (HTTPS)", "webconsoles", true},
+        {445, "File sharing (SMB)", ""},
+        {465, "Mail (SMTPS)", ""},
+        {502, "Modbus", ""},
+        {515, "Printer (LPD)", ""},
+        {548, "File sharing (AFP)", ""},
+        {554, "Video (RTSP)", ""},
+        {587, "Mail (SMTP)", ""},
+        {631, "Printer (IPP)", ""},
+        {636, "LDAPS", ""},
+        {873, "rsync", ""},
+        {990, "FTPS", "ftp"},
+        {993, "Mail (IMAPS)", ""},
+        {995, "Mail (POP3S)", ""},
+        {1433, "SQL Server", ""},
+        {1521, "Oracle", ""},
+        {1723, "VPN (PPTP)", ""},
+        {1883, "MQTT", ""},
+        {2049, "File sharing (NFS)", ""},
+        {2222, "SSH", "ssh"},
+        {3306, "MySQL", ""},
+        {3389, "Remote Desktop", "rdp"},
+        {5060, "Phone (SIP)", ""},
+        {5432, "PostgreSQL", ""},
+        {5672, "AMQP", ""},
+        {5900, "VNC", "vnc"},
+        {5901, "VNC", "vnc"},
+        {5985, "WinRM", ""},
+        {5986, "WinRM (HTTPS)", ""},
+        {6379, "Redis", ""},
+        {8006, "Proxmox", "webconsoles", true},
+        {8080, "Web page", "webconsoles"},
+        {8443, "Web page (HTTPS)", "webconsoles", true},
+        {9100, "Printer", ""},
+        {9101, "Printer", ""},
+        {9102, "Printer", ""},
+        {20000, "DNP3", ""},
+        {25565, "Minecraft", ""},
+        {25575, "RCON", "rcon"},
+        {27015, "RCON", "rcon"},
+        {27017, "MongoDB", ""},
+        {44818, "EtherNet/IP", ""},
+    };
+    return services;
+}
+
+const Service* FindService(const std::vector<Service>& services, int port) {
+    for (const Service& s : services)
+        if (s.port == port) return &s;
+    return nullptr;
+}
+
+const std::vector<std::pair<std::string, std::string>>& Plugins() {
+    static const std::vector<std::pair<std::string, std::string>> plugins = {
+        {"ssh", "SSH"}, {"rdp", "Remote Desktop"}, {"vnc", "VNC"}, {"webconsoles", "Web Consoles"},
+        {"ftp", "FTP"}, {"telnet", "Telnet"},      {"rcon", "RCON"},
+    };
+    return plugins;
 }
 
 std::string PluginName(const std::string& plugin) {
-    for (const auto& [id, name] : kPlugins)
+    for (const auto& [id, name] : Plugins())
         if (plugin == id) return name;
     return plugin;
 }
 
-std::vector<Choice> Choices(const std::vector<int>& openPorts) {
-    std::vector<Choice> out;
-    for (int port : openPorts)
-        if (const Service* s = FindService(port)) out.push_back({s->plugin, port, PluginName(s->plugin) + ", port " + std::to_string(port)});
-    int others = 0;
-    for (int port : openPorts) {
-        if (FindService(port) || ++others > 10) continue;
-        for (const auto& [id, name] : kPlugins) out.push_back({id, port, std::string(name) + ", port " + std::to_string(port)});
+std::string ServiceError(const Service& service, const std::vector<Service>& services, int index) {
+    if (service.port < 1 || service.port > 65535) return "The port must be a number from 1 to 65535.";
+    if (service.name.find_first_not_of(' ') == std::string::npos) return "Give the service a name, such as SSH.";
+    if (service.name.size() > 60 || std::any_of(service.name.begin(), service.name.end(), [](unsigned char c) { return c < 0x20 || c == 0x7F; }))
+        return "The name of the service is too long, or has characters that can't be used.";
+    const auto& plugins = Plugins();
+    if (!service.plugin.empty() && std::none_of(plugins.begin(), plugins.end(), [&](const auto& p) { return p.first == service.plugin; }))
+        return "\"" + service.plugin.substr(0, 60) + "\" isn't a plugin that hosts can be added to.";
+    for (size_t i = 0; i < services.size(); ++i)
+        if (static_cast<int>(i) != index && services[i].port == service.port)
+            return "Port " + std::to_string(service.port) + " is in the list already, as " + services[i].name + ".";
+    return {};
+}
+
+std::vector<Service> LoadServices(const Json& saved, std::vector<std::string>* warnings) {
+    const auto warn = [&](const std::string& text) {
+        if (warnings) warnings->push_back(text);
+    };
+    if (!saved.isArray()) {
+        if (!saved.isNull()) warn("\"portServices\" in settings.json should be a list. The built-in one is used.");
+        return BuiltInServices();
     }
-    for (const auto& [id, name] : kPlugins) out.push_back({id, 0, std::string(name) + ", its usual port"});
+    std::vector<Service> out;
+    std::set<int> ports;
+    for (size_t i = 0; i < saved.size(); ++i) {
+        const Json& j = saved.at(i);
+        const double port = j["port"].asNumber();
+        const Service s{port >= 1 && port <= 65535 && port == static_cast<int>(port) ? static_cast<int>(port) : 0, j["name"].asString(),
+                        j["plugin"].asString(), j["https"].asBool()};
+        std::string error = ServiceError(s, {}, -1);
+        if (error.empty() && !ports.insert(s.port).second) error = "Port " + std::to_string(s.port) + " is there twice.";
+        if (error.empty()) out.push_back(s);
+        else warn("Skipped entry " + std::to_string(i + 1) + " of \"portServices\": " + error);
+    }
+    std::sort(out.begin(), out.end(), [](const Service& a, const Service& b) { return a.port < b.port; });
+    return out;
+}
+
+Json ServicesToJson(const std::vector<Service>& services) {
+    if (services == BuiltInServices()) return {};
+    Json list = Json::MakeArray();
+    for (const Service& s : services) {
+        Json j = Json::MakeObject();
+        j.set("port", s.port);
+        j.set("name", s.name);
+        if (!s.plugin.empty()) j.set("plugin", s.plugin);
+        if (s.https) j.set("https", true);
+        list.push(j);
+    }
+    return list;
+}
+
+std::string UsualPorts(const std::vector<Service>& services) {
+    std::string out;
+    for (const Service& s : services)
+        if (!s.plugin.empty()) out += (out.empty() ? "" : ", ") + std::to_string(s.port);
+    return out;
+}
+
+std::string PortText(const OpenPort& port, const std::vector<Service>& services) {
+    const std::string number = std::to_string(port.port);
+    if (const Service* s = FindService(services, port.port)) return number + " " + s->name;
+    return port.web == Web::Http ? number + " web page" : port.web == Web::Https ? number + " web page (HTTPS)" : number;
+}
+
+std::vector<Choice> Choices(const std::vector<OpenPort>& open, const std::vector<Service>& services) {
+    std::vector<Choice> out;
+    std::vector<int> others;
+    const auto at = [](const std::string& plugin, int port) { return PluginName(plugin) + ", port " + std::to_string(port); };
+    for (const OpenPort& p : open) {
+        const Service* s = FindService(services, p.port);
+        if (s && !s->plugin.empty()) out.push_back({s->plugin, p.port, at(s->plugin, p.port), s->https});
+        else if (!s && (p.web == Web::Http || p.web == Web::Https))
+            out.push_back({"webconsoles", p.port, at("webconsoles", p.port), p.web == Web::Https});
+        else others.push_back(p.port);
+    }
+    for (size_t i = 0; i < others.size() && i < 10; ++i)
+        for (const auto& [id, name] : Plugins()) out.push_back({id, others[i], at(id, others[i])});
+    for (const auto& [id, name] : Plugins()) out.push_back({id, 0, name + ", its usual port", id == "webconsoles"});
     return out;
 }
 
 Json HostEntry(const Choice& choice, const std::string& host, const std::string& name) {
     Json j = Json::MakeObject();
     j.set("name", name.empty() ? host : name);
-    const Service* service = FindService(choice.port);
     if (choice.plugin == "webconsoles") {
-        const bool https = choice.port == 0 || (service && service->https);
-        const bool usual = choice.port == 0 || choice.port == (https ? 443 : 80);
-        j.set("url", (https ? "https://" : "http://") + host + (usual ? "" : ":" + std::to_string(choice.port)) + "/");
+        const bool usual = choice.port == 0 || choice.port == (choice.https ? 443 : 80);
+        j.set("url", (choice.https ? "https://" : "http://") + host + (usual ? "" : ":" + std::to_string(choice.port)) + "/");
         return j;
     }
     j.set("host", host);
@@ -312,18 +522,18 @@ Json HostEntry(const Choice& choice, const std::string& host, const std::string&
     return j;
 }
 
-void Scanner::Start(std::vector<Target> targets, std::vector<int> ports) {
+void Scanner::Start(std::vector<Target> targets, std::vector<int> ports, std::set<int> known, std::vector<Found> kept) {
     Stop();
     stop_ = false;
     next_ = done_ = 0;
     total_ = targets.size() * (ports.size() + 1);
-    found_.clear();
+    found_ = std::move(kept);
     problems_.clear();
     running_ = true;
     try {
-        thread_ = std::thread([this, targets = std::move(targets), ports = std::move(ports)] {
+        thread_ = std::thread([this, targets = std::move(targets), ports = std::move(ports), known = std::move(known)] {
             std::string why;
-            if (!Guarded("Scanning", [&] { Run(targets, ports); }, &why)) Guarded("Scanning", [&] { Problem("The scan stopped: " + why); });
+            if (!Guarded("Scanning", [&] { Run(targets, ports, known); }, &why)) Guarded("Scanning", [&] { Problem("The scan stopped: " + why); });
             running_ = false;
         });
     } catch (...) {
@@ -335,6 +545,21 @@ void Scanner::Start(std::vector<Target> targets, std::vector<int> ports) {
 void Scanner::Stop() {
     stop_ = true;
     if (thread_.joinable()) thread_.join();
+}
+
+size_t Scanner::Add(const Target& target, bool& already) {
+    const std::string name = Lower(target.name);
+    std::lock_guard<std::mutex> hold(lock_);
+    const auto there = std::find_if(found_.begin(), found_.end(), [&](const Found& f) {
+        return name.empty() ? f.address == target.address : Lower(f.typed) == name || Lower(f.name) == name;
+    });
+    already = there != found_.end();
+    if (already) {
+        there->byHand = true;  // so it is kept by the next scan too
+        return static_cast<size_t>(there - found_.begin());
+    }
+    found_.push_back({target.address, target.name, target.name, {}, true});
+    return found_.size() - 1;
 }
 
 std::vector<Found> Scanner::Results() const {
@@ -352,7 +577,15 @@ void Scanner::Problem(const std::string& text) {
     problems_.push_back(text);
 }
 
-void Scanner::Run(std::vector<Target> targets, const std::vector<int>& ports) {
+// The row a target already has, if it does.
+static int RowOf(const std::vector<Found>& found, const Target& target) {
+    for (size_t i = 0; i < found.size(); ++i)
+        if (target.name.empty() ? found[i].typed.empty() && found[i].address == target.address : Lower(found[i].typed) == Lower(target.name))
+            return static_cast<int>(i);
+    return -1;
+}
+
+void Scanner::Run(std::vector<Target> targets, const std::vector<int>& ports, const std::set<int>& known) {
     WSADATA wsa;
     if (const int failed = WSAStartup(MAKEWORD(2, 2), &wsa)) {
         Problem("Windows' networking couldn't be started (error " + std::to_string(failed) + ").");
@@ -365,14 +598,24 @@ void Scanner::Run(std::vector<Target> targets, const std::vector<int>& ports) {
         done_ += checks;
     }
     std::erase_if(targets, [](const Target& t) { return t.address == 0; });
-    std::vector<int> rows(targets.size(), -1);  // each one's place in found_
+    std::vector<Row> rows(targets.size());
+    {
+        std::lock_guard<std::mutex> hold(lock_);
+        for (size_t i = 0; !found_.empty() && i < targets.size(); ++i) {
+            const int row = rows[i].found = RowOf(found_, targets[i]);
+            if (row < 0) continue;
+            found_[static_cast<size_t>(row)].address = targets[i].address;
+            found_[static_cast<size_t>(row)].ports.clear();
+        }
+    }
     {
         std::vector<std::jthread> threads;  // joined as it goes
         for (size_t i = std::min(kAtOnce, targets.size() * checks); i > 0; --i) {
             threads.emplace_back([&] {
                 for (size_t n; !stop_ && (n = next_++) < targets.size() * checks; ++done_) {
                     const size_t which = n % checks;
-                    Guarded("Scanning", [&] { Check(targets[n / checks], n / checks, which == 0 ? 0 : ports[which - 1], rows); });
+                    const int port = which == 0 ? 0 : ports[which - 1];
+                    Guarded("Scanning", [&] { Check(targets[n / checks], rows[n / checks], port, known.count(port) > 0); });
                 }
             });
         }
@@ -381,28 +624,38 @@ void Scanner::Run(std::vector<Target> targets, const std::vector<int>& ports) {
 }
 
 // One check: a port, or a ping for port 0.
-void Scanner::Check(const Target& target, size_t index, int port, std::vector<int>& rows) {
+void Scanner::Check(const Target& target, Row& row, int port, bool known) {
     const Port answer = port ? Connect(target.address, port) : Pings(target.address) ? Port::Closed : Port::Silent;
     if (answer == Port::Silent) return;
-    bool first = false;
+    bool first = false, ask = false;
+    size_t at = 0;
     {
         std::lock_guard<std::mutex> hold(lock_);
-        if (rows[index] < 0) {
-            first = true;
-            rows[index] = static_cast<int>(found_.size());
+        if (row.found < 0) row.found = RowOf(found_, target);  // added by hand since the scan began
+        if (row.found < 0) {
+            row.found = static_cast<int>(found_.size());
             found_.push_back({target.address, target.name, target.name, {}});
         }
+        at = static_cast<size_t>(row.found);
+        first = !std::exchange(row.answered, true) && target.name.empty();
         if (answer == Port::Open) {
-            std::vector<int>& open = found_[static_cast<size_t>(rows[index])].ports;
-            open.insert(std::upper_bound(open.begin(), open.end(), port), port);
+            std::vector<OpenPort>& open = found_[at].ports;
+            open.insert(std::upper_bound(open.begin(), open.end(), port, [](int p, const OpenPort& o) { return p < o.port; }), {port});
+            ask = !known && ++row.asked <= kMostAsked;
         }
     }
-    if (!first || !target.name.empty()) return;
-    const uint32_t a = target.address;
-    const std::string reversed = AddressText(a << 24 | (a << 8 & 0xFF0000) | (a >> 8 & 0xFF00) | a >> 24) + ".in-addr.arpa";
-    const std::string name = CleanName(WideToUtf8(Lookup(Utf8ToWide(reversed), DNS_TYPE_PTR, stop_)));
+    if (first) {
+        const uint32_t a = target.address;
+        const std::string reversed = AddressText(a << 24 | (a << 8 & 0xFF0000) | (a >> 8 & 0xFF00) | a >> 24) + ".in-addr.arpa";
+        const std::string name = CleanName(WideToUtf8(Lookup(Utf8ToWide(reversed), DNS_TYPE_PTR, stop_)));
+        std::lock_guard<std::mutex> hold(lock_);
+        found_[at].name = name;
+    }
+    if (!ask || stop_) return;
+    const Web web = AskForPage(target.name.empty() ? AddressText(target.address) : target.name, port, stop_);
     std::lock_guard<std::mutex> hold(lock_);
-    found_[static_cast<size_t>(rows[index])].name = name;
+    for (OpenPort& p : found_[at].ports)
+        if (p.port == port) p.web = web;
 }
 
 }  // namespace tn::scan

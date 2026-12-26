@@ -11,17 +11,20 @@ It is `scanner.dll` in the `plugins` folder next to `Termi-nous.exe`, and adds *
 Nothing is sent until *Scan* is chosen. Then, for each address:
 
 1. a ping (ICMP echo);
-2. a TCP connection to each port, closed again as soon as it is made. Nothing is sent over it.
+2. a TCP connection to each port, closed again as soon as it is made. Nothing is sent over it;
+3. for an open port that isn't in the list of port services, a request for a web page: `GET /` over HTTP, then over HTTPS if there was no answer or a *400*. Only the headers are read, up to 16 KB. Redirects, cookies, sign-in and the proxy are off, and the certificate isn't checked for this request alone. 2 seconds each, and at most 100 ports of one computer.
 
-Each has 0.7 seconds to answer and is tried once. At most 128 are under way at a time. A computer is listed at its first answer, including a port's refusal, and its name is then looked up (a reverse DNS query, 3 seconds at most). *Stop*, closing the window and unloading the plugin wait for the checks under way, a second or so.
+The first two have 0.7 seconds to answer and are tried once. At most 128 checks are under way at a time, the web requests among them. A computer is listed at its first answer, including a port's refusal, and its name is then looked up (a reverse DNS query, 3 seconds at most). *Stop*, closing the window and unloading the plugin wait for the checks under way, a second or so.
 
 *Addresses* starts with the network of the first adapter that has a gateway, cut to the 256 addresses around this computer if it is larger. One scan takes at most 4096 addresses and 1,000,000 checks. IPv4 only.
+
+A computer added by hand is listed with nothing sent to it, and kept by later scans until the window closes. *Scan Selected* scans the ports of the one selected and leaves the rest of the list as it is.
 
 It needs no administrator rights and no other program.
 
 ## Adding hosts
 
-*Add* gives the host to Termi-nous (`AddHost`, plugin API 13), which keeps it in the hosts directory: `hostDirectory` in `settings.json`. The plugins read it next to their own lists. [The hosts directory](HELP.MD#the-hosts-directory) in the help describes it.
+*Add* gives the host to Termi-nous (`AddHost`, plugin API 13), which keeps it in the host lookup list: `hostLookup` in `settings.json`. The plugins read it next to their own lists. [The host lookup list](HELP.MD#the-host-lookup-list) in the help describes it.
 
 - FTP on port 990 is saved with TLS from the start; on other ports, with TLS required, as a new site is.
 - Web pages on 443, 8006 and 8443 are saved with `https://`, on other ports with `http://`.
@@ -30,14 +33,15 @@ It needs no administrator rights and no other program.
 
 ## Settings
 
-The plugin has none of its own, and saves nothing but the hosts you add. The window starts afresh each time it is opened.
+`portServices` in `settings.json` is the list of what each port is for, once you have changed it in *Port Services...*; without it, the built-in one is used. [The help](HELP.MD#what-each-port-is-for) has its format. Nothing else is saved but the hosts you add. The window starts afresh each time it is opened.
 
 ## Files
 
 | File | What it has |
 |---|---|
-| [Scan.cpp](Scan.cpp), [Scan.h](Scan.h) | Reading the addresses and ports typed (`ParseTargets`, `ParsePorts`), the scan and its threads (`Scanner`), and a host as each plugin has it (`Choices`, `HostEntry`) |
+| [Scan.cpp](Scan.cpp), [Scan.h](Scan.h) | Reading the addresses and ports typed (`ParseTargets`, `ParsePorts`), the scan and its threads (`Scanner`), what each port is for (`BuiltInServices`, `LoadServices`), the request for a web page (`AskForPage`), and a host as each plugin has it (`Choices`, `HostEntry`) |
+| [ServicesDialog.cpp](ServicesDialog.cpp), [ServicesDialog.h](ServicesDialog.h) | The *Port Services* window |
 | [ScannerPlugin.cpp](ScannerPlugin.cpp) | The window, and the plugin's `TnPlugin` table |
-| [../../src/HostDirectory.cpp](../../src/HostDirectory.cpp) | The hosts directory, in Termi-nous itself |
+| [../../src/HostLookup.cpp](../../src/HostLookup.cpp) | The host lookup list, in Termi-nous itself |
 
-`core_tests` covers the addresses, ports and entries, a scan of loopback, and the directory. `tests/live_scanner_test.py` scans servers of its own on loopback, adds one, and finds it in the other plugin.
+`core_tests` covers the addresses, ports, port services and entries, scans of its own servers on loopback, computers added by hand, and the host lookup list. `tests/live_scanner_test.py` does the same in the running program, with servers of its own on loopback, and finds what it adds in the other plugins.

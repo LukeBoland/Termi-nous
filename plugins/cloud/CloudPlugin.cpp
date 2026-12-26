@@ -163,7 +163,7 @@ void RebuildShown() {
     }
 }
 
-// "cloud" in settings.json, with the hosts directory's cloud hosts among its own.
+// "cloud" in settings.json, with the host lookup list's cloud hosts among its own.
 CloudSettings ReadSettings() {
     Json j = plugin::Setting("cloud");
     if (const Json hosts = plugin::Hosts(); !hosts.isNull()) j.set("hosts", hosts);
@@ -366,7 +366,7 @@ void ShowSettings(void* owner) {
         CloudSettings rest = edited;
         rest.hosts.clear();
         Json j = CloudSettingsToJson(rest);
-        // Its own hosts, now without the directory's.
+        // Its own hosts, now without the lookup list's.
         if (const Json own = plugin::Setting("cloud")["hosts"]; own.size() > 0) j.set("hosts", own);
         saved = plugin::SaveSetting("cloud", j, &err);
     }

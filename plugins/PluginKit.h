@@ -107,7 +107,7 @@ inline bool SaveSetting(const char* key, const Json& value, std::string* error =
     return false;
 }
 
-// This plugin's hosts: its own list in settings.json and those of the hosts directory, as one list; null if none.
+// This plugin's hosts: its own list in settings.json and those of the host lookup list, as one list; null if none.
 inline Json Hosts() {
     Json value;
     if (!Host()) return value;
@@ -120,7 +120,7 @@ inline Json Hosts() {
     return value;
 }
 
-// Saves them as edited: those of the directory go back there.
+// Saves them as edited: those of the lookup list go back there.
 inline bool SaveHosts(const Json& hosts, std::string* error = nullptr) {
     if (!Host()) return false;
     char problem[512] = {};

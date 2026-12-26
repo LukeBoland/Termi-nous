@@ -30,7 +30,7 @@
 #include "../src/Accessibility.h"
 #include "../src/AuditLog.h"
 #include "../src/ConnectionBook.h"
-#include "../src/HostDirectory.h"
+#include "../src/HostLookup.h"
 #include "../src/IconPack.h"
 #include "../src/SecretVault.h"
 #include "../src/Terminal.h"
@@ -8290,11 +8290,12 @@ Json ParsedJson(const std::string& text) {
 
 // The plugins' HELP.MD: its settings examples are read without a complaint, and the values it calls correct and
 // incorrect are taken and refused.
-Json HelpExample(const char* plugin) {
+Json HelpExample(const char* plugin, int which = 0) {
     std::ifstream in(std::string(TN_SOURCE_DIR "/plugins/") + plugin + "/HELP.MD", std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const std::string fence = "```json";
-    const size_t start = text.find(fence);
+    size_t start = text.find(fence);
+    while (which-- > 0 && start != std::string::npos) start = text.find(fence, start + 1);
     const size_t end = start == std::string::npos ? start : text.find("```", start + fence.size());
     if (end == std::string::npos) return {};
     return ParsedJson("{" + text.substr(start + fence.size(), end - start - fence.size()) + "}");
@@ -8314,8 +8315,9 @@ void TestHelpFiles() {
     CHECK(ftp::SitesFromJson(read("ftp", "ftpSites")).size() == 1);
     const SshSettings ssh = LoadSshSettings(read("ssh", "hosts"), read("ssh", "tunnels"), &warnings);
     CHECK(ssh.hosts.size() == 1 && ssh.tunnels.size() == 1);
-    CHECK(LoadSshSettings(HostsFor(HelpExample("scanner"), "ssh"), Json(), &warnings).hosts.at(0).user == "me");
-    CHECK(wc::LoadWebConsoles(HostsFor(HelpExample("scanner"), "webconsoles"), &warnings).at(0).url == "https://192.168.1.20:5001/");
+    CHECK(scan::LoadServices(HelpExample("scanner")["portServices"], &warnings).size() == 4 && warnings.empty());
+    CHECK(LoadSshSettings(HostsFor(HelpExample("scanner", 1), "ssh"), Json(), &warnings).hosts.at(0).user == "me");
+    CHECK(wc::LoadWebConsoles(HostsFor(HelpExample("scanner", 1), "webconsoles"), &warnings).at(0).url == "https://192.168.1.20:5001/");
     const auto cloud = cloud::ParseCloudSettings(read("cloud", "cloud"));
     CHECK(cloud.scopes.size() == 1 && cloud.hosts.size() == 1);
     CHECK(dosbox::ParseGames(read("dosbox", "dosbox")["games"], &warnings).size() == 2);
@@ -8483,9 +8485,9 @@ void TestHelpButtons() {
     CHECK(sections > 60);
 }
 
-// The hosts directory: saved hosts are read as they were, a machine is shared between plugins, and each host goes back
+// The host lookup list: saved hosts are read as they were, a machine is shared between plugins, and each host goes back
 // to where it came from.
-static void TestHostDirectory() {
+static void TestHostLookup() {
     const auto change = [](const Json& settings, const SettingsChanges& changes) {
         Json out = settings;
         for (const auto& [key, value] : changes) out.set(key, value);
@@ -8503,7 +8505,7 @@ static void TestHostDirectory() {
     };
     const auto same = [](const Json& a, const Json& b) { return a.Dump(0) == b.Dump(0); };
 
-    // Settings from before the directory: each list is read as it is, odd entries and values too, and saving what was
+    // Settings from before the lookup list: each list is read as it is, odd entries and values too, and saving what was
     // read changes nothing.
     const Json old = json(R"({"theme": "dark",
         "hosts": [{"name": "Web", "host": "web", "timezone": "Mars/Base", "mine": 1}, {"name": "Sw", "protocol": "telnet", "host": "s"}, 7],
@@ -8530,7 +8532,7 @@ static void TestHostDirectory() {
         SettingsChanges changes;
         const HostAdded result = AddHost(settings, plugin, json(host), changes, name, error);
         CHECK((result == HostAdded::Yes) == !changes.empty());
-        for (const auto& c : changes) CHECK(c.first == "hostDirectory");
+        for (const auto& c : changes) CHECK(c.first == "hostLookup");
         settings = change(settings, changes);
         return result;
     };
@@ -8546,13 +8548,13 @@ static void TestHostDirectory() {
     CHECK(add(s, "webconsoles", R"({"name": "x", "url": "https://NAS:5001/login"})") == HostAdded::Already && name == "nas");
     // The same machine for other plugins: one entry.
     CHECK(add(s, "vnc", R"({"name": "x", "host": "192.168.1.20", "port": 5901})") == HostAdded::Yes && name == "nas");
-    CHECK(add(s, "rdp", R"({"name": "x", "host": "192.168.1.20"})") == HostAdded::Yes && s["hostDirectory"].size() == 1);
+    CHECK(add(s, "rdp", R"({"name": "x", "host": "192.168.1.20"})") == HostAdded::Yes && s["hostLookup"].size() == 1);
     CHECK(LoadVncHosts(HostsFor(s, "vnc"), nullptr).at(0).port == 5901 && LoadRdpHosts(HostsFor(s, "rdp"), nullptr).at(0).host == "192.168.1.20");
     // Its name is taken in Web Consoles' own list, and another port is another entry.
     CHECK(add(s, "webconsoles", R"({"name": "nas", "url": "http://192.168.1.20/"})") == HostAdded::Yes && name == "nas (192.168.1.20:80)");
     CHECK(add(s, "ssh", R"({"name": "nas", "host": "192.168.1.20", "port": 2222})") == HostAdded::Yes && name == "nas (192.168.1.20:80)");
     CHECK(add(s, "ssh", R"({"name": "nas", "host": "192.168.1.20", "port": 2223})") == HostAdded::Yes && name == "nas (192.168.1.20:2223)");
-    CHECK(s["hostDirectory"].size() == 3);
+    CHECK(s["hostLookup"].size() == 3);
     for (const char* bad : {R"({"name": "x", "host": ""})", R"({"name": "x", "host": "a b"})", R"({"name": "x", "host": "-a"})",
                             R"({"name": "x", "host": "a", "port": 0})", R"({"name": "x", "host": "a", "port": 70000})",
                             R"({"name": "a\u0007", "host": "a"})", R"({"name": "", "host": "a"})", R"([])"}) {
@@ -8560,11 +8562,11 @@ static void TestHostDirectory() {
         CHECK(add(s, "ssh", bad) == HostAdded::No && !error.empty());
     }
     CHECK(add(s, "cloud", R"({"name": "x", "host": "a"})") == HostAdded::No && add(s, "tftp", R"({"host": "a"})") == HostAdded::No);
-    Json broken = json(R"({"hostDirectory": {"nas": 1}})");  // not written over
+    Json broken = json(R"({"hostLookup": {"nas": 1}})");  // not written over
     CHECK(add(broken, "ssh", R"({"host": "a"})") == HostAdded::No);
 
     // Edited in a plugin: what is the machine's changes for all, the rest for that plugin alone.
-    s = json(R"({"rdpHosts": [{"name": "PC", "host": "pc"}], "hostDirectory": [
+    s = json(R"({"rdpHosts": [{"name": "PC", "host": "pc"}], "hostLookup": [
         {"name": "nas", "host": "10.0.0.5", "note": "kept", "plugins": {"rdp": {}, "ssh": {"user": "me"},
          "webconsoles": {"url": "https://{host}:5001/x"}, "cloud": {"provider": "hyperv", "target": "nas"}}},
         {"name": "pi", "host": "10.0.0.6", "plugins": {"rdp": {"port": 3390}}}]})");
@@ -8584,8 +8586,8 @@ static void TestHostDirectory() {
     rdp.push_back(rdp[0]);
     rdp.back().name = "New";
     Json t = save(s, "rdp", rdpJson());
-    CHECK(t["rdpHosts"].size() == 2 && t["rdpHosts"].at(1)["name"].asString() == "New" && t["hostDirectory"].size() == 2);
-    CHECK(t["hostDirectory"].at(0)["note"].asString() == "kept" && LoadRdpHosts(HostsFor(t, "rdp"), nullptr).size() == 4);
+    CHECK(t["rdpHosts"].size() == 2 && t["rdpHosts"].at(1)["name"].asString() == "New" && t["hostLookup"].size() == 2);
+    CHECK(t["hostLookup"].at(0)["note"].asString() == "kept" && LoadRdpHosts(HostsFor(t, "rdp"), nullptr).size() == 4);
     const Host nas = LoadSshSettings(HostsFor(t, "ssh"), Json(), nullptr).hosts.at(0);
     CHECK(nas.host == "10.0.0.7" && nas.production && nas.timezone == "Europe/London" && nas.user == "me");
     const wc::WebConsole page = wc::LoadWebConsoles(HostsFor(t, "webconsoles")).at(0);
@@ -8602,23 +8604,23 @@ static void TestHostDirectory() {
     rdp[2].name = "raspberry";
     t = save(s, "rdp", rdpJson());
     CHECK(LoadSshSettings(HostsFor(t, "ssh"), Json(), nullptr).hosts.at(0).name == "nas");
-    CHECK(LoadRdpHosts(HostsFor(t, "rdp"), nullptr).at(1).name == "desk" && t["hostDirectory"].at(1)["name"].asString() == "raspberry");
+    CHECK(LoadRdpHosts(HostsFor(t, "rdp"), nullptr).at(1).name == "desk" && t["hostLookup"].at(1)["name"].asString() == "raspberry");
     CHECK(t["rdpHosts"].size() == 1);
 
-    // Removed: only from that plugin, and from the directory with its last.
+    // Removed: only from that plugin, and from the lookup list with its last.
     rdp.resize(1);
     t = save(s, "rdp", rdpJson());
-    CHECK(t["hostDirectory"].size() == 1 && HostsFor(t, "rdp").size() == 1 && HostsFor(t, "ssh").size() == 1);
+    CHECK(t["hostLookup"].size() == 1 && HostsFor(t, "rdp").size() == 1 && HostsFor(t, "ssh").size() == 1);
 
     // One that a plugin doesn't show, as its own list has the name, isn't taken for removed.
-    s = json(R"({"rdpHosts": [{"name": "nas", "host": "a"}], "hostDirectory": [{"name": "nas", "host": "b", "plugins": {"rdp": {}}}, 5]})");
+    s = json(R"({"rdpHosts": [{"name": "nas", "host": "a"}], "hostLookup": [{"name": "nas", "host": "b", "plugins": {"rdp": {}}}, 5]})");
     std::vector<std::string> warnings;
     rdp = LoadRdpHosts(HostsFor(s, "rdp"), &warnings);
     CHECK(rdp.size() == 1 && rdp[0].host == "a" && warnings.size() == 1);
-    CHECK(same(save(s, "rdp", rdpJson())["hostDirectory"], s["hostDirectory"]));
+    CHECK(same(save(s, "rdp", rdpJson())["hostLookup"], s["hostLookup"]));
 
     // An IPv6 address, written as each plugin writes it.
-    s = json(R"({"hostDirectory": [{"name": "six", "host": "fd00::5", "plugins": {"ssh": {}, "vnc": {}, "webconsoles": {"url": "http://{host}/"}}}]})");
+    s = json(R"({"hostLookup": [{"name": "six", "host": "fd00::5", "plugins": {"ssh": {}, "vnc": {}, "webconsoles": {"url": "http://{host}/"}}}]})");
     CHECK(LoadSshSettings(HostsFor(s, "ssh"), Json(), nullptr).hosts.at(0).host == "fd00::5");
     CHECK(LoadVncHosts(HostsFor(s, "vnc"), nullptr).at(0).host == "[fd00::5]");
     CHECK(HostsFor(s, "webconsoles").at(0)["url"].asString() == "http://[fd00::5]/");
@@ -8626,9 +8628,9 @@ static void TestHostDirectory() {
     CHECK(add(s, "vnc", R"({"name": "x", "host": "[fd00::5]"})") == HostAdded::Already);
 
     // In connection books, without secrets.
-    s = json(R"({"hostDirectory": [{"name": "a", "host": "b", "plugins": {"ssh": {"password": "leak", "user": "u"}}}]})");
+    s = json(R"({"hostLookup": [{"name": "a", "host": "b", "plugins": {"ssh": {"password": "leak", "user": "u"}}}]})");
     const Json book = BuildConnectionBook(s);
-    CHECK(book["hostDirectory"].at(0)["plugins"]["ssh"]["user"].asString() == "u" && book.Dump().find("leak") == std::string::npos);
+    CHECK(book["hostLookup"].at(0)["plugins"]["ssh"]["user"].asString() == "u" && book.Dump().find("leak") == std::string::npos);
 }
 
 static void TestScannerInput() {
@@ -8658,19 +8660,32 @@ static void TestScannerInput() {
         return ok ? static_cast<int>(p.size()) : -1;
     };
     CHECK(ports("443, 22,80 22") == 3 && p == (std::vector<int>{22, 80, 443}));
-    CHECK(ports("8000-8100") == 101 && ports("1-65535") == 65535 && ports("8000 - 8002") == 3 && ports("") == 0 && ports(kUsualPorts) == 15);
-    for (int port : (ports(kUsualPorts), p)) CHECK(ServiceName(port));
+    CHECK(ports("8000-8100") == 101 && ports("1-65535") == 65535 && ports("8000 - 8002") == 3 && ports("") == 0 && ports(UsualPorts(BuiltInServices()).c_str()) == 15);
+    for (int port : p) CHECK(FindService(BuiltInServices(), port) && !FindService(BuiltInServices(), port)->plugin.empty());
     for (const char* bad : {"ssh", "0", "70000", "8100-8000", "22-", "-22", "22.5", "0-5", "1-2-3"}) CHECK(ports(bad) == -1);
 
     CHECK(LocalRange(0xC0A8014D, 24) == "192.168.1.0/24" && LocalRange(0x0A01024D, 8) == "10.1.2.0/24" && LocalRange(0x0A01024D, 28) == "10.1.2.64/28");
     CHECK(CleanName("nas.lan.") == "nas.lan" && CleanName("a b").empty() && CleanName("-x").empty() && CleanName("x\"y").empty());
 
     // The likeliest ways to add a host first, and what each plugin makes of its entry.
-    const std::vector<Choice> choices = Choices({22, 443, 9000});
+    const std::vector<Service>& usual = BuiltInServices();
+    std::vector<Choice> choices = Choices({{22}, {443}, {9000}}, usual);
     CHECK(choices.size() == 2 + 7 + 7 && choices[0].label == "SSH, port 22" && choices[1].label == "Web Consoles, port 443" && choices[2].port == 9000);
-    const auto entry = [](const char* plugin, int port) {
+    CHECK(choices[1].https && !choices[0].https);
+    // A port that served a web page is for Web Consoles; one asked in vain, or listed for no plugin, may be anything.
+    choices = Choices({{3306}, {9000, Web::Http}, {9443, Web::Https}, {9500, Web::No}}, usual);
+    CHECK(choices.size() == 2 + 14 + 7 && choices[0].label == "Web Consoles, port 9000" && !choices[0].https && choices[1].https && choices[2].port == 3306);
+    CHECK(Choices({}, usual).size() == 7);
+    CHECK(PortText({22}, usual) == "22 SSH" && PortText({9000, Web::Http}, usual) == "9000 web page" && PortText({9000, Web::No}, usual) == "9000" &&
+          PortText({9443, Web::Https}, usual) == "9443 web page (HTTPS)");
+    // The user's own list comes before what a port answered.
+    std::vector<Service> mine = usual;
+    mine.push_back({9000, "SSH", "ssh"});
+    CHECK(Choices({{9000, Web::Http}}, mine)[0].plugin == "ssh" && PortText({9000, Web::Http}, mine) == "9000 SSH");
+    const auto entry = [&](const char* plugin, int port) {
+        const Service* s = FindService(usual, port);
         Json list = Json::MakeArray();
-        list.push(HostEntry({plugin, port, ""}, "10.0.0.5", "nas"));
+        list.push(HostEntry({plugin, port, "", port == 0 || (s && s->https)}, "10.0.0.5", "nas"));
         return list;
     };
     CHECK(LoadSshSettings(entry("ssh", 2222), Json(), nullptr).hosts.at(0).port == 2222 && LoadRdpHosts(entry("rdp", 0), nullptr).at(0).port == 3389);
@@ -8681,7 +8696,48 @@ static void TestScannerInput() {
     const auto url = [&](int port) { return wc::LoadWebConsoles(entry("webconsoles", port)).at(0).url; };
     CHECK(url(80) == "http://10.0.0.5/" && url(443) == "https://10.0.0.5/" && url(0) == "https://10.0.0.5/" && url(8006) == "https://10.0.0.5:8006/" &&
           url(9000) == "http://10.0.0.5:9000/");
+    CHECK(HostEntry({"webconsoles", 9443, "", true}, "10.0.0.5", "")["url"].asString() == "https://10.0.0.5:9443/");
     CHECK(HostEntry({"ssh", 22, ""}, "10.0.0.5", "")["name"].asString() == "10.0.0.5");
+
+    // One computer, typed to be added by hand.
+    Target one;
+    CHECK(ParseHost(" nas.lan ", one, error) && one.name == "nas.lan" && ParseHost("10.0.0.5", one, error) && one.address == 0x0A000005 && one.name.empty());
+    for (const char* bad : {"", "  ", "a b", "10.0.0.1-5", "10.0.0.0/24", "http://nas", "nas:22", "10.0.0.300", "fd00::1", "-x"}) {
+        error.clear();
+        CHECK(!ParseHost(bad, one, error) && !error.empty());
+    }
+}
+
+// The list of what is on each port: checked, saved, and read again.
+static void TestScannerServices() {
+    using namespace scan;
+    const std::vector<Service>& usual = BuiltInServices();
+    for (size_t i = 0; i < usual.size(); ++i) {
+        CHECK(ServiceError(usual[i], usual, static_cast<int>(i)).empty());
+        CHECK(i == 0 || usual[i - 1].port < usual[i].port);
+    }
+    CHECK(FindService(usual, 9100) && FindService(usual, 502));  // must not be asked for a web page
+
+    CHECK(ServiceError({7022, "SSH", "ssh"}, usual, -1).empty() && ServiceError({7022, "Mine", ""}, usual, -1).empty());
+    for (const Service& bad : {Service{0, "x", ""}, Service{65536, "x", ""}, Service{-1, "x", ""}, Service{7022, "", ""}, Service{7022, "  ", ""},
+                               Service{7022, "a\nb", ""}, Service{7022, std::string(61, 'x'), ""}, Service{7022, "x", "serial"}, Service{22, "x", ""}})
+        CHECK(!ServiceError(bad, usual, -1).empty());
+    CHECK(ServiceError({21, "x", ""}, usual, 0).empty() && !ServiceError({22, "x", ""}, usual, 0).empty());  // edited in its place
+
+    std::vector<std::string> warnings;
+    CHECK(LoadServices(Json(), &warnings) == usual && warnings.empty() && ServicesToJson(usual).isNull());
+    std::vector<Service> mine = usual;
+    mine.erase(mine.begin());
+    mine.push_back({60022, "My \"SSH\"", "ssh"});
+    mine.push_back({60443, "Router", "webconsoles", true});
+    Json read;
+    CHECK(Json::Parse(ServicesToJson(mine).Dump(), read) && LoadServices(read, &warnings) == mine && warnings.empty());
+    CHECK(LoadServices(ServicesToJson({}), &warnings).empty() && warnings.empty());  // emptied on purpose
+    CHECK(Json::Parse(R"([{"port": 7022, "name": "b"}, {"port": 22, "name": "a", "plugin": "ssh"}, {"port": 22, "name": "again"}, 5,
+        {"port": "22", "name": "x"}, {"port": 22.5, "name": "x"}, {"port": 1e99, "name": "x"}, {"port": 80}, {"port": 81, "name": "x", "plugin": "no"}])", read));
+    CHECK(LoadServices(read, &warnings) == (std::vector<Service>{{22, "a", "ssh"}, {7022, "b", ""}}) && warnings.size() == 7);
+    warnings.clear();
+    CHECK(LoadServices(Json("ssh"), &warnings) == usual && warnings.size() == 1);
 }
 
 // A scan of loopback alone: a port that is open here, one that isn't, and stopping.
@@ -8708,29 +8764,96 @@ static void TestScannerScan() {
         CHECK(!s.running());
     };
     Scanner scanner;
-    scanner.Start({{"", 0x7F000001}, {"localhost", 0}}, {open, closed});
+    scanner.Start({{"", 0x7F000001}, {"localhost", 0}}, {open, closed}, {open});
     finish(scanner);
     CHECK(scanner.done() == 6 && scanner.total() == 6 && scanner.TakeProblems().empty());
     const std::vector<Found> found = scanner.Results();
     CHECK(found.size() == 2);
-    for (const Found& f : found) CHECK(f.address == 0x7F000001 && f.ports == std::vector<int>{open});
+    for (const Found& f : found) CHECK(f.address == 0x7F000001 && f.ports == std::vector<OpenPort>{{open}});  // listed, so not asked
     CHECK(std::count_if(found.begin(), found.end(), [](const Found& f) { return f.typed == "localhost" && f.name == "localhost"; }) == 1);
 
     // Closed ports alone are an answer too, and at once: they aren't waited for.
     const ULONGLONG started = GetTickCount64();
-    scanner.Start({{"", 0x7F000001}}, std::vector<int>(300, closed));
+    scanner.Start({{"", 0x7F000001}}, std::vector<int>(300, closed), {});
     finish(scanner);
     CHECK(scanner.Results().size() == 1 && scanner.Results()[0].ports.empty() && GetTickCount64() - started < 5000);
 
-    scanner.Start({{"no-such-host.invalid", 0}}, {open});
+    scanner.Start({{"no-such-host.invalid", 0}}, {open}, {});
     finish(scanner);
     CHECK(scanner.Results().empty() && scanner.TakeProblems().size() == 1 && scanner.TakeProblems().empty() && scanner.done() == 2);
+
+    // Added by hand: it stays, answering or not, once, and its ports can be scanned.
+    bool already = true;
+    CHECK(scanner.Add({"", 0x7F000001}, already) == 0 && !already && scanner.Add({"No-Such-Host.invalid", 0}, already) == 1 && !already);
+    CHECK(scanner.Add({"no-such-host.INVALID", 0}, already) == 1 && already && scanner.Add({"", 0x7F000001}, already) == 0 && already);
+    scanner.Start({{"", 0x7F000001}}, {open, closed}, {open}, scanner.Results());
+    finish(scanner);
+    std::vector<Found> kept = scanner.Results();
+    CHECK(kept.size() == 2 && kept[0].byHand && kept[0].ports == std::vector<OpenPort>{{open}} && kept[1].byHand && kept[1].address == 0);
+    scanner.Start({{"no-such-host.invalid", 0}}, {open}, {open}, kept);  // no computer after all: still listed, and said
+    finish(scanner);
+    CHECK(scanner.Results() == kept && scanner.TakeProblems().size() == 1);
+
+    // Ports that aren't in the list are asked for a web page.
+    struct Server {
+        std::string reply;  // to the first thing said; empty says nothing
+        int port = 0;
+        std::atomic<int> asked{0};
+        SOCKET socket = INVALID_SOCKET;
+        std::thread thread;
+    };
+    Server servers[] = {{"HTTP/1.1 302 Found\r\nLocation: http://192.0.2.1/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"},
+                        {"SSH-2.0-test\r\n"}, {""}, {"HTTP/1.1 200 OK\r\nX: " + std::string(100000, 'x')},
+                        {"HTTP/1.0 400 Bad Request\r\n\r\n"}, {"HTTP/1.1 200 OK\r\n\r\n"}};
+    std::vector<int> theirs;
+    for (Server& s : servers) {
+        s.socket = listener(s.port);
+        theirs.push_back(s.port);
+        s.thread = std::thread([&s] {
+            for (SOCKET c; (c = accept(s.socket, nullptr, nullptr)) != INVALID_SOCKET; closesocket(c)) {
+                char got[4096];
+                if (recv(c, got, sizeof(got), 0) <= 0) continue;  // only looked whether it is open
+                ++s.asked;
+                if (s.reply.empty()) recv(c, got, sizeof(got), 0);  // until the scan gives up
+                else send(c, s.reply.data(), static_cast<int>(s.reply.size()), 0);
+                shutdown(c, SD_SEND);
+                while (recv(c, got, sizeof(got), 0) > 0) {}
+            }
+        });
+    }
+    std::sort(theirs.begin(), theirs.end());
+    const ULONGLONG asking = GetTickCount64();
+    scanner.Start({{"", 0x7F000001}}, theirs, {servers[5].port});
+    finish(scanner);
+    CHECK(GetTickCount64() - asking < 9000);
+    const std::vector<Found> asked = scanner.Results();
+    CHECK(asked.size() == 1 && asked[0].ports.size() == 6);
+    const auto web = [&](int i) {
+        for (const OpenPort& p : asked.at(0).ports)
+            if (p.port == servers[i].port) return p.web;
+        return Web::NotAsked;
+    };
+    CHECK(web(0) == Web::Http && servers[0].asked == 1);  // the redirect isn't followed
+    CHECK(web(1) == Web::No && web(2) == Web::No && web(3) == Web::No);
+    CHECK(web(4) == Web::Http && servers[4].asked == 2);  // asked with TLS too, as it said 400
+    CHECK(web(5) == Web::NotAsked && servers[5].asked == 0);
+    // Stopped while one is being asked: at once.
+    scanner.Start({{"", 0x7F000001}}, {servers[2].port}, {});
+    for (int i = 0; i < 100 && servers[2].asked < 3; ++i) Sleep(20);
+    const ULONGLONG giving = GetTickCount64();
+    scanner.Stop();
+    CHECK(servers[2].asked == 3 && GetTickCount64() - giving < 1000);
+    for (Server& s : servers) {
+        closesocket(s.socket);
+        s.thread.join();
+    }
 
     // Stopped halfway, and started again while running.
     std::vector<int> all(65535);
     for (int i = 0; i < 65535; ++i) all[static_cast<size_t>(i)] = i + 1;
-    scanner.Start({{"", 0x7F000001}}, all);
-    scanner.Start({{"", 0x7F000001}}, all);
+    const std::set<int> everyPort(all.begin(), all.end());  // this computer's own servers aren't asked anything
+    scanner.Start({{"", 0x7F000001}}, all, everyPort);
+    scanner.Start({{"", 0x7F000001}}, all, everyPort);
     Sleep(50);
     const ULONGLONG stopping = GetTickCount64();
     scanner.Stop();
@@ -8795,8 +8918,9 @@ int main() {
     TestSessionLifetimes();
     TestTunnelLaunch();
     TestConnectionBook();
-    TestHostDirectory();
+    TestHostLookup();
     TestScannerInput();
+    TestScannerServices();
     TestScannerScan();
     TestIconPacks();
     TestApplicationIcon();
