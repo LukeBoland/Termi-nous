@@ -1,6 +1,7 @@
 """Writes the pages of the GitHub wiki from docs/, the help files and readme.MD: python tools/wiki.py <a clone of Termi-nous.wiki.git>
 
-The wiki is a copy: edit those, run this, then commit and push the clone. Stops if a link leads nowhere.
+The wiki is a copy: edit those. .github/workflows/wiki.yml runs this when they change on main, and pushes the clone.
+Stops if a link leads nowhere.
 """
 import os
 import posixpath
@@ -74,6 +75,9 @@ def main(out):
         with open(os.path.join(out, name + '.md'), 'w', encoding='utf-8', newline='\n') as f:
             f.write(text.rstrip('\n') + '\n')
 
+    for f in os.listdir(out):  # those still wanted are written again
+        if f.endswith('.md'):
+            os.remove(os.path.join(out, f))
     for f in ['readme.MD'] + docs + helps:
         body = read(f).split('\n', 1)[1].lstrip('\n')  # the wiki shows the title itself
         write(names[f], convert(f, with_index(body)))
@@ -85,7 +89,7 @@ def main(out):
         [item % ('Home', 'Home')] + [item % (titles[f], names[f]) for f in docs if not f.startswith('docs/plugins/')] +
         [item % ('Help on errors', names['HELP.MD'])] +
         ['', '**Plugins**', ''] + [plugin(f) for f in docs if f.startswith('docs/plugins/')]))
-    write('_Footer', 'This wiki is a copy of [docs](%s/tree/main/docs) and the help files in the repository, and changes made here are overwritten.' % REPO)
+    write('_Footer', 'This wiki is a copy of [docs](%s/tree/main/docs) and the help files in the repository, and changes and pages made here are lost at its next update.' % REPO)
     print(len(names), 'pages')
 
 

@@ -1,0 +1,45 @@
+# Rewrites the wiki from docs, the help files and the readme when they change: see tools/wiki.py.
+name: Wiki
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'HELP.MD'
+      - 'plugins/*/HELP.MD'
+      - 'readme.MD'
+      - 'tools/wiki.py'
+      - '.github/workflows/wiki.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write  # the wiki counts as contents
+
+# One at a time, in order.
+concurrency:
+  group: wiki
+
+jobs:
+  wiki:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: ${{ github.repository }}.wiki
+          path: wiki
+      - name: Write the pages
+        run: python3 tools/wiki.py wiki
+      - name: Publish them
+        working-directory: wiki
+        run: |
+          git add -A
+          if git diff --cached --quiet; then echo "Nothing changed"; exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Pages from ${GITHUB_SHA::7}"
+          git push
