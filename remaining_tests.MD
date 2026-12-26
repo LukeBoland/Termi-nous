@@ -8,6 +8,8 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 
 - [ ] **Monitors with different scaling:** moving the panel between them, and a plugin window in a pane at 150% or more. All three monitors here are at 100%; testing it means changing Windows' display scaling.
 
+- [ ] **The wiki check on a pull request** (`.github/workflows/wiki.yml`): its steps were run by hand, on good and broken links, but not by GitHub on a real pull request.
+
 ## Needs something not on the test machine
 
 - [ ] **1Password** in the Password Managers plugin: listing logins through `op`, the app's unlock prompt, and typing a password. Needs the 1Password CLI with the app's CLI integration.

@@ -1,4 +1,5 @@
-# Rewrites the wiki from docs, the help files and the readme when they change: see tools/wiki.py.
+# Rewrites the wiki from docs, the help files and the readme when they change: see tools/wiki.py. For a pull request it
+# only checks that the pages can be written, and so that their links lead somewhere.
 name: Wiki
 
 on:
@@ -11,19 +12,35 @@ on:
       - 'readme.MD'
       - 'tools/wiki.py'
       - '.github/workflows/wiki.yml'
+  pull_request:  # any: the pages link to source files too, which one may move or delete
   workflow_dispatch:
 
 permissions:
-  contents: write  # the wiki counts as contents
-
-# One at a time, in order.
-concurrency:
-  group: wiki
+  contents: read
 
 jobs:
-  wiki:
+  check:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Write the pages, to nowhere
+        run: |
+          git init --quiet "$RUNNER_TEMP/wiki"
+          python3 tools/wiki.py "$RUNNER_TEMP/wiki"
+
+  publish:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write  # the wiki counts as contents
+    # One at a time, in order.
+    concurrency:
+      group: wiki
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
