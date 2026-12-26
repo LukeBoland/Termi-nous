@@ -1126,7 +1126,16 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "toggleRecording") { ToggleSessionRecording(); return true; }
     if (action == "openLogsFolder") { OpenLogsFolder(); return true; }
     if (action == "secretVault") { ShowSecretVaultDialog(hwnd_); return true; }
-    if (action == "uploadSettings") { ShowSettingsRepositoryDialog(hwnd_); return true; }
+    if (action == "uploadSettings") { ShowSettingsUploadDialog(hwnd_); return true; }
+    if (action == "restoreSettings") {
+        ShowSettingsRestoreDialog(hwnd_, [this](const std::vector<std::string>& files) {
+            const auto has = [&](const char* name) { return std::find(files.begin(), files.end(), name) != files.end(); };
+            if (has("workspace.json")) keepWorkspaceFile_ = true;
+            if (has("settings.json")) ExecuteAction("reloadSettings");
+            else RefreshJumpList();  // the named workspaces
+        });
+        return true;
+    }
     if (action == "exportConnectionBook") { ExportConnectionBook(); return true; }
     if (action == "importConnectionBook") { ImportConnectionBook(); return true; }
     if (action == "syncConnectionBooks") { SyncConnectionBooks(); return true; }
@@ -1462,6 +1471,7 @@ void AppWindow::RebuildOverlayItems() {
             {"Open Session Logs Folder", "openLogsFolder"},
             {"Secret Vault...", "secretVault"},
             {"Upload Settings to a Git Repository...", "uploadSettings"},
+            {"Restore Settings from a Git Repository...", "restoreSettings"},
             {"Export Connection Book to File...", "exportConnectionBook"},
             {"Import Connection Book from File...", "importConnectionBook"},
             {"Sync Shared Connection Books", "syncConnectionBooks"},
@@ -2764,6 +2774,7 @@ void AppWindow::ExportSessionText(bool allSessions, bool redact) {
 }
 
 void AppWindow::SaveWorkspaceState() const {
+    if (keepWorkspaceFile_) return;
     Json root = SerializeWorkspace(tabs_, activeTab_);
     if (!detached_.empty()) {
         Json arr = root["tabs"];

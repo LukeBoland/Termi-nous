@@ -98,7 +98,7 @@ cpack --config out/build/windows-x64-release/CPackConfig.cmake -G WIX -B out/pac
 | `src/SettingsDirectory.cpp`, `src/FileNames.h`, `src/Win32Common.h` | Where the settings are, names for local files, and shared Windows includes |
 | `src/Theme`, `src/IconPack`, `src/Accessibility` | UI chrome palettes (`dark`/`light`/`highContrast`), background pictures, scheme import/export, icon packs, and Windows UI Automation screen reader support |
 | `src/SecretVault`, `src/SecretVaultDialog`, `src/AuditLog`, `src/ConnectionBook` | Built-in Credential Manager Secret Vault (`vault:<name>`), structured `audit.jsonl` logging, and shared JSONC connection books |
-| `src/SettingsRepository`, `src/SettingsRepositoryDialog` | Uploading the settings files to a git repository: checking the address and the files for secrets, running git, and its dialog |
+| `src/SettingsRepository`, `src/SettingsRepositoryDialog` | Uploading the settings files to a git repository and restoring them: checking the address, the files for secrets and what comes back, running git, and the dialogs |
 | `src/HostLookup` | The host lookup list: computers shared by the plugins, joined with their own lists and split again on saving |
 | `src/Plugins`, `src/PluginHost` | Loading plugins, and what Termi-nous does for them |
 | `include/TermiNousPlugin.h` | The [plugin interface](plugin-api.md) (API v13) |

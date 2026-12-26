@@ -95,9 +95,9 @@ Recordings, exported text, colour schemes and named workspaces are files you can
 | There are no saved passwords | Add one with *Secret Vault...* in the command palette. |
 | A password manager's entry can't be read | Unlock the password manager and try again. See the help of the Password Managers plugin. |
 
-## Uploading the settings to a git repository
+## Settings in a git repository
 
-*Upload Settings to a Git Repository...*, in the command palette, copies the settings files you tick into a repository, with the git on this PC. See [how it works](docs/settings.md#uploading-the-settings-to-a-git-repository).
+*Upload Settings to a Git Repository...* and *Restore Settings from a Git Repository...*, in the command palette, copy the settings files you tick to a repository and back, with the git on this PC. See [how it works](docs/settings.md#settings-in-a-git-repository), with [moving to another computer](docs/settings.md#moving-to-another-computer) and [undoing a restore](docs/settings.md#undoing-a-restore).
 
 | What you see | What to do |
 |---|---|
@@ -107,10 +107,14 @@ Recordings, exported text, colour schemes and named workspaces are files you can
 | Git doesn't know who you are | Every commit has a name and an e-mail address. Set them with the two `git config` commands shown. |
 | *Authentication failed*, *Permission denied* or *Host key verification failed* | Run `git ls-remote` with the address in a terminal, and sign in or accept the server's key there. Then try again. An SSH key with a passphrase must be added to the SSH agent first (`ssh-add`). |
 | The repository isn't found | Check the address, and that you may see it. Make a new repository on the server first: Termi-nous doesn't. |
-| There is no branch of that name | Make it in the repository, or leave the branch empty. |
-| It is a link, or something else that isn't a folder | That name is taken in the repository. Choose another folder. |
+| There is no branch or folder of that name | Correct it. For the repository's default branch, leave the branch empty. |
+| It is a link, or something else that isn't a folder or file | That name is taken in the repository. Choose another folder. |
 | *refusing to update checked out branch* | The folder is a working copy. Use a bare repository (`git init --bare`). |
 | Git took too long | It is stopped after five minutes. Check the connection, and whether git's sign-in window is waiting behind another. |
+| None of the ticked files is there | Check the folder and the branch, and that the files were uploaded. |
+| A file in the repository isn't valid JSON, is too large, or isn't what Termi-nous writes | Nothing was changed. Correct the file in the repository, or upload it again. |
+| A file can't be copied or replaced | Close the program that has it open, such as an editor, and try again. The files are as they were, unless the message says otherwise and names the copies. |
+| Passwords that aren't saved on this computer | They are never in the repository. Add each `vault:` name with *Secret Vault...*, and each `cred:` name in Windows' Credential Manager. |
 
 ## Updates
 

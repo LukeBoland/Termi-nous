@@ -8,7 +8,7 @@
 - [Commands in the palette](#commands-in-the-palette)
 - [Colour schemes](#colour-schemes)
 - [Icon packs](#icon-packs)
-- [Uploading the settings to a git repository](#uploading-the-settings-to-a-git-repository)
+- [Settings in a git repository](#settings-in-a-git-repository)
 
 ## The Settings window
 
@@ -67,7 +67,7 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `logDirectory` | `Documents\Termi-nous Logs` | Where asciicast recordings and `audit.jsonl` go |
 | `auditLogging` | `false` | Append timestamped session lifecycle and redacted command events to `audit.jsonl` (also per-profile) |
 | `connectionBooks` | `[]` | Shared JSONC connection book files synced on startup and via *Sync Shared Connection Books* |
-| `settingsRepository` | | Where [*Upload Settings to a Git Repository...*](#uploading-the-settings-to-a-git-repository) puts the files: `address`, `branch`, `folder`, and `files`, a list of names |
+| `settingsRepository` | | The [git repository](#settings-in-a-git-repository) the settings are uploaded to and restored from: `address`, `branch`, `folder`, and `files`, a list of names. A restore keeps this computer's own |
 | `cloud` | `{}` | Settings for the [Cloud & VMs](plugins/cloud.md) plugin (`hyperv`, `awsSsm`, `azure`, `gcp`, `hypervMode`, `awsProfile`, `awsRegion`, `azureBastion`, `azureBastionResourceGroup`, `azureAuthType`, `azureUser`, `gcpProject`, `gcpZone`, `scopes`, `hosts`) |
 | [`hosts`](plugins/ssh.md), [`tunnels`](plugins/ssh.md), [`telnetHosts`](plugins/telnet.md), [`serialPorts`](plugins/serial.md), [`rdpHosts`](plugins/rdp.md), [`vncHosts`](plugins/vnc.md), [`ftpSites`](plugins/ftp.md), [`rconServers`](plugins/rcon.md), [`webConsoles`](plugins/webconsoles.md), [`tftp`](plugins/tftp.md) | | Written by the plugins' windows |
 | `hostLookup` | `[]` | [Computers the plugins share](remote.md#the-host-lookup-list), added by the Network Scanner |
@@ -175,39 +175,68 @@ Each of `schemes` has a `name`, `foreground`, `background`, `cursorColor`, `sele
 
 *Choose Icon Pack...* in the command palette switches between built-in icon packs (`none`, `minimal` Unicode symbols, `emoji` colour glyphs, and `nerd` Nerd Font glyphs) and any custom packs defined in `"iconPacks"` or imported via *Import Icon Pack from a File...*. Icons appear on section tabs and pane headers (resolution order: pack profile override → profile's `"icon"` → pack section → pack kind → pack fallback).
 
-## Uploading the settings to a git repository
+## Settings in a git repository
 
-*Upload Settings to a Git Repository...*, in the command palette, puts copies of Termi-nous' settings files into a git repository of yours, as a backup or to use on another computer. It only does so when you choose it.
+*Upload Settings to a Git Repository...* and *Restore Settings from a Git Repository...*, in the command palette, copy Termi-nous' settings files to a git repository of yours and back, as a backup or for another computer. They only do so when you choose them.
 
-It needs [Git for Windows](https://git-scm.com/download/win), and signs in the way git does: with Git Credential Manager, which opens its own window if it has to, or with an SSH key (one with a passphrase must be in the SSH agent, and the server must be in `known_hosts` already). Termi-nous never asks for, keeps or passes on a password.
+They need [Git for Windows](https://git-scm.com/download/win), and sign in the way git does: with Git Credential Manager, which opens its own window if it has to, or with an SSH key (one with a passphrase must be in the SSH agent, and the server must be in `known_hosts` already). Termi-nous never asks for, keeps or passes on a password.
 
-1. Enter the repository's address: `https://...`, `ssh://...`, `user@host:path`, or the full path of a bare repository in a folder on this PC or the network. A new, empty repository is fine.
-2. Enter a branch, or leave it empty for the repository's default. It must exist, unless the repository is empty.
-3. Enter a folder inside the repository, such as `pcs/laptop`, or leave it empty for its top. It is made if it isn't there.
-4. Tick the files, choose *Upload...*, and check the question that shows which files go where.
+Both dialogs ask for the same things, and remember them:
 
-| File | Holds | Ticked at first |
-|---|---|---|
-| `settings.json` | Everything on this page | Yes |
-| `launchers.json` | What PowerToys Run can open. Termi-nous writes it again on each computer | Yes |
-| `workspaces.json` | Named workspaces | Yes |
-| `workspace.json` | The open tabs and their folders | No |
+- **Repository:** `https://...`, `ssh://...`, `user@host:path`, or the full path of a bare repository in a folder on this PC or the network. To upload, a new, empty one is fine.
+- **Branch:** empty for the repository's default. It must exist, unless the repository is empty.
+- **Folder in it:** such as `pcs/laptop`, or empty for the top. An upload makes it if it isn't there.
+- **Files:**
 
-The files hold host names, addresses, user names and folder names, so **use a private repository**.
+| File | Holds | Uploaded unless you untick it | Can be restored |
+|---|---|---|---|
+| `settings.json` | Everything on this page | Yes | Yes |
+| `launchers.json` | What PowerToys Run can open | Yes | No: Termi-nous writes it itself on each computer |
+| `workspaces.json` | Named workspaces | Yes | Yes |
+| `workspace.json` | The open tabs and their folders | No | Yes |
 
-**Secrets:** before anything is sent, the files are searched, comments included, for passwords, tokens and keys. If something looks like one, nothing is uploaded, and the message names the setting. Put it in the [Secret Vault](passwords-and-logs.md#secret-vault) and `vault:<name>` in its place. The search knows the usual forms, not every secret: one in a setting with an ordinary name can get past it.
+Hooks and filters of the repository aren't run, and its links and submodules aren't followed. *Stop* ends either at any time.
 
-What it never does:
+### Uploading
 
-- Upload by itself, or download or restore anything.
-- Upload logs, backups, browser data or the Secret Vault. Icon packs' and pictures' own files, and shared connection books, stay behind too.
-- Change other files in the repository, or push over somebody else's changes: if the branch changed during the upload, it starts again from the new state, once.
-- Run the repository's hooks or filters, or follow its links and submodules.
+A question shows which files go where before anything is sent. The files hold host names, addresses, user names and folder names, so **use a private repository**.
 
-The commit is in your own name, as git knows it, and says *Termi-nous settings*. If the files are the same as those in the repository, no commit is made.
+**Secrets:** the files are searched first, comments included, for passwords, tokens and keys. If something looks like one, nothing is uploaded, and the message names the setting. Put it in the [Secret Vault](passwords-and-logs.md#secret-vault) and `vault:<name>` in its place. The search knows the usual forms, not every secret: one in a setting with an ordinary name can get past it.
 
-**To use the files on another computer**, put them back by hand:
+The commit is in your own name, as git knows it, and says *Termi-nous settings*. If the files are the same as those in the repository, no commit is made. Other files there stay as they are, and nothing is pushed over somebody else's changes: if the branch changed during the upload, it starts again from the new state, once.
 
-1. Start Termi-nous there once, then exit it (*Exit Termi-nous* in the command palette), as it writes `workspace.json` when it closes.
-2. Clone or download the repository, and copy the files into `%APPDATA%\Termi-nous`, over those there. Leave out `launchers.json`.
-3. Start Termi-nous. Add the secrets that `vault:` and `cred:` name to the Secret Vault and Credential Manager of that computer, and correct paths that differ.
+Logs, backups, browser data and the Secret Vault are never uploaded. Pictures and shared connection books stay behind too: only their paths are in the settings.
+
+### Restoring
+
+**Settings can start programs**, so only restore from a repository whose every writer you trust. The question before a restore shows the commit, its date, the files, and what differs from now apart from looks, such as `profiles: Python, Build`. *No* changes nothing.
+
+- The newest version on the branch is used.
+- Each file must be a plain file of up to 8 MB with valid JSON in it. If one isn't, nothing changes.
+- The files here are first copied to names such as `settings.before-restore-2026-01-31-142500.json` beside them. Then all are replaced, or none.
+- Two values stay as they are on this computer: `settingsRepository`, so that a file from elsewhere can't change where you upload to, and `lastUpdateCheck`, so that it can't put off looking for updates. If they differ from the ones in the repository, the next upload makes a commit with that difference.
+- The settings are reloaded at once, as with *Reload settings.json*. Open sessions stay open. SSH tunnels whose settings changed are closed, and those set to start by themselves start.
+- The tabs in `workspace.json` open the next time Termi-nous starts (if `restoreSession` is on). Until then the open ones aren't saved over them, so the tabs open now don't come back by themselves.
+- Passwords are never in the repository. The message at the end lists the `vault:` and `cred:` names that have no password on this computer.
+
+**An older version:** clone the repository, find the commit with `git log -- pcs/laptop/settings.json`, and get the file with `git show <commit>:pcs/laptop/settings.json > settings.json` (in Command Prompt or Git Bash: Windows PowerShell changes the text's encoding). Then put it in place by hand, as under *Undoing a restore*. To have *Restore* fetch it, commit that version again.
+
+### Moving to another computer
+
+1. On the old computer, choose *Upload Settings to a Git Repository...*. Tick `workspace.json` too if you want the open tabs.
+2. On the new one, install Git for Windows and Termi-nous, and start Termi-nous.
+3. Choose *Restore Settings from a Git Repository...*, enter the same address, branch and folder, and tick the files.
+4. Add the passwords the message lists: `vault:` names under *Secret Vault...* in the command palette, `cred:` names in Windows' Credential Manager. Password managers' entries work once that program is signed in.
+5. Correct paths that differ, such as folders and key files, with *Open settings.json in Editor*, then *Reload settings.json*.
+6. Restart Termi-nous to open the restored tabs.
+7. If both computers are to upload, give each a folder of its own, or the last upload replaces the other's.
+
+### Undoing a restore
+
+The copies are in `%APPDATA%\Termi-nous`, named after the date and time.
+
+1. Exit Termi-nous (*Exit Termi-nous* in the command palette).
+2. Delete `settings.json`, and rename the copy, such as `settings.before-restore-2026-01-31-142500.json`, to `settings.json`. Do the same for `workspace.json` and `workspaces.json` if they were restored.
+3. Start Termi-nous.
+
+Delete old copies yourself when you no longer need them.

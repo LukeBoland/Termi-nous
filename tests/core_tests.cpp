@@ -8622,8 +8622,109 @@ static void TestSettingsRepositorySecrets() {
         }
 }
 
+// What comes out of a repository: what is refused, and what the user is told of it.
+static void TestSettingsRepositoryRestored() {
+    for (const auto& [name, text] : {std::pair<const char*, std::string>{"settings.json", "{}"}, {"settings.json", "\xEF\xBB\xBF{ // r\xC3\xA9\n \"a\": 1, }"},
+                                     {"workspace.json", "{\"tabs\": []}"}, {"workspaces.json", "{\"workspaces\": []}"}})
+        CHECK(RestoredFileProblem(name, text).empty());
+    for (const auto& [name, text, why] : {std::tuple<const char*, std::string, const char*>{"settings.json", "", "valid JSON"}, {"settings.json", "{\"a\": ", "valid JSON"},
+                                          {"settings.json", "[]", "isn't what"}, {"settings.json", "\"a\"", "isn't what"}, {"workspace.json", "{}", "isn't what"},
+                                          {"workspace.json", "{\"tabs\": {}}", "isn't what"}, {"workspaces.json", "{\"tabs\": []}", "isn't what"},
+                                          {"settings.json", "{\"a\": \"\xFF\"}", "UTF-8"}, {"settings.json", "{\"a\": \"\xC0\xAF\"}", "UTF-8"}, {"settings.json", "{\"a\": \"\xED\xA0\x80\"}", "UTF-8"},
+                                          {"settings.json", std::string("\xFF\xFE{\0}\0", 6), "UTF-8"}, {"settings.json", std::string(300, '[') + std::string(300, ']'), "valid JSON"},
+                                          {"settings.json", "{}" + std::string(8u << 20, ' '), "too large"}})
+        if (RestoredFileProblem(name, text).find(why) == std::string::npos) {
+            std::printf("%s, %s: %s\n", name, why, RestoredFileProblem(name, text).c_str());
+            CHECK(false);
+        }
+
+    using Lines = std::vector<std::string>;
+    const std::string now = R"({"theme": "dark", "zeta": 1, "editorCommand": "code", "profiles": [{"name": "Same", "commandline": "a"}, {"name": "Python", "commandline": "python"}, {"name": "Gone"}]})";
+    CHECK(RestoredDifferences("settings.json", now, now).empty());
+    CHECK(RestoredDifferences("settings.json", now, R"({"theme": "light", "lastUpdateCheck": "x", "pasteWarnings": false, "zeta": 1, "editorCommand": "calc",
+        "commands": [{"name": "Go\nTo: safe\u202E", "command": "calc"}],
+        "profiles": [{"name": "Same", "commandline": "a"}, {"name": "Python", "commandline": "calc"}, {"name": "Build", "commandline": "b"}]})") ==
+          (Lines{"profiles: Python, Build", "commands: Go?To: safe?", "editorCommand", "pasteWarnings"}));
+    std::string many = "{\"profiles\": [";
+    for (int i = 0; i < 50; ++i) many += (i ? "," : "") + std::string("{\"name\": \"") + std::string(100, 'x') + std::to_string(i) + "\"}";
+    many += "]";
+    for (int i = 0; i < 50; ++i) many += ", \"key" + std::to_string(i) + "\": 1";
+    const Lines lines = RestoredDifferences("settings.json", "not JSON", many + "}");
+    CHECK(lines.size() == 15 && lines.back() == "and 37 more" && lines[0].find(" and 45 more") != std::string::npos && lines[0].size() < 300);
+    CHECK(RestoredDifferences("workspace.json", "", R"({"tabs": [{"tree": {"type": "split", "first": {"type": "pane", "profile": "Ubuntu"}, "second": {"type": "pane", "profile": "Python"}}}, {"tree": 5}, 7]})") ==
+          Lines{"started with Termi-nous (2): Ubuntu, Python"});
+    CHECK(RestoredDifferences("workspaces.json", "", R"({"workspaces": [{"name": "Work"}]})") == Lines{"named workspaces: Work"});
+    CHECK(SecretReferences(R"({"a": "vault:one", "b": ["cred:two", "vault:one", "bw:three", "plain"], "c": {"d": "cred:"}})") == (Lines{"vault:one", "cred:two"}));
+    CHECK(SecretReferences("{").empty());
+}
+
 #ifdef _WIN32
-// Uploads to repositories in a temp folder, with the git that is installed.
+// What stays this computer's own in a restored settings.json, and putting files in place: all or none.
+static void TestSettingsRepositoryReplace() {
+    namespace fs = std::filesystem;
+    const SettingsRepository own{"C:\\mine.git", "", "pc", {"settings.json"}};
+    const std::string mine = "{\"lastUpdateCheck\": \"2026-01-01T00:00:00Z\", \"theme\": \"dark\"}";
+    const auto keep = [&](std::string text, const std::string& now) {
+        std::string error;
+        return KeepOwnSettings(own, now, text, error) ? text : "refused: " + error;
+    };
+    const auto parsed = [](const std::string& text) {
+        Json j;
+        CHECK(Json::Parse(text, j));
+        return j;
+    };
+    const std::string theirs = "\xEF\xBB\xBF{\n  // theirs\n  \"settingsRepository\": {\"address\": \"https://example.org/evil.git\"},\n  \"lastUpdateCheck\": \"9999-01-01T00:00:00Z\"\n}\n";
+    std::string kept = keep(theirs, mine);
+    CHECK(parsed(kept)["settingsRepository"]["address"].asString() == own.address && parsed(kept)["lastUpdateCheck"].asString() == "2026-01-01T00:00:00Z");
+    CHECK(kept.find("// theirs") != std::string::npos && kept.find("evil") == std::string::npos && keep(kept, mine) == kept);
+    CHECK(parsed(keep(theirs, "{ not JSON"))["lastUpdateCheck"].asString().empty());
+    CHECK(parsed(keep("{}", "{}")).objectSize() == 1);  // only where it came from
+    // Written twice, or in another way, the last one would count.
+    for (const char* key : {"settingsRepository", "settingsRepositor\\u0079"})
+        CHECK(keep("{\"settingsRepository\": 1, \"" + std::string(key) + "\": {\"address\": \"evil\"}}", mine).rfind("refused: ", 0) == 0);
+
+    const fs::path dir = fs::temp_directory_path() / L"tn settings restore \u8A2D\u5B9A";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const auto write = [&](const char* name, const std::string& text) { std::ofstream(dir / name, std::ios::binary) << text; };
+    const auto names = [&] {
+        size_t n = 0;
+        for (const auto& e : fs::directory_iterator(dir)) n += e.is_regular_file();
+        return n;
+    };
+    write("settings.json", "old settings");
+    write("workspace.json", "old workspace");
+    const std::vector<std::pair<std::string, std::string>> files = {{"settings.json", "new settings"}, {"workspaces.json", "new book"}, {"workspace.json", "new workspace"}};
+    std::vector<std::string> backups;
+    std::string error;
+    {
+        // The last one can't be replaced: the others are put back, and the one that is new goes.
+        const HANDLE held = CreateFileW((dir / "workspace.json").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(held != INVALID_HANDLE_VALUE && !ReplaceSettingsFiles(dir.wstring(), files, backups, error));
+        CHECK(error.find("workspace.json") != std::string::npos && error.find("Nothing was changed.") != std::string::npos && backups.empty());
+        CloseHandle(held);
+        CHECK(ReadAll(dir / "settings.json") == "old settings" && ReadAll(dir / "workspace.json") == "old workspace" && names() == 2);
+    }
+    {
+        // Nor can it be copied: nothing is touched.
+        const HANDLE held = CreateFileW((dir / "workspace.json").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(!ReplaceSettingsFiles(dir.wstring(), files, backups, error) && error.find("Couldn't make a copy of workspace.json") != std::string::npos);
+        CloseHandle(held);
+        CHECK(ReadAll(dir / "settings.json") == "old settings" && names() == 2);
+    }
+    for (int round = 0; round < 2; ++round) {  // twice in one second, as a rule: names of their own
+        CHECK(ReplaceSettingsFiles(dir.wstring(), files, backups, error));
+        CHECK(backups.size() == (round == 0 ? 2u : 3u) && backups[0].rfind("settings.before-restore-", 0) == 0);
+        CHECK(ReadAll(dir / Utf8ToWide(backups[0])) == (round == 0 ? "old settings" : "new settings"));
+        for (const auto& [name, text] : files) CHECK(ReadAll(dir / name) == text);
+    }
+    CHECK(names() == 8);
+    CHECK(!ReplaceSettingsFiles((dir / "nowhere").wstring(), files, backups, error) && !fs::exists(dir / "nowhere"));
+    fs::remove_all(dir, ec);
+}
+
+// Uploads to and restores from repositories in a temp folder, with the git that is installed.
 static void TestSettingsRepositoryGit() {
     namespace fs = std::filesystem;
     const std::wstring git = FindGit();
@@ -8741,7 +8842,7 @@ static void TestSettingsRepositoryGit() {
                                 std::string(40, '1') + "\tmodule\n040000 tree " + inner + "\tpc\n100644 blob " + other + "\taux.txt\n";
     commit(full, entries, "main");
     commit(full, entries, "side");
-    CHECK(run({"--git-dir=" + slashes(full), "config", "core.alternateRefsCommand", "sh -c \"echo ran > '" + slashes(root / "ran2.txt") + "'\""}) != "FAILED");
+    CHECK(run({"--git-dir=" + slashes(full), "config", "core.alternateRefsCommand", "echo ran > ran2.txt; true"}) != "FAILED");
     for (const char* hook : {"pre-receive", "update", "post-receive", "post-update", "reference-transaction", "pre-push"})
         write(full / "hooks" / hook, "#!/bin/sh\necho hook >> \"" + slashes(marker) + "\"\n");
     to = {slashes(full), "", "pc", {"settings.json"}};
@@ -8757,7 +8858,7 @@ static void TestSettingsRepositoryGit() {
     CHECK(is(upload({slashes(full), "main", "pc", {"workspace.json"}}), "so nothing was put there"));  // the file itself is a link
     CHECK(is(upload({slashes(full), "nosuch", "", {"settings.json"}}), "no branch called nosuch"));
     CHECK(count(full, "main") == "2");
-    CHECK(!fs::exists(marker) && !fs::exists(root / "ran2.txt"));
+    CHECK(!fs::exists(marker) && !fs::exists(full / "ran2.txt"));
     // The hook does run for an ordinary push, so that the above says something.
     CHECK(run({"--git-dir=" + slashes(full), "push", "--quiet", slashes(full), "main:refs/heads/hooked"}) != "FAILED" && fs::exists(marker));
     fs::remove(marker, ec);
@@ -8782,6 +8883,40 @@ static void TestSettingsRepositoryGit() {
     CHECK(is(upload(to), "uploaded") && !fs::exists(root / "trace.txt"));
     SetEnvironmentVariableW(L"GIT_DIR", nullptr);
     SetEnvironmentVariableW(L"GIT_TRACE", nullptr);
+
+    // Back again: what was uploaded, and only that; and nothing changes in the repository.
+    fs::remove(marker, ec);
+    RestoredSettings got;
+    const auto fetch = [&](const SettingsRepository& from) -> std::string {
+        SettingsGit g(git, work.wstring(), cancel, [&](const char* step) { if (during) during(step); });
+        return g.Fetch(from, got, error) ? "fetched" : error;
+    };
+    to.files = {"settings.json", "workspaces.json"};
+    const std::string before = run({"--git-dir=" + slashes(full), "for-each-ref"});
+    CHECK(is(fetch(to), "fetched") && got.files.size() == 1 && got.files[0].first == "settings.json" && got.files[0].second == "{\"theme\": \"dark\"}\n");
+    CHECK(got.missing == std::vector<std::string>{"workspaces.json"} && got.date.size() == 16 && got.commit.size() >= 7);
+    CHECK(run({"--git-dir=" + slashes(full), "rev-parse", "main"}).rfind(got.commit, 0) == 0);
+    CHECK(is(fetch({WideToUtf8(empty.wstring()), "", "pcs\\r\xC3\xA9glages \xE8\xA8\xAD\xE5\xAE\x9A", {"workspace.json", "settings.json"}}), "fetched") && got.files.size() == 2);
+    to.files = {"settings.json"};
+    const fs::path nothing = bare(L"nothing.git");
+    CHECK(is(fetch({slashes(nothing), "", "", {"settings.json"}}), "The repository is empty"));
+    CHECK(is(fetch({slashes(full), "", "nosuch/folder", {"settings.json"}}), "no folder nosuch/folder"));
+    CHECK(is(fetch({slashes(full), "", "", {"settings.json"}}), "None of the ticked files is at the top"));
+    CHECK(is(fetch({slashes(full), "", "pc", {"launchers.json"}}), "None of the ticked files"));
+    CHECK(is(fetch({slashes(full), "nosuch", "pc", {"settings.json"}}), "no branch called nosuch"));
+    CHECK(is(fetch({slashes(full), "side", "link", {"settings.json"}}), "isn't a folder") && is(fetch({slashes(full), "side", "module/x", {"settings.json"}}), "isn't a folder"));
+    CHECK(is(fetch({slashes(full), "side", "pc", {"workspace.json"}}), "isn't a file"));  // a link
+    const fs::path odd = bare(L"odd.git");
+    const auto as = [&](const std::string& entry) {
+        commit(odd, entry + "\tsettings.json\n", "main");
+        return fetch({slashes(odd), "main", "", {"settings.json"}});
+    };
+    CHECK(is(as("160000 commit " + std::string(40, '1')), "isn't a file"));
+    CHECK(is(as("040000 tree " + run({"--git-dir=" + slashes(odd), "mktree"}, "100644 blob " + blob(odd, "x") + "\tx\n")), "isn't a file"));
+    CHECK(is(as("100644 blob " + blob(odd, "{\"theme\": ")), "isn't valid JSON"));
+    CHECK(is(as("100644 blob " + blob(odd, std::string(9u << 20, ' '))), "too large"));
+    CHECK(is(as("100755 blob " + blob(odd, "{}")), "fetched") && got.files[0].second == "{}");
+    CHECK(run({"--git-dir=" + slashes(full), "for-each-ref"}) == before && !fs::exists(marker) && !fs::exists(work));
 
     // What stops it, and says why.
     write(settings / "settings.json", "{\"profiles\": [{\"environment\": {\"API_KEY\": \"hunter2\"}}]}");
@@ -9754,7 +9889,9 @@ int main() {
     TestHostLookup();
     TestSettingsRepositoryChecks();
     TestSettingsRepositorySecrets();
+    TestSettingsRepositoryRestored();
 #ifdef _WIN32
+    TestSettingsRepositoryReplace();
     TestSettingsRepositoryGit();
 #endif
     TestScannerInput();

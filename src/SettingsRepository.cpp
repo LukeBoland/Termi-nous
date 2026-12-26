@@ -103,6 +103,8 @@ bool IsSecretName(const std::string& name, bool environment) {
     return false;
 }
 
+constexpr size_t kMostRestored = 8u << 20;
+
 // Reads the text itself rather than Json's result, which has no comments and only the last of two same names. Only for
 // text that Json::Parse takes: that bounds the depth, and what is checked here is little.
 class SecretFinder {
@@ -229,10 +231,10 @@ Json SettingsRepositoryToJson(const SettingsRepository& repository) {
 
 const std::vector<SettingsUploadFile>& SettingsUploadFiles() {
     static const std::vector<SettingsUploadFile> kFiles = {
-        {"settings.json", "settings, profiles and hosts", true},
-        {"launchers.json", "what PowerToys Run can open", true},
-        {"workspaces.json", "named workspaces", true},
-        {"workspace.json", "the open tabs and their folders", false},
+        {"settings.json", "settings, profiles and hosts", true, true},
+        {"launchers.json", "what PowerToys Run can open", true, false},
+        {"workspaces.json", "named workspaces", true, true},
+        {"workspace.json", "the open tabs and their folders", false, true},
     };
     return kFiles;
 }
@@ -342,6 +344,113 @@ std::string RedactGitOutput(const std::string& text) {
     return out;
 }
 
+std::string RestoredFileProblem(const std::string& name, const std::string& text) {
+    if (text.size() > kMostRestored) return name + " in the repository is too large (over 8 MB).";
+    std::string again;
+    bool valid = true;
+    for (char32_t c : DecodeUtf8(text)) {
+        valid = valid && c <= 0x10FFFF && !(c >= 0xD800 && c <= 0xDFFF);
+        AppendUtf8(again, c);
+    }
+    if (!valid || again != text) return name + " in the repository isn't text in UTF-8.";
+    Json json;
+    std::string error;
+    if (!Json::Parse(text, json, &error)) return name + " in the repository isn't valid JSON (" + error + ").";
+    const char* const list = name == "workspace.json" ? "tabs" : name == "workspaces.json" ? "workspaces" : nullptr;
+    if (!json.isObject() || (list && !json[list].isArray())) return name + " in the repository isn't what Termi-nous writes there.";
+    return {};
+}
+
+std::string RestoredName(const std::string& name) {
+    std::string out;
+    size_t n = 0;
+    for (char32_t c : DecodeUtf8(name)) {
+        if (++n > 40) return out + "...";
+        std::string one;
+        AppendUtf8(one, c);
+        out += HasControl(one) || HasInvisible(one) ? "?" : one;
+    }
+    return out;
+}
+
+std::vector<std::string> RestoredDifferences(const std::string& name, const std::string& now, const std::string& restored) {
+    Json before, after;
+    Json::Parse(now, before);
+    Json::Parse(restored, after);
+    const auto line = [&](const std::string& what, const std::vector<std::string>& names) {
+        std::string out = what;
+        for (size_t i = 0; i < names.size() && i < 5; ++i) out += (i ? ", " : ": ") + RestoredName(names[i]);
+        return names.size() > 5 ? out + " and " + std::to_string(names.size() - 5) + " more" : out;
+    };
+    // The entries of a list that aren't in the one here under their name.
+    const auto changed = [](const Json& old, const Json& list) {
+        std::vector<std::string> names;
+        for (size_t i = 0; list.isArray() && i < list.size(); ++i) {
+            const std::string entry = list.at(i)["name"].asString(), text = list.at(i).Dump(0);
+            bool same = entry.empty();
+            for (size_t k = 0; old.isArray() && k < old.size() && !same; ++k) same = old.at(k).Dump(0) == text;
+            if (!same) names.push_back(entry);
+        }
+        return names;
+    };
+    std::vector<std::string> out;
+    if (name == "workspace.json") {
+        std::vector<std::string> profiles;
+        const std::function<void(const Json&)> walk = [&](const Json& node) {
+            if (node["type"].asString("pane") == "split") {
+                walk(node["first"]);
+                walk(node["second"]);
+            } else if (node.isObject()) {
+                profiles.push_back(node["profile"].asString());
+            }
+        };
+        for (size_t i = 0; i < after["tabs"].size(); ++i) walk(after["tabs"].at(i)["tree"]);
+        if (!profiles.empty()) out.push_back(line("started with Termi-nous (" + std::to_string(profiles.size()) + ")", profiles));
+        return out;
+    }
+    if (name == "workspaces.json") {
+        const std::vector<std::string> names = changed(before["workspaces"], after["workspaces"]);
+        if (!names.empty()) out.push_back(line("named workspaces", names));
+        return out;
+    }
+    static const std::vector<std::string> kFirst = {"profiles", "defaults", "commands", "editorCommand", "connectionBooks", "hosts", "tunnels",
+                                                    "hostLookup", "defaultProfile"};
+    static const std::vector<std::string> kLooks = {
+        "fontFace", "fontSize", "scrollback", "padding", "cursorBlink", "theme", "iconPack", "iconPacks", "backdrop", "opacity",
+        "backgroundImageOpacity", "backgroundImageStretch", "copyOnSelect", "notifications", "tabBarAutoHide", "tabBarMonitor", "panelWidthPercent",
+        "panelHeightPercent", "sectionOrder", "hiddenSections", "schemes", "lastUpdateCheck", "settingsRepository"};
+    std::vector<std::string> keys = kFirst;
+    for (const Json* j : {&after, &before})
+        for (size_t i = 0; j->isObject() && i < j->objectSize(); ++i)
+            if (std::find(keys.begin(), keys.end(), j->keyAt(i)) == keys.end() &&
+                std::find(kLooks.begin(), kLooks.end(), j->keyAt(i)) == kLooks.end())
+                keys.push_back(j->keyAt(i));
+    for (const std::string& key : keys)
+        if (before[key].Dump(0) != after[key].Dump(0)) out.push_back(line(RestoredName(key), changed(before[key], after[key])));
+    constexpr size_t kMost = 14;
+    if (out.size() > kMost) {
+        const size_t more = out.size() - kMost;
+        out.resize(kMost);
+        out.push_back("and " + std::to_string(more) + " more");
+    }
+    return out;
+}
+
+std::vector<std::string> SecretReferences(const std::string& text) {
+    std::vector<std::string> found;
+    const std::function<void(const Json&)> walk = [&](const Json& j) {
+        CredentialRef reference;
+        const std::string value = j.asString();
+        if (ParseCredentialRef(value, reference) && reference.kind != CredentialRef::Manager &&
+            std::find(found.begin(), found.end(), value) == found.end())
+            found.push_back(value);
+        for (size_t i = 0; i < j.size(); ++i) walk(j.isObject() ? j.valueAt(i) : j.at(i));
+    };
+    Json json;
+    if (Json::Parse(text, json)) walk(json);
+    return found;
+}
+
 #ifdef _WIN32
 
 namespace {
@@ -401,6 +510,84 @@ std::wstring GitEnvironment(const std::wstring& work, bool local) {
 
 }  // namespace
 
+bool KeepOwnSettings(const SettingsRepository& own, const std::string& now, std::string& text, std::string& error) {
+    Json mine, theirs;
+    Json::Parse(now, mine);  // one that can't be read has nothing to keep
+    if (!Json::Parse(text, theirs, &error)) return false;
+    const std::pair<std::string, Json> kept[] = {{"settingsRepository", SettingsRepositoryToJson(own)},
+                                                 {"lastUpdateCheck", mine["lastUpdateCheck"].asString()}};
+    for (const auto& [key, value] : kept) {
+        const bool none = value.isString() && value.asString().empty();
+        if (theirs[key].Dump(0) == value.Dump(0) || (none && !theirs.has(key))) continue;
+        text = SetTopLevelJson(text, key, value);
+        if (Json::Parse(text, theirs, &error) && theirs[key].Dump(0) == value.Dump(0)) continue;
+        error = "settings.json in the repository has " + key + " in it twice, or in a way that can't be changed.";
+        return false;
+    }
+    return true;
+}
+
+bool ReplaceSettingsFiles(const std::wstring& folder, const std::vector<std::pair<std::string, std::string>>& files,
+                          std::vector<std::string>& backups, std::string& error) {
+    struct Item {
+        std::wstring path, temp, backup;  // no backup: there was no such file
+        bool replaced = false;
+    };
+    std::vector<Item> items;
+    backups.clear();
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    wchar_t stamp[64];
+    swprintf_s(stamp, L".before-restore-%04d-%02d-%02d-%02d%02d%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    const auto why = [](const std::string& what) { return what + ": " + WideToUtf8(LastErrorMessage()); };
+    const auto move = [](const std::wstring& from, const std::wstring& to) {
+        return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+    };
+    const auto undo = [&](const std::string& problem) {
+        bool whole = true;
+        for (const Item& i : items) {
+            DeleteFileW(i.temp.c_str());
+            if (i.replaced && i.backup.empty()) whole = DeleteFileW(i.path.c_str()) && whole;
+            else if (i.replaced) whole = CopyFileW(i.backup.c_str(), i.temp.c_str(), FALSE) && move(i.temp, i.path) && whole;
+        }
+        error = problem + "\n\n";
+        if (whole) {
+            for (const Item& i : items)
+                if (!i.backup.empty()) DeleteFileW(i.backup.c_str());
+            backups.clear();
+            error += "Nothing was changed.";
+        } else {
+            error += "Not every file could be put back as it was. The copies made before are in " + WideToUtf8(folder) + ":";
+            for (const std::string& b : backups) error += "\n- " + b;
+        }
+        return false;
+    };
+    for (const auto& [name, text] : files) {
+        const std::wstring wide = Utf8ToWide(name), path = folder + L"\\" + wide;
+        items.push_back({path, path + L".restore.tmp", {}});
+        if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND) {
+            const std::wstring base = wide.substr(0, wide.rfind(L'.')) + stamp;
+            std::wstring copy = base + L".json";
+            for (int n = 2; !CopyFileW(path.c_str(), (folder + L"\\" + copy).c_str(), TRUE); ++n) {
+                if (GetLastError() != ERROR_FILE_EXISTS || n > 99) return undo(why("Couldn't make a copy of " + name));
+                copy = base + L"-" + std::to_wstring(n) + L".json";
+            }
+            items.back().backup = folder + L"\\" + copy;
+            backups.push_back(WideToUtf8(copy));
+        }
+        std::ofstream out(fs::path(items.back().temp), std::ios::binary | std::ios::trunc);
+        if (!out.write(text.data(), static_cast<std::streamsize>(text.size())) || !out.flush()) {
+            out.close();
+            return undo("Couldn't write " + name + ". The disk may be full, or the folder read-only.");
+        }
+    }
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (!move(items[i].temp, items[i].path)) return undo(why("Couldn't replace " + files[i].first));
+        items[i].replaced = true;
+    }
+    return true;
+}
+
 std::wstring GitOnPath(const std::wstring& path, const std::wstring& currentFolder) {
     const auto plain = [](std::wstring folder) {
         std::replace(folder.begin(), folder.end(), L'/', L'\\');
@@ -454,7 +641,7 @@ std::wstring QuoteForCommandLine(const std::wstring& argument) {
 }
 
 SettingsGit::SettingsGit(std::wstring git, std::wstring work, const std::atomic<bool>& cancel,
-                               std::function<void(const char*)> step, std::chrono::milliseconds limit)
+                         std::function<void(const char*)> step, std::chrono::milliseconds limit)
     : git_(std::move(git)), work_(std::move(work)), cancel_(cancel), step_(std::move(step)), limit_(limit) {}
 
 SettingsGit::~SettingsGit() {
@@ -607,7 +794,8 @@ bool SettingsGit::Clone(bool withBranch, std::string& error) {
     return Git(arguments, {}, out, error);
 }
 
-bool SettingsGit::Prepare(const SettingsRepository& to, const std::wstring& folder, std::string& error) {
+// What an upload and a restore begin with: checks where it is, and finds the branch.
+bool SettingsGit::Open(const SettingsRepository& to, Remote& remote, std::string& error) {
     deadline_ = std::chrono::steady_clock::now() + limit_;
     to_ = to;
     for (std::string* text : {&to_.address, &to_.folder}) std::replace(text->begin(), text->end(), '\\', '/');
@@ -616,7 +804,33 @@ bool SettingsGit::Prepare(const SettingsRepository& to, const std::wstring& fold
             error = problem;
             return false;
         }
+    std::error_code ec;
+    fs::remove_all(work_, ec);
+    fs::create_directories(fs::path(work_) / "no-hooks", ec);
+    if (ec) {
+        error = "Couldn't make the folder " + WideToUtf8(work_) + ".";
+        return false;
+    }
+    step_("Asking the repository for its branches...");
+    if (!Look(remote, error)) return false;
+    if (!to_.branch.empty()) {
+        if (remote.empty || !remote.tip.empty()) return true;
+        error = "The repository has no branch called " + to_.branch + ". Make it there first, or leave the branch empty for the default one.";
+        return false;
+    }
+    if (remote.empty) {
+        // Only cloning tells what an empty repository's first branch is to be called.
+        std::string head;
+        if (!Clone(false, error) || !Line({"symbolic-ref", "HEAD"}, {}, head, error)) return false;
+        if (head.rfind("refs/heads/", 0) == 0) remote.defaultBranch = head.substr(11);
+    }
+    to_.branch = remote.defaultBranch;
+    if (!to_.branch.empty() && RepositoryBranchProblem(to_.branch).empty()) return true;
+    error = "The repository doesn't say which branch is its default. Enter the branch.";
+    return false;
+}
 
+bool SettingsGit::Prepare(const SettingsRepository& to, const std::wstring& folder, std::string& error) {
     step_("Looking for secrets in the files...");
     files_.clear();
     std::string secrets;
@@ -642,54 +856,97 @@ bool SettingsGit::Prepare(const SettingsRepository& to, const std::wstring& fold
                 "\n\nPut it in the Secret Vault (Secret Vault... in the command palette), and \"vault:<name>\" in its place.";
         return false;
     }
-
-    std::error_code ec;
-    fs::remove_all(work_, ec);
-    fs::create_directories(fs::path(work_) / "no-hooks", ec);
-    if (ec) {
-        error = "Couldn't make the folder " + WideToUtf8(work_) + ".";
-        return false;
-    }
-    step_("Asking the repository for its branches...");
     Remote remote;
-    if (!Look(remote, error)) return false;
-    if (!to_.branch.empty()) {
-        if (remote.empty || !remote.tip.empty()) return true;
-        error = "The repository has no branch called " + to_.branch + ". Make it there first, or leave the branch empty for the default one.";
+    return Open(to, remote, error);
+}
+
+bool SettingsGit::Fetch(const SettingsRepository& from, RestoredSettings& got, std::string& error) {
+    got = {};
+    error.clear();
+    Remote remote;
+    if (!Open(from, remote, error)) return false;
+    if (remote.empty) {
+        error = "The repository is empty, so there is nothing to restore.";
         return false;
     }
-    if (remote.empty) {
-        // Only cloning tells what an empty repository's first branch is to be called.
-        std::string head;
-        if (!Clone(false, error) || !Git({"--git-dir=repository", "symbolic-ref", "HEAD"}, {}, head, error)) return false;
-        while (!head.empty() && head.back() == '\n') head.pop_back();
-        if (head.rfind("refs/heads/", 0) == 0) remote.defaultBranch = head.substr(11);
+    step_("Fetching the branch...");
+    std::string tree, about;
+    if (!Clone(true, error) || !Line({"rev-parse", "--verify", "refs/heads/" + to_.branch + "^{tree}"}, {}, tree, error) ||
+        !Line({"rev-list", "--max-count=1", "--date=format-local:%Y-%m-%d %H:%M", "--format=%h%x09%cd", "refs/heads/" + to_.branch}, {}, about, error))
+        return false;
+    about = about.substr(about.find('\n') + 1);  // after "commit <id>"
+    got.commit = about.substr(0, about.find('\t'));
+    got.date = about.substr(got.commit.size() + (got.commit.size() < about.size()));
+
+    std::vector<Entry> entries;
+    const auto find = [&](const std::string& name) {
+        return std::find_if(entries.begin(), entries.end(), [&](const Entry& e) { return e.name == name; });
+    };
+    if (!List(tree, entries, error)) return false;
+    if (!to_.folder.empty())
+        for (const std::string& part : Split(to_.folder, '/')) {
+            const auto there = find(part);
+            if (there == entries.end() || there->type != "tree") {
+                error = there == entries.end() ? "The repository has no folder " + to_.folder + " on the branch " + to_.branch + "."
+                                               : part + " in the repository is a link or something else that isn't a folder.";
+                return false;
+            }
+            const std::string id = there->id;
+            if (!List(id, entries, error)) return false;
+        }
+    for (const SettingsUploadFile& f : SettingsUploadFiles()) {
+        if (!f.restored || std::find(from.files.begin(), from.files.end(), f.name) == from.files.end()) continue;
+        const auto there = find(f.name);
+        if (there == entries.end()) {
+            got.missing.push_back(f.name);
+            continue;
+        }
+        if (there->type != "blob" || there->mode == "120000") {
+            error = std::string(f.name) + " in the repository is a link or something else that isn't a file.";
+            return false;
+        }
+        std::string size, text;
+        if (!Line({"cat-file", "-s", there->id}, {}, size, error)) return false;
+        if (size.size() > 9 || std::stoul(size) > kMostRestored) error = RestoredFileProblem(f.name, std::string(kMostRestored + 1, ' '));
+        else if (!Git({"--git-dir=repository", "cat-file", "blob", there->id}, {}, text, error)) return false;
+        else error = RestoredFileProblem(f.name, text);
+        if (!error.empty()) return false;
+        got.files.emplace_back(f.name, std::move(text));
     }
-    to_.branch = remote.defaultBranch;
-    if (!to_.branch.empty() && RepositoryBranchProblem(to_.branch).empty()) return true;
-    error = "The repository doesn't say which branch is its default. Enter the branch.";
+    if (!got.files.empty()) return true;
+    error = "None of the ticked files is " + (to_.folder.empty() ? "at the top of the repository" : "in " + to_.folder + " in the repository") +
+            ", branch " + to_.branch + ".";
     return false;
+}
+
+// Runs git in the clone, without the line end after what it prints.
+bool SettingsGit::Line(std::vector<std::string> arguments, const std::string& input, std::string& output, std::string& error) {
+    arguments.insert(arguments.begin(), "--git-dir=repository");
+    if (!Git(arguments, input, output, error)) return false;
+    while (!output.empty() && output.back() == '\n') output.pop_back();
+    return true;
+}
+
+bool SettingsGit::List(const std::string& tree, std::vector<Entry>& entries, std::string& error) {
+    entries.clear();
+    std::string out;
+    if (!Git({"--git-dir=repository", "ls-tree", "-z", tree}, {}, out, error)) return false;
+    for (const std::string& line : Split(out, '\0')) {
+        if (line.empty()) continue;
+        const size_t a = line.find(' '), b = line.find(' ', a + 1), tab = line.find('\t');
+        if (a == std::string::npos || b == std::string::npos || tab == std::string::npos || !(a < b && b < tab)) {
+            error = "Couldn't read what is in the repository.";
+            return false;
+        }
+        entries.push_back({line.substr(0, a), line.substr(a + 1, b - a - 1), line.substr(b + 1, tab - b - 1), line.substr(tab + 1)});
+    }
+    return true;
 }
 
 // Makes the tree that is `tree` (nothing: an empty one) with the files put in, `depth` folders down.
 bool SettingsGit::PutFiles(const std::string& tree, size_t depth, std::string& newTree, std::string& error) {
-    struct Entry {
-        std::string mode, type, id, name;
-    };
     std::vector<Entry> entries;
-    std::string out;
-    if (!tree.empty()) {
-        if (!Git({"--git-dir=repository", "ls-tree", "-z", tree}, {}, out, error)) return false;
-        for (const std::string& line : Split(out, '\0')) {
-            const size_t a = line.find(' '), b = line.find(' ', a + 1), tab = line.find('\t');
-            if (line.empty()) continue;
-            if (a == std::string::npos || b == std::string::npos || tab == std::string::npos || !(a < b && b < tab)) {
-                error = "Couldn't read what is in the repository.";
-                return false;
-            }
-            entries.push_back({line.substr(0, a), line.substr(a + 1, b - a - 1), line.substr(b + 1, tab - b - 1), line.substr(tab + 1)});
-        }
-    }
+    if (!tree.empty() && !List(tree, entries, error)) return false;
     const std::vector<std::string> folders = to_.folder.empty() ? std::vector<std::string>() : Split(to_.folder, '/');
     // Puts one name in, in the place of an ordinary file or folder at most: a link could lead anywhere.
     const auto put = [&](const std::string& name, bool isFolder, const std::function<bool(const std::string&, std::string&)>& make) {
@@ -723,20 +980,15 @@ bool SettingsGit::PutFiles(const std::string& tree, size_t depth, std::string& n
     }
     std::string input;
     for (const Entry& e : entries) (input += e.mode + " " + e.type + " " + e.id + "\t" + e.name) += '\0';
-    if (!Git({"--git-dir=repository", "mktree", "-z", "--missing"}, input, newTree, error)) return false;
-    while (!newTree.empty() && newTree.back() == '\n') newTree.pop_back();
-    return true;
+    return Line({"mktree", "-z", "--missing"}, input, newTree, error);
 }
 
 bool SettingsGit::Upload(bool& changed, std::string& error) {
     deadline_ = std::chrono::steady_clock::now() + limit_;
     changed = false;
     const std::string branch = "refs/heads/" + to_.branch;
-    const auto line = [&](std::vector<std::string> arguments, const std::string& input, std::string& out) {
-        arguments.insert(arguments.begin(), "--git-dir=repository");
-        if (!Git(arguments, input, out, error)) return false;
-        while (!out.empty() && out.back() == '\n') out.pop_back();
-        return true;
+    const auto line = [&](const std::vector<std::string>& arguments, const std::string& input, std::string& out) {
+        return Line(arguments, input, out, error);
     };
     for (int tries = 0;; ++tries) {
         step_("Fetching the branch...");

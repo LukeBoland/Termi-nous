@@ -272,6 +272,7 @@ private:
     std::map<uint64_t, std::unique_ptr<HostClockWindow>> embeddedClocks_;
     std::vector<Profile> baseProfiles_;  // from settings and discovery, before plugins add theirs
     bool applyingPlugins_ = false;
+    bool keepWorkspaceFile_ = false;  // workspace.json was restored for the next start: not written over by this one
     std::vector<std::string> workspaceNames_;  // for the command palette, read as it opens
     std::map<std::string, KeyChord> baseKeybindings_;  // from settings, before plugins add their defaults
     RenderState renderState_;
