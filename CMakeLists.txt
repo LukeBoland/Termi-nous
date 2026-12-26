@@ -251,7 +251,8 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     # Plugins: DLLs in the "plugins" folder next to the program, built with it.
     function(terminous_plugin target output)
         terminous_help(${output} plugins/${output}/HELP.MD)
-        add_library(${target} SHARED ${ARGN})
+        configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/plugin.rc.in ${CMAKE_BINARY_DIR}/rc/${output}.rc @ONLY)
+        add_library(${target} SHARED ${ARGN} ${CMAKE_BINARY_DIR}/rc/${output}.rc)
         target_link_libraries(${target} PRIVATE terminous_core comctl32 comdlg32 shell32 ole32 user32 gdi32)
         set_target_properties(${target} PROPERTIES OUTPUT_NAME ${output}
                               RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/plugins)

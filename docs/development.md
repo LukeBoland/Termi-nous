@@ -119,6 +119,8 @@ cpack --config out/build/windows-x64-release/CPackConfig.cmake -G WIX -B out/pac
 | `tools/powertoys-run` | The PowerToys Run plugin (C#, .NET 10): reading `launchers.json`, searching it, and starting Termi-nous with `--profile` or `--workspace`; `install.py` builds and installs it |
 | `src/Help.h`, `src/HelpWindow.cpp`, `HELP.MD` | The Help button on errors, the window it opens, and Termi-nous' own help file (each plugin's is `plugins/<id>/HELP.MD`) |
 | `tools/wiki.py` | Writes the GitHub wiki from `docs` and the help files, which are what to edit. `.github/workflows/wiki.yml` runs it, and updates the wiki, when they change on `main` |
+| `.github/workflows/build.yml` | The build on GitHub: builds, tests and packages every push to `main`, pull request and version tag |
+| `src/plugin.rc.in` | The version information of each plugin's DLL |
 | `tests/core_tests.cpp` | Unit tests |
 | `tests/robustness_tests.cpp`, `tests/fuzz_targets.h` | Every input parser given edge cases and seeded mutations, with heap checks (and libFuzzer's entry, `tests/fuzz_main.cpp`) |
 | `tests/plugin_contract_tests.cpp`, `tests/probe_plugin.cpp` | The plugin API on both sides: null pointers, guarded buffers, leaks, sessions closed under load, and a self-test with deliberate faults |
