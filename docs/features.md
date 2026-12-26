@@ -9,7 +9,7 @@
 - **Workspace restore:** your tabs, splits and directories come back when you start again.
 - **[Shortcuts you can change](keyboard-shortcuts.md)**, with a check for conflicts.
 - **Unified Settings & About screen:** scrollable vertical navigation rail with 24×24 icons uniting General, searchable Shortcuts, Plugins, About (GNU GPLv3 link, copyright and third-party licenses), and every loaded plugin's own settings tab.
-- **Updates** from the GitHub releases: *Check for Updates...* shows what changed, then downloads the installer, checks its SHA-256 and installs it, Termi-nous closing while it runs and starting again afterwards. It also looks when it starts, at most once a day, and says *Click here to update* when there is one. See [Updates](using.md#updates).
+- **Updates** from the GitHub releases: *Check for Updates...* shows what changed, then downloads the installer, checks its SHA-256 and installs it, Termi-nous closing while it runs and starting again afterwards. It also looks once a day by itself, and says *Click here to update* when there is one. See [Updates](using.md#updates).
 
 ## Shells and programs
 

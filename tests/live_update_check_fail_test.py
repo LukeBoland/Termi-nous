@@ -3,7 +3,7 @@
 # connections out refused, removed afterwards (needs an elevated terminal, and the firewall on).
 #   - asked for (Check for Updates... in the palette): a banner says why, no dialog, and the check isn't recorded
 #     (lastUpdateCheck unchanged);
-#   - the check at start: nothing shown, and not recorded either, so the next start tries again.
+#   - the check at start: nothing shown, and not recorded either, so it is tried again an hour later or at the next start.
 # The other failures (a project with no releases, an address that isn't HTTPS) are unit-tested (core_tests).
 #
 #   python tests\live_update_check_fail_test.py

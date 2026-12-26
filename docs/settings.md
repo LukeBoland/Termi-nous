@@ -52,7 +52,7 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `shellIntegration` | `true` | Mark prompts, commands and the folder in PowerShell and Command Prompt ([what for](using.md#shell-integration-and-folding-output)) |
 | `pasteWarnings` | `true` | Warn before risky pastes |
 | `clipboardHistory` | `true` | Remember what is copied, until exit |
-| `checkForUpdates` | `true` | Ask GitHub for a newer release when Termi-nous starts, at most once a day, and offer it (see [Updates](using.md#updates)). Also *Check for updates when Termi-nous starts* on the General page of Settings |
+| `checkForUpdates` | `true` | Ask GitHub for a newer release once a day, and offer it (see [Updates](using.md#updates)). Also *Check for updates once a day* on the General page of Settings |
 | `lastUpdateCheck` | | When updates were last looked for, in UTC (`"2026-12-12T22:30:00Z"`). Written by Termi-nous; remove it to have the next start look again |
 | `restoreSession` | `true` | Bring back tabs on start |
 | `notifications` | `true` | Tell you when a session ends in the background |

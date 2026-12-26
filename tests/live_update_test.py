@@ -7,7 +7,8 @@
 #     opening the offer, and "lastUpdateCheck" written to settings.json (no notification: "notifications" is off);
 #   - Settings' General page: the box ticked, when updates were last looked for, and unticking it saving
 #     "checkForUpdates": false;
-#   - no check at start when the last was an hour ago, nor when "checkForUpdates" is false.
+#   - no check at start when the last was an hour ago, nor when "checkForUpdates" is false;
+#   - left open: the hourly look (its timer is posted, not waited for) checks once a day has passed, and not before.
 #
 # It asks GitHub's API a few times (unauthenticated: 60 an hour from one address).
 #
@@ -123,6 +124,27 @@ def main():
                   settings={'checkForUpdates': False, 'notifications': False, 'lastUpdateCheck': ''}) as t:
             time.sleep(13)
             t.check(settings_now(t).get('lastUpdateCheck') == '', 'no check when "checkForUpdates" is false')
+        failures += t.failures
+
+        # 6. Left open while the day since the last check runs out, 40 s from here. With TN_LIVE_TICK, for a build whose
+        #    hourly look comes every few seconds, that is waited for instead of posted.
+        due = time.time() + 40
+        last = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(due - 24 * 60 * 60))
+        with Live(tabs=[pane('Command Prompt')], start_wait=4,
+                  settings={'checkForUpdates': True, 'notifications': False, 'lastUpdateCheck': last}) as t:
+            def look():
+                if not os.environ.get('TN_LIVE_TICK'):
+                    user32.PostMessageW(t.hwnd, 0x0113, 4, 0)  # WM_TIMER, kTimerUpdateCheck
+
+            time.sleep(12)
+            look()
+            time.sleep(3)
+            t.check(time.time() < due and settings_now(t).get('lastUpdateCheck') == last, 'left open: no check before the day has passed')
+            time.sleep(max(0.0, due + 2 - time.time()))
+            look()
+            t.check(wait_until(lambda: settings_now(t).get('lastUpdateCheck') != last, 25), 'left open: a check once it has',
+                    settings_now(t).get('lastUpdateCheck'))
+            t.shot('update-left-open')
         failures += t.failures
     finally:
         os.environ.pop('TN_UPDATE_AS_VERSION', None)

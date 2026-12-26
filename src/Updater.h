@@ -50,7 +50,7 @@ std::string NotesSummary(const std::string& markdown, size_t maxChars);
 // Whether text is 64 hex digits.
 bool IsSha256Hex(const std::string& text);
 
-// The automatic check, at start, at most once a day. When the last one was made is kept in settings.json as
+// The automatic check, at start and while running, at most once a day. When the last one was made is kept in settings.json as
 // "lastUpdateCheck", in UTC: "2026-12-12T22:30:00Z".
 inline constexpr long long kCheckIntervalSeconds = 24 * 60 * 60;
 std::string FormatCheckTime(std::time_t when);

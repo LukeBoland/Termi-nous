@@ -155,8 +155,8 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const La
 
     SetTimer(hwnd_, kTimerTabBar, 16, nullptr);
     SetTimer(hwnd_, kTimerCursorBlink, 530, nullptr);
-    // Whether a newer version is out: just after starting, if "checkForUpdates" allows and the last check was a day or
-    // more ago ("lastUpdateCheck").
+    // Whether a newer version is out: just after starting and then hourly, if "checkForUpdates" allows and the last
+    // check was a day or more ago ("lastUpdateCheck").
     SetTimer(hwnd_, kTimerUpdateCheck, kFirstUpdateCheckMs, nullptr);
 
     // Plugins, from the folder next to the program, before the sessions that may need their profiles come back.
@@ -443,7 +443,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                 bannerAction_ = nullptr;
                 InvalidateRect(hwnd_, nullptr, FALSE);
             } else if (wParam == kTimerUpdateCheck) {
-                KillTimer(hwnd_, kTimerUpdateCheck);  // once, at start
+                SetTimer(hwnd_, kTimerUpdateCheck, kNextUpdateCheckMs, nullptr);
                 if (settings_.checkForUpdates && update::CheckDue(settings_.lastUpdateCheck, std::time(nullptr)))
                     CheckForUpdates(false);
             }

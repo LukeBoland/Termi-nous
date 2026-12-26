@@ -585,7 +585,7 @@ void SettingsDialog::OnInit() {
                 WS_TABSTOP | BS_AUTOCHECKBOX, 8, 154, 308, 11);
     general.Add(kButton, L"Add \"Open in Termi-nous\" to &Explorer's menu for folders", kIdExplorerMenu,
                 WS_TABSTOP | BS_AUTOCHECKBOX, 8, 168, 308, 11);
-    general.Add(kButton, L"&Check for updates when Termi-nous starts (at most once a day)", kIdCheckUpdates,
+    general.Add(kButton, L"&Check for updates once a day", kIdCheckUpdates,
                 WS_TABSTOP | BS_AUTOCHECKBOX, 8, 182, 308, 11);
     general.Add(kButton, L"Show on", kNoId, BS_GROUPBOX, 8, 200, 310, 58);
     general.Add(kButton, L"The monitor with the &focused window", kIdFocused,

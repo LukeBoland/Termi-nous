@@ -204,11 +204,12 @@ private:
     std::function<void()> toastAction_;  // what a click on the last notification does, until it goes
     void HandleFileDrop(HDROP hDrop);
     // Updates from the GitHub releases (AppUpdate.cpp). `asked`: by the user, who is told the outcome whatever it
-    // is; otherwise (the check at start) only a newer version is told of: "Click here to update".
+    // is; otherwise (the check once a day) only a newer version is told of: "Click here to update".
     static constexpr UINT kFirstUpdateCheckMs = 10 * 1000;  // after starting, so as not to slow it
+    static constexpr UINT kNextUpdateCheckMs = 60 * 60 * 1000;  // then whether a day has passed, or a check that failed is to be tried again
     void CheckForUpdates(bool asked);
     void RecordUpdateCheck();  // "lastUpdateCheck" in settings.json
-    update::Release updateFound_;  // what the check at start found, for its banner and notification
+    update::Release updateFound_;  // what the check once a day found, for its banner and notification
     void OnUpdateMessage(WPARAM what, LPARAM result);
     void OfferUpdate(const update::Release& release);
     void DownloadUpdate(const update::Release& release);
