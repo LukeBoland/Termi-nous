@@ -216,8 +216,10 @@ void ReadServices(bool tell) {
 
 void ShowServicesChanged() {
     if (!g_window) return;
-    for (size_t i = 0; i < g_found.size(); ++i)
-        ListView_SetItemText(Item(kIdHosts), static_cast<int>(i), 2, const_cast<wchar_t*>(PortsText(g_found[i].ports).c_str()));
+    for (size_t i = 0; i < g_found.size(); ++i) {
+        const std::wstring ports = PortsText(g_found[i].ports);  // the macro is several statements: a temporary would be gone
+        ListView_SetItemText(Item(kIdHosts), static_cast<int>(i), 2, const_cast<wchar_t*>(ports.c_str()));
+    }
     FillChoices();
 }
 
