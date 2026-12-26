@@ -614,6 +614,23 @@ std::string LowerName(std::string s) {
 
 }  // namespace
 
+std::unique_ptr<SplitNode> BuildPaneTree(const Json& saved, const std::function<std::shared_ptr<PaneSession>(const Json&)>& makePane) {
+    if (!saved.isObject()) return nullptr;
+    auto node = std::make_unique<SplitNode>();
+    if (saved["type"].asString("pane") == "split") {
+        node->axis = saved["axis"].asString() == "vertical" ? SplitAxis::Vertical : SplitAxis::Horizontal;
+        node->ratio = std::clamp(static_cast<float>(saved["ratio"].asNumber(0.5)), 0.1f, 0.9f);
+        node->first = BuildPaneTree(saved["first"], makePane);
+        node->second = BuildPaneTree(saved["second"], makePane);
+        if (node->first && node->second) return node;
+        // Half of it is missing, as in a file edited by hand: the other half takes its place.
+        if (node->first) return std::move(node->first);
+        if (node->second) return std::move(node->second);
+    }
+    node->pane = makePane(saved);
+    return node->pane ? std::move(node) : nullptr;
+}
+
 std::string CleanWorkspaceName(const std::string& name) {
     size_t start = name.find_first_not_of(" \t");
     if (start == std::string::npos) return {};

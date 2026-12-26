@@ -181,6 +181,8 @@ constexpr const char* kCompareKind = "diff";
 
 // Serialize/deserialize workspace layout to JSON for session persistence.
 Json SerializeTab(const Tab& tab);
+// The panes of a saved tab's "tree", each made by `makePane` from what was saved of it. Null if there are none.
+std::unique_ptr<SplitNode> BuildPaneTree(const Json& saved, const std::function<std::shared_ptr<PaneSession>(const Json&)>& makePane);
 Json SerializeWorkspace(const std::vector<std::unique_ptr<Tab>>& tabs, size_t activeTab);
 
 // Named workspaces, a saved set of sessions each (workspaces.json: {"workspaces": [{"name", "tabs", "activeTab"}]}),

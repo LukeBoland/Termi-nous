@@ -138,7 +138,7 @@ private:
     void ChooseBackgroundImage();
     void ExportColorScheme();
     void ImportColorSchemes();
-    std::unique_ptr<SplitNode> DeserializeNode(const Json& j, PaneSession** firstPaneOut);
+    std::shared_ptr<PaneSession> RestorePane(const Json& saved);
     void ApplyWindowBackdrop();
     void ToggleFullscreen();
     void EnsureTrayIcon();

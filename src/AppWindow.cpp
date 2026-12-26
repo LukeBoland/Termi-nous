@@ -2779,27 +2779,13 @@ void AppWindow::SaveWorkspaceState() const {
     if (out) out << root.Dump(2);
 }
 
-std::unique_ptr<SplitNode> AppWindow::DeserializeNode(const Json& j, PaneSession** firstPaneOut) {
-    if (!j.isObject()) return nullptr;
-    std::string type = j["type"].asString("pane");
-    if (type == "split") {
-        auto node = std::make_unique<SplitNode>();
-        node->axis = j["axis"].asString() == "vertical" ? SplitAxis::Vertical : SplitAxis::Horizontal;
-        node->ratio = std::clamp(static_cast<float>(j["ratio"].asNumber(0.5)), 0.1f, 0.9f);
-        node->first = DeserializeNode(j["first"], firstPaneOut);
-        node->second = DeserializeNode(j["second"], firstPaneOut);
-        if (node->first && node->second) return node;
-    }
+std::shared_ptr<PaneSession> AppWindow::RestorePane(const Json& j) {
     const Profile* prof = settings_.FindProfile(j["profile"].asString());
     if (!prof) prof = &settings_.DefaultProfile();
     Profile restored = *prof;
     // A saved "port" is what earlier versions kept for a serial session.
     if (restored.chooseVariant) restored.variant = j["variant"].asString(j["port"].asString());
-    auto pane = CreatePaneSession(restored, j["cwd"].asString());
-    auto leaf = std::make_unique<SplitNode>();
-    leaf->pane = pane;
-    if (firstPaneOut && !*firstPaneOut) *firstPaneOut = pane.get();
-    return leaf;
+    return CreatePaneSession(restored, j["cwd"].asString());
 }
 
 std::string AppWindow::SavedWorkspaceMonitor() {
@@ -2828,9 +2814,11 @@ size_t AppWindow::AddTabsFromLayout(const Json& root) {
     const size_t first = tabs_.size();
     for (size_t i = 0; i < arr.size(); ++i) {
         const Json& tj = arr.at(i);
-        PaneSession* firstPane = nullptr;
-        auto tree = DeserializeNode(tj["tree"], &firstPane);
-        if (!tree || !firstPane) continue;
+        auto tree = BuildPaneTree(tj["tree"], [this](const Json& saved) { return RestorePane(saved); });
+        std::vector<PaneSession*> panes;
+        CollectPanes(tree.get(), panes);
+        if (panes.empty()) continue;
+        PaneSession* firstPane = panes.front();
         auto tab = std::make_unique<Tab>();
         tab->id = nextTabId_++;
         tab->title = tj["title"].asString();
