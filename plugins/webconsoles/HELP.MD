@@ -59,6 +59,7 @@ It isn't a general browser: there is no address bar.
 | The name wasn't found | Check the spelling, or use the device's IP address. |
 | The certificate isn't trusted | If it is your own device, tick *Accept this server's certificate* for it. |
 | No page opens at all | The Microsoft Edge WebView2 Runtime (64-bit) is missing. Install it from Microsoft. |
+| The web page stopped | Microsoft Edge WebView2, which shows the pages, ended unexpectedly. Click *Reload* to open the page again. |
 | Signing in to a second account signs out the first | All the pages share one set of sign-ins. Open one of them in your own browser. |
 
 *Open Error Log* in the command palette shows the reasons for recent failures, with their times.

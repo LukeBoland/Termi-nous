@@ -20,7 +20,8 @@ import time
 from ctypes import wintypes
 
 from ftp_client_test import make_certificate, start_server
-from live_harness import CTRL, KEYEVENTF_KEYUP, SHIFT, VK_RETURN, Live, _key, _send, fill_file_box, pane, save_png, user32
+from live_dialogs import pick_folder
+from live_harness import CTRL, SHIFT, VK_RETURN, Live, fill_file_box, pane, save_png, user32
 
 VK_P, VK_HOME, VK_DOWN = 0x50, 0x24, 0x28
 WM_SETTEXT, WM_GETTEXT, WM_CLOSE, WM_KEYDOWN, WM_CHAR, BM_CLICK = 0x000C, 0x000D, 0x0010, 0x0100, 0x0102, 0x00F5
@@ -68,39 +69,6 @@ def wait_until(condition, seconds=8.0):
             return value
         time.sleep(0.2)
     return condition()
-
-
-def pick_folder(title, path):
-    """Windows' folder box: the path typed as fill_file_box does, which goes into that folder, then Enter again to
-    choose it, the box checked to be in front before each key. True once it has closed."""
-    box = wait_until(lambda: user32.FindWindowW('#32770', title), 8.0)
-    if not box:
-        return False
-    time.sleep(0.8)
-    if user32.GetForegroundWindow() != box:
-        user32.SetForegroundWindow(box)
-        time.sleep(0.5)
-
-    def key(inputs):
-        if user32.GetForegroundWindow() != box:
-            user32.PostMessageW(box, 0x0111, 2, 0)
-            raise SystemExit('The folder box is not in front: stopping before typing.')
-        _send(inputs)
-        time.sleep(0.01)
-
-    enter = [_key(VK_RETURN), _key(VK_RETURN, 0, KEYEVENTF_KEYUP)]
-    key([_key(0x11), _key(0x41), _key(0x41, 0, KEYEVENTF_KEYUP), _key(0x11, 0, KEYEVENTF_KEYUP)])  # Ctrl+A
-    for ch in path:
-        key([_key(0, ord(ch), 0x0004), _key(0, ord(ch), 0x0004 | KEYEVENTF_KEYUP)])  # KEYEVENTF_UNICODE
-    time.sleep(0.3)
-    key(enter)
-    if wait_until(lambda: not user32.FindWindowW('#32770', title), 1.5):
-        return True
-    key(enter)  # in the folder now: choose it
-    if wait_until(lambda: not user32.FindWindowW('#32770', title), 5.0):
-        return True
-    user32.PostMessageW(box, 0x0111, 2, 0)
-    return False
 
 
 def print_window(hwnd):

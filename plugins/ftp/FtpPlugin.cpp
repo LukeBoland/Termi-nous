@@ -199,6 +199,9 @@ void SetStatus(const std::string& text) {
 }
 
 // Why something failed, in the error log too, unless the user stopped it.
+// Some reasons end in a full stop, and some don't.
+std::string Sentence(const std::string& s) { return s.empty() || s.back() == '.' ? s : s + "."; }
+
 void LogFailure(const std::string& doing, const std::string& why) {
     if (!g_cancel) LogError(doing, why);
 }
@@ -539,7 +542,7 @@ void Download() {
                                " downloaded to " + WideToUtf8(folder) +
                                (skipped ? " (" + std::to_string(skipped) + " links left out)" : "");
             if (!ok) LogFailure("Downloading to " + WideToUtf8(folder), error);
-            SetStatus(ok ? text : error + ". " + text);
+            SetStatus(ok ? text : Sentence(error) + " " + text);
         });
     });
 }
@@ -585,7 +588,7 @@ void Upload(const std::vector<std::wstring>& paths) {
                                (folders ? " and " + std::to_string(folders) + (folders == 1 ? " folder" : " folders") : "") +
                                " uploaded" + (skipped ? " (" + std::to_string(skipped) + " links and others left out)" : "");
             if (!ok) LogFailure("Uploading to " + to, error);
-            Open(to, ok ? text : error + ". " + text);
+            Open(to, ok ? text : Sentence(error) + " " + text);
         });
     });
 }

@@ -6,7 +6,7 @@ import os
 import time
 from ctypes import wintypes
 
-from live_harness import save_png, screenshot_rect, user32
+from live_harness import KEYEVENTF_KEYUP, VK_RETURN, _key, _send, save_png, screenshot_rect, user32
 
 kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
 kernel32.OpenProcess.restype = wintypes.HANDLE
@@ -182,6 +182,39 @@ def show_page(dialog, title):
 def close_dialog(dialog):
     user32.SendMessageW(dialog, WM_COMMAND, IDCANCEL, 0)
     return bool(wait_until(lambda: not user32.IsWindow(dialog), 4))
+
+
+def pick_folder(title, path):
+    """Windows' folder box: the path typed as fill_file_box does, which goes into that folder, then Enter again to
+    choose it, the box checked to be in front before each key. True once it has closed."""
+    box = wait_until(lambda: user32.FindWindowW('#32770', title), 8.0)
+    if not box:
+        return False
+    time.sleep(0.8)
+    if user32.GetForegroundWindow() != box:
+        user32.SetForegroundWindow(box)
+        time.sleep(0.5)
+
+    def key(inputs):
+        if user32.GetForegroundWindow() != box:
+            user32.PostMessageW(box, 0x0111, 2, 0)
+            raise SystemExit('The folder box is not in front: stopping before typing.')
+        _send(inputs)
+        time.sleep(0.01)
+
+    enter = [_key(VK_RETURN), _key(VK_RETURN, 0, KEYEVENTF_KEYUP)]
+    key([_key(0x11), _key(0x41), _key(0x41, 0, KEYEVENTF_KEYUP), _key(0x11, 0, KEYEVENTF_KEYUP)])  # Ctrl+A
+    for ch in path:
+        key([_key(0, ord(ch), 0x0004), _key(0, ord(ch), 0x0004 | KEYEVENTF_KEYUP)])  # KEYEVENTF_UNICODE
+    time.sleep(0.3)
+    key(enter)
+    if wait_until(lambda: not user32.FindWindowW('#32770', title), 1.5):
+        return True
+    key(enter)  # in the folder now: choose it
+    if wait_until(lambda: not user32.FindWindowW('#32770', title), 5.0):
+        return True
+    user32.PostMessageW(box, 0x0111, 2, 0)
+    return False
 
 
 def message_boxes(pid, title='Termi-nous'):

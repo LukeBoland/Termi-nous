@@ -361,6 +361,7 @@ endif()
 # plugin, with null pointers, guarded buffers, and loading and unloading over and over.
 if(TARGET Termi-nous)
     add_library(probe_plugin SHARED tests/probe_plugin.cpp)
+    target_link_libraries(probe_plugin PRIVATE terminous_core comctl32 shell32 ole32 user32)
     set_target_properties(probe_plugin PROPERTIES OUTPUT_NAME probe RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test_plugins)
     add_executable(plugin_contract_tests tests/plugin_contract_tests.cpp src/Plugins.cpp)
     target_link_libraries(plugin_contract_tests PRIVATE terminous_core comctl32 user32 advapi32 ole32 shell32 ws2_32)

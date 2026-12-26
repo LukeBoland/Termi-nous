@@ -14,6 +14,7 @@
 //   refover   SaveSecret writes one byte past the ref buffer it is given
 //   throw-load  Load throws
 //   throw     everything but Load throws
+//   dialog    a dialog of its own, whose Do It button throws (for live_errors_test.py)
 //
 // TN_PROBE_TAB, read on each GetSettingsTab call, chooses what the settings tab holds, so that the host side's
 // handling of it (PluginManager::GetSettingsTab) can be checked:
@@ -29,6 +30,9 @@
 #include <stdexcept>
 
 #include "../include/TermiNousPlugin.h"
+#include "../plugins/PluginKit.h"
+#include "DialogKit.h"
+#include "GuardedProc.h"
 
 namespace {
 
@@ -43,14 +47,30 @@ void ThrowIfAsked() {
 
 LRESULT CALLBACK ProbeWindowProc(HWND w, UINT m, WPARAM wp, LPARAM lp) { return DefWindowProcW(w, m, wp, lp); }
 
+INT_PTR CALLBACK ThrowingDialogProc(HWND dialog, UINT m, WPARAM wp, LPARAM) {
+    if (m != WM_COMMAND) return FALSE;
+    if (LOWORD(wp) == IDOK) throw std::runtime_error("probe broke");
+    if (LOWORD(wp) == IDCANCEL) EndDialog(dialog, 0);
+    return TRUE;
+}
+
+void CALLBACK ShowThrowingDialog(HWND, UINT, UINT_PTR timer, DWORD) {
+    KillTimer(nullptr, timer);
+    tn::TemplateBuilder t(L"Probe Dialog", WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE, 0, 0, 120, 50);
+    t.Add(tn::kButton, L"Do It", IDOK, BS_DEFPUSHBUTTON | WS_TABSTOP, 10, 20, 50, 14);
+    DialogBoxIndirectParamW(tn::plugin::Module(), t.get(), tn::plugin::MainWindow(), tn::GuardedDialogProc<ThrowingDialogProc>, 0);
+}
+
 int Load(const TnHostApi* host, char*, size_t) {
     g_host = host;
+    tn::plugin::Host() = host;
     if (!GetEnvironmentVariableA("TN_PROBE_FAULT", g_fault, sizeof(g_fault))) g_fault[0] = '\0';
     if (Fault("throw-load")) throw std::runtime_error("probe broke");
     if (Fault("leak")) {
         volatile char* lost = new char[100];
         lost[0] = 1;
     }
+    if (Fault("dialog")) SetTimer(nullptr, 0, 500, ShowThrowingDialog);
     if (Fault("handle")) (void)CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (Fault("window")) {
         WNDCLASSW wc{};
@@ -94,6 +114,7 @@ void RunCommand(const char* id) {
 void Unload() {
     ThrowIfAsked();
     g_host = nullptr;
+    tn::plugin::Host() = nullptr;
 }
 
 // Copies `text` into `out` (of `size` bytes), cut short to fit, always ending in a NUL; nothing if there's no room.

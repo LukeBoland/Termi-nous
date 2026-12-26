@@ -285,6 +285,16 @@ struct ICoreWebView2NavigationCompletedEventHandler : IUnknown {
 constexpr GUID kIidNavigationCompletedHandler = {
     0xd33a35bf, 0x1c49, 0x4f98, {0x93, 0xab, 0x00, 0x6e, 0x05, 0x33, 0xfe, 0x1c}};
 
+struct ICoreWebView2ProcessFailedEventArgs : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE get_ProcessFailedKind(int* kind) = 0;
+};
+struct ICoreWebView2ProcessFailedEventHandler : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2* sender, ICoreWebView2ProcessFailedEventArgs* args) = 0;
+};
+constexpr GUID kIidProcessFailedHandler = {
+    0x79e0aea4, 0x990b, 0x42d9, {0xaa, 0x1d, 0x0f, 0xcc, 0x2e, 0x5b, 0xc7, 0xf1}};
+constexpr UINT kMsgWebViewGone = WM_APP + 1;
+
 // What a COREWEBVIEW2_WEB_ERROR_STATUS means; null for one that isn't a failure to reach the page.
 const char* NavigationProblem(int status) {
     switch (status) {
@@ -690,6 +700,17 @@ void WebConsoleView::WatchNavigation() {
     int64_t token = 0;  // the handler does nothing once `alive_` is off
     wv_->webview->add_NavigationCompleted(handler, &token);
     handler->Release();
+    auto* failed = new Callback<ICoreWebView2ProcessFailedEventHandler, ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs*>(
+        kIidProcessFailedHandler, alive_, [this](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* args) {
+            int kind = -1;
+            if (!args || FAILED(args->get_ProcessFailedKind(&kind))) return;
+            // 0: all of WebView2, let go of once this call from it is over. 1: the page, for which it shows a page of its
+            // own. The rest it starts again by itself.
+            if (kind == 0) PostMessageW(hwnd_, kMsgWebViewGone, 0, 0);
+            else if (kind == 1) LogError("Web console " + page_.name, "the page's process ended unexpectedly");
+        });
+    wv_->webview->add_ProcessFailed(failed, &token);
+    failed->Release();
 }
 
 void WebConsoleView::FetchFavicon() {
@@ -859,6 +880,12 @@ LRESULT WebConsoleView::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
                 case IDHELP: OpenHelp(kHelpTrouble); return 0;
             }
             break;
+        case kMsgWebViewGone:
+            wv_->ReleaseAll();
+            webViewReady_ = false;
+            ShowWindow(hostPanel_, SW_HIDE);
+            WebViewFailed("The web page stopped: Microsoft Edge WebView2 ended unexpectedly. Click Reload to open it again.");
+            return 0;
         case WM_ERASEBKGND:
             return 1;
         case WM_PAINT: {

@@ -275,7 +275,8 @@ std::vector<std::string> TunnelManager::Poll() {
             }
             if (ended) {
                 Kill(e);
-                const std::string why = e.lastError.empty() ? "The connection closed." : e.lastError;
+                std::string why = e.lastError.empty() ? "The connection closed." : e.lastError;
+                if (why.back() != '.') why += '.';  // ssh's own words end without
                 e.message = why;
                 if (e.fatal) {
                     e.state = TunnelState::Failed;

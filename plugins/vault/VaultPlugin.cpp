@@ -404,6 +404,7 @@ Listing ListManagers(const Tools& t, std::vector<KeePassDb>& kpOpen) {
             for (Entry& e : ParseKeePassCsv(out, db.path)) r.entries.push_back(e);
         } else {
             r.kpFailed.push_back(db.path);
+            LogError("The KeePass database " + FileName(db.path), "it didn't open");  // which one, as RunTool can't say
             r.problems.push_back(FileName(db.path) + (IsYubiKeySlot(db.options.yubikey)
                                                           ? " didn't open. Is the password right, and the YubiKey in?"
                                                           : " didn't open. Is the password right?"));

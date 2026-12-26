@@ -503,7 +503,7 @@ void RdpControl::OnEvent(long dispid, DISPPARAMS* params) {
                 SysFreeString(text);
                 client->Release();
             }
-            if (!ending_ && !ordinary) LogError("Remote Desktop to " + connection_.host, why + " (reason " + std::to_string(reason) + ")");
+            if (!ending_ && !ordinary) LogError("Remote Desktop to " + connection_.host + ":" + std::to_string(connection_.port), why + " (reason " + std::to_string(reason) + ")");
             std::string shown;  // Remote Desktop's own words run over lines that end in "\n" alone
             for (const char c : why) {
                 if (c == '\n' && (shown.empty() || shown.back() != '\r')) shown += '\r';
@@ -515,7 +515,7 @@ void RdpControl::OnEvent(long dispid, DISPPARAMS* params) {
             break;
         }
         case kOnFatalError:
-            LogError("Remote Desktop to " + connection_.host, "it had an error it couldn't recover from");
+            LogError("Remote Desktop to " + connection_.host + ":" + std::to_string(connection_.port), "it had an error it couldn't recover from");
             status_("Remote Desktop had an error it couldn't recover from."); break;
         default: break;
     }
