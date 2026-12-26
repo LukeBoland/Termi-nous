@@ -964,7 +964,10 @@ void ListSecrets(void* context, void (*add)(void*, const char*, const char*)) {
         const std::string label = e.title + (e.user.empty() ? "" : " (" + e.user + ")") + "   - " + WideToUtf8(SourceName(e));
         add(context, ref.c_str(), label.c_str());
     }
-    for (const std::string& p : r.problems) plugin::HelpBanner(p, 6000, kHelpTrouble);
+    // A box, not a banner: the window choosing a password is up, and the banner would be out of reach behind it.
+    std::string problems;
+    for (const std::string& p : r.problems) problems += (problems.empty() ? "" : "\n\n") + p;
+    if (!problems.empty()) ErrorBox(owner, Utf8ToWide(problems), kHelpTrouble);
 }
 
 int ReadSecret(const char* refText, const char* purposeText, void* ownerWindow, void* context,

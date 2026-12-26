@@ -504,6 +504,12 @@ void RdpControl::OnEvent(long dispid, DISPPARAMS* params) {
                 client->Release();
             }
             if (!ending_ && !ordinary) LogError("Remote Desktop to " + connection_.host, why + " (reason " + std::to_string(reason) + ")");
+            std::string shown;  // Remote Desktop's own words run over lines that end in "\n" alone
+            for (const char c : why) {
+                if (c == '\n' && (shown.empty() || shown.back() != '\r')) shown += '\r';
+                shown += c;
+            }
+            why = shown;
             if (!ending_) status_(why.empty() ? "Disconnected." : "Disconnected: " + why);
             PostMessageW(hwnd_, kMsgEnded, static_cast<WPARAM>(ordinary ? 0 : reason), 0);
             break;
