@@ -84,6 +84,13 @@ int CompareVersions(const std::string& a, const std::string& b) {
     return 0;
 }
 
+bool Is32BitExe(const unsigned char* head, size_t size) {
+    if (!head || size < 64 || head[0] != 'M' || head[1] != 'Z') return false;
+    const uint32_t pe = head[60] | (head[61] << 8) | (head[62] << 16) | (static_cast<uint32_t>(head[63]) << 24);
+    if (pe > size - 6 || head[pe] != 'P' || head[pe + 1] != 'E') return false;
+    return (head[pe + 4] | (head[pe + 5] << 8)) == 0x014C;
+}
+
 std::string VersionIn(const std::string& text) {
     for (size_t i = 0; i < text.size(); ++i) {
         if (!IsDigit(text[i]) || (i > 0 && (IsDigit(text[i - 1]) || text[i - 1] == '.'))) continue;
