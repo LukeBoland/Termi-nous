@@ -8,23 +8,50 @@
 #   docker stop tn-popout-vnc tn-popout-rdp       (afterwards)
 #
 # For each: the connection ends at the server, the window goes, Termi-nous goes on with the tab still there, and the
-# host can be opened again. Nobody signs in: Remote Desktop stays at xrdp's own sign-in screen.
+# host can be opened again. With "rdp", nobody signs in: it stays at xrdp's own sign-in screen. With "signed-in", the
+# container's "ubuntu" user gets a random password for the run, saved in Windows Credential Manager under a throw-away
+# name (deleted afterwards), and the remote session has to go on after the window closes, and be the same one when the
+# host is opened again.
 #
-#   python tests\live_popped_out_remote_test.py [vnc] [rdp]     (both by default)
+#   python tests\live_popped_out_remote_test.py [vnc] [rdp] [signed-in]     (all by default)
+import ctypes
+import secrets
 import subprocess
 import sys
 import time
 
 from live_dialogs import children, class_of, click_button, dialogs_of, wait_until
 from live_harness import CTRL, DEFAULT_EXE, SHIFT, Live, pane, user32
-from live_editors_test import palette
+from live_editors_test import CREDENTIAL, advapi32, palette
 
 HOSTS = {
     'vnc': ('vncHosts', 'TermiNousVncSession', 'tn-popout-vnc', 5900, {'name': 'popout vnc', 'host': '127.0.0.1', 'port': 35901}),
     'rdp': ('rdpHosts', 'TermiNousRdpSession', 'tn-popout-rdp', 3389,
             {'name': 'popout rdp', 'host': '127.0.0.1', 'port': 33891, 'user': 'ubuntu', 'nla': False}),
 }
+TARGET = 'TermiNousLivePopout-' + secrets.token_hex(4)
+HOSTS['signed-in'] = HOSTS['rdp'][:4] + (dict(HOSTS['rdp'][4], passwordFrom='cred:' + TARGET),)
 VK_W = 0x57
+
+
+def in_container(command, given=None):
+    return subprocess.run(['docker', 'exec', '-i', 'tn-popout-rdp', 'sh', '-c', command], input=given, capture_output=True,
+                          timeout=30, check=False).stdout.decode().split()
+
+
+def desktop():
+    """The remote session's X server and session, by their process ids: none until somebody has signed in."""
+    return in_container('pgrep -u ubuntu "Xorg|xfce4-session"')
+
+
+def save_password():
+    password = secrets.token_urlsafe(18)
+    in_container('chpasswd', ('ubuntu:%s\n' % password).encode())
+    blob = ctypes.create_string_buffer(password.encode('utf-16-le'), 2 * len(password))
+    entry = CREDENTIAL(Type=1, TargetName=TARGET, CredentialBlobSize=2 * len(password), CredentialBlob=ctypes.cast(blob, ctypes.c_void_p),
+                       Persist=1, UserName='ubuntu')
+    if not advapi32.CredWriteW(ctypes.byref(entry), 0):
+        raise SystemExit('CredWrite failed (%d)' % ctypes.get_last_error())
 
 
 def connections(container, port):
@@ -46,16 +73,20 @@ def run(kind):
 
         def connect(what):
             subprocess.run([DEFAULT_EXE, '--profile', host['name']], timeout=15, check=False)
-            if kind == 'rdp':  # the certificate, which is xrdp's own
+            if kind != 'vnc':  # the certificate, which is xrdp's own
                 for box, _, _ in wait_until(questions, 15.0) or []:
                     click_button(box, 'Yes')
                     wait_until(lambda b=box: not user32.IsWindow(b), 5.0)
             ok = wait_until(lambda: screen() and connections(container, port) == 1, 20.0, 0.5)
             t.check(bool(ok), kind + what, '%d connections' % connections(container, port))
+            if kind == 'signed-in':
+                t.check(wait_until(lambda: len(desktop()) >= 2, 40.0, 1.0), 'and signs in', repr(desktop()))
+                time.sleep(3.0)  # its desktop is drawn
             time.sleep(3.0)
             t.give_back_foreground()
             return screen()
 
+        session = None
         for again in (False, True):
             window = connect(' connects' + (' again' if again else ''))
             if not window:
@@ -65,6 +96,10 @@ def run(kind):
                 return t.failures
             time.sleep(1.0)
             t.shot('popout-' + kind, whole_monitor=True)
+            if kind == 'signed-in':
+                if again:
+                    t.check(desktop() == session, 'it is the same remote session', repr((session, desktop())))
+                session = desktop()
             user32.PostMessageW(window, 0x0112, 0xF060, 0)  # WM_SYSCOMMAND, SC_CLOSE: its X
             t.check(wait_until(lambda: connections(container, port) == 0, 15.0, 0.5), 'closing it ends the connection',
                     '%d left' % connections(container, port))
@@ -72,6 +107,8 @@ def run(kind):
             time.sleep(1.5)
             t.check(t.proc.poll() is None and not [d for d in dialogs_of(t.proc.pid)], 'Termi-nous goes on, without a question left',
                     repr((t.proc.poll(), dialogs_of(t.proc.pid))))
+            if kind == 'signed-in':
+                t.check(session and desktop() == session, 'the remote session goes on without it', repr((session, desktop())))
             t.give_back_foreground()
             t.shot('popout-%s-closed' % kind, whole_monitor=True)
         # Both sessions' tabs are there still, and the Command Prompt's: the third closed is the last.
@@ -92,5 +129,12 @@ if __name__ == '__main__':
     failures = 0
     for part in sys.argv[1:] or list(HOSTS):
         print('--- ' + part, flush=True)
-        failures += run(part)
+        try:
+            if part == 'signed-in':
+                save_password()
+            failures += run(part)
+        finally:
+            if part == 'signed-in':
+                advapi32.CredDeleteW(ctypes.c_wchar_p(TARGET), 1, 0)
+                in_container('pkill -KILL -u ubuntu')
     sys.exit(1 if failures else 0)
