@@ -57,6 +57,7 @@ private:
     void FocusNextPane();
     void SwapActivePaneNext();
     void ResizeAllPanesToLayout();
+    void ForgetLayout();
 
     // Detached standalone windows (tabs and panes torn out into resizable top-level windows and merged back).
     DetachedHost MakeDetachedHost();

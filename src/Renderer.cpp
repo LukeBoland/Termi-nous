@@ -197,7 +197,10 @@ bool Renderer::EnsureDeviceResources() {
             rt_.GetAddressOf())))
         return false;
     rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
-    rt_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), brush_.GetAddressOf());
+    if (FAILED(rt_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), brush_.GetAddressOf()))) {
+        DiscardDeviceResources();
+        return false;
+    }
     return true;
 }
 
@@ -463,6 +466,7 @@ void Renderer::Render(RenderState& state) {
 
     if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
         DiscardDeviceResources();
+        InvalidateRect(hwnd_, nullptr, FALSE);  // nothing was shown: drawn again, with a new one
     }
 }
 
@@ -666,7 +670,10 @@ void Renderer::RenderBar(const RenderState& state) {
         DrawTabBar(state);
         if (state.overlay == OverlayMode::SectionMenu) DrawSectionMenu(state);
     }
-    if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) DiscardDeviceResources();
+    if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
+        DiscardDeviceResources();
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
 }
 
 void Renderer::DrawTabBar(const RenderState& state) {

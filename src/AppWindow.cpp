@@ -260,6 +260,8 @@ int AppWindow::MessageLoop() {
             DispatchMessageW(&msg);
         });
     }
+    // Only now: closed with a plugin's box open, the window goes while that plugin's code is still waiting for the box.
+    plugins_.reset();
     return static_cast<int>(msg.wParam);
 }
 
@@ -677,9 +679,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                 closingWindows.clear();
                 closingTabs.clear();
             }
-            // After the sessions, some of which are plugins' own.
-            plugins_.reset();
-            SetPluginSessionFactory(nullptr);
+            SetPluginSessionFactory(nullptr);  // the plugins themselves go once the message loop has ended
             PostQuitMessage(0);
             return 0;
     }
@@ -787,8 +787,17 @@ void AppWindow::CreateElevatedTab(ElevatedShell shell, const std::string& target
     CreateNewTab(profile);
 }
 
+// Before panes or dividers go or move: until the next paint the mouse would still find them where they were drawn, and a
+// drag of one, or a selection in one, ends.
+void AppWindow::ForgetLayout() {
+    renderState_.paneLayouts.clear();
+    renderState_.dividerHits.clear();
+    if (GetCapture() == hwnd_) ReleaseCapture();  // WM_CAPTURECHANGED
+}
+
 void AppWindow::CloseTab(size_t index) {
     if (index >= tabs_.size()) return;
+    ForgetLayout();
     const std::string section = tabs_[index]->section;
     // Out of the list before it goes, as closing it can send this window messages that walk tabs_.
     std::unique_ptr<Tab> closingTab = std::move(tabs_[index]);
@@ -830,6 +839,7 @@ void AppWindow::CloseActivePane() {
         CloseTab(activeTab_);
         return;
     }
+    ForgetLayout();
     PaneSession* closing = tab->activePane;
     if (tab->zoomedPane == closing) tab->zoomedPane = nullptr;
     // Out of the tree, and no longer the active pane, before it goes: closing it can send this window messages.
@@ -848,7 +858,11 @@ void AppWindow::SplitActivePane(SplitAxis axis, const Profile* profileOverride) 
     if (!tab || !tab->activePane) return;
     const Profile& prof = profileOverride ? *profileOverride : tab->activePane->profile();
     std::string cwd = tab->activePane->terminal().workingDirectory();
+    const uint64_t from = tab->activePane->id();
     auto newPane = CreatePaneSession(prof, cwd);
+    // A plugin's session may have asked for a password, and the pane been closed or left meanwhile.
+    tab = ActiveTab();
+    if (!tab || !tab->activePane || tab->activePane->id() != from) return;
     if (SplitPaneNode(tab->root.get(), tab->activePane, axis, newPane)) {
         tab->zoomedPane = nullptr;
         tab->activePane = newPane.get();
@@ -924,6 +938,7 @@ void AppWindow::DetachActiveTab() {
             return;
         }
     }
+    ForgetLayout();
     std::unique_ptr<Tab> extracted = DetachTabAt(tabs_, activeTab_, activeTab_);
     if (!extracted) return;
     auto win = std::make_unique<DetachedWindow>();
@@ -954,6 +969,7 @@ void AppWindow::DetachActivePane() {
         DetachActiveTab();
         return;
     }
+    ForgetLayout();
     std::unique_ptr<Tab> extracted = DetachPaneToTab(*tab, tab->activePane, nextTabId_++);
     if (!extracted) return;
     auto win = std::make_unique<DetachedWindow>();
@@ -981,6 +997,7 @@ void AppWindow::ReattachWindow(DetachedWindow* win, bool asPane) {
 
     if (asPane && tab->root && tab->root->isLeaf() && ActiveTab()) {
         std::shared_ptr<PaneSession> pane = std::move(tab->root->pane);
+        ForgetLayout();
         MergePaneIntoTab(*ActiveTab(), std::move(pane), SplitAxis::Horizontal);
         ResizeAllPanesToLayout();
         SummonPanel();
@@ -3035,7 +3052,8 @@ void AppWindow::ChooseBackgroundImage() {
 
 void AppWindow::ExportColorScheme() {
     const PaneSession* pane = ActivePane();
-    const ColorScheme& scheme = settings_.SchemeFor(pane ? pane->profile() : settings_.DefaultProfile());
+    // A copy: the settings can be read again while the file box is open.
+    const ColorScheme scheme = settings_.SchemeFor(pane ? pane->profile() : settings_.DefaultProfile());
     std::wstring name = Utf8ToWide(scheme.name);
     for (wchar_t& c : name)
         if (wcschr(L"<>:\"/\\|?*", c) || c < 32) c = L'_';
@@ -3141,6 +3159,7 @@ void AppWindow::ToggleFullscreen() {
 
 void AppWindow::SwitchToTab(size_t index) {
     if (index >= tabs_.size()) return;
+    ForgetLayout();
     activeTab_ = index;
     tabs_[index]->lastUsed = ++useCounter_;
     if (ActivePane()) ActivePane()->ClearAlerts();

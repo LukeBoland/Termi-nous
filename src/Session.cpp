@@ -94,6 +94,7 @@ public:
         HANDLE inRead = INVALID_HANDLE_VALUE, outWrite = INVALID_HANDLE_VALUE;
         if (!CreatePipe(&inRead, &inWrite_, &sa, 0) || !CreatePipe(&outRead_, &outWrite, &sa, 0)) {
             if (errorOut) *errorOut = "CreatePipe failed: " + WideToUtf8(LastErrorMessage());
+            if (inRead != INVALID_HANDLE_VALUE) CloseHandle(inRead);
             return false;
         }
         SetHandleInformation(inWrite_, HANDLE_FLAG_INHERIT, 0);
