@@ -156,4 +156,4 @@ With `checkForUpdates` on (the default; *Check for updates when Termi-nous start
 - **Serial sessions** haven't been tested with real hardware.
 - **SSH passwords** are asked for by the OpenSSH client. Key passphrases have been tested, in SSH tabs and through the password box for tunnels and the sidebar; password logins themselves haven't.
 
-Test: [a broken link](settings.md#no-such-heading).
+Test: [a broken link](settings.md#icon-packs).
