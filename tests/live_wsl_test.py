@@ -5,6 +5,8 @@
 #          apt's progress bar shows. Ubuntu's own ssh service is disabled and stopped after (installing turns it on).
 #   menu   the "Windows" rows of the WSL, SSH, Serial and RDP menus open WSL Settings, Optional Features, Device
 #          Manager and Remote Desktop's settings (each closed again).
+#   install  with the WSL profiles hidden, the WSL menu offers to install WSL. The row is only looked at (in the
+#          screenshot), never chosen: that would run wsl --install.
 #   tools  vim (editing, a resize while it shows, quitting), the C++ tools building and running a program, and
 #          Termi-nous's SSH and Telnet tabs connecting to servers in Ubuntu: sshd on 127.0.0.1:2222 taking a
 #          throwaway key and a small telnet server on 127.0.0.1:2323 (wsl_test_servers.sh), run for the test and stopped.
@@ -26,7 +28,7 @@ from live_harness import (CTRL, CTRL_ALT, DEFAULT_EXE, HERE, VK_0, VK_DOWN, VK_E
                           VK_OEM_PLUS, VK_RETURN, VK_TAB, WM_CLOSE, Live, pane, user32)
 
 parser = argparse.ArgumentParser()
-parser.add_argument('phases', nargs='*', default=['apt', 'menu', 'tools'], choices=['apt', 'menu', 'tools'])
+parser.add_argument('phases', nargs='*', default=['apt', 'menu', 'tools'], choices=['apt', 'menu', 'install', 'tools'])
 parser.add_argument('--exe', default=DEFAULT_EXE)
 parser.add_argument('--distro', default='Ubuntu')
 parser.add_argument('--monitor', default=r'\\.\DISPLAY1')
@@ -208,6 +210,25 @@ def phase_menu():
     finish(t)
 
 
+def phase_install():
+    def settings(s):
+        hidden = [{'name': n + ' (WSL)', 'hidden': True} for n in distros()]
+        return {'sectionOrder': ['WSL'], 'hiddenSections': [], 'tabSwitchFKeys': True, 'tabSwitchModifier': 'ctrl+alt',
+                'profiles': hidden}
+
+    with Live(tabs=[pane('Command Prompt')], exe=args.exe, monitor=args.monitor, start_wait=3, settings=settings) as t:
+        t.press(VK_F1, CTRL_ALT, 1.0)
+        t.shot('wsl-menu-install', whole_monitor=True)
+        t.press(VK_ESCAPE, to=t.bar())
+        print('look at wsl-menu-install: no distributions, Install WSL..., then the Windows row')
+    finish(t)
+
+
+def distros():
+    out = subprocess.run(['wsl.exe', '--list', '--quiet'], capture_output=True, timeout=30).stdout.decode('utf-16-le')
+    return [n.strip() for n in out.splitlines() if n.strip()]
+
+
 # --- vim, the C++ tools, SSH and telnet ----------------------------------------------------------------------------
 def phase_tools():
     rc, user = wsl('whoami')
@@ -357,6 +378,8 @@ if 'apt' in args.phases:
     ok = phase_apt() and ok
 if 'menu' in args.phases:
     phase_menu()
+if 'install' in args.phases:
+    phase_install()
 if 'tools' in args.phases:
     phase_tools()
 print('all phases: %d failed' % failures)

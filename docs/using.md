@@ -114,6 +114,12 @@ Before relying on this, know that:
 - Your PowerShell profile and `~/.bashrc` run with administrator rights, as in any elevated shell.
 - Broadcast input also types into administrator panes in the same tab.
 
+## Installing WSL
+
+When no WSL distribution is found, the *WSL* section's menu has *Install WSL...*. After Windows asks for administrator approval, it runs `wsl --install` in a window of its own, which installs WSL and, normally, Ubuntu. That window stays open, because Windows may ask you to restart the PC. Then choose *Reload settings.json* in the command palette, or restart Termi-nous, and the distribution is listed.
+
+On older versions of Windows that don't have that command, use *Turn on WSL in Windows Features...* below it.
+
 ## Command line
 
 `Termi-nous.exe --dir <folder>` opens a new session in that folder, and `--profile <name>` one of that profile (both may be given). `--workspace <name>` opens the sessions of a [named workspace](#named-workspaces). If Termi-nous is running already, the new sessions open there. Explorer's *Open in Termi-nous* uses `--dir`, and the Jump List (right-click Termi-nous pinned to the taskbar or Start) offers a new session of each of the first ten profiles with `--profile`, then the first five named workspaces.

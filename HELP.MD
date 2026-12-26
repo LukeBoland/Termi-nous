@@ -42,6 +42,7 @@ Comments and a comma after the last item are fine. After editing the file, choos
 | What you see | What to do |
 |---|---|
 | The program can't be found | Check `commandline` in the profile: the full path, in quotation marks if it has spaces. |
+| *Windows couldn't start installing WSL* | Run `wsl --install` yourself in an administrator terminal, and read what it says. |
 | The folder can't be used | Check `startingDirectory`. The folder may have been renamed, or its drive may not be connected. |
 | *The ... plugin isn't loaded* | Tick it under *Settings > Plugins*. |
 | A detached window can't be opened | Close some windows and try again. The session stays in the panel. |

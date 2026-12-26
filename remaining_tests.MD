@@ -10,6 +10,7 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 
 ## Needs something not on the test machine
 
+- [ ] **Install WSL...** in the WSL menu: choosing it on a PC without WSL (the approval prompt, declining it, installing, and the distribution listed after *Reload settings.json*). Here the row was only looked at, with the WSL profiles hidden, and its command line run with `--version` instead.
 - [ ] **1Password** in the Password Managers plugin: listing logins through `op`, the app's unlock prompt, and typing a password. Needs the 1Password CLI with the app's CLI integration.
 - [ ] **Bitwarden** in the Password Managers plugin: a locked vault, *Unlock...* with the master password, listing, typing a password, and *Lock the Password Managers Again*. Needs the Bitwarden CLI, logged in.
 - [ ] **A KeePassXC database with a YubiKey** in the Password Managers plugin (`"yubikey": "2"`, with and without a master password): *Unlock...*, the status asking for a touch, the entries listed, and a password typed (a second touch). Needs a YubiKey set up for challenge-response and a database protected with it.

@@ -1688,6 +1688,13 @@ void AppWindow::RebuildOverlayItems() {
         }
         // Windows' own settings for what the section runs on. Plugins add theirs, as SSH does, among their rows.
         if (section.name == "WSL") {
+            if (empty) {
+                OverlayItem install;
+                install.label = "Install WSL...";
+                install.badge = "Administrator";
+                install.actionId = "installWsl";
+                renderState_.overlayItems.push_back(std::move(install));
+            }
             OverlayItem item;
             const std::wstring app = WslSettingsApp();
             item.label = !app.empty() ? "WSL Settings..." : empty ? "Turn on WSL in Windows Features..." : "";
@@ -1829,7 +1836,8 @@ void AppWindow::ActivateOverlaySelection() {
     const std::string queryTyped = renderState_.overlayQuery;  // CloseOverlay clears it
     CloseOverlay();
     const bool opensDialog =
-        chosen.actionId == "pluginItem" || chosen.actionId == "act:plugins" || chosen.actionId == "windowsSettings";
+        chosen.actionId == "pluginItem" || chosen.actionId == "act:plugins" || chosen.actionId == "windowsSettings" ||
+        chosen.actionId == "installWsl";
     const bool asksPort = chosen.actionId == "newProfileTab" && chosen.indexPayload >= 0 &&
                           chosen.indexPayload < static_cast<int>(settings_.profiles.size()) &&
                           settings_.profiles[static_cast<size_t>(chosen.indexPayload)].chooseVariant;
@@ -1868,6 +1876,16 @@ void AppWindow::ActivateOverlaySelection() {
         const auto opened = reinterpret_cast<INT_PTR>(
             ShellExecuteW(hwnd_, L"open", Utf8ToWide(chosen.detail).c_str(), nullptr, nullptr, SW_SHOWNORMAL));
         if (opened <= 32) ShowErrorBanner("Windows couldn't open " + chosen.detail, 5000, HelpAt{"Opening files, folders and links"});
+    } else if (chosen.actionId == "installWsl") {
+        // In a window that stays open, for what it says about restarting. Full paths, as it runs as administrator.
+        wchar_t system[MAX_PATH] = L"";
+        GetSystemDirectoryW(system, MAX_PATH);
+        const auto opened = reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd_, L"runas", (std::wstring(system) + L"\\cmd.exe").c_str(),
+                                                                    L"/k %SystemRoot%\\System32\\wsl.exe --install",
+                                                                    nullptr, SW_SHOWNORMAL));
+        if (opened > 32) ShowStatusBanner("When WSL is installed, reload settings.json or restart Termi-nous to see it here", 8000);
+        else if (GetLastError() == ERROR_CANCELLED) ShowStatusBanner("Administrator approval was declined", 4000);
+        else ShowErrorBanner("Windows couldn't start installing WSL", 5000, HelpAt{"Sessions that don't start"});
     } else if (chosen.actionId == "newElevatedTab") {
         CreateElevatedTab(static_cast<ElevatedShell>(chosen.indexPayload), chosen.detail);
     } else if (chosen.actionId == "newProfileTab") {

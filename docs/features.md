@@ -13,7 +13,7 @@
 
 ## Shells and programs
 
-- **Shells:** Command Prompt, every installed WSL distribution, and every version of PowerShell are found automatically. See [PowerShell versions](using.md#powershell-versions).
+- **Shells:** Command Prompt, every installed WSL distribution, and every version of PowerShell are found automatically. See [PowerShell versions](using.md#powershell-versions). Without a distribution, *Install WSL...* [installs one](using.md#installing-wsl).
 - **[Git Bash](plugins/gitbash.md)** (plugin), found where Git for Windows puts it.
 - **Administrator shells** next to ordinary ones, clearly marked.
 - **[Containers](plugins/containers.md)** (plugin): a shell in any running Docker or Podman container, from the Containers tab. It uses bash if the container has it, and sh if not. The tab's menu also has, as things stand: *Start Docker* when the engine isn't running (through `docker desktop start`, or by opening Docker Desktop when its CLI can't; Podman's machine through `podman machine start`), *Stop Docker* when it is (asking first when containers are running, as they stop too), and for each container *Stop* while it runs or *Start* when it doesn't, with its status beside it. The list is fetched again when you open the menu, and after starting the engine the tab keeps looking until it answers, showing *Starting Docker...* meanwhile. When starting or stopping the engine fails, the banner gives the engine's own error and its exit code (for example *Stopping Podman didn't work: podman-machine-default: VM does not exist (code 125)*).
