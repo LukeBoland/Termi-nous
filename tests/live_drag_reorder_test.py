@@ -95,7 +95,8 @@ def main():
             if bars:
                 bar = bars[0]
                 scale = (user32.GetDpiForWindow(bar) or 96) / 96.0
-                drag(bar, int(28 * scale), int(18 * scale), int(210 * scale), int(18 * scale), steps=10)
+                # Within those two tabs also when there are so many that the bar begins with an arrow to scroll them.
+                drag(bar, int(100 * scale), int(18 * scale), int(300 * scale), int(18 * scale), steps=10)
                 time.sleep(0.5)
                 order = read_section_order()
                 ps_idx = order.index('PowerShell') if 'PowerShell' in order else -1

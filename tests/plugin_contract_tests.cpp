@@ -499,7 +499,9 @@ void TestPlugin(const std::filesystem::path& dll) {
                      std::to_string(diff.lSizes[_NORMAL_BLOCK]) + " bytes) left allocated after loading and unloading");
     if (grew) _CrtMemDumpAllObjectsSince(&heapBefore);
 #endif
-    const Holdings after = Now();
+    Holdings after = Now();
+    // Threads that Windows made for the plugin (COM, WebView2) take a moment to end.
+    for (int i = 0; i < 20 && after.threads > before.threads; ++i) after = Now();
     // Windows of Windows' own (text services, COM's) may stay once the thread has used them: what counts is growth.
     Check(after.windows <= settled.windows, name + ": windows grew over the later rounds (" +
                                                 NewWindowClasses(windowsBefore, Windows()) + ")");
