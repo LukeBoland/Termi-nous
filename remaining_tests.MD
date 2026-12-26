@@ -30,7 +30,8 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **PowerShell as a .NET tool or from Scoop**, as administrator (neither is installed), including Scoop in a folder set by `SCOOP`, and when the administrator is another account (the helper then looks in that account's folders and won't find it).
 
 - [ ] **Remote Desktop with a Windows computer:** Windows' sign-in before connecting (NLA: the password box, and the password saved), the administrative session, a Remote Desktop Gateway, full screen from the popped-out window, zooming a pane, and a computer that can't be reached. Tested with xrdp only, as Windows Home can't be connected to.
-- [ ] **The Network Scanner on a real network:** the 256 addresses of a home or office network, names from its router, computers that answer only a ping, and the range suggested on a VPN or with several adapters. Needs the user's go-ahead to scan that network. The request for a web page against real devices (old TLS versions, slow web servers, one that wants a client certificate). Tested live only on 127.0.0.x.
+- [ ] **The Network Scanner on a real network, the rest:** a scan of a home network with the usual ports works (2026-12-26). Left: the range suggested on a VPN or with several adapters, and the request for a web page against real devices (old TLS versions, slow web servers, one that wants a client certificate); the usual ports are all in the list, so none was asked. Needs the user's go-ahead for each scan.
+- [ ] **Network Scanner misses devices that answer neither a ping nor a port** (seen on a real network: two that Windows' neighbour table had as reachable). Reading that table (`GetIpNetTable2`) after the scan would list them.
 
 ## Can be done here
 - [ ] **OmniRoute in WSL:** the Windows install passes live (see progress.MD); an OmniRoute installed in a WSL distribution is untried (none is installed in WSL here).
