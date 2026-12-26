@@ -1109,6 +1109,29 @@ void RunCommand(const char* id) {
 
 void ShowSettings(void*) { Show(); }
 
+// "connect" with a site's name, from the Network Map: shows the window and connects.
+int HandleAction(const char* action, const char* payload, char* error, size_t errorSize) {
+    if (!action || !payload) return 0;  // null: nothing to do
+    if (std::string(action) != "connect") {
+        plugin::CopyOut("FTP doesn't have that action.", error, errorSize);
+        return 0;
+    }
+    if (g_busy != 0) {
+        Show();
+        plugin::CopyOut("The FTP window is busy. Wait for it, or cancel what it is doing, then try again.", error, errorSize);
+        return 0;
+    }
+    Show();
+    const auto site = std::find_if(g_sites.begin(), g_sites.end(), [&](const Site& s) { return s.name == payload; });
+    if (!g_window || site == g_sites.end()) {
+        plugin::CopyOut("The FTP window doesn't have that site.", error, errorSize);
+        return 0;
+    }
+    SendMessageW(Item(kIdSite), CB_SETCURSEL, static_cast<WPARAM>(site - g_sites.begin()), 0);
+    Connect();
+    return 1;
+}
+
 void SettingsChanged() {
     g_reread = g_window && g_busy;
     if (!g_window || g_busy) return;
@@ -1181,7 +1204,7 @@ const TnPlugin kPlugin = {
     nullptr,
     SettingsChanged,
     nullptr,
-    nullptr,  // HandleAction
+    HandleAction,
     nullptr,  // SearchFiles
     nullptr,  // ListSecrets
     nullptr,  // ReadSecret

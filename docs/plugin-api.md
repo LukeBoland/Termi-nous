@@ -1,6 +1,6 @@
 # Plugin API
 
-How to write a plugin for Termi-nous, and every function, structure and constant of the interface. It describes **API version 13**, declared in [include/TermiNousPlugin.h](../include/TermiNousPlugin.h). [Plugins](plugins.md) lists the 20 that come with Termi-nous, whose source is the best set of larger examples.
+How to write a plugin for Termi-nous, and every function, structure and constant of the interface. It describes **API version 13**, declared in [include/TermiNousPlugin.h](../include/TermiNousPlugin.h). [Plugins](plugins.md) lists the 21 that come with Termi-nous, whose source is the best set of larger examples.
 
 - [What a plugin is](#what-a-plugin-is)
 - [A first plugin](#a-first-plugin)
@@ -272,7 +272,7 @@ int  (*SaveSecret)(const char* targetId, const char* title, const char* username
                    char* refOut, size_t refOutSize, char* error, size_t errorSize);
 ```
 
-- **`HandleAction`** (API 5) does a named action another plugin, or Termi-nous, asks for with `InvokePluginAction`. Return 1 if it did, or 0 with why. The [SSH](plugins/ssh.md) plugin has one, `upload`, whose payload is paths, one a line.
+- **`HandleAction`** (API 5) does a named action another plugin, or Termi-nous, asks for with `InvokePluginAction`. Return 1 if it did, or 0 with why. The [SSH](plugins/ssh.md) plugin has one, `upload`, whose payload is paths, one a line. [FTP](plugins/ftp.md) has `connect`, whose payload is the name of a site to open.
 - **`SearchFiles`** (API 6) takes over the search in *Find Files* (`Ctrl+Shift+J`), as [Everything Search](plugins/everything.md) does. Call `add` with up to `maxResults` full paths, put the engine's name in `provider`, and return 1; or return 0 to leave the query to the next one, and in the end to Windows Search. A call with an empty `query` and a `maxResults` of 0 only asks whether it would answer, and as what. It is called on the window's thread as the user types, so it must be quick.
 - **`ListSecrets`** (API 7) gives the passwords it can read, each with a reference and a label to show. References that aren't of a [known form](#saved-passwords) are left out.
 - **`ReadSecret`** (API 7) reads one: 1 having called `got` with it, 0 with why, or -1 if `ref` isn't one of its own. It may ask the user something first, in a box owned by `owner`; `purpose` says what the password is for ("to connect to server1").

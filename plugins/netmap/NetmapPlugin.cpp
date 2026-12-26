@@ -1,0 +1,721 @@
+// The Network Map plugin: the hosts of the lookup list and what is found around them, as a map that the user arranges.
+// SNMP, and UniFi and Omada controllers, say what the devices are and what they are connected to, when asked to. A
+// device's open ports are opened in the tabs of the plugins they are for.
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdlib>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "../PluginKit.h"
+#include "Netmap.h"
+#include "SecretVault.h"
+#include "Utf.h"
+
+#pragma comment(lib, "ws2_32.lib")
+
+namespace {
+
+using namespace tn;
+using namespace tn::netmap;
+
+constexpr char kSection[] = "Network Map";
+constexpr uint32_t kColor = 0x0E7490;
+constexpr UINT_PTR kSaveTimer = 1;
+constexpr UINT kSaveMs = 400;
+constexpr ULONGLONG kPortsFor = 5 * 60 * 1000;  // how long the ports found on a device are taken to be right
+constexpr size_t kAsksAtOnce = 8;
+
+App g_app;
+plugin::Mailbox g_mailbox;
+std::vector<scan::Service> g_services;
+bool g_unsaved = false;
+bool g_loaded = false;  // the map was read, so it can be saved
+
+struct Running {
+    TnSessionIo io{};
+    std::unique_ptr<MapView> view;
+};
+std::set<Running*> g_running;
+
+// --- Settings
+
+void SaveNow() {
+    if (g_mailbox.hwnd()) KillTimer(g_mailbox.hwnd(), kSaveTimer);
+    if (!g_unsaved || !g_loaded) return;
+    g_unsaved = false;
+    // What else is there, such as a key of a later version, stays.
+    Json saved = plugin::Setting(kMapKey);
+    if (!saved.isObject()) saved = Json::MakeObject();
+    MapToJson(g_app.map, saved);
+    saved.set("controllers", ControllersToJson(g_app.controllers));
+    saved.set("snmp", SnmpSettingsToJson(g_app.snmp));
+    saved.set("showClients", g_app.showClients);
+    std::string error;
+    if (!plugin::SaveSetting(kMapKey, saved, &error)) {
+        g_unsaved = true;  // tried again with the next change
+        plugin::ErrorBanner("The network map couldn't be saved: " + error, 6000, kHelpSettingsFile);
+    }
+}
+
+void CALLBACK OnSaveTimer(HWND, UINT, UINT_PTR, DWORD) {
+    Guarded("Saving the network map", [] { SaveNow(); });
+}
+
+// What controllers and SNMP hosts that are no longer asked reported goes.
+void ForgetOldSources() {
+    std::vector<std::string> sources;
+    for (const Device& d : g_app.map.devices)
+        if (d.snmp) sources.push_back(SnmpSource(d.id));
+    for (const Controller& c : g_app.controllers) sources.push_back("controller:" + c.name);
+    ForgetSourcesBut(g_app.map, sources);
+}
+
+void Load(bool tell) {
+    std::vector<std::string> warnings;
+    const Json saved = plugin::Setting(kMapKey);
+    g_app.map = MapFromJson(saved, &warnings);
+    g_app.controllers = ControllersFromJson(saved["controllers"], &warnings);
+    g_app.snmp = SnmpSettingsFromJson(saved["snmp"], &warnings);
+    g_app.showClients = saved["showClients"].asBool(true);
+    g_services = scan::LoadServices(plugin::Setting("portServices"), nullptr);  // the scanner says what is wrong with it
+    g_loaded = true;
+    SyncLookup(g_app.map, LookupHosts(plugin::Setting("hostLookup")));
+    Place(g_app.map, Arrange::Missing);
+    if (tell) plugin::Warn(warnings);
+}
+
+// --- Refreshing: asking the controllers and the devices chosen, on threads of its own
+
+struct Problem {
+    std::string what, why;
+};
+struct Untrusted {
+    std::string controller, fingerprint;
+};
+struct Results {
+    std::vector<Report> reports;
+    std::map<std::string, std::string> addresses;  // of hosts known by name
+    std::vector<Problem> problems;
+    std::vector<Untrusted> untrusted;
+    size_t asked = 0;
+};
+
+struct Refresh {
+    struct Host {
+        int id = 0;
+        std::string name, host;
+    };
+    struct Source {
+        Controller controller;
+        std::string secret;
+    };
+    std::vector<std::string> names;  // to look up
+    std::vector<Host> hosts;
+    std::vector<Source> controllers;
+    SnmpLogin login;
+    int port = 161;
+
+    std::atomic<bool> stop{false}, done{false};
+    std::mutex lock;  // for what follows
+    std::set<PinnedHttps*> open;
+    std::vector<std::pair<int, Facts>> facts;
+    Results results;
+    std::thread thread;
+
+    ~Refresh() {
+        Stop();
+        if (thread.joinable()) thread.join();
+        login.Wipe();
+        for (Source& s : controllers) WipeString(s.secret);
+    }
+    void Stop() {
+        stop = true;
+        std::lock_guard<std::mutex> hold(lock);
+        for (PinnedHttps* h : open) h->Stop();
+    }
+    void Failed(const std::string& what, const std::string& why) {
+        std::lock_guard<std::mutex> hold(lock);
+        if (!stop) results.problems.push_back({what, why});
+    }
+
+    // Runs the jobs, several at a time, and waits for them.
+    static void All(const std::vector<std::function<void()>>& jobs) {
+        std::atomic<size_t> next{0};
+        std::vector<std::thread> threads;
+        const auto work = [&] {
+            for (size_t i; (i = next++) < jobs.size();) Guarded("Refreshing the network map", jobs[i]);
+        };
+        for (size_t i = 1; i < std::min(jobs.size(), kAsksAtOnce); ++i) {
+            try {
+                threads.emplace_back(work);
+            } catch (const std::system_error&) {
+                break;  // the ones there are do it
+            }
+        }
+        work();
+        for (std::thread& t : threads) t.join();
+    }
+
+    void LookUp(const std::string& name) {
+        // With a time limit, and an end when stopped: a name server that doesn't answer takes long.
+        ADDRINFOEXW hints{}, *found = nullptr;
+        hints.ai_family = AF_INET;
+        OVERLAPPED overlapped{};
+        overlapped.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!overlapped.hEvent) return;
+        HANDLE cancel = nullptr;
+        INT result = GetAddrInfoExW(Utf8ToWide(name).c_str(), nullptr, NS_ALL, nullptr, &hints, &found, nullptr, &overlapped, nullptr, &cancel);
+        if (result == WSA_IO_PENDING) {
+            for (int i = 0; i < 40 && !stop && WaitForSingleObject(overlapped.hEvent, 100) == WAIT_TIMEOUT; ++i) {}
+            if (WaitForSingleObject(overlapped.hEvent, 0) == WAIT_TIMEOUT) GetAddrInfoExCancel(&cancel);
+            WaitForSingleObject(overlapped.hEvent, INFINITE);
+            result = GetAddrInfoExOverlappedResult(&overlapped);
+        }
+        CloseHandle(overlapped.hEvent);
+        wchar_t text[INET_ADDRSTRLEN] = {};
+        if (result == NO_ERROR && found && found->ai_addr && found->ai_family == AF_INET &&
+            InetNtopW(AF_INET, &reinterpret_cast<const sockaddr_in*>(found->ai_addr)->sin_addr, text, INET_ADDRSTRLEN)) {
+            std::lock_guard<std::mutex> hold(lock);
+            results.addresses[name] = WideToUtf8(text);
+        }
+        if (found) FreeAddrInfoExW(found);
+    }
+
+    void AskHost(const Host& h) {
+        std::string address = h.host, error;
+        {
+            std::lock_guard<std::mutex> hold(lock);
+            if (const auto it = results.addresses.find(h.host); it != results.addresses.end()) address = it->second;
+        }
+        Facts got;
+        if (!AskSnmp(address, port, login, stop, got, error)) return Failed("SNMP: " + h.name, error);
+        std::lock_guard<std::mutex> hold(lock);
+        facts.emplace_back(h.id, std::move(got));
+        ++results.asked;
+    }
+
+    void AskController(const Source& s) {
+        Address address;
+        std::string error, untrusted;
+        const std::string what = s.controller.name;
+        if (!ParseControllerAddress(s.controller.address, s.controller.type, address, error)) return Failed(what, error);
+        PinnedHttps https(address.host, address.port, s.controller.certificate);
+        {
+            std::lock_guard<std::mutex> hold(lock);
+            if (stop) return;
+            open.insert(&https);
+        }
+        Report report;
+        bool ok = https.Check(untrusted, error);
+        if (ok)
+            ok = ReadController(s.controller, s.secret,
+                                [&](const std::string& method, const std::string& path, const std::string& headers, const std::string& body,
+                                    int& status, std::string& answer, std::string& why) {
+                                    return https.Request(method, path, headers, body, status, answer, why);
+                                },
+                                report, error);
+        std::lock_guard<std::mutex> hold(lock);
+        open.erase(&https);
+        if (stop) return;
+        if (ok) {
+            results.reports.push_back(std::move(report));
+            ++results.asked;
+        } else if (!untrusted.empty() && s.controller.certificate.empty()) {
+            results.untrusted.push_back({s.controller.name, untrusted});
+        } else {
+            if (!untrusted.empty())
+                error += " Nothing was sent to it. If you gave it a new certificate, edit the controller and choose to forget the old one; "
+                         "if not, something else may be answering in its place. The new one's SHA-256 fingerprint is " + untrusted;
+            results.problems.push_back({what, error});
+        }
+    }
+
+    void Run() {
+        WSADATA data{};
+        const bool sockets = WSAStartup(MAKEWORD(2, 2), &data) == 0;
+        std::vector<std::function<void()>> jobs;
+        for (const std::string& n : names) jobs.push_back([this, n] { if (!stop) LookUp(n); });
+        All(jobs);
+        jobs.clear();
+        for (const Source& s : controllers) jobs.push_back([this, &s] { if (!stop) AskController(s); });
+        for (const Host& h : hosts) jobs.push_back([this, &h] { if (!stop) AskHost(h); });
+        All(jobs);
+        // A switch knows which MAC addresses are on its ports, and a router which IP address each of them has.
+        std::map<std::string, std::string> arp;
+        for (const auto& [id, f] : facts) arp.insert(f.addresses.begin(), f.addresses.end());
+        std::sort(facts.begin(), facts.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (const auto& [id, f] : facts) results.reports.push_back(SnmpReport(id, f, arp));
+        if (sockets) WSACleanup();
+    }
+};
+std::unique_ptr<Refresh> g_refresh;
+
+bool IsAddress(const std::string& text) {
+    in_addr address{};
+    return InetPtonW(AF_INET, Utf8ToWide(text).c_str(), &address) == 1;
+}
+
+std::string Count(size_t n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
+
+// In the window's thread, once a refresh is done.
+void Finish() {
+    if (!g_refresh || !g_refresh->done) return;
+    if (g_refresh->thread.joinable()) g_refresh->thread.join();
+    const Results results = std::move(g_refresh->results);
+    const bool stopped = g_refresh->stop;
+    g_refresh.reset();
+    g_app.refreshing = false;
+    if (stopped) {
+        SetStatus("Stopped. The map is as it was.");
+        return;
+    }
+    for (const Report& r : results.reports) {
+        // One taken away while it was being asked.
+        if (r.self && (!g_app.map.Find(r.self) || !g_app.map.Find(r.self)->snmp)) continue;
+        if (!r.self && std::none_of(g_app.controllers.begin(), g_app.controllers.end(),
+                                    [&](const Controller& c) { return "controller:" + c.name == r.source; }))
+            continue;
+        Apply(g_app.map, r, results.addresses, g_app.showClients);
+    }
+    if (!results.reports.empty()) {
+        Place(g_app.map, Arrange::Automatic);
+        Changed();
+    }
+    for (const Problem& p : results.problems) LogError("Refreshing the network map: " + p.what, p.why);
+    size_t shown = 0;
+    for (const Device& d : g_app.map.devices) shown += d.hidden ? 0u : 1u;
+    std::string status = results.asked ? "Asked " + Count(results.asked, "device or controller", "devices and controllers") + ": the map has " +
+                                             Count(shown, "device", "devices") + "."
+                                       : "";
+    if (!results.problems.empty()) {
+        const Problem& p = results.problems.front();
+        const std::string text = p.what + ": " + p.why + (results.problems.size() > 1 ? " (and " + std::to_string(results.problems.size() - 1) +
+                                                                                           " more: Open Error Log in the command palette)"
+                                                                                     : "");
+        status += (status.empty() ? "" : " ") + text;
+        plugin::HelpBanner(text, 8000, HelpAt{"If something goes wrong"});
+    }
+    SetStatus(status);
+    for (const Untrusted& u : results.untrusted) {
+        const auto it = std::find_if(g_app.controllers.begin(), g_app.controllers.end(), [&](const Controller& c) { return c.name == u.controller; });
+        if (it == g_app.controllers.end()) continue;
+        if (!IsWindowEnabled(plugin::MainWindow())) {  // another box is up
+            SetStatus("Windows doesn't trust " + u.controller + "'s certificate. Choose Refresh to look at it.");
+            break;
+        }
+        const std::wstring text = Utf8ToWide(u.controller + " (" + it->address + "): Windows doesn't trust its certificate, which is usual for one "
+                                             "that a controller made itself.\n\nIts SHA-256 fingerprint is\n" + u.fingerprint +
+                                             "\n\nTrust this certificate for " + u.controller + " from now on? Only if it is the one the controller "
+                                             "has: otherwise something could be in the middle, reading the key. Nothing has been sent to it yet.");
+        const bool trust = ErrorBox(plugin::MainWindow(), text, HelpAt{"Certificates"}, L"Network Map: Certificate Not Trusted",
+                                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
+        // The list may have changed while the box was up.
+        const auto now = std::find_if(g_app.controllers.begin(), g_app.controllers.end(), [&](const Controller& c) { return c.name == u.controller; });
+        if (!trust || now == g_app.controllers.end()) {
+            SetStatus(u.controller + " wasn't asked: its certificate isn't trusted.");
+            continue;
+        }
+        now->certificate = u.fingerprint;
+        Changed();
+        StartRefresh(results.untrusted.size() == 1 ? u.controller : std::string());
+        break;  // the others are asked about again after that
+    }
+}
+
+// --- Ports
+
+struct Ports {
+    std::string host;
+    ULONGLONG when = 0;
+    std::vector<scan::OpenPort> open;
+};
+std::map<int, Ports> g_ports;
+scan::Scanner* g_scanner = nullptr;
+int g_scanned = 0;  // the device it is looking at
+std::string g_scannedHost;
+
+void TakePorts() {
+    if (!g_scanner || !g_scanned || g_scanner->running()) return;
+    Ports ports{g_scannedHost, GetTickCount64(), {}};
+    for (const scan::Found& f : g_scanner->Results()) ports.open.insert(ports.open.end(), f.ports.begin(), f.ports.end());
+    for (const std::string& why : g_scanner->TakeProblems()) SetStatus(why);
+    std::sort(ports.open.begin(), ports.open.end(), [](const scan::OpenPort& a, const scan::OpenPort& b) { return a.port < b.port; });
+    g_ports[g_scanned] = std::move(ports);
+    g_scanned = 0;
+}
+
+}  // namespace
+
+// --- What the window and dialogs use
+
+namespace tn::netmap {
+
+App& TheApp() { return g_app; }
+
+void SetStatus(const std::string& text) {
+    g_app.status = text;
+    MapView::RedrawAll();
+}
+
+void Changed() {
+    g_unsaved = true;
+    if (g_mailbox.hwnd()) SetTimer(g_mailbox.hwnd(), kSaveTimer, kSaveMs, OnSaveTimer);
+    MapView::RedrawAll();
+}
+
+void ReadLookupList() {
+    if (!g_loaded || !SyncLookup(g_app.map, LookupHosts(plugin::Setting("hostLookup")))) return;
+    ForgetOldSources();
+    Place(g_app.map, Arrange::Missing);
+    Changed();
+}
+
+void StartRefresh(const std::string& onlyController) {
+    if (g_app.refreshing) return;
+    ReadLookupList();
+    auto r = std::make_unique<Refresh>();
+    std::vector<Problem> problems;
+    const bool all = onlyController.empty();
+    for (const Device& d : g_app.map.devices) {
+        if (!d.host.empty() && !IsAddress(d.host)) r->names.push_back(d.host);
+        if (all && d.snmp && !d.host.empty()) r->hosts.push_back({d.id, d.Name(), d.host});
+    }
+    std::sort(r->names.begin(), r->names.end());
+    r->names.erase(std::unique(r->names.begin(), r->names.end()), r->names.end());
+    if (!r->hosts.empty()) {
+        const SnmpSettings& s = g_app.snmp;
+        r->port = s.port;
+        r->login.version = s.version;
+        r->login.user = s.user;
+        r->login.auth = s.auth;
+        r->login.privacy = s.privacy;
+        std::string why;
+        const auto read = [&](const std::string& from, std::string& secret) {
+            return plugin::ReadSavedPassword(from, "to ask devices with SNMP", plugin::MainWindow(), secret, why);
+        };
+        const bool ok = !s.Set()         ? (why = "set up the SNMP sign-in first, with SNMP...", false)
+                        : s.version == 2 ? read(s.communityFrom, r->login.community)
+                                         : (s.auth == Auth::None || read(s.authFrom, r->login.authPassword)) &&
+                                               (s.privacy == Privacy::None || read(s.privacyFrom, r->login.privacyPassword));
+        if (!ok) {
+            problems.push_back({"SNMP", why});
+            r->hosts.clear();
+        }
+    }
+    for (const Controller& c : g_app.controllers) {
+        if (!all && c.name != onlyController) continue;
+        Refresh::Source source{c, ""};
+        std::string why;
+        if (plugin::ReadSavedPassword(c.secretFrom, "to read the controller " + c.name, plugin::MainWindow(), source.secret, why))
+            r->controllers.push_back(source);
+        else
+            problems.push_back({c.name, why});
+        WipeString(source.secret);
+    }
+    if (r->hosts.empty() && r->controllers.empty()) {
+        for (const Problem& p : problems) LogError("Refreshing the network map: " + p.what, p.why);
+        SetStatus(problems.empty() ? "There is nothing to ask yet. Add a controller with Controllers..., or right-click a device and choose Ask with SNMP."
+                                   : problems.front().what + ": " + problems.front().why);
+        return;
+    }
+    const size_t count = r->hosts.size() + r->controllers.size();
+    r->results.problems = std::move(problems);
+    g_refresh = std::move(r);
+    g_app.refreshing = true;
+    Refresh* const refresh = g_refresh.get();
+    refresh->thread = std::thread([refresh] {
+        std::string why;
+        if (!Guarded("Refreshing the network map", [&] { refresh->Run(); }, &why)) refresh->Failed("The refresh", "it ended early: " + why);
+        refresh->done = true;
+        g_mailbox.Post();
+    });
+    SetStatus("Asking " + Count(count, "device or controller", "devices and controllers") + "...");
+}
+
+void StopRefresh() {
+    if (!g_refresh) return;
+    g_refresh->Stop();
+    SetStatus("Stopping...");
+}
+
+void EditControllers(HWND owner) {
+    std::vector<Controller> list = g_app.controllers;
+    if (!ShowControllersDialog(owner, list) || list == g_app.controllers) return;
+    g_app.controllers = std::move(list);
+    ForgetOldSources();
+    Changed();
+    SetStatus(g_app.controllers.empty() ? "" : "Choose Refresh to ask the controllers.");
+}
+
+void EditSnmp(HWND owner) {
+    SnmpSettings settings = g_app.snmp;
+    if (!ShowSnmpDialog(owner, settings) || settings == g_app.snmp) return;
+    g_app.snmp = settings;
+    Changed();
+    SetStatus("Right-click a device and choose Ask with SNMP, then Refresh. Only the devices you choose are asked.");
+}
+
+const std::vector<scan::Service>& Services() { return g_services; }
+
+const std::vector<scan::OpenPort>* KnownPorts(const Device& device) {
+    TakePorts();
+    const auto it = g_ports.find(device.id);
+    if (it == g_ports.end() || it->second.host != device.host || GetTickCount64() - it->second.when > kPortsFor) return nullptr;
+    return &it->second.open;
+}
+
+bool LookingForPorts() {
+    TakePorts();
+    return g_scanned != 0;
+}
+
+void LookForPorts(const Device& device) {
+    std::vector<int> ports;
+    std::string error;
+    scan::Target target;
+    if (!scan::ParseHost(device.host, target, error)) {
+        SetStatus(device.Name() + ": " + error);
+        return;
+    }
+    scan::ParsePorts(scan::UsualPorts(g_services), ports, error);
+    std::set<int> known;
+    for (const scan::Service& s : g_services) known.insert(s.port);
+    if (!g_scanner) g_scanner = new scan::Scanner;
+    g_ports.erase(device.id);
+    g_scanned = device.id;
+    g_scannedHost = device.host;
+    g_scanner->Start({target}, ports, known);
+}
+
+void OpenPort(int id, const scan::Choice& choice) {
+    const Device* d = g_app.map.Find(id);
+    if (!d || d->host.empty()) return;
+    const TnHostApi* api = plugin::Host();
+    const std::string where = scan::PluginName(choice.plugin), device = d->Name(), host = d->host;
+    if (!IsWindowEnabled(plugin::MainWindow())) {
+        SetStatus("Close the box that is open first, then open " + device + " in " + where + ".");
+        return;
+    }
+    char name[256] = {}, error[512] = {};
+    // A name of the user's own is kept; one from the network has to be one that can be saved.
+    const std::string called = d->lookup.empty() && !d->nameByHand && !d->byHand ? scan::CleanName(d->name) : device;
+    const int result = api->AddHost(api->host, choice.plugin.c_str(), scan::HostEntry(choice, host, called).Dump(0).c_str(), name, sizeof(name),
+                                    error, sizeof(error));
+    if (result == 0) {
+        LogError("Adding " + device + " to " + where + " from the network map", error);
+        SetStatus(device + " couldn't be opened in " + where + ". " + error);
+        return;
+    }
+    ReadLookupList();
+    if (result == TN_HOST_PLUGIN_OFF) {
+        SetStatus(device + " is saved for " + where + ", which is turned off. Turn it on in Settings, under Plugins, then try again.");
+        return;
+    }
+    SetStatus("Opening " + device + " in " + where + ".");
+    if (choice.plugin == "ftp") {  // a window of its own, not a tab
+        if (!api->InvokePluginAction(api->host, "ftp", "connect", name, error, sizeof(error))) {
+            LogError("Opening " + device + " in FTP from the network map", error);
+            SetStatus(device + " couldn't be opened in FTP. " + error);
+        }
+        return;
+    }
+    const std::string kind = choice.plugin == "webconsoles" ? "page:" : choice.plugin == "rcon" ? "server:" : "host:";
+    api->OpenProfile(api->host, choice.plugin.c_str(), (kind + name).c_str(), nullptr);
+}
+
+}  // namespace tn::netmap
+
+namespace {
+
+// --- The plugin
+
+int LoadPlugin(const TnHostApi* host, char* error, size_t errorSize) {
+    plugin::Host() = host;
+    if (!g_mailbox.Open(L"TermiNousNetmapPlugin", [](WPARAM, LPARAM) { Finish(); })) {
+        plugin::CopyOut("Its window couldn't be made.", error, errorSize);
+        plugin::Host() = nullptr;
+        return 0;
+    }
+    Load(true);
+    return 1;
+}
+
+void Unload() {
+    SaveNow();
+    g_refresh.reset();  // stops it and waits for it
+    const std::vector<Running*> open(g_running.begin(), g_running.end());
+    g_running.clear();
+    for (Running* r : open) delete r;
+    MapView::UnregisterWindowClasses();
+    if (g_scanner) {
+        delete g_scanner;
+        g_scanner = nullptr;
+        Sleep(50);  // Windows' own threads for its pings and lookups end with it, just after
+    }
+    g_mailbox.Close();
+    g_scanned = 0;
+    g_ports.clear();
+    g_services.clear();
+    g_app = {};
+    g_loaded = g_unsaved = false;
+    plugin::Host() = nullptr;
+}
+
+void OpenMap() { plugin::Host()->OpenProfile(plugin::Host()->host, "netmap", "map", nullptr); }
+
+void Sections(void* context, void (*add)(void*, const TnSection*)) {
+    if (!add) return;  // null: nothing to do
+    const TnSection s{kSection, kColor, "Open the map of your network"};
+    add(context, &s);
+}
+
+void Profiles(void* context, void (*add)(void*, const TnProfile*)) {
+    if (!add) return;  // null: nothing to do
+    TnProfile p{};
+    p.id = "map";
+    p.name = "Network Map";
+    p.section = kSection;
+    p.kind = "netmap";
+    p.icon = "\xF0\x9F\x97\xBA";
+    p.color = kColor;
+    p.sessionName = "Network Map";
+    p.flags = TN_PROFILE_PLUGIN_SESSION;
+    add(context, &p);
+}
+
+void SectionMenu(const char* section, void* context, void (*add)(void*, const TnMenuItem*)) {
+    if (!section || !add) return;  // null: nothing to do
+    if (std::string(section) != kSection) return;
+    const TnMenuItem controllers{"controllers", "Controllers (UniFi, Omada)...", nullptr};
+    add(context, &controllers);
+    const TnMenuItem snmp{"snmp", "SNMP sign-in...", nullptr};
+    add(context, &snmp);
+}
+
+void Choose(const char* id) {
+    if (!id) return;  // null: nothing to do
+    const std::string which = id;
+    if (which == "open") OpenMap();
+    else if (which == "controllers") EditControllers(plugin::MainWindow());
+    else if (which == "snmp") EditSnmp(plugin::MainWindow());
+}
+
+int OpenSession(const char* profileId, const char*, int, int, const TnSessionIo* io, TnSession* out, char* error, size_t errorSize) {
+    if (!profileId || !io || !out) return 0;  // null: nothing to do
+    if (std::string(profileId) != "map") {
+        plugin::CopyOut("The network map doesn't have that profile.", error, errorSize);
+        return 0;
+    }
+    ReadLookupList();
+    auto r = std::make_unique<Running>();
+    r->io = *io;
+    r->view = std::make_unique<MapView>();
+    std::string problem;
+    if (!r->view->Create(plugin::MainWindow(), problem)) {
+        plugin::CopyOut(problem, error, errorSize);
+        return 0;
+    }
+    plugin::Host()->EmbedWindow(plugin::Host()->host, r->io.context, r->view->window());
+    out->self = r.get();
+    out->Write = [](void*, const char*, size_t) {};  // the keyboard goes to the map itself
+    out->Resize = [](void*, int, int) {};
+    out->Close = [](void* self) {
+        auto* closing = static_cast<Running*>(self);
+        if (!g_running.erase(closing)) return;
+        SaveNow();
+        delete closing;
+    };
+    g_running.insert(r.release());
+    return 1;
+}
+
+void Commands(void* context, void (*add)(void*, const TnCommand*)) {
+    if (!add) return;  // null: nothing to do
+    for (const TnCommand& c : {TnCommand{"open", "Network Map", nullptr}, TnCommand{"controllers", "Network Map: Controllers...", nullptr},
+                               TnCommand{"snmp", "Network Map: SNMP Sign-in...", nullptr}})
+        add(context, &c);
+}
+
+void ShowSettings(void* owner) { EditControllers(owner ? static_cast<HWND>(owner) : plugin::MainWindow()); }
+
+void SettingsChanged() {
+    if (g_unsaved) ReadLookupList();  // what was changed on the map a moment ago is newer than the file
+    else Load(true);
+    MapView::RedrawAll();
+}
+
+void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
+    if (!provide) return;
+    size_t snmp = 0;
+    for (const Device& d : g_app.map.devices) snmp += d.snmp ? 1u : 0u;
+    std::vector<std::pair<std::string, std::string>> items = {
+        {"Devices on the map", std::to_string(g_app.map.devices.size())},
+        {"SNMP sign-in", !g_app.snmp.Set() ? "Not set up" : g_app.snmp.version == 3 ? "Version 3, as " + g_app.snmp.user : "Version 2c"},
+        {"Devices asked with SNMP", std::to_string(snmp)},
+    };
+    for (const Controller& c : g_app.controllers)
+        items.push_back({"Controller: " + c.name, std::string(c.type == Controller::Type::Omada ? "Omada" : "UniFi") + ", " + c.address});
+    const std::vector<std::pair<std::string, std::string>> actions = {
+        {"open", "Open Map"}, {"controllers", "Controllers..."}, {"snmp", "SNMP Sign-in..."}};
+    plugin::ProvideSettingsTab(context, provide, "Network Map",
+                               "Your hosts as a map: what each is, and what it is connected to, set by hand or read with SNMP and from UniFi and "
+                               "Omada controllers.",
+                               "The map is stored under \"networkMap\" in settings.json. Communities, passwords and API keys stay in the Secret "
+                               "Vault, Credential Manager or a password manager.",
+                               items, actions);
+}
+
+int RunSettingsAction(const char* actionId, void* owner) {
+    if (!actionId) return 0;
+    const std::string id = actionId;
+    const HWND window = owner ? static_cast<HWND>(owner) : plugin::MainWindow();
+    if (id == "open") OpenMap();
+    else if (id == "controllers") EditControllers(window);
+    else if (id == "snmp") EditSnmp(window);
+    else return 0;
+    return 1;
+}
+
+const TnPlugin kPlugin = {
+    TN_PLUGIN_API_VERSION,
+    "netmap",
+    "Network Map",
+    "Shows your hosts as a map to arrange: what each is and what it is connected to, by hand or from SNMP and UniFi or Omada "
+    "controllers, and opens their ports in the right tabs.",
+    "1.0",
+    LoadPlugin,
+    nullptr,
+    Unload,
+    Sections,
+    Profiles,
+    SectionMenu,
+    Choose,
+    nullptr,
+    OpenSession,
+    Commands,
+    Choose,
+    ShowSettings,
+    nullptr,
+    SettingsChanged,
+    nullptr,
+    nullptr,  // HandleAction
+    nullptr,  // SearchFiles
+    nullptr,  // ListSecrets
+    nullptr,  // ReadSecret
+    GetSettingsTab,
+    RunSettingsAction,
+};
+
+}  // namespace
+
+extern "C" TN_PLUGIN_EXPORT const TnPlugin* TnGetPlugin(void) { return &kPlugin; }

@@ -1,0 +1,137 @@
+# Network Map: help
+
+How to use each part of the Network Map plugin, what to type in its windows, and what it is good for. The [reference](../../docs/plugins/netmap.md) has the full details.
+
+**Ask only devices and controllers that are yours, or that you have been told you may ask.** Nothing is asked until you choose *Refresh*, or open the menu of a device, which looks for its open ports.
+
+## What it's good for
+
+- Seeing what is connected to what, instead of remembering it.
+- Opening the web page, SSH or Remote Desktop of a device by right-clicking it.
+- Finding which port of a switch a computer is on.
+- Keeping a picture of the network that you arranged yourself, with what SNMP and your controllers say filled in around it.
+
+## How to use each function
+
+| To do this | Do this |
+|---|---|
+| Open it | *Network Map* in the command palette, or its tab. |
+| Get your hosts on it | They are there: those in the [host lookup list](../scanner/HELP.MD#the-host-lookup-list). *Network Scanner* finds and adds more. |
+| Move a device | Drag it, or select it and press `Ctrl` and an arrow key. |
+| Say what a device is | Right-click it, *Kind*. |
+| Connect two devices | Drop one on the other: it goes back to its place, with a line between them. Or right-click one, *Connect to...*, then click the other. |
+| Take a connection away | Right-click one of the two, *Disconnect from*. |
+| Open a port of a device | Right-click it. Its open ports are looked for, then listed with the tab each opens in. *Open with* has the others. |
+| Add a device that isn't a host | *Add Device...*, such as for a switch without an address. |
+| Change a device | Double-click it, or press `F2`. |
+| Take a device off | Right-click it, *Hide* or *Remove from the map*, or press `Delete`. |
+| See hidden devices again | Right-click an empty part of the map, *Show hidden devices*. |
+| Read a UniFi or Omada controller | *Controllers...*, then *Refresh*. See [Controllers](#controllers). |
+| Ask a device with SNMP | *SNMP...* once, then right-click the device, *Ask with SNMP*, then *Refresh*. See [SNMP](#snmp). |
+| Move around | Drag an empty part of the map. The mouse wheel, `+` and `-` zoom. *Fit* or `0` shows all of it. |
+| Tidy up | *Arrange* places every device anew, after asking if you placed some yourself. |
+
+With the keyboard alone: the arrow keys go from device to device, `Enter` or the menu key opens a device's menu, `F5` refreshes, `Esc` cancels, and `Tab` goes to the buttons.
+
+A line with dashes is a wireless connection. The small text on a line is the port at the other device's end.
+
+**What you set stays.** *Refresh* never moves a device that you placed, and never changes a kind, a name or a connection that you set. It fills in the rest. A connection you took away isn't put back, and a device you hid stays hidden.
+
+## Settings: correct and incorrect values
+
+The map is saved by itself, in `networkMap` in `settings.json`, a moment after each change.
+
+### Devices
+
+| Setting | Correct | Incorrect | Why |
+|---|---|---|---|
+| *Name* | `Switch in the hall` | empty, with no address either | One of the two is needed. |
+| *Address* | `192.168.1.5`, `nas.lan`, empty | `http://nas.lan`, `nas.lan:22` | The name or IPv4 address alone. Without one, its ports can't be opened. |
+| *MAC address* | `00:11:22:33:44:55`, `00-11-22-33-44-55`, empty | `00:11:22` | Six pairs. With it, a controller's device is known to be this one. |
+| *Kind* | *Router*, *Switch*, ... | | *Not known* lets *Refresh* say what it is. |
+
+The name and address of a host of the lookup list are changed in the window of its plugin, such as *SSH Hosts*.
+
+### Controllers
+
+*Controllers...* has the UniFi and Omada controllers to read. Each needs a key that you make on the controller. Let it only view, if the controller offers that: nothing is ever changed there.
+
+**UniFi Network** 9 or later: make an API key under *Settings > Control Plane > Integrations*.
+
+**TP-Link Omada** controller 5.13 or later: make an application under *Settings > Platform Integration > Open API*, in *Client* mode with a viewer role. It shows the Omada ID, the client ID and the client secret.
+
+Save the key or the client secret first, in the [Secret Vault](../vault/HELP.MD) or Windows Credential Manager, then choose it with the *...* button.
+
+| Setting | Correct | Incorrect | Why |
+|---|---|---|---|
+| *Address* | `192.168.1.1`, `omada.lan:8043`, `https://unifi.lan` | `http://192.168.1.1` | Only HTTPS, so that the key can't be read on the way. |
+| *Omada ID* | `abc123def456` | the controller's name | The long text of letters and digits on the Open API page. |
+| *Client ID* | the client ID, or empty | the client secret | Empty: the saved password is an Omada API key (6.4 or later). |
+| *Key or secret from* | `vault:unifi` | the key itself | Where it is saved. The key itself is never in `settings.json`. |
+
+Without a port, UniFi is asked on 443 and Omada on 8043. For Omada with `https://` in front, it is 443.
+
+Omada controllers before version 6.0 don't say what switches and access points are connected to, only what each client is connected to. Connect those by hand, or ask the switches with SNMP.
+
+### Certificates
+
+Most controllers make their own certificate, which Windows doesn't trust. At the first *Refresh* you are shown its SHA-256 fingerprint and asked whether to trust it. **Nothing has been sent to the controller at that point, not even the key.** Compare it with the one the controller has, such as in a browser on the controller itself, and choose *Yes* only if they are the same.
+
+From then on, only that certificate is accepted for that controller. If another one turns up, the refresh stops before the key is sent and says so. If you gave the controller a new certificate, edit it in *Controllers...* and tick *Forget the certificate trusted for it*. If you didn't, find out why first.
+
+### SNMP
+
+*SNMP...* has one sign-in for all the devices you choose. Turn SNMP on in each device first, for reading only.
+
+| Setting | Correct | Incorrect | Why |
+|---|---|---|---|
+| Version | 3, or 2c | 1 | Version 1 isn't supported. Version 3 is the safe one. |
+| *Community from* (2c) | `vault:snmp` | `public` | Where the community is saved, not the community itself. |
+| *User name* (3) | `reader` | empty | As it is set in the devices. |
+| *Authentication* | SHA-256, SHA-512, SHA-1, MD5, none | | As in the devices. Prefer SHA-256 or SHA-512. |
+| *Privacy* | AES-128, DES, none | AES-256 | As in the devices. Prefer AES-128. It needs an authentication. |
+| Passwords | 8 characters or more | `secret` | SNMP asks for that. |
+| *Port* | `161` | `0`, `70000` | 1 to 65535. |
+
+**Version 2c sends the community as plain text to every device you ask.** Anyone on the way can read it. Choose devices one at a time with *Ask with SNMP*. *Ask all hosts with SNMP...*, in the menu of an empty part of the map, does it for all, after a question.
+
+A device says its name, what it is, and which neighbours it hears of (LLDP and CDP). A switch also says which computer is on which port, when it is the only one there.
+
+### The settings file
+
+```json
+"networkMap": {
+  "devices": [
+    { "id": 1, "lookup": "nas", "host": "192.168.1.20", "kind": "storage", "kindByHand": true, "x": 0, "y": 120, "placed": true },
+    { "id": 2, "name": "Switch in the hall", "byHand": true, "kind": "switch", "kindByHand": true, "x": 0, "y": 0, "placed": true }
+  ],
+  "links": [ { "from": 2, "to": 1, "port": "port 4" } ],
+  "controllers": [ { "type": "unifi", "name": "Home", "address": "192.168.1.1", "secretFrom": "vault:unifi" } ],
+  "snmp": { "version": 3, "user": "reader", "auth": "sha256", "authFrom": "vault:snmp-auth", "privacy": "aes", "privacyFrom": "vault:snmp-privacy" }
+}
+```
+
+| Setting | Correct | Incorrect | Why |
+|---|---|---|---|
+| `kind` | `router`, `switch`, `accessPoint`, `server`, `storage`, `computer`, `phone`, `printer`, `camera`, `tv`, `other` | `toaster` | One of these. Left out, it isn't known. |
+| `id`, `from`, `to` | `1` | `"1"`, `0` | Whole numbers from 1, each device's its own. |
+| `secretFrom` | `vault:unifi`, `cred:unifi` | the key | A saved password's place. |
+
+What can't be used is skipped, with a message.
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| *There is nothing to ask yet* | Add a controller, or choose *Ask with SNMP* for a device. |
+| *... didn't answer* with SNMP | SNMP may be off in the device, its firewall may keep it from this computer, or the community is wrong: a device doesn't say so. |
+| The API key or client secret is refused | Make a new one on the controller, and save it under the same name. For Omada, check the Omada ID too. |
+| *... certificate ...* | See [Certificates](#certificates). |
+| A device is there twice | One has no address or MAC address in common with the other. Edit yours and give it the MAC address of the one that was found. |
+| A device has no line | Nothing said what it is connected to. Drop it on the one that it is connected to. |
+| A computer moved, and has two lines | One of them you made. Take it away with *Disconnect from*. |
+| *No open ports found* | Only the ports for plugins are looked for. Add others in the scanner's [*Port Services...*](../scanner/HELP.MD#what-each-port-is-for), or use *Open with*. |
+| It is saved for a plugin that is turned off | Tick the plugin in *Settings > Plugins*, then try again. |
+| Phones and other clients crowd the map | Right-click an empty part of the map and turn off *Show clients that aren't in the host list*. |
+
+If only one device or controller fails, the others are still read, and what the failed one said before stays on the map. *Open Error Log* in the command palette shows the reasons for recent failures, with their times.

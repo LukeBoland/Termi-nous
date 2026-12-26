@@ -1,0 +1,1032 @@
+// The map's window: a row of buttons, the map itself (drawn with Direct2D, on a canvas window of its own that has the
+// keyboard), and a line that says what is happening.
+//
+// The canvas's window text says what is selected, for screen readers (and the live tests).
+#include <windows.h>
+#include <windowsx.h>
+
+#include <d2d1.h>
+#include <d2d1helper.h>
+#include <dwrite.h>
+#include <uxtheme.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+
+#include "../PluginKit.h"
+#include "GuardedProc.h"
+#include "Netmap.h"
+
+#pragma comment(lib, "d2d1.lib")
+#pragma comment(lib, "dwrite.lib")
+#pragma comment(lib, "uxtheme.lib")
+
+namespace tn::netmap {
+
+namespace {
+
+using Microsoft::WRL::ComPtr;
+
+constexpr wchar_t kClass[] = L"TermiNousNetworkMap";
+constexpr wchar_t kCanvasClass[] = L"TermiNousNetworkMapCanvas";
+constexpr UINT_PTR kPortsTimer = 1;
+constexpr double kLeastZoom = 0.15, kMostZoom = 3.0;
+constexpr float kTile = 23;                                      // half of a device's square
+constexpr double kReachX = 40, kReachUp = 27, kReachDown = 50;  // what of a device can be clicked, with its name
+constexpr double kStep = 10;                                     // moved by Ctrl and an arrow key
+
+enum : int { kIdRefresh = 200, kIdAdd, kIdArrange, kIdFit, kIdControllers, kIdSnmp, kIdStatus };
+
+const wchar_t* Glyph(Kind kind) {  // of Segoe MDL2 Assets
+    switch (kind) {
+        case Kind::Router: return L"\xE774";
+        case Kind::Switch: return L"\xE8AB";
+        case Kind::AccessPoint: return L"\xE701";
+        case Kind::Server: return L"\xE977";
+        case Kind::Storage: return L"\xEDA2";
+        case Kind::Computer: return L"\xE7F8";
+        case Kind::Phone: return L"\xE8EA";
+        case Kind::Printer: return L"\xE749";
+        case Kind::Camera: return L"\xE722";
+        case Kind::Tv: return L"\xE7F4";
+        case Kind::Other: return L"\xE950";
+        default: return L"\xE9CE";
+    }
+}
+
+struct Colours {
+    uint32_t background, bar, text, dim, line, wireless, tile, select, border;
+    bool dark, contrast;
+};
+
+uint32_t System(int index) {
+    const COLORREF c = GetSysColor(index);
+    return static_cast<uint32_t>(GetRValue(c)) << 16 | static_cast<uint32_t>(GetGValue(c)) << 8 | GetBValue(c);
+}
+
+Colours TheColours() {
+    const std::string theme = plugin::Host() ? plugin::Host()->Theme(plugin::Host()->host) : "dark";
+    if (theme == "highContrast")
+        return {System(COLOR_WINDOW), System(COLOR_WINDOW), System(COLOR_WINDOWTEXT), System(COLOR_WINDOWTEXT), System(COLOR_WINDOWTEXT),
+                System(COLOR_WINDOWTEXT), System(COLOR_WINDOW), System(COLOR_HIGHLIGHT), System(COLOR_WINDOWTEXT), false, true};
+    if (theme == "light")
+        return {0xFFFFFF, 0xF3F4F6, 0x1F2937, 0x5B6472, 0x8A93A3, 0x0E7490, 0xF3F4F6, 0x2563EB, 0xB6BCC6, false, false};
+    return {0x11141A, 0x181B22, 0xD6DAE1, 0x9AA3B2, 0x6B7588, 0x22A6C4, 0x20252F, 0x60A5FA, 0x3A4252, true, false};
+}
+
+// Each kind's own colour, for its picture.
+uint32_t KindColour(Kind kind, const Colours& c) {
+    if (c.contrast) return c.text;
+    switch (kind) {
+        case Kind::Router: return c.dark ? 0xF59E0B : 0xB45309;
+        case Kind::Switch: return c.dark ? 0x34D399 : 0x047857;
+        case Kind::AccessPoint: return c.dark ? 0x38BDF8 : 0x0369A1;
+        case Kind::Server:
+        case Kind::Storage: return c.dark ? 0xA78BFA : 0x6D28D9;
+        case Kind::Unknown: return c.dim;
+        default: return c.text;
+    }
+}
+
+D2D1_COLOR_F Colour(uint32_t rgb) {
+    return D2D1::ColorF(static_cast<float>((rgb >> 16) & 0xFF) / 255.0f, static_cast<float>((rgb >> 8) & 0xFF) / 255.0f,
+                        static_cast<float>(rgb & 0xFF) / 255.0f);
+}
+COLORREF Gdi(uint32_t rgb) { return RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF); }
+
+// A menu whose items are what they do.
+class Menu {
+public:
+    ~Menu() { DestroyMenu(menu_); }
+    Menu() = default;
+    Menu(const Menu&) = delete;
+    Menu& operator=(const Menu&) = delete;
+
+    HMENU Sub(const std::string& label, HMENU in = nullptr) {
+        HMENU sub = CreatePopupMenu();
+        AppendMenuW(in ? in : menu_, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), Text(label).c_str());
+        return sub;
+    }
+    void Add(const std::string& label, std::function<void()> action, UINT flags = 0, HMENU in = nullptr) {
+        actions_.push_back(std::move(action));
+        AppendMenuW(in ? in : menu_, MF_STRING | flags, actions_.size(), Text(label).c_str());
+    }
+    void Line() { AppendMenuW(menu_, MF_SEPARATOR, 0, nullptr); }
+    // Shows it, and gives what was chosen.
+    std::function<void()> Show(HWND owner, POINT at) {
+        const int id = TrackPopupMenu(menu_, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, owner, nullptr);
+        return id > 0 && static_cast<size_t>(id) <= actions_.size() ? actions_[static_cast<size_t>(id) - 1] : nullptr;
+    }
+
+private:
+    static std::wstring Text(const std::string& label) {  // an '&' in a name isn't a mark for a key
+        std::wstring out;
+        for (const wchar_t c : Utf8ToWide(label)) out.append(c == L'&' ? 2 : 1, c);
+        return out;
+    }
+    HMENU menu_ = CreatePopupMenu();
+    std::vector<std::function<void()>> actions_;
+};
+
+}  // namespace
+
+struct MapView::State {
+    HWND window = nullptr, canvas = nullptr, status = nullptr;
+    std::vector<HWND> buttons;
+    HFONT font = nullptr;
+    HBRUSH bar = nullptr;
+    Colours colours = TheColours();
+
+    ComPtr<ID2D1Factory> d2d;
+    ComPtr<IDWriteFactory> dwrite;
+    ComPtr<ID2D1HwndRenderTarget> target;
+    ComPtr<ID2D1SolidColorBrush> brush;
+    ComPtr<ID2D1StrokeStyle> dashes;
+    ComPtr<IDWriteTextFormat> nameFormat, smallFormat, glyphFormat;
+
+    double zoom = 1, middleX = 0, middleY = 0;  // the point of the map in the middle of the canvas
+    bool fits = true;                           // shown whole, until the user moves it
+    int selected = 0;
+    int connecting = 0;  // the device to connect: the next one chosen is what to
+
+    enum class Drag { None, Pressed, Device, Canvas } drag = Drag::None;
+    POINT pressed{};
+    double grabX = 0, grabY = 0;  // where on the device, or of the map, it was taken hold of
+    double wasX = 0, wasY = 0;
+    bool wasPlaced = false;
+    int dropOn = 0;
+
+    int menuFor = 0;  // the device whose ports are looked for, to show its menu
+    POINT menuAt{};
+
+    // --- Making it
+
+    float Scale() const { return static_cast<float>(GetDpiForWindow(window)) / 96.0f; }
+    int Px(int dip) const { return MulDiv(dip, static_cast<int>(GetDpiForWindow(window)), 96); }
+
+    void Build() {
+        const struct {
+            int id;
+            const wchar_t* text;
+        } wanted[] = {{kIdRefresh, L"&Refresh"},          {kIdAdd, L"&Add Device..."}, {kIdArrange, L"Arra&nge"}, {kIdFit, L"&Fit"},
+                      {kIdControllers, L"&Controllers..."}, {kIdSnmp, L"&SNMP..."},      {IDHELP, L"&Help"}};
+        for (const auto& b : wanted)
+            buttons.push_back(CreateWindowExW(0, L"BUTTON", b.text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 10, 10, window,
+                                              reinterpret_cast<HMENU>(static_cast<INT_PTR>(b.id)), plugin::Module(), nullptr));
+        canvas = CreateWindowExW(0, kCanvasClass, L"Network map", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 0, 10, 10, window, nullptr, plugin::Module(), this);
+        status = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 0, 0, 10, 10, window,
+                                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdStatus)), plugin::Module(), nullptr);
+        MakeFont();
+        ApplyTheme();
+        Update();
+        Layout();
+    }
+    void MakeFont() {
+        if (font) DeleteObject(font);
+        NONCLIENTMETRICSW m{sizeof(m)};
+        SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(m), &m, 0, GetDpiForWindow(window));
+        font = CreateFontIndirectW(&m.lfMessageFont);
+        for (HWND h : buttons) SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        SendMessageW(status, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+    }
+    void ApplyTheme() {
+        colours = TheColours();
+        if (bar) DeleteObject(bar);
+        bar = CreateSolidBrush(Gdi(colours.bar));
+        for (HWND h : buttons) SetWindowTheme(h, colours.dark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
+        InvalidateRect(window, nullptr, TRUE);
+    }
+    void Layout() {
+        RECT rc{};
+        GetClientRect(window, &rc);
+        const int gap = Px(4), height = Px(24);
+        int x = gap, y = gap;
+        HDC dc = GetDC(window);
+        const HGDIOBJ old = SelectObject(dc, font);
+        for (HWND h : buttons) {
+            wchar_t text[64] = {};
+            const int length = GetWindowTextW(h, text, 64);
+            SIZE size{};
+            GetTextExtentPoint32W(dc, text, length, &size);
+            const int width = size.cx + Px(16);
+            if (x > gap && x + width > rc.right - gap) {  // another row, in a narrow pane
+                x = gap;
+                y += height + gap;
+            }
+            MoveWindow(h, x, y, width, height, TRUE);
+            x += width + gap;
+        }
+        SelectObject(dc, old);
+        ReleaseDC(window, dc);
+        const int top = y + height + gap, foot = Px(22);
+        MoveWindow(canvas, 0, top, rc.right, std::max<int>(0, rc.bottom - top - foot), TRUE);
+        MoveWindow(status, Px(8), std::max<int>(top, rc.bottom - foot + Px(3)), std::max<int>(0, rc.right - Px(16)), foot - Px(4), TRUE);
+    }
+    void Free() {
+        if (font) DeleteObject(font);
+        if (bar) DeleteObject(bar);
+        font = nullptr;
+        bar = nullptr;
+    }
+
+    // --- Where things are
+
+    D2D1_SIZE_F Size() const {
+        RECT rc{};
+        GetClientRect(canvas, &rc);
+        return {static_cast<float>(rc.right) / Scale(), static_cast<float>(rc.bottom) / Scale()};
+    }
+    void ToMap(POINT at, double& x, double& y) const {
+        const D2D1_SIZE_F size = Size();
+        x = (at.x / Scale() - size.width / 2) / zoom + middleX;
+        y = (at.y / Scale() - size.height / 2) / zoom + middleY;
+    }
+    POINT ToScreen(double x, double y) const {
+        const D2D1_SIZE_F size = Size();
+        POINT at{static_cast<LONG>(((x - middleX) * zoom + size.width / 2) * Scale()),
+                 static_cast<LONG>(((y - middleY) * zoom + size.height / 2) * Scale())};
+        ClientToScreen(canvas, &at);
+        return at;
+    }
+    int DeviceAt(POINT at, int but = 0) const {
+        double x = 0, y = 0;
+        ToMap(at, x, y);
+        const auto& devices = TheApp().map.devices;
+        for (size_t i = devices.size(); i-- > 0;) {
+            const Device& d = devices[i];
+            if (!d.hidden && d.id != but && std::abs(x - d.x) <= kReachX && y >= d.y - kReachUp && y <= d.y + kReachDown) return d.id;
+        }
+        return 0;
+    }
+    void Fit() {
+        double left = 0, right = 0, top = 0, bottom = 0;
+        bool any = false;
+        for (const Device& d : TheApp().map.devices) {
+            if (d.hidden) continue;
+            left = any ? std::min(left, d.x) : d.x;
+            right = any ? std::max(right, d.x) : d.x;
+            top = any ? std::min(top, d.y) : d.y;
+            bottom = any ? std::max(bottom, d.y) : d.y;
+            any = true;
+        }
+        const D2D1_SIZE_F size = Size();
+        middleX = (left + right) / 2;
+        middleY = (top + bottom) / 2;
+        zoom = std::clamp(std::min({1.0, size.width / (right - left + kCellWidth), size.height / (bottom - top + kCellHeight)}), kLeastZoom, 1.0);
+    }
+    void Zoom(double by, POINT at) {
+        double x = 0, y = 0;
+        ToMap(at, x, y);
+        const double now = std::clamp(zoom * by, kLeastZoom, kMostZoom);
+        // What is under the mouse stays there.
+        middleX = x - (x - middleX) * zoom / now;
+        middleY = y - (y - middleY) * zoom / now;
+        zoom = now;
+        fits = false;
+        Draw();
+    }
+    POINT Centre() const {
+        RECT rc{};
+        GetClientRect(canvas, &rc);
+        return {rc.right / 2, rc.bottom / 2};
+    }
+    void Draw() const { InvalidateRect(canvas, nullptr, FALSE); }
+
+    // --- What it says
+
+    std::string Describe(const Device& d) const {
+        std::string text = d.Name() + ", " + KindLabel(d.kind);
+        if (!d.host.empty() && d.host != d.Name()) text += ", " + d.host;
+        std::string joined;
+        const Map& map = TheApp().map;
+        for (const Link& l : map.Shown()) {
+            if (l.from != d.id && l.to != d.id) continue;
+            const Device* other = map.Find(l.from == d.id ? l.to : l.from);
+            joined += (joined.empty() ? "" : ", ") + other->Name();
+            if (!l.port.empty()) joined += " (" + l.port + (l.from == d.id ? " here)" : " there)");
+        }
+        text += joined.empty() ? "; not connected" : "; connected to " + joined;
+        if (!d.details.empty()) text += "; " + d.details;
+        return text;
+    }
+    void Update() {
+        const App& app = TheApp();
+        const Device* d = app.map.Find(selected);
+        if (!d || d->hidden) selected = 0;
+        if (const Device* c = app.map.Find(connecting); !c || c->hidden) connecting = 0;
+        size_t shown = 0, hidden = 0;
+        for (const Device& o : app.map.devices) ++(o.hidden ? hidden : shown);
+        const std::string count = std::to_string(shown) + (shown == 1 ? " device" : " devices") + (hidden ? ", " + std::to_string(hidden) + " hidden" : "");
+        const std::string says = selected ? Describe(*d) : "Network map, " + count;
+        SetIfNew(canvas, says);
+        std::string line = connecting ? "Choose what " + app.map.Find(connecting)->Name() + " is connected to: click it, or go to it with the arrow keys and press Enter. Esc cancels."
+                           : menuFor   ? "Looking for open ports..."
+                           : drag == Drag::Device && dropOn ? "Let go to connect it to " + app.map.Find(dropOn)->Name() + "."
+                           : !app.status.empty()            ? app.status
+                           : selected                       ? says
+                                                            : count + ". Drag devices to arrange them; drop one on another to connect them. Right-click for more.";
+        SetIfNew(status, line);
+        SetIfNew(buttons.front(), app.refreshing ? "&Stop" : "&Refresh");
+    }
+    static void SetIfNew(HWND h, const std::string& text) {
+        const std::wstring wide = Utf8ToWide(text);
+        std::wstring now(static_cast<size_t>(GetWindowTextLengthW(h)) + 1, L'\0');
+        now.resize(static_cast<size_t>(GetWindowTextW(h, now.data(), static_cast<int>(now.size()))));
+        if (now == wide) return;
+        SetWindowTextW(h, wide.c_str());
+        NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, h, OBJID_CLIENT, CHILDID_SELF);
+    }
+    void Select(int id) {
+        if (selected != id) TheApp().status.clear();
+        selected = id;
+        MapView::RedrawAll();
+    }
+
+    // --- Drawing
+
+    bool MakeTarget() {
+        if (target) return true;
+        if (!d2d && FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf()))) return false;
+        if (!dwrite && FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                                  reinterpret_cast<IUnknown**>(dwrite.GetAddressOf()))))
+            return false;
+        if (!nameFormat) {
+            const auto format = [&](const wchar_t* face, float size, ComPtr<IDWriteTextFormat>& out) {
+                if (FAILED(dwrite->CreateTextFormat(face, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                                    size, L"en-us", out.ReleaseAndGetAddressOf())))
+                    return false;
+                out->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                out->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                out->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+                ComPtr<IDWriteInlineObject> ellipsis;
+                if (SUCCEEDED(dwrite->CreateEllipsisTrimmingSign(out.Get(), ellipsis.GetAddressOf()))) out->SetTrimming(&trimming, ellipsis.Get());
+                return true;
+            };
+            if (!format(L"Segoe UI", 12, nameFormat) || !format(L"Segoe UI", 10, smallFormat) || !format(L"Segoe MDL2 Assets", 24, glyphFormat)) return false;
+            const float pattern[] = {4, 3};
+            d2d->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_LINE_JOIN_MITER, 10,
+                                                               D2D1_DASH_STYLE_CUSTOM),
+                                   pattern, 2, dashes.GetAddressOf());
+        }
+        RECT rc{};
+        GetClientRect(canvas, &rc);
+        const float dpi = Scale() * 96;
+        if (FAILED(d2d->CreateHwndRenderTarget(
+                D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(), dpi, dpi),
+                D2D1::HwndRenderTargetProperties(canvas, D2D1::SizeU(static_cast<UINT32>(rc.right), static_cast<UINT32>(rc.bottom))),
+                target.ReleaseAndGetAddressOf())))
+            return false;
+        return SUCCEEDED(target->CreateSolidColorBrush(Colour(0), brush.ReleaseAndGetAddressOf()));
+    }
+    void DropTarget() {
+        brush.Reset();
+        target.Reset();
+    }
+
+    void Text(const std::string& s, IDWriteTextFormat* format, D2D1_RECT_F where, uint32_t colour) const {
+        const std::wstring wide = Utf8ToWide(s);
+        brush->SetColor(Colour(colour));
+        target->DrawText(wide.c_str(), static_cast<UINT32>(wide.size()), format, where, brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
+
+    void Paint() {
+        PAINTSTRUCT ps{};
+        BeginPaint(canvas, &ps);
+        if (MakeTarget()) {
+            target->BeginDraw();
+            DrawMap();
+            if (target->EndDraw() == D2DERR_RECREATE_TARGET) DropTarget();
+        }
+        EndPaint(canvas, &ps);
+    }
+
+    void DrawMap() {
+        const Map& map = TheApp().map;
+        const D2D1_SIZE_F size = target->GetSize();
+        if (fits && drag == Drag::None) Fit();
+        target->SetTransform(D2D1::Matrix3x2F::Identity());
+        target->Clear(Colour(colours.background));
+        target->SetTransform(D2D1::Matrix3x2F(static_cast<float>(zoom), 0, 0, static_cast<float>(zoom), static_cast<float>(size.width / 2 - middleX * zoom),
+                                              static_cast<float>(size.height / 2 - middleY * zoom)));
+        const double halfWidth = size.width / 2 / zoom, halfHeight = size.height / 2 / zoom;
+        std::map<int, const Device*> byId;
+        for (const Device& d : map.devices) byId[d.id] = &d;
+        const bool readable = zoom >= 0.45;
+        std::vector<std::pair<std::string, D2D1_RECT_F>> ports;
+        for (const Link& l : map.Shown()) {
+            const Device &a = *byId[l.from], &b = *byId[l.to];
+            if (std::max(a.x, b.x) < middleX - halfWidth || std::min(a.x, b.x) > middleX + halfWidth || std::max(a.y, b.y) < middleY - halfHeight ||
+                std::min(a.y, b.y) > middleY + halfHeight)
+                continue;
+            const bool of = selected && (l.from == selected || l.to == selected);
+            brush->SetColor(Colour(of ? colours.select : l.wireless ? colours.wireless : colours.line));
+            const D2D1_POINT_2F from = D2D1::Point2F(static_cast<float>(a.x), static_cast<float>(a.y)),
+                                to = D2D1::Point2F(static_cast<float>(b.x), static_cast<float>(b.y));
+            target->DrawLine(from, to, brush.Get(), of ? 2.5f : 1.5f, l.wireless ? dashes.Get() : nullptr);
+            if (readable && !l.port.empty()) {
+                const float x = from.x + (to.x - from.x) * 0.62f, y = from.y + (to.y - from.y) * 0.62f;
+                ports.emplace_back(l.port, D2D1::RectF(x - 45, y - 7, x + 45, y + 7));
+            }
+        }
+        for (const auto& [port, where] : ports) {  // over all the lines
+            ComPtr<IDWriteTextLayout> layout;
+            const std::wstring wide = Utf8ToWide(port);
+            DWRITE_TEXT_METRICS m{};
+            if (FAILED(dwrite->CreateTextLayout(wide.c_str(), static_cast<UINT32>(wide.size()), smallFormat.Get(), 90, 14, layout.GetAddressOf())) ||
+                FAILED(layout->GetMetrics(&m)))
+                continue;
+            brush->SetColor(Colour(colours.background));
+            const float x = (where.left + where.right) / 2;
+            target->FillRectangle(D2D1::RectF(x - m.width / 2 - 2, where.top, x + m.width / 2 + 2, where.bottom), brush.Get());
+            Text(port, smallFormat.Get(), where, colours.dim);
+        }
+        const bool focused = GetFocus() == canvas;
+        for (const Device& d : map.devices) {
+            if (d.hidden || std::abs(d.x - middleX) > halfWidth + 80 || std::abs(d.y - middleY) > halfHeight + 60) continue;
+            const float x = static_cast<float>(d.x), y = static_cast<float>(d.y);
+            const bool chosen = d.id == selected, marked = d.id == dropOn || d.id == connecting;
+            const D2D1_ROUNDED_RECT tile = D2D1::RoundedRect(D2D1::RectF(x - kTile, y - kTile, x + kTile, y + kTile), 9, 9);
+            brush->SetColor(Colour(colours.tile));
+            target->FillRoundedRectangle(tile, brush.Get());
+            brush->SetColor(Colour(chosen || marked ? colours.select : colours.border));
+            target->DrawRoundedRectangle(tile, brush.Get(), marked ? 4.0f : chosen ? (focused ? 3.0f : 2.0f) : 1.0f);
+            brush->SetColor(Colour(KindColour(d.kind, colours)));
+            const wchar_t* glyph = Glyph(d.kind);
+            target->DrawText(glyph, 1, glyphFormat.Get(), D2D1::RectF(x - kTile, y - kTile, x + kTile, y + kTile), brush.Get());
+            if (!readable && !chosen) continue;
+            const float half = static_cast<float>(kCellWidth) / 2 - 4;
+            const std::string name = d.Name();
+            Text(name, nameFormat.Get(), D2D1::RectF(x - half, y + kTile + 2, x + half, y + kTile + 17), colours.text);
+            if (!d.host.empty() && d.host != name)
+                Text(d.host, smallFormat.Get(), D2D1::RectF(x - half, y + kTile + 16, x + half, y + kTile + 29), colours.dim);
+        }
+    }
+
+    // --- Changing it
+
+    void Move(int id, double x, double y) const {
+        Device* d = TheApp().map.Find(id);
+        if (!d) return;
+        d->x = std::round(x);
+        d->y = std::round(y);
+        d->positioned = d->placed = true;
+    }
+    void Join(int a, int b) const {
+        Map& map = TheApp().map;
+        const Device *da = map.Find(a), *db = map.Find(b);
+        if (!da || !db || a == b) return;
+        TheApp().status = da->Name() + " is now connected to " + db->Name() + ".";
+        Connect(map, a, b);
+        Changed();
+    }
+    void RemoveDevice(int id) {
+        Map& map = TheApp().map;
+        const Device* d = map.Find(id);
+        if (!d) return;
+        const std::string name = d->Name();
+        Remove(map, id);
+        const bool hidden = map.Find(id) != nullptr;
+        TheApp().status = hidden ? name + " is hidden. Right-click an empty part of the map to show hidden devices again." : name + " is taken off the map.";
+        Changed();
+    }
+    void EditDevice(int id) {
+        const Device* d = TheApp().map.Find(id);
+        if (!d) return;
+        Device edited = *d;
+        if (!ShowDeviceDialog(plugin::MainWindow(), edited, false)) return;
+        Map& map = TheApp().map;
+        Device* now = map.Find(id);
+        if (!now) return;
+        *now = edited;
+        // Another with the same MAC address is the same device.
+        if (!edited.mac.empty())
+            for (size_t i = 0; i < map.devices.size(); ++i)
+                if (const Device& o = map.devices[i]; o.id != id && o.mac == edited.mac && o.lookup.empty()) {
+                    Absorb(map, id, o.id);
+                    break;
+                }
+        Changed();
+    }
+    void AddDevice(const POINT* at) {
+        Device d;
+        if (!ShowDeviceDialog(plugin::MainWindow(), d, true)) return;
+        Map& map = TheApp().map;
+        if (map.devices.size() >= kMostDevices) return SetStatus("The map is full: it can have " + std::to_string(kMostDevices) + " devices.");
+        d.id = map.NewId();
+        d.byHand = true;
+        d.nameByHand = !d.name.empty();
+        double x = 0, y = 0;
+        if (at) {
+            ToMap(*at, x, y);
+            d.x = std::round(x);
+            d.y = std::round(y);
+            d.positioned = d.placed = true;
+        }
+        map.devices.push_back(d);
+        Place(map, Arrange::Missing);
+        TheApp().status = d.Name() + " is added. Drop it on another device to connect them.";
+        selected = d.id;
+        Changed();
+    }
+    void ArrangeAll() const {
+        Map& map = TheApp().map;
+        const auto placed = std::count_if(map.devices.begin(), map.devices.end(), [](const Device& d) { return d.placed; });
+        if (placed && MessageBoxW(plugin::MainWindow(),
+                                  Utf8ToWide("Arrange the whole map? " + std::string(placed == 1 ? "The device" : "The " + std::to_string(placed) + " devices") +
+                                             " you placed yourself will be moved too. Connections and kinds stay as they are.")
+                                      .c_str(),
+                                  L"Network Map", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+            return;
+        Place(map, Arrange::All);
+        Changed();
+    }
+    void AskAll() const {
+        App& app = TheApp();
+        size_t count = 0;
+        for (const Device& d : app.map.devices) count += !d.lookup.empty() && !d.hidden && !d.host.empty() ? 1u : 0u;
+        if (!app.snmp.Set()) return SetStatus("Set up the SNMP sign-in first, with SNMP...");
+        const std::string what = app.snmp.version == 3 ? "They will all be asked with the SNMP user " + app.snmp.user + "."
+                                                       : "The SNMP community will be sent, unprotected, to every one of them.";
+        if (MessageBoxW(plugin::MainWindow(),
+                        Utf8ToWide("Ask all " + std::to_string(count) + " hosts of the lookup list with SNMP at each refresh? " + what).c_str(), L"Network Map",
+                        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+            return;
+        for (Device& d : app.map.devices)
+            if (!d.lookup.empty() && !d.hidden && !d.host.empty()) d.snmp = true;
+        Changed();
+        StartRefresh();
+    }
+
+    // --- Menus
+
+    // Looks at the device's ports first, unless that was done a moment ago: then the menu has them.
+    void DeviceMenu(int id, POINT at) {
+        const Device* d = TheApp().map.Find(id);
+        if (!d) return;
+        if (!d->host.empty() && !KnownPorts(*d)) {
+            menuFor = id;
+            menuAt = at;
+            LookForPorts(*d);
+            if (LookingForPorts()) {
+                SetTimer(canvas, kPortsTimer, 40, nullptr);
+                Update();
+                return;
+            }
+            menuFor = 0;
+        }
+        ShowDeviceMenu(id, at);
+    }
+    void PortsTick() {
+        if (LookingForPorts()) return;
+        KillTimer(canvas, kPortsTimer);
+        const int id = menuFor;
+        menuFor = 0;
+        Update();
+        // Not over another tab or box, if the user has gone on to something else meanwhile.
+        if (id && IsWindowVisible(canvas) && IsWindowEnabled(plugin::MainWindow())) ShowDeviceMenu(id, menuAt);
+    }
+    void ShowDeviceMenu(int id, POINT at) {
+        Map& map = TheApp().map;
+        const Device* found = map.Find(id);
+        if (!found) return;
+        const Device d = *found;
+        Menu menu;
+        if (const auto* open = KnownPorts(d)) {
+            for (const scan::OpenPort& p : *open) {
+                const scan::Service* s = scan::FindService(Services(), p.port);
+                scan::Choice choice;
+                if (s && !s->plugin.empty()) choice = {s->plugin, p.port, "", s->https};
+                else if (p.web == scan::Web::Http || p.web == scan::Web::Https) choice = {"webconsoles", p.port, "", p.web == scan::Web::Https};
+                const std::string text = "port " + scan::PortText(p, Services());
+                if (choice.plugin.empty()) menu.Add(text, nullptr, MF_GRAYED);
+                else menu.Add("Open in " + scan::PluginName(choice.plugin) + ": " + text, [id, choice] { OpenPort(id, choice); });
+            }
+            if (open->empty()) menu.Add("No open ports found", nullptr, MF_GRAYED);
+            const HMENU with = menu.Sub("Open with");
+            for (const scan::Choice& c : scan::Choices(*open, Services())) menu.Add(c.label, [id, c] { OpenPort(id, c); }, 0, with);
+            menu.Add("Look for open ports again", [this, id, at] {
+                if (const Device* now = TheApp().map.Find(id)) {
+                    LookForPorts(*now);
+                    menuFor = id;
+                    menuAt = at;
+                    SetTimer(canvas, kPortsTimer, 40, nullptr);
+                    Update();
+                }
+            });
+            menu.Line();
+        }
+        const HMENU kinds = menu.Sub("Kind");
+        for (const KindName& k : Kinds())
+            menu.Add(k.label, [id, kind = k.kind] {
+                if (Device* now = TheApp().map.Find(id)) {
+                    now->kind = kind;
+                    now->kindByHand = kind != Kind::Unknown;
+                    Changed();
+                }
+            }, k.kind == d.kind ? MF_CHECKED : 0u, kinds);
+        menu.Add("Connect to...", [this, id] {
+            connecting = id;
+            Update();
+            Draw();
+        });
+        std::vector<const Device*> joined;
+        for (const Link& l : map.Shown())
+            if (l.from == id || l.to == id) joined.push_back(map.Find(l.from == id ? l.to : l.from));
+        if (!joined.empty()) {
+            const HMENU from = menu.Sub("Disconnect from");
+            for (const Device* other : joined)
+                menu.Add(other->Name(), [id, to = other->id] {
+                    Disconnect(TheApp().map, id, to);
+                    Changed();
+                }, 0, from);
+        }
+        menu.Line();
+        if (!d.host.empty())
+            menu.Add("Ask with SNMP", [this, id] { ToggleSnmp(id); }, d.snmp ? MF_CHECKED : 0u);
+        menu.Add("Edit...", [this, id] { EditDevice(id); });
+        menu.Add(d.lookup.empty() && d.seen.empty() ? "Remove from the map" : "Hide", [this, id] { RemoveDevice(id); });
+        Do(menu, at);
+    }
+    void ToggleSnmp(int id) const {
+        Device* d = TheApp().map.Find(id);
+        if (!d) return;
+        d->snmp = !d->snmp;
+        const std::string name = d->Name();
+        if (!d->snmp) ForgetSource(TheApp().map, SnmpSource(id));
+        TheApp().status = !TheApp().map.Find(id) || !TheApp().map.Find(id)->snmp ? name + " is no longer asked with SNMP."
+                          : TheApp().snmp.Set()                                  ? "Choose Refresh to ask " + name + " with SNMP."
+                                                                                 : "Set up the SNMP sign-in with SNMP..., then choose Refresh.";
+        Changed();
+    }
+    void CanvasMenu(POINT screen, const POINT* client) {
+        Map& map = TheApp().map;
+        Menu menu;
+        const bool has = client != nullptr;
+        const POINT where = has ? *client : POINT{};
+        menu.Add("Add device...", [this, has, where] { AddDevice(has ? &where : nullptr); });
+        const auto hidden = std::count_if(map.devices.begin(), map.devices.end(), [](const Device& d) { return d.hidden; });
+        if (hidden)
+            menu.Add("Show hidden devices (" + std::to_string(hidden) + ")", [] {
+                for (Device& d : TheApp().map.devices) d.hidden = false;
+                Place(TheApp().map, Arrange::Missing);
+                Changed();
+            });
+        menu.Line();
+        menu.Add("Ask all hosts with SNMP...", [this] { AskAll(); });
+        menu.Add("Show clients that aren't in the host list", [] {
+            TheApp().showClients = !TheApp().showClients;
+            TheApp().status = std::string("Clients that aren't in the host list are ") + (TheApp().showClients ? "shown" : "left out") + " from the next refresh on.";
+            Changed();
+        }, TheApp().showClients ? MF_CHECKED : 0u);
+        menu.Line();
+        menu.Add("Fit the map to the window", [this] { FitNow(); });
+        Do(menu, screen);
+    }
+    void Do(Menu& menu, POINT at) const {
+        const HWND mine = canvas;
+        const auto action = menu.Show(mine, at);
+        if (action && IsWindow(mine)) action();  // the tab may have been closed while the menu was up
+    }
+    void FitNow() {
+        fits = true;
+        Draw();
+    }
+
+    // --- Keyboard and mouse
+
+    void Choose(int id) {  // clicked, or Enter
+        if (connecting && id && id != connecting) {
+            const int from = connecting;
+            connecting = 0;
+            selected = id;
+            Join(from, id);
+            return;
+        }
+        Select(id);
+    }
+
+    // The nearest device in a direction, with those to the side of it counted as further.
+    void Go(int dx, int dy) {
+        const Map& map = TheApp().map;
+        const Device* from = map.Find(selected);
+        const Device* best = nullptr;
+        double least = 0;
+        for (const Device& d : map.devices) {
+            if (d.hidden || d.id == selected) continue;
+            double away = 0;
+            if (from) {
+                const double along = (d.x - from->x) * dx + (d.y - from->y) * dy, aside = std::abs((d.x - from->x) * dy) + std::abs((d.y - from->y) * dx);
+                if (along <= 0) continue;
+                away = along + aside * 2;
+            } else {
+                away = d.y * 10 + d.x;  // the first: at the top left
+            }
+            if (!best || away < least) {
+                best = &d;
+                least = away;
+            }
+        }
+        if (!best) return;
+        // Brought into view.
+        const D2D1_SIZE_F size = Size();
+        const double w = size.width / 2 / zoom - 60, h = size.height / 2 / zoom - 50;
+        if (std::abs(best->x - middleX) > w || std::abs(best->y - middleY) > h) {
+            middleX = best->x;
+            middleY = best->y;
+            fits = false;
+        }
+        Select(best->id);
+    }
+    void Nudge(int dx, int dy) {
+        const Device* d = TheApp().map.Find(selected);
+        if (!d) return;
+        fits = false;
+        Move(selected, d->x + dx * kStep, d->y + dy * kStep);
+        Changed();
+    }
+
+    void EndDrag(bool keep) {
+        const Drag was = drag;
+        const int on = dropOn;
+        drag = Drag::None;
+        dropOn = 0;
+        if (was == Drag::None) return;
+        if (GetCapture() == canvas) ReleaseCapture();
+        if (was == Drag::Device) {
+            Device* d = TheApp().map.Find(selected);
+            if (!d) return;
+            if (!keep || on) {  // back to where it was
+                d->x = wasX;
+                d->y = wasY;
+                d->placed = wasPlaced;
+            }
+            if (keep && on) return Join(selected, on);
+            if (keep) Changed();
+        }
+        MapView::RedrawAll();
+    }
+
+    bool Key(WPARAM key) {
+        const bool ctrl = GetKeyState(VK_CONTROL) < 0;
+        const auto arrow = [&](int dx, int dy) { ctrl ? Nudge(dx, dy) : Go(dx, dy); };
+        switch (key) {
+            case VK_LEFT: arrow(-1, 0); return true;
+            case VK_RIGHT: arrow(1, 0); return true;
+            case VK_UP: arrow(0, -1); return true;
+            case VK_DOWN: arrow(0, 1); return true;
+            case VK_HOME: selected = 0; Go(1, 0); return true;
+            case VK_ESCAPE:
+                EndDrag(false);
+                connecting = 0;
+                menuFor = 0;
+                Update();
+                Draw();
+                return true;
+            case VK_RETURN:
+                if (connecting) Choose(selected);
+                else MenuKey();
+                return true;
+            case VK_DELETE: RemoveDevice(selected); return true;
+            case VK_F2: EditDevice(selected); return true;
+            case VK_F5: SendMessageW(window, WM_COMMAND, kIdRefresh, 0); return true;
+            case VK_ADD: case VK_OEM_PLUS: Zoom(1.2, Centre()); return true;
+            case VK_SUBTRACT: case VK_OEM_MINUS: Zoom(1 / 1.2, Centre()); return true;
+            case '0': case VK_NUMPAD0: FitNow(); return true;
+        }
+        return false;
+    }
+    void MenuKey() {
+        if (const Device* d = TheApp().map.Find(selected)) return DeviceMenu(d->id, ToScreen(d->x, d->y));
+        POINT at = Centre();
+        ClientToScreen(canvas, &at);
+        CanvasMenu(at, nullptr);
+    }
+
+    LRESULT Canvas(UINT msg, WPARAM wParam, LPARAM lParam) {
+        const POINT at{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        switch (msg) {
+            case WM_GETDLGCODE: {
+                const auto* m = reinterpret_cast<const MSG*>(lParam);
+                return m && m->message == WM_KEYDOWN && m->wParam == VK_TAB ? DLGC_WANTARROWS : DLGC_WANTALLKEYS;
+            }
+            case WM_PAINT: Paint(); return 0;
+            case WM_ERASEBKGND: return 1;
+            case WM_SIZE:
+                if (target) target->Resize(D2D1::SizeU(LOWORD(lParam), HIWORD(lParam)));
+                Draw();
+                return 0;
+            case WM_SETFOCUS:
+                ReadLookupList();  // another plugin may have added a host
+                Draw();
+                return 0;
+            case WM_KILLFOCUS: Draw(); return 0;
+            case WM_KEYDOWN:
+                if (Key(wParam)) return 0;
+                break;
+            case WM_LBUTTONDOWN: {
+                SetFocus(canvas);
+                EndDrag(false);
+                const int id = DeviceAt(at);
+                if (connecting) {
+                    if (!id) connecting = 0;
+                    Choose(id);
+                    return 0;
+                }
+                Select(id);
+                double x = 0, y = 0;
+                ToMap(at, x, y);
+                const Device* d = TheApp().map.Find(id);
+                pressed = at;
+                grabX = d ? x - d->x : x;
+                grabY = d ? y - d->y : y;
+                wasX = d ? d->x : 0;
+                wasY = d ? d->y : 0;
+                wasPlaced = d && d->placed;
+                drag = Drag::Pressed;
+                SetCapture(canvas);
+                return 0;
+            }
+            case WM_MOUSEMOVE: {
+                if (drag == Drag::None || !(wParam & MK_LBUTTON)) return 0;
+                if (drag == Drag::Pressed) {
+                    if (std::abs(at.x - pressed.x) < GetSystemMetrics(SM_CXDRAG) && std::abs(at.y - pressed.y) < GetSystemMetrics(SM_CYDRAG)) return 0;
+                    fits = false;
+                    drag = selected ? Drag::Device : Drag::Canvas;
+                }
+                double x = 0, y = 0;
+                ToMap(at, x, y);
+                if (drag == Drag::Canvas) {
+                    middleX -= x - grabX;
+                    middleY -= y - grabY;
+                    Draw();
+                } else {
+                    Move(selected, x - grabX, y - grabY);
+                    dropOn = DeviceAt(at, selected);
+                    MapView::RedrawAll();
+                }
+                return 0;
+            }
+            case WM_LBUTTONUP: EndDrag(true); return 0;
+            case WM_CAPTURECHANGED:
+                if (reinterpret_cast<HWND>(lParam) != canvas) EndDrag(false);
+                return 0;
+            case WM_LBUTTONDBLCLK:
+                if (const int id = DeviceAt(at)) EditDevice(id);
+                return 0;
+            case WM_MOUSEWHEEL: {
+                POINT over = at;
+                ScreenToClient(canvas, &over);
+                Zoom(std::pow(1.2, GET_WHEEL_DELTA_WPARAM(wParam) / 120.0), over);
+                return 0;
+            }
+            case WM_CONTEXTMENU: {
+                if (at.x == -1 && at.y == -1) {  // the menu key
+                    MenuKey();
+                    return 0;
+                }
+                SetFocus(canvas);
+                POINT over = at;
+                ScreenToClient(canvas, &over);
+                const int id = DeviceAt(over);
+                Select(id);
+                if (id) DeviceMenu(id, at);
+                else CanvasMenu(at, &over);
+                return 0;
+            }
+            case WM_TIMER:
+                if (wParam == kPortsTimer) PortsTick();
+                return 0;
+        }
+        return DefWindowProcW(canvas, msg, wParam, lParam);
+    }
+
+    LRESULT Window(UINT msg, WPARAM wParam, LPARAM lParam) {
+        switch (msg) {
+            case WM_CREATE: Build(); return 0;
+            case WM_SIZE: Layout(); return 0;
+            case WM_SETFOCUS: SetFocus(canvas); return 0;
+            case WM_SHOWWINDOW:
+                if (wParam) ReadLookupList();
+                break;
+            case WM_DPICHANGED:
+            case WM_DPICHANGED_AFTERPARENT:
+                if (msg == WM_DPICHANGED) {
+                    const RECT* r = reinterpret_cast<const RECT*>(lParam);
+                    SetWindowPos(window, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                DropTarget();
+                MakeFont();
+                Layout();
+                return 0;
+            case WM_ERASEBKGND: {
+                RECT rc{};
+                GetClientRect(window, &rc);
+                FillRect(reinterpret_cast<HDC>(wParam), &rc, bar);
+                return 1;
+            }
+            case WM_CTLCOLORSTATIC:
+                SetTextColor(reinterpret_cast<HDC>(wParam), Gdi(colours.text));
+                SetBkColor(reinterpret_cast<HDC>(wParam), Gdi(colours.bar));
+                return reinterpret_cast<LRESULT>(bar);
+            case WM_CTLCOLORBTN: return reinterpret_cast<LRESULT>(bar);
+            case WM_COMMAND:
+                switch (LOWORD(wParam)) {
+                    case kIdRefresh: TheApp().refreshing ? StopRefresh() : StartRefresh(); return 0;
+                    case kIdAdd: AddDevice(nullptr); return 0;
+                    case kIdArrange: ArrangeAll(); return 0;
+                    case kIdFit: FitNow(); return 0;
+                    case kIdControllers: EditControllers(plugin::MainWindow()); return 0;
+                    case kIdSnmp: EditSnmp(plugin::MainWindow()); return 0;
+                    case IDHELP: OpenHelp(HelpAt{"How to use each function"}); return 0;
+                }
+                break;
+        }
+        return DefWindowProcW(window, msg, wParam, lParam);
+    }
+};
+
+namespace {
+
+std::set<MapView::State*> g_views;
+
+// A window procedure of a State's: the one its creation parameter names.
+template <HWND MapView::State::*Which, LRESULT (MapView::State::*Handle)(UINT, WPARAM, LPARAM)>
+LRESULT Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == WM_NCCREATE) {
+        auto* made = static_cast<MapView::State*>(reinterpret_cast<const CREATESTRUCTW*>(lParam)->lpCreateParams);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(made));
+        made->*Which = hwnd;
+    }
+    auto* self = reinterpret_cast<MapView::State*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    return self ? (self->*Handle)(msg, wParam, lParam) : DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+bool RegisterClasses() {
+    WNDCLASSEXW wc{sizeof(wc)};
+    if (GetClassInfoExW(plugin::Module(), kClass, &wc)) return true;
+    wc = WNDCLASSEXW{sizeof(wc)};
+    wc.hInstance = plugin::Module();
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpfnWndProc = GuardedWindowProc<Proc<&MapView::State::window, &MapView::State::Window>>;
+    wc.lpszClassName = kClass;
+    if (!RegisterClassExW(&wc)) return false;
+    wc.style = CS_DBLCLKS;
+    wc.lpfnWndProc = GuardedWindowProc<Proc<&MapView::State::canvas, &MapView::State::Canvas>>;
+    wc.lpszClassName = kCanvasClass;
+    return RegisterClassExW(&wc) != 0;
+}
+
+}  // namespace
+
+bool MapView::Create(HWND owner, std::string& error) {
+    auto state = std::make_unique<State>();
+    RECT around{100, 100, 1000, 700};
+    if (owner) GetWindowRect(owner, &around);
+    if (!RegisterClasses() ||
+        !CreateWindowExW(WS_EX_CONTROLPARENT, kClass, L"Network Map", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, around.left + 40, around.top + 40, 900, 620,
+                         owner, nullptr, plugin::Module(), state.get())) {
+        error = "The map's window couldn't be made: " + WideToUtf8(LastErrorMessage());
+        return false;
+    }
+    state_ = state.release();
+    g_views.insert(state_);
+    plugin::Host()->AddDialog(plugin::Host()->host, state_->window);  // Tab goes from button to button and to the map
+    return true;
+}
+
+MapView::~MapView() {
+    if (!state_) return;
+    g_views.erase(state_);
+    if (state_->window) {
+        if (plugin::Host()) plugin::Host()->RemoveDialog(plugin::Host()->host, state_->window);
+        // From here on, the windows are on their own: nothing of the State is used while they go.
+        const HWND window = state_->window;
+        for (const HWND h : {state_->canvas, window}) SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+        DestroyWindow(window);
+    }
+    state_->Free();
+    delete state_;
+}
+
+HWND MapView::window() const { return state_ ? state_->window : nullptr; }
+
+void MapView::RedrawAll() {
+    for (State* s : g_views) {
+        if (const Colours now = TheColours(); now.background != s->colours.background || now.text != s->colours.text) s->ApplyTheme();
+        s->Update();
+        s->Draw();
+    }
+}
+
+void MapView::UnregisterWindowClasses() {
+    UnregisterClassW(kClass, plugin::Module());
+    UnregisterClassW(kCanvasClass, plugin::Module());
+}
+
+}  // namespace tn::netmap

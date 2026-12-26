@@ -37,7 +37,7 @@ Use `windows-x64-debug` for a debug build. The plugins are written to `plugins` 
 
 Three test programs look for buffer overruns, leaks, use after free and null pointers. All of them run with `ctest`:
 
-- `robustness_tests` covers every parser of outside input. That's 26 targets: the terminal, settings and the other files and keys of JSON (connection books, icon packs, Windows Terminal's settings), `~/.ssh/config`, Sixel, telnet, FTP, SFTP, VNC, TFTP, file transfers, AI streams, Markdown, password-manager output, Everything's replies and more ([tests/fuzz_targets.h](../tests/fuzz_targets.h)). Each target gets:
+- `robustness_tests` covers every parser of outside input. That's 35 targets: the terminal, settings and the other files and keys of JSON (connection books, icon packs, Windows Terminal's settings), `~/.ssh/config`, Sixel, telnet, FTP, SFTP, VNC, TFTP, file transfers, AI streams, Markdown, password-manager output, Everything's replies, SNMP and network controllers' answers and more ([tests/fuzz_targets.h](../tests/fuzz_targets.h)). Each target gets:
   - no input;
   - every single byte;
   - every prefix of its sample inputs, and each byte set to 0x00 and 0xFF;
@@ -105,6 +105,7 @@ cpack --config out/build/windows-x64-release/CPackConfig.cmake -G WIX -B out/pac
 | `plugins/gitbash` | Git Bash |
 | `plugins/webconsoles` | Web Consoles: saved web pages in WebView2 panes, and which untrusted certificates are accepted (local network, or a page's opt-in) |
 | `plugins/scanner` | The Network Scanner: reading ranges and ports, the scan, its window, and adding hosts |
+| `plugins/netmap` | The Network Map: the map and what is reported onto it, SNMP, UniFi and Omada controllers, its window and dialogs |
 | `plugins/rcon` | RCON: Source/Minecraft/Factorio/CS2/Ark game server RCON protocol, sessions, and server manager |
 | `plugins/vault` | Password managers: reading and saving across Credential Manager, 1Password, Bitwarden, KeePassXC, Dashlane and Keeper |
 | `plugins/serial` | Serial ports: finding them, configurations, sessions and their window |

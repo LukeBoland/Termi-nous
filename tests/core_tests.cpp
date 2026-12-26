@@ -65,6 +65,9 @@
 #include "../plugins/webconsoles/WcCore.h"
 #include "../plugins/python/Pythons.h"
 #include "../plugins/scanner/Scan.h"
+#include "../plugins/netmap/Controllers.h"
+#include "../plugins/netmap/Map.h"
+#include "../plugins/netmap/Snmp.h"
 #include "../plugins/ssh/PrSync.h"
 #include "../src/BannerLayout.h"
 #include "../src/Autostart.h"
@@ -8465,7 +8468,7 @@ void TestHelpButtons() {
     help.emplace("termi-nous", inspect::md::Parse(readAll(root / "HELP.MD")));
     for (const auto& e : fs::directory_iterator(root / "plugins"))
         if (fs::exists(e.path() / "HELP.MD")) help.emplace(e.path().filename().string(), inspect::md::Parse(readAll(e.path() / "HELP.MD")));
-    CHECK(help.size() == 21);
+    CHECK(help.size() == 22);
     for (const auto& [name, document] : help) {
         CHECK(HelpHeading(document, "If something goes wrong") == "If something goes wrong");
         CHECK(HelpHeading(document, "No such section").empty() && HelpHeading(document, "").empty());
@@ -8731,6 +8734,398 @@ static void TestScannerInput() {
 }
 
 // The list of what is on each port: checked, saved, and read again.
+static void TestNetmapMap() {
+    using namespace netmap;
+    CHECK(CleanMac("AA-BB-CC-00-11-22") == "aa:bb:cc:00:11:22" && CleanMac("aabb.cc00.1122") == "aa:bb:cc:00:11:22" && CleanMac("aabbcc001122") == "aa:bb:cc:00:11:22");
+    for (const char* bad : {"", "aa:bb", "00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff", "01:00:5e:00:00:01", "aa:bb:cc:00:11:2g", "aa:bb:cc:00:11:22:33"})
+        CHECK(CleanMac(bad).empty());
+    CHECK(CleanText("  a\r\n\x1b[31mb\t c ") == "a [31mb c" && CleanText("x\xE2\x80\xAEy") == "x y" && CleanText("\xED\xA0\x80z") == "z");
+    CHECK(CleanText(std::string(300, 'a')).size() == 103 && CleanText("caf\xC3\xA9") == "caf\xC3\xA9");
+    CHECK(KindFromText("HP LaserJet 400, Linux 4.1") == Kind::Printer && KindFromText("EAP650") == Kind::AccessPoint && KindFromText("Linux nas 5.10") == Kind::Storage);
+    CHECK(KindFromText("UDM Pro") == Kind::Router && KindFromText("8-port Gigabit Switch") == Kind::Switch && KindFromText("Bananas") == Kind::Unknown);
+    for (const KindName& k : Kinds()) CHECK(KindFromId(k.id) == k.kind && !std::string(KindLabel(k.kind)).empty());
+
+    // The lookup list's hosts come and go; what was set for one stays through a rename and a change of address.
+    Map map;
+    CHECK(SyncLookup(map, {{"nas", "192.0.2.10"}, {"sw", "192.0.2.2"}, {"pc", "192.0.2.30"}}) && map.devices.size() == 3);
+    CHECK(!SyncLookup(map, {{"nas", "192.0.2.10"}, {"sw", "192.0.2.2"}, {"pc", "192.0.2.30"}}));
+    const auto named = [&](const std::string& name) -> Device* {
+        for (Device& d : map.devices)
+            if (d.Name() == name) return &d;
+        return nullptr;
+    };
+    const auto linked = [&](const std::string& a, const std::string& b) {
+        const std::vector<Link> shown = map.Shown();
+        return named(a) && named(b) && std::any_of(shown.begin(), shown.end(), [&](const Link& l) { return l.Joins(named(a)->id, named(b)->id); });
+    };
+    const int nas = named("nas")->id, sw = named("sw")->id, pc = named("pc")->id;
+    *named("nas") = [&] { Device d = *named("nas"); d.kind = Kind::Storage; d.kindByHand = d.positioned = d.placed = true; d.x = 700; d.y = -40; return d; }();
+    Connect(map, nas, sw);
+    Connect(map, sw, nas);
+    Connect(map, nas, nas);
+    CHECK(map.links.size() == 1);
+    SyncLookup(map, {{"storage", "192.0.2.10"}, {"sw", "192.0.2.3"}, {"pc", "192.0.2.30"}});
+    CHECK(named("storage") && named("storage")->id == nas && named("sw")->host == "192.0.2.3" && linked("storage", "sw"));
+
+    // A controller's report: found by address and MAC address, without touching what was set by hand.
+    Report home;
+    home.source = "controller:Home";
+    home.devices = {{"Gateway", "192.0.2.1", "02:00:00:00:00:01", "UDM", Kind::Router, false},
+                    {"Core switch", "192.0.2.3", "02:00:00:00:00:02", "USW", Kind::Switch, false},
+                    {"NAS-1", "192.0.2.10", "02:00:00:00:00:10", "", Kind::Computer, true},
+                    {"Guest phone", "192.0.2.99", "02:00:00:00:00:99", "", Kind::Phone, true}};
+    home.links = {{0, 1, "", false}, {1, 2, "port 4", false}, {1, 3, "", true}, {9, 1, "", false}, {1, 1, "", false}};
+    Apply(map, home, {}, false);
+    CHECK(map.devices.size() == 4 && !named("Guest phone") && named("Gateway")->kind == Kind::Router);
+    CHECK(named("storage")->kind == Kind::Storage && named("storage")->x == 700 && named("storage")->mac == "02:00:00:00:00:10" && named("sw")->kind == Kind::Switch);
+    CHECK(linked("Gateway", "sw") && linked("storage", "sw") && map.Shown().size() == 2);
+    for (const Link& l : map.Shown()) CHECK(!l.Joins(nas, sw) || (l.by.empty() && l.port == "port 4"));
+    Apply(map, home, {}, true);
+    CHECK(map.devices.size() == 5 && linked("sw", "Guest phone"));
+    const Map settled = map;
+    Apply(map, home, {}, true);
+    CHECK(map == settled);  // the same again changes nothing
+
+    // One taken away by hand stays away, until it is made by hand again.
+    Disconnect(map, named("Gateway")->id, sw);
+    CHECK(!linked("Gateway", "sw"));
+    Apply(map, home, {}, true);
+    CHECK(!linked("Gateway", "sw") && map.cut.size() == 1);
+    Connect(map, sw, named("Gateway")->id);
+    CHECK(linked("Gateway", "sw") && map.cut.empty());
+    Disconnect(map, named("Gateway")->id, sw);
+
+    // Hidden rather than taken off, as it would come back.
+    Remove(map, named("Guest phone")->id);
+    CHECK(named("Guest phone")->hidden && !linked("sw", "Guest phone"));
+    Apply(map, home, {}, true);
+    CHECK(named("Guest phone")->hidden);
+    Device own;
+    own.id = map.NewId();
+    own.byHand = true;
+    own.name = "Dumb switch";
+    map.devices.push_back(own);
+    Connect(map, own.id, pc);
+    Remove(map, own.id);
+    CHECK(!map.Find(own.id) && !linked("pc", "Dumb switch"));
+
+    // What is saved comes back the same.
+    Place(map, Arrange::Missing);
+    Json saved = Json::MakeObject(), read;
+    MapToJson(map, saved);
+    std::vector<std::string> warnings;
+    CHECK(Json::Parse(saved.Dump(), read) && MapFromJson(read, &warnings) == map && warnings.empty());
+
+    // What a source no longer reports goes, unless the user made it theirs.
+    named("Gateway")->hidden = false;
+    Report less = home;
+    less.devices.resize(2);
+    less.devices.erase(less.devices.begin());
+    less.links.clear();
+    Apply(map, less, {}, true);
+    CHECK(!named("Gateway") && named("Guest phone") && linked("storage", "sw"));
+    ForgetSourcesBut(map, {});
+    CHECK(named("storage") && named("sw") && std::all_of(map.links.begin(), map.links.end(), [](const Link& l) { return l.by.empty(); }));
+    SyncLookup(map, {{"sw", "192.0.2.3"}});
+    CHECK(!named("storage") && !named("pc") && map.links.empty());
+
+    // A device known by its MAC address alone turns out to be a host of the list; and an address that passes on.
+    map = {};
+    SyncLookup(map, {{"cam", "cam.example"}});
+    Report first;
+    first.source = "controller:A";
+    first.devices = {{"", "", "02:00:00:00:00:05", "", Kind::Unknown, false}, {"x", "192.0.2.50", "02:00:00:00:00:06", "", Kind::Unknown, false}};
+    first.links = {{0, 1, "p1", false}};
+    Apply(map, first, {}, true);
+    CHECK(map.devices.size() == 3);
+    first.devices[0].address = "192.0.2.5";
+    Apply(map, first, {{"cam.example", "192.0.2.5"}}, true);
+    CHECK(map.devices.size() == 2 && named("cam")->mac == "02:00:00:00:00:05" && named("cam")->host == "cam.example" && linked("cam", "x"));
+    first.devices[1] = {"y", "192.0.2.50", "02:00:00:00:00:07", "", Kind::Unknown, false};
+    Apply(map, first, {}, true);
+    CHECK(map.devices.size() == 2 && !named("x") && named("y") && named("y")->mac == "02:00:00:00:00:07");
+
+    // Of nonsense, what can be used.
+    warnings.clear();
+    CHECK(Json::Parse(R"({"devices": [{"id": 1, "name": "a", "x": 1e300, "y": 0, "kind": "toaster"}, {"id": 1}, {"id": -4}, {"id": 2.5}, {}, 7,
+        {"id": 3, "x": 5, "y": 6, "placed": true, "seen": ["s", "s", "", 4]}], "links": [{"from": 1, "to": 3}, {"from": 1, "to": 1}, {"from": 1, "to": 9}, 4],
+        "cut": [{"from": 3, "to": 1}, {"from": 1e99, "to": 3}]})", read));
+    map = MapFromJson(read, &warnings);
+    CHECK(map.devices.size() == 2 && !map.devices[0].positioned && map.devices[1].placed && map.devices[1].seen.size() == 1);
+    CHECK(map.links.size() == 1 && map.cut.size() == 1 && map.Shown().empty() && warnings.size() == 7);
+    CHECK(MapFromJson(Json("x")).devices.empty() && MapFromJson(Json()).devices.empty());
+}
+
+static void TestNetmapArranging() {
+    using namespace netmap;
+    Map map;
+    for (int i = 1; i <= 60; ++i) {
+        Device d;
+        d.id = i;
+        d.byHand = true;
+        d.kind = i == 5 ? Kind::Router : i == 6 || i == 7 ? Kind::Switch : Kind::Unknown;
+        map.devices.push_back(d);
+    }
+    Connect(map, 6, 5);
+    Connect(map, 7, 5);
+    Connect(map, 6, 7);  // round in a ring
+    for (int i = 8; i <= 40; ++i) Connect(map, i % 2 ? 6 : 7, i);
+    const auto apart = [&] {
+        for (const Device& a : map.devices)
+            for (const Device& b : map.devices)
+                if (a.id < b.id && std::abs(a.x - b.x) < kCellWidth * 0.7 && std::abs(a.y - b.y) < kCellHeight * 0.7) return false;
+        return std::all_of(map.devices.begin(), map.devices.end(), [](const Device& d) { return d.positioned; });
+    };
+    Place(map, Arrange::Missing);
+    CHECK(apart() && map.Find(5)->y < map.Find(6)->y && map.Find(6)->y == map.Find(7)->y && map.Find(8)->y > map.Find(7)->y && map.Find(50)->y > map.Find(40)->y);
+    // What was placed by hand stays, and nothing is put on top of it.
+    const Map before = map;
+    Device* moved = map.Find(8);
+    moved->x = map.Find(5)->x;
+    moved->y = map.Find(5)->y;
+    moved->placed = true;
+    const double x = moved->x, y = moved->y;
+    Place(map, Arrange::Missing);
+    CHECK(map.Find(5)->x == x && map.Find(8)->x == x);  // neither is without a place
+    Place(map, Arrange::Automatic);
+    CHECK(map.Find(8)->x == x && map.Find(8)->y == y && map.Find(8)->placed && apart());
+    Place(map, Arrange::All);
+    CHECK(map == before);
+    map = {};
+    Place(map, Arrange::All);
+    // A long chain, and as many as there can be.
+    for (int i = 1; i <= static_cast<int>(kMostDevices); ++i) {
+        Device d;
+        d.id = i;
+        map.devices.push_back(d);
+        if (i > 1) map.links.push_back({i - 1, i, "", false, ""});
+    }
+    Place(map, Arrange::Missing);
+    CHECK(map.devices.back().positioned && std::abs(map.devices.back().y) <= 100000);
+}
+
+static void TestNetmapSnmp() {
+    using namespace netmap;
+    const auto hex = [](const std::string& bytes) {
+        std::string out;
+        char two[3];
+        for (const char c : bytes) {
+            std::snprintf(two, sizeof(two), "%02x", static_cast<unsigned char>(c));
+            out += two;
+        }
+        return out;
+    };
+    // RFC 3414, A.3.1 and A.3.2.
+    const std::string engineId = std::string(11, '\0') + '\x02';
+    CHECK(hex(PasswordToKey(Auth::Md5, "maplesyrup", engineId)) == "526f5eed9fcce26f8964c2930787d82b");
+    CHECK(hex(PasswordToKey(Auth::Sha1, "maplesyrup", engineId)) == "6695febc9288e36282235fc7151f128497b38f3f");
+    CHECK(PasswordToKey(Auth::Sha256, "maplesyrup", engineId).size() == 32 && PasswordToKey(Auth::Sha512, "maplesyrup", engineId).size() == 64);
+    CHECK(PasswordToKey(Auth::Sha1, "short", engineId).empty() && PasswordToKey(Auth::None, "maplesyrup", engineId).empty());
+
+    Pdu ask;
+    ask.type = 0xA5;
+    ask.id = 0x12345678;
+    ask.index = 25;
+    ask.values.push_back({{1, 3, 6, 1, 2, 1, 1}, 5, "", 0});
+    // As another SNMP library writes it.
+    CHECK(hex(EncodeV2("public", ask)) == "302702010104067075626c6963a51a0204123456780201000201" "19300c300a06062b060102010105" "00");
+    Pdu answer;
+    answer.type = 0xA2;
+    answer.id = 7;
+    answer.values = {{{1, 3, 6, 1, 2, 1, 1, 5, 0}, 4, "sw", 0}, {{1, 3, 6, 1, 2, 1, 1, 7, 0}, 2, "", -300}, {{2, 100, 4294967295u}, 0x42, "", 4294967295},
+                     {{1, 3, 6, 1, 9}, 0x82, "", 0}, {{1, 3, 6, 1, 10}, 0x40, std::string("\xC0\0\x02\x01", 4), 0}};
+    Pdu got;
+    const std::string plain = EncodeV2("secret", answer);
+    CHECK(DecodeV2(plain, "secret", got) && got == answer && !DecodeV2(plain, "other", got));
+    for (size_t i = 0; i < plain.size(); ++i) CHECK(!DecodeV2(std::string_view(plain).substr(0, i), "secret", got));
+
+    for (const Auth auth : {Auth::None, Auth::Md5, Auth::Sha1, Auth::Sha256, Auth::Sha512})
+        for (const Privacy privacy : {Privacy::None, Privacy::Des, Privacy::Aes}) {
+            if (auth == Auth::None && privacy != Privacy::None) continue;
+            SnmpLogin login{3, "", "reader", auth, privacy, "authentic pass", "private pass"};
+            Engine engine{"\x80\x01\x02\x03\x04\x05\x06", 3, 1000, "", ""}, from;
+            std::string error;
+            int32_t id = 0;
+            bool isSigned = false;
+            CHECK(MakeKeys(login, engine, error) && error.empty());
+            const std::string message = EncodeV3(login, engine, 99, answer, 0x0102030405060708ull);
+            CHECK(DecodeV3(message, login, engine, got, id, from, isSigned) == V3::Ok && got == answer && id == 99 && from.time == 1000 && isSigned == (auth != Auth::None));
+            CHECK((message.find("sw") == std::string::npos) == (privacy != Privacy::None));
+            if (auth == Auth::None) continue;
+            // Anything changed on the way, or signed with another password, isn't taken; nor is an answer without a signature.
+            for (size_t i = 0; i < message.size(); ++i) {
+                std::string changed = message;
+                changed[i] = static_cast<char>(changed[i] ^ 0x10);
+                CHECK(DecodeV3(changed, login, engine, got, id, from, isSigned) != V3::Ok);
+            }
+            Engine open = engine, wrong = engine;
+            open.authKey.clear();
+            open.privacyKey.clear();
+            CHECK(DecodeV3(EncodeV3(login, open, 99, answer, 1), login, engine, got, id, from, isSigned) == V3::NotAuthentic);
+            wrong.authKey[0] = static_cast<char>(wrong.authKey[0] ^ 1);
+            CHECK(DecodeV3(message, login, wrong, got, id, from, isSigned) == V3::NotAuthentic);
+            Pdu report;
+            report.type = 0xA8;
+            CHECK(DecodeV3(EncodeV3(login, open, 99, report, 1), login, engine, got, id, from, isSigned) == V3::Ok && !isSigned);
+        }
+    SnmpLogin login{3, "", "reader", Auth::Sha1, Privacy::Aes, "long enough", "short"};
+    Engine engine{"12345", 0, 0, "", ""};
+    std::string error;
+    CHECK(!MakeKeys(login, engine, error) && error.find("privacy password") != std::string::npos);
+
+    // A switch: its name, a neighbour each by LLDP and CDP, one computer alone on a port, and an uplink with several.
+    const std::string mac1("\x02\0\0\0\0\x01", 6), mac2("\x02\0\0\0\0\x02", 6), mac3("\x02\0\0\0\0\x03", 6);
+    const auto with = [](Oid oid, std::initializer_list<uint32_t> more) {
+        oid.insert(oid.end(), more);
+        return oid;
+    };
+    const Oid lldp = {1, 0, 8802, 1, 1, 2, 1, 4, 1, 1}, lldpAddress = {1, 0, 8802, 1, 1, 2, 1, 4, 2, 1}, local = {1, 0, 8802, 1, 1, 2, 1, 3},
+              fdb = {1, 3, 6, 1, 2, 1, 17, 4, 3, 1, 2}, cdp = {1, 3, 6, 1, 4, 1, 9, 9, 23, 1, 2, 1, 1}, names = {1, 3, 6, 1, 2, 1, 31, 1, 1, 1, 1},
+              ports = {1, 3, 6, 1, 2, 1, 17, 1, 4, 1, 2}, arp = {1, 3, 6, 1, 2, 1, 4, 22, 1, 2};
+    const std::vector<VarBind> values = {
+        {{1, 3, 6, 1, 2, 1, 1, 1, 0}, 4, "JetStream 8-Port Switch", 0}, {{1, 3, 6, 1, 2, 1, 1, 5, 0}, 4, "sw-1\n", 0},
+        {with(local, {2, 0}), 4, mac1, 0}, {with(local, {7, 1, 4, 1}), 4, "gi1", 0},
+        {with(names, {101}), 4, "gi1", 0}, {with(names, {102}), 4, "gi2", 0}, {with(names, {103}), 4, "gi3", 0}, {with(names, {104}), 4, "gi4", 0},
+        {with(ports, {1}), 2, "", 101}, {with(ports, {2}), 2, "", 102}, {with(ports, {3}), 2, "", 103}, {with(ports, {4}), 2, "", 104},
+        {with(lldp, {5, 0, 1, 1}), 4, mac2, 0}, {with(lldp, {9, 0, 1, 1}), 4, "ap-hall", 0}, {with(lldp, {12, 0, 1, 1}), 4, "\x30", 0},
+        {with(lldpAddress, {3, 0, 1, 1, 1, 4, 192, 0, 2, 7}), 2, "", 1},
+        {with(cdp, {4, 104, 1}), 4, std::string("\xC0\0\x02\x08", 4), 0}, {with(cdp, {6, 104, 1}), 4, "rtr", 0}, {with(cdp, {8, 104, 1}), 4, "a router", 0},
+        {with(fdb, {2, 0, 0, 0, 0, 2}), 2, "", 1}, {with(fdb, {2, 0, 0, 0, 0, 3}), 2, "", 2},
+        {with(fdb, {2, 0, 0, 0, 0, 4}), 2, "", 3}, {with(fdb, {2, 0, 0, 0, 0, 5}), 2, "", 3},
+        {with(arp, {1, 192, 0, 2, 30}), 4, mac3, 0},
+    };
+    const Facts facts = ReadFacts(values);
+    CHECK(facts.name == "sw-1" && facts.kind == Kind::Switch && facts.mac == "02:00:00:00:00:01" && facts.neighbours.size() == 2);
+    CHECK((facts.neighbours[0] == Neighbour{"gi1", "ap-hall", "", "02:00:00:00:00:02", "192.0.2.7", Kind::AccessPoint}));
+    CHECK((facts.neighbours[1] == Neighbour{"gi4", "rtr", "a router", "", "192.0.2.8", Kind::Router}));
+    CHECK((facts.learned == std::vector<Learned>{{"gi2", "02:00:00:00:00:03"}}));
+    const Report report = SnmpReport(4, facts, facts.addresses);
+    CHECK(report.self == 4 && report.source == "snmp:4" && report.devices.size() == 4 && report.links.size() == 3);
+    CHECK(report.devices[3].address == "192.0.2.30" && report.devices[3].client && report.links[2].port == "gi2");
+    CHECK(ReadFacts({}).neighbours.empty());
+
+    // Settings: references only, and only good ones.
+    SnmpSettings s;
+    s.version = 3;
+    s.user = "reader";
+    s.auth = Auth::Sha256;
+    s.privacy = Privacy::Aes;
+    s.authFrom = "vault:snmp-auth";
+    s.privacyFrom = "vault:snmp-privacy";
+    CHECK(SnmpSettingsError(s).empty() && SnmpSettingsFromJson(SnmpSettingsToJson(s)) == s && s.Set() && !SnmpSettings{}.Set());
+    s.authFrom = "a password typed here";
+    CHECK(!SnmpSettingsError(s).empty() && SnmpSettingsToJson(SnmpSettings{}).isNull());
+    std::vector<std::string> warnings;
+    Json bad;
+    CHECK(Json::Parse(R"({"version": 1, "communityFrom": "vault:x"})", bad) && !SnmpSettingsFromJson(bad, &warnings).Set() && warnings.size() == 1);
+    CHECK(Json::Parse(R"({"version": 3, "user": "u", "auth": "rot13"})", bad) && !SnmpSettingsFromJson(bad, &warnings).Set() && warnings.size() == 2);
+
+    // Nothing there: refused at once, or given up on, and ended when told to.
+    std::atomic<bool> stop{true};
+    Facts none;
+    SnmpLogin two;
+    two.community = "c";
+    CHECK(!AskSnmp("127.0.0.1", 9, two, stop, none, error) && !error.empty());
+}
+
+static void TestNetmapControllers() {
+    using namespace netmap;
+    Address a;
+    std::string error;
+    const auto parse = [&](const char* text, Controller::Type type) { return ParseControllerAddress(text, type, a, error); };
+    CHECK(parse("192.0.2.1", Controller::Type::UniFi) && a.host == "192.0.2.1" && a.port == 443 && a.path.empty());
+    CHECK(parse("omada.example", Controller::Type::Omada) && a.port == 8043 && parse("HTTPS://omada.example/", Controller::Type::Omada) && a.port == 443);
+    CHECK(parse("https://c.example:8443/integration/", Controller::Type::UniFi) && a.port == 8443 && a.path == "/integration");
+    for (const char* bad : {"", "http://192.0.2.1", "a b", "host:0", "host:70000", "host:x", "user@host", "host/a?b=1", "host/../x", "h\r\nX: y"})
+        CHECK(!parse(bad, Controller::Type::UniFi) && !error.empty());
+    CHECK(!parse("host/path", Controller::Type::Omada));
+
+    Controller c{Controller::Type::Omada, "Shop", "192.0.2.1", "abc123", "client", "vault:omada", "AB:CD"};
+    CHECK(ControllerError(c, {}).empty() && !ControllerError(c, {c}).empty());
+    std::vector<std::string> warnings;
+    CHECK(ControllersFromJson(ControllersToJson({c}), &warnings) == std::vector<Controller>{c} && warnings.empty());
+    Controller wrong = c;
+    wrong.omadacId = "../x";
+    CHECK(!ControllerError(wrong, {}).empty());
+    wrong = c;
+    wrong.secretFrom = "AK-typed-here";
+    CHECK(!ControllerError(wrong, {}).empty() && ControllersFromJson(ControllersToJson({wrong}), &warnings).empty() && warnings.size() == 1);
+
+    // UniFi: two pages of devices, each asked for its uplink, and clients.
+    std::vector<std::string> asked;
+    std::map<std::string, std::string> pages;
+    std::string sentHeaders, sentBody;
+    int statusOfAll = 200;
+    const Ask ask = [&](const std::string& method, const std::string& path, const std::string& headers, const std::string& body, int& status,
+                        std::string& answer, std::string&) {
+        asked.push_back(method + " " + path);
+        sentHeaders = headers;
+        if (!body.empty()) sentBody = body;
+        const auto it = pages.find(path);
+        status = it == pages.end() ? 404 : statusOfAll;
+        answer = it == pages.end() ? "" : it->second;
+        return true;
+    };
+    const std::string u = "/proxy/network/integration/v1/sites";
+    pages = {
+        {u + "?offset=0&limit=200", R"({"offset":0,"limit":200,"count":2,"totalCount":2,"data":[{"id":"s1","name":"Default"},{"id":"../bad","name":"x"}]})"},
+        {u + "/s1/devices?offset=0&limit=200", R"({"count":1,"totalCount":2,"data":[{"id":"gw","macAddress":"02:00:00:00:00:01","ipAddress":"192.0.2.1","name":"Gate","model":"UDM Pro","features":["switching","gateway"]}]})"},
+        {u + "/s1/devices?offset=1&limit=200", R"({"count":1,"totalCount":2,"data":[{"id":"ap","macAddress":"02:00:00:00:00:02","ipAddress":"192.0.2.2","name":"Hall","model":"U7","features":["accessPoint"]}]})"},
+        {u + "/s1/devices/gw", R"({"id":"gw","uplink":null})"},
+        {u + "/s1/devices/ap", R"({"id":"ap","uplink":{"deviceId":"gw"}})"},
+        {u + "/s1/clients?offset=0&limit=200", R"({"count":3,"totalCount":3,"data":[{"id":"c1","name":"iPhone","type":"WIRELESS","ipAddress":"192.0.2.50","macAddress":"02:00:00:00:00:50","uplinkDeviceId":"ap"},
+            {"id":"c2","type":"VPN","name":"away"},{"id":"c3","type":"WIRED","name":"pc","macAddress":"02:00:00:00:00:51","uplinkDeviceId":"none"}]})"},
+    };
+    Controller unifi{Controller::Type::UniFi, "Home", "192.0.2.1", "", "", "vault:unifi", ""};
+    Report r;
+    CHECK(ReadController(unifi, "KEY", ask, r, error) && r.source == "controller:Home" && r.devices.size() == 4 && r.links.size() == 2);
+    CHECK(sentHeaders.find("X-API-KEY: KEY\r\n") != std::string::npos && asked.size() == 6);
+    CHECK(r.devices[0].kind == Kind::Router && r.devices[1].kind == Kind::AccessPoint && r.devices[2].kind == Kind::Phone && r.devices[2].client);
+    CHECK(r.links[0].from == 0 && r.links[0].to == 1 && !r.links[0].wireless && r.links[1].from == 1 && r.links[1].to == 2 && r.links[1].wireless);
+    CHECK(!ReadController(unifi, "KEY\r\nHost: x", ask, r, error) && !ReadController(unifi, "", ask, r, error));
+    pages.erase(u + "/s1/devices/ap");  // gone since the list was read
+    CHECK(ReadController(unifi, "KEY", ask, r, error) && r.links.size() == 1);
+    statusOfAll = 401;
+    CHECK(!ReadController(unifi, "KEY", ask, r, error) && error.find("API key") != std::string::npos);
+    statusOfAll = 200;
+    pages[u + "?offset=0&limit=200"] = "<html>";
+    CHECK(!ReadController(unifi, "KEY", ask, r, error) && error.find("UniFi") != std::string::npos);
+
+    // Omada: signed in with a client, or an API key.
+    asked.clear();
+    const std::string o = "/openapi/v1/abc123/sites";
+    pages = {
+        {"/openapi/authorize/token?grant_type=client_credentials", R"({"errorCode":0,"msg":"ok","result":{"accessToken":"AT-1","tokenType":"bearer","expiresIn":7200}})"},
+        {o + "?page=1&pageSize=100", R"({"errorCode":0,"result":{"totalRows":1,"currentPage":1,"currentSize":1,"data":[{"siteId":"site1","name":"Shop"}]}})"},
+        {o + "/site1/devices?page=1&pageSize=100", R"({"errorCode":0,"result":{"totalRows":2,"data":[{"mac":"02-00-00-00-00-01","name":"SW","type":"switch","modelName":"SG2008","ip":"192.0.2.5"},
+            {"mac":"02-00-00-00-00-02","name":"AP","type":"ap","model":"EAP650","ip":"192.0.2.6","uplinkDeviceMac":"02-00-00-00-00-01","uplinkDevicePort":"3"}]}})"},
+        {o + "/site1/clients?page=1&pageSize=100", R"({"errorCode":0,"result":{"totalRows":2,"data":[{"mac":"02-00-00-00-00-50","name":"02-00-00-00-00-50","hostName":"till","ip":"192.0.2.60",
+            "connectDevType":"switch","switchMac":"02-00-00-00-00-01","port":7,"wireless":false},{"mac":"02-00-00-00-00-51","name":"Cam","deviceType":"ipcam","connectDevType":"ap","apMac":"02-00-00-00-00-02","wireless":true}]}})"},
+    };
+    CHECK(ReadController(c, "SECRET\"1", ask, r, error) && r.devices.size() == 4 && r.links.size() == 3 && asked.front().rfind("POST ", 0) == 0);
+    Json body;
+    CHECK(Json::Parse(sentBody, body) && body["client_secret"].asString() == "SECRET\"1" && body["omadacId"].asString() == "abc123");
+    CHECK(sentHeaders.find("Authorization: AccessToken=AT-1\r\n") != std::string::npos && sentHeaders.find("SECRET") == std::string::npos);
+    CHECK(r.links[0].port == "port 3" && r.links[1].port == "port 7" && r.links[2].wireless && r.devices[2].name == "till" && r.devices[3].kind == Kind::Camera);
+    c.clientId.clear();
+    asked.clear();
+    CHECK(ReadController(c, "AK-1", ask, r, error) && asked.size() == 3 && sentHeaders.find("Authorization: Bearer AK-1\r\n") != std::string::npos);
+    pages[o + "?page=1&pageSize=100"] = R"({"errorCode":-44211,"msg":"The API Key is Invalid."})";
+    CHECK(!ReadController(c, "AK-1", ask, r, error) && error.find("refused the API key") != std::string::npos);
+    pages[o + "?page=1&pageSize=100"] = R"({"errorCode":-9,"msg":"odd\r\nthing"})";
+    CHECK(!ReadController(c, "AK-1", ask, r, error) && error.find("odd thing") != std::string::npos);
+    // A list that never ends is ended.
+    pages.clear();
+    size_t count = 0;
+    const Ask endless = [&](const std::string&, const std::string&, const std::string&, const std::string&, int& status, std::string& answer, std::string&) {
+        ++count;
+        status = 200;
+        answer = R"({"totalCount":999999,"data":[{"id":"s1"}]})";
+        return true;
+    };
+    CHECK(ReadController(unifi, "KEY", endless, r, error) && count < 100000);
+}
+
 static void TestScannerServices() {
     using namespace scan;
     const std::vector<Service>& usual = BuiltInServices();
@@ -8948,6 +9343,10 @@ int main() {
     TestScannerInput();
     TestScannerServices();
     TestScannerScan();
+    TestNetmapMap();
+    TestNetmapArranging();
+    TestNetmapSnmp();
+    TestNetmapControllers();
     TestIconPacks();
     TestApplicationIcon();
     TestAccessibility();

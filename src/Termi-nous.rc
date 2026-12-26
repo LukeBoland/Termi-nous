@@ -29,6 +29,7 @@
 127 ICON "icons/vnc.ico"
 128 ICON "icons/python.ico"
 129 ICON "icons/scanner.ico"
+130 ICON "icons/netmap.ico"
 
 // The program's version information. Windows shows its FileDescription as the program's name where it has no other:
 // in notifications (the source of a Session Finished one), Task Manager and the file's properties.

@@ -1,0 +1,133 @@
+// The network map itself: the devices, what kind each is and where it stands, and what is connected to what. Kept in
+// settings.json under "networkMap", and brought up to date from the host lookup list and from what SNMP and the
+// controllers report, without touching what the user set by hand.
+#pragma once
+
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "Json.h"
+
+namespace tn::netmap {
+
+inline constexpr char kMapKey[] = "networkMap";
+inline constexpr size_t kMostDevices = 3000;
+inline constexpr size_t kMostLinks = 12000;
+inline constexpr double kCellWidth = 150, kCellHeight = 120;  // the room a device is given when the map is arranged
+
+enum class Kind { Unknown, Router, Switch, AccessPoint, Server, Storage, Computer, Phone, Printer, Camera, Tv, Other };
+struct KindName {
+    Kind kind;
+    const char* id;     // in settings.json
+    const char* label;  // shown
+};
+const std::vector<KindName>& Kinds();
+const char* KindLabel(Kind kind);
+Kind KindFromId(const std::string& id);
+// What a description ("HP LaserJet", "Linux nas 5.10", "EAP650") is likely to be of; Unknown if nothing says so.
+Kind KindFromText(const std::string& text);
+
+// Text from the network as it can be shown and saved: valid UTF-8 on one line, no control characters, not too long.
+std::string CleanText(const std::string& text, size_t most = 100);
+// "aa:bb:cc:dd:ee:ff" from any usual way to write it; empty if it isn't the address of one device.
+std::string CleanMac(const std::string& text);
+std::string MacFromBytes(const std::string& bytes);
+
+struct Device {
+    int id = 0;
+    std::string lookup;  // its name in the host lookup list; empty for one that is only on the map
+    std::string name;    // for those
+    std::string host;    // its address or name; may be empty
+    std::string mac;
+    std::string details;  // the model or description reported
+    Kind kind = Kind::Unknown;
+    bool byHand = false;  // added by hand
+    bool nameByHand = false, macByHand = false, kindByHand = false;
+    double x = 0, y = 0;
+    bool positioned = false;  // x and y are set
+    bool placed = false;      // by hand
+    bool hidden = false;
+    bool snmp = false;               // to be asked with SNMP
+    std::vector<std::string> seen;   // the sources that report it
+    bool operator==(const Device&) const = default;
+    std::string Name() const;  // as shown
+};
+
+struct Link {
+    int from = 0, to = 0;
+    std::string port;  // of `from`
+    bool wireless = false;
+    std::string by;  // the source that reports it; empty for one made by hand
+    bool operator==(const Link&) const = default;
+    bool Joins(int a, int b) const { return (from == a && to == b) || (from == b && to == a); }
+};
+
+struct Map {
+    std::vector<Device> devices;
+    std::vector<Link> links;
+    std::vector<std::pair<int, int>> cut;  // connections taken away by hand, whatever a source reports
+    bool operator==(const Map&) const = default;
+
+    Device* Find(int id);
+    const Device* Find(int id) const;
+    int NewId() const;
+    bool IsCut(int a, int b) const;
+    // Those to draw: one for each two devices that are both shown, by hand before reported.
+    std::vector<Link> Shown() const;
+};
+
+// "devices", "links" and "cut" of the saved map. What can't be used is left out, and said in `warnings`.
+Map MapFromJson(const Json& saved, std::vector<std::string>* warnings = nullptr);
+void MapToJson(const Map& map, Json& out);
+
+struct LookupHost {
+    std::string name, host;
+};
+std::vector<LookupHost> LookupHosts(const Json& hostLookup);
+// Puts the hosts of the lookup list on the map, and takes off those no longer there that nothing else keeps on it.
+// True if that changed anything.
+bool SyncLookup(Map& map, const std::vector<LookupHost>& hosts);
+
+// What a source calls itself when it is a device asked with SNMP.
+std::string SnmpSource(int id);
+
+// What a source (a device asked with SNMP, or a controller) reports.
+struct Seen {
+    std::string name, address, mac, details;
+    Kind kind = Kind::Unknown;
+    bool client = false;  // not one of the network's own devices: only shown if wanted
+};
+struct SeenLink {
+    size_t from = 0, to = 0;  // places in `devices`
+    std::string port;
+    bool wireless = false;
+};
+struct Report {
+    std::string source;  // "snmp:12" or "controller:Home"
+    int self = 0;        // the device that devices[0] is, if known
+    std::vector<Seen> devices;
+    std::vector<SeenLink> links;
+};
+// Replaces what the source reported before. `addresses` gives the addresses of hosts known by name. Clients that aren't
+// on the map already are only added if `addClients`.
+void Apply(Map& map, const Report& report, const std::map<std::string, std::string>& addresses, bool addClients);
+// Forgets what a source reported, such as a controller that has been removed.
+void ForgetSource(Map& map, const std::string& source);
+// Forgets what came from controllers and SNMP hosts that are no longer asked.
+void ForgetSourcesBut(Map& map, const std::vector<std::string>& sources);
+
+// Changes by hand.
+void Connect(Map& map, int a, int b);
+void Disconnect(Map& map, int a, int b);
+// Takes a device off the map; one that a source or the lookup list would bring back is hidden instead.
+void Remove(Map& map, int id);
+// Makes `gone` part of `kept`: they turned out to be the same device.
+void Absorb(Map& map, int kept, int gone);
+
+enum class Arrange { Missing, Automatic, All };
+// Places devices as a tree under the routers: those without a place, those not placed by hand, or all of them.
+void Place(Map& map, Arrange which);
+
+}  // namespace tn::netmap

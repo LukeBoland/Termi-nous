@@ -199,6 +199,11 @@ target_include_directories(tn_scanner PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins
 target_link_libraries(tn_scanner PUBLIC terminous_core ws2_32 iphlpapi dnsapi winhttp)
 terminous_warnings(tn_scanner)
 
+add_library(tn_netmap STATIC plugins/netmap/Map.cpp plugins/netmap/Snmp.cpp plugins/netmap/Controllers.cpp)
+target_include_directories(tn_netmap PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/plugins/netmap)
+target_link_libraries(tn_netmap PUBLIC terminous_core ws2_32 winhttp bcrypt crypt32)
+terminous_warnings(tn_netmap)
+
 # Native Win32 + Direct2D/DirectWrite GUI executable (Windows only).
 if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     add_executable(Termi-nous WIN32
@@ -317,6 +322,8 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     target_link_libraries(plugin_webconsoles PRIVATE tn_webconsoles advapi32)
     terminous_plugin(plugin_scanner scanner plugins/scanner/ScannerPlugin.cpp plugins/scanner/ServicesDialog.cpp)
     target_link_libraries(plugin_scanner PRIVATE tn_scanner)
+    terminous_plugin(plugin_netmap netmap plugins/netmap/NetmapPlugin.cpp plugins/netmap/MapView.cpp plugins/netmap/MapDialogs.cpp)
+    target_link_libraries(plugin_netmap PRIVATE tn_netmap tn_scanner d2d1 dwrite uxtheme comctl32)
 endif()
 
 # Microsoft's pseudoconsole next to the programs, used for local sessions instead of Windows' older one when it is
@@ -336,7 +343,7 @@ endif()
 enable_testing()
 add_executable(core_tests tests/core_tests.cpp)
 target_compile_definitions(core_tests PRIVATE TN_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(core_tests PRIVATE terminous_core tn_tftp tn_serial tn_telnet tn_ssh tn_agents tn_containers tn_cloud tn_everything tn_vault tn_ftp tn_dosbox tn_inspector tn_transfer tn_rdp tn_vnc tn_ai tn_rcon tn_webconsoles tn_python tn_scanner)
+target_link_libraries(core_tests PRIVATE terminous_core tn_tftp tn_serial tn_telnet tn_ssh tn_agents tn_containers tn_cloud tn_everything tn_vault tn_ftp tn_dosbox tn_inspector tn_transfer tn_rdp tn_vnc tn_ai tn_rcon tn_webconsoles tn_python tn_scanner tn_netmap)
 if(WIN32)
     # The assistant's HTTP, against a stand-in for a local model's server on loopback.
     target_sources(core_tests PRIVATE plugins/assistant/AiHttp.cpp)
@@ -354,14 +361,14 @@ terminous_warnings(markdown_spec)
 # the debug heap for overruns and leaks, or by AddressSanitizer.
 add_executable(robustness_tests tests/robustness_tests.cpp)
 target_link_libraries(robustness_tests PRIVATE terminous_core tn_tftp tn_telnet tn_serial tn_dosbox tn_everything tn_ssh tn_agents tn_containers tn_cloud
-                      tn_vault tn_ftp tn_inspector tn_transfer tn_rdp tn_vnc tn_ai tn_rcon tn_webconsoles tn_python tn_scanner)
+                      tn_vault tn_ftp tn_inspector tn_transfer tn_rdp tn_vnc tn_ai tn_rcon tn_webconsoles tn_python tn_scanner tn_netmap)
 terminous_warnings(robustness_tests)
 add_test(NAME robustness_tests COMMAND robustness_tests)
 
 if(TERMINOUS_FUZZ AND MSVC)
     add_executable(fuzz_targets tests/fuzz_main.cpp)
     target_link_libraries(fuzz_targets PRIVATE terminous_core tn_tftp tn_telnet tn_serial tn_dosbox tn_everything tn_ssh tn_agents tn_containers tn_cloud
-                          tn_vault tn_ftp tn_inspector tn_transfer tn_rdp tn_vnc tn_ai tn_rcon tn_webconsoles tn_python tn_scanner)
+                          tn_vault tn_ftp tn_inspector tn_transfer tn_rdp tn_vnc tn_ai tn_rcon tn_webconsoles tn_python tn_scanner tn_netmap)
     target_compile_options(fuzz_targets PRIVATE /fsanitize=fuzzer)
     target_link_options(fuzz_targets PRIVATE /fsanitize=fuzzer)
 endif()

@@ -52,6 +52,7 @@ It needs no administrator rights and no other program.
 
 - [SSH](ssh.md): and [Remote Desktop](rdp.md), [VNC](vnc.md), [Telnet](telnet.md), [FTP](ftp.md), [RCON](rcon.md) and [Web Consoles](webconsoles.md), which the computers found can be added to
 - [The host lookup list](../remote.md#the-host-lookup-list): computers that several plugins share
+- [Network Map](netmap.md): the computers you added, as a map
 - [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones): marking what you add
 - [Plugins](../plugins.md): all of them, and turning them on and off
 - [Plugin API](../plugin-api.md): how a plugin like this one is written

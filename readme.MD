@@ -2,13 +2,13 @@
 
 A drop-down terminal for Windows. A bar of tabs and a terminal slide down from the top of the screen when you need them, and back up when you don't.
 
-Each tab holds one kind of session. PowerShell, Command Prompt and WSL are built in, and [20 plugins](#plugins) add the rest, from SSH and Remote Desktop to AI agents. Termi-nous is a native C++20 program for Windows, built on ConPTY, Direct2D and DirectWrite.
+Each tab holds one kind of session. PowerShell, Command Prompt and WSL are built in, and [21 plugins](#plugins) add the rest, from SSH and Remote Desktop to AI agents. Termi-nous is a native C++20 program for Windows, built on ConPTY, Direct2D and DirectWrite.
 
 ## What it does
 
 - **Shells:** every PowerShell version and WSL distribution you have, Command Prompt, Git Bash and Python, as administrator too where that makes sense.
 - **Remote sessions:** SSH with tunnels and a files sidebar, Remote Desktop, VNC, Telnet, serial ports, containers, and Hyper-V and cloud machines. Hosts can be marked as production, with a red warning, and show their local time.
-- **Files and network:** FTP, a TFTP server, a network scanner, game server consoles (RCON), and web pages for managing devices.
+- **Files and network:** FTP, a TFTP server, a network scanner, a map of your network, game server consoles (RCON), and web pages for managing devices.
 - **AI:** coding agents such as Claude Code and Codex CLI in tabs of their own, and an assistant beside the terminal that uses Claude, Gemini or a local model.
 - **Working in the terminal:** split panes, windows you can tear off, search in all sessions, folding of command output, inline images, and JSON, YAML and tables shown as trees and tables.
 - **Safety:** warnings before risky pastes, passwords typed from your password manager, and secrets masked in logs and exports.
@@ -54,6 +54,7 @@ Each can be turned on and off in Settings while Termi-nous runs.
 | [Everything Search](docs/plugins/everything.md) | Finding files on all drives with Everything |
 | [FTP](docs/plugins/ftp.md) | Files on FTP servers, over TLS or plain FTP |
 | [Git Bash](docs/plugins/gitbash.md) | Git for Windows' bash, as administrator too |
+| [Network Map](docs/plugins/netmap.md) | Your hosts as a map of what is connected to what, by hand or from SNMP and UniFi or Omada controllers, with their ports a click away |
 | [Network Scanner](docs/plugins/scanner.md) | The computers on a network and their open ports, added as hosts for the other plugins |
 | [Output Inspector](docs/plugins/inspector.md) | JSON, YAML, CSV, tables and Markdown from a session, as a tree or a table |
 | [Password Managers](docs/plugins/vault.md) | Typing and saving passwords with Windows Credential Manager, 1Password, Bitwarden, KeePassXC and others |

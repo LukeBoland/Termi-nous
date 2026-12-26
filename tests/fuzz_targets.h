@@ -44,6 +44,9 @@
 #include "../plugins/telnet/TelnetHosts.h"
 #include "../plugins/tftp/Tftp.h"
 #include "../plugins/scanner/Scan.h"
+#include "../plugins/netmap/Controllers.h"
+#include "../plugins/netmap/Map.h"
+#include "../plugins/netmap/Snmp.h"
 #include "../plugins/transfer/FileTransfer.h"
 #include "../plugins/vault/VaultParse.h"
 #include "../plugins/vnc/Inflate.h"
@@ -646,6 +649,94 @@ inline void Pythons(const uint8_t* data, size_t size) {
     }
 }
 
+// A device's answer to an SNMP question, of version 2c or 3 (signed and encrypted with a key that is known here, so
+// that mutations are tried both before and after the check), and what the values in it are taken to mean.
+inline void Snmp(const uint8_t* data, size_t size) {
+    using namespace tn::netmap;
+    const std::string message = Str(data, size);
+    Pdu pdu;
+    (void)DecodeV2(message, "public", pdu);
+    static const SnmpLogin login{3, "", "u", Auth::Sha1, Privacy::Aes, "12345678", "12345678"};
+    static const Engine engine = [] {
+        Engine e{"12345", 1, 2, "", ""};
+        std::string error;
+        MakeKeys(login, e, error);
+        return e;
+    }();
+    Engine from;
+    int32_t id = 0;
+    bool isSigned = false;
+    Pdu three;
+    (void)DecodeV3(message, login, engine, three, id, from, isSigned);
+    (void)DecodeV3(message, SnmpLogin{3, "", "u"}, Engine{}, three, id, from, isSigned);
+    const Facts facts = ReadFacts(pdu.values);
+    Map map;
+    Device d;
+    d.id = 1;
+    d.snmp = true;
+    map.devices.push_back(d);
+    Apply(map, SnmpReport(1, facts, facts.addresses), {}, true);
+    Place(map, Arrange::Automatic);
+    for (const Link& l : map.links)
+        if (!map.Find(l.from) || !map.Find(l.to) || l.from == l.to) std::abort();
+}
+
+// What a UniFi or Omada controller answers to every question, read into a map that is saved and read again.
+inline void Controllers(const uint8_t* data, size_t size) {
+    using namespace tn::netmap;
+    const std::string answer = Str(data, size);
+    size_t asked = 0;
+    const Ask ask = [&](const std::string&, const std::string&, const std::string&, const std::string&, int& status, std::string& out, std::string& error) {
+        error = "enough";
+        status = 200;
+        out = answer;
+        return ++asked < 12;
+    };
+    for (const Controller& c : {Controller{Controller::Type::UniFi, "u", "h", "", "", "vault:x", ""}, Controller{Controller::Type::Omada, "o", "h", "id", "", "vault:x", ""},
+                                Controller{Controller::Type::Omada, "o", "h", "id", "client", "vault:x", ""}}) {
+        asked = 0;
+        Report report;
+        std::string error;
+        (void)ReadController(c, "secret", ask, report, error);
+        Map map;
+        Apply(map, report, {}, true);
+        Place(map, Arrange::Missing);
+        tn::Json saved = tn::Json::MakeObject(), read;
+        MapToJson(map, saved);
+        if (!tn::Json::Parse(saved.Dump(0), read) || !(MapFromJson(read) == map)) std::abort();
+    }
+    // The lists one at a time, past what the first would have stopped at.
+    std::vector<Listed> listed;
+    Page page;
+    std::string error;
+    (void)ReadUnifiDevices(answer, listed, page, error);
+    (void)ReadUnifiClients(answer, listed, page, error);
+    (void)ReadOmadaDevices(answer, listed, page, error);
+    (void)ReadOmadaClients(answer, listed, page, error);
+}
+
+// A saved map, as the user may have edited it, with hosts of the lookup list put on it.
+inline void SavedMap(const uint8_t* data, size_t size) {
+    using namespace tn::netmap;
+    tn::Json j;
+    if (!tn::Json::Parse(Str(data, size), j)) return;
+    std::vector<std::string> warnings;
+    Map map = MapFromJson(j, &warnings);
+    (void)ControllersToJson(ControllersFromJson(j["controllers"], &warnings));
+    (void)SnmpSettingsToJson(SnmpSettingsFromJson(j["snmp"], &warnings));
+    SyncLookup(map, LookupHosts(j["hostLookup"]));
+    Place(map, Arrange::Missing);
+    for (const Link& l : map.Shown())
+        if (!map.Find(l.from) || !map.Find(l.to)) std::abort();
+    tn::Json saved = tn::Json::MakeObject();
+    MapToJson(map, saved);
+    // Positions are saved whole, so it is the second time that it has to come back the same.
+    const Map again = MapFromJson(saved);
+    tn::Json twice = tn::Json::MakeObject();
+    MapToJson(again, twice);
+    if (!(MapFromJson(twice) == again)) std::abort();
+}
+
 inline const std::vector<Target>& Targets() {
     static const std::vector<Target> targets = {
         {"terminal", Terminal,
@@ -810,6 +901,27 @@ inline const std::vector<Target>& Targets() {
          {R"({"files":[{"path":"src/main.cpp","status":"modified"},{"path":"../bad","status":"added"}]})",
           "M\tsrc/a.cpp\nR100\told.cpp\tsrc/new.cpp\nD\tdel.txt\n",
           "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  /var/www/src/a.cpp\n"}},
+        {"snmp", Snmp,
+         {Bytes("\x30\x38\x02\x01\x01\x04\x06public\xa2\x2b\x02\x01\x01\x02\x01\0\x02\x01\0\x30\x20") +
+              Bytes("\x30\x0e\x06\x08\x2b\x06\x01\x02\x01\x01\x05\0\x04\x02sw") + Bytes("\x30\x0e\x06\x08\x2b\x06\x01\x02\x01\x01\x07\0\x02\x02\0\x4e"),
+          tn::netmap::EncodeV2("public", {0xA2, 1, 0, 0,
+                                          {{{1, 0, 8802, 1, 1, 2, 1, 4, 1, 1, 5, 0, 1, 1}, 4, Bytes("\x02\0\0\0\0\x01"), 0},
+                                           {{1, 0, 8802, 1, 1, 2, 1, 4, 1, 1, 9, 0, 1, 1}, 4, "ap", 0},
+                                           {{1, 0, 8802, 1, 1, 2, 1, 4, 2, 1, 3, 0, 1, 1, 1, 4, 10, 0, 0, 1}, 2, "", 1},
+                                           {{1, 3, 6, 1, 4, 1, 9, 9, 23, 1, 2, 1, 1, 6, 4, 1}, 4, "rtr", 0},
+                                           {{1, 3, 6, 1, 2, 1, 17, 4, 3, 1, 2, 2, 0, 0, 0, 0, 3}, 2, "", 2},
+                                           {{1, 3, 6, 1, 2, 1, 4, 22, 1, 2, 1, 10, 0, 0, 3}, 4, Bytes("\x02\0\0\0\0\x03"), 0}}}),
+          tn::netmap::EncodeV3({3, "", "u"}, {}, 1, {0xA8, 1, 0, 0, {{{1, 3, 6, 1, 6, 3, 15, 1, 1, 4, 0}, 0x41, "", 1}}}, 1)}},
+        {"controllers", Controllers,
+         {R"({"offset":0,"limit":25,"count":2,"totalCount":2,"data":[{"id":"a","name":"A","macAddress":"02:00:00:00:00:01","ipAddress":"10.0.0.1","model":"USW","features":["switching"],
+             "type":"WIRED","uplinkDeviceId":"b"},{"id":"b","name":"B","macAddress":"02:00:00:00:00:02","features":["accessPoint"],"type":"WIRELESS","uplinkDeviceId":"a"}],"uplink":{"deviceId":"b"}})",
+          R"({"errorCode":0,"msg":"","result":{"accessToken":"t","totalRows":2,"currentPage":1,"currentSize":2,"data":[{"siteId":"s","mac":"02-00-00-00-00-01","name":"A","type":"switch","ip":"10.0.0.1",
+             "connectDevType":"ap","apMac":"02-00-00-00-00-02","port":4},{"siteId":"t","mac":"02-00-00-00-00-02","type":"ap","uplinkDeviceMac":"02-00-00-00-00-01","uplinkDevicePort":"3"}]}})",
+          R"({"errorCode":-44113,"msg":"The access token is Invalid"})"}},
+        {"network-map", SavedMap,
+         {R"({"devices":[{"id":1,"lookup":"nas","host":"10.0.0.2","kind":"storage","kindByHand":true,"x":10,"y":-20,"placed":true,"snmp":true,"seen":["snmp:1"]},{"id":2,"name":"sw","byHand":true}],
+             "links":[{"from":1,"to":2,"port":"3"},{"from":2,"to":1,"by":"snmp:1","wireless":true}],"cut":[{"from":1,"to":2}],"hostLookup":[{"name":"nas","host":"10.0.0.2"},{"name":"pc"}],
+             "controllers":[{"type":"omada","name":"o","address":"h:8043","omadacId":"x","clientId":"c","secretFrom":"vault:o"}],"snmp":{"version":3,"user":"u","auth":"sha1","authFrom":"vault:a"}})"}},
     };
     return targets;
 }
