@@ -122,6 +122,10 @@ From then on, only that certificate is accepted for that controller. If another 
 
 A device says its name, what it is, and which neighbours it hears of (LLDP and CDP). A switch also says which computer is on which port, when it is the only one there.
 
+For devices that are connected on the map already, by hand or as a controller says, a switch adds the port and its speed, and copper or fibre if it knows. This works for connections between switches too. Not all switches say what the cable is: set it by hand by double-clicking the line.
+
+If a device answers only in part, the map uses what it said, and the error log says what is missing.
+
 ### The settings file
 
 ```json

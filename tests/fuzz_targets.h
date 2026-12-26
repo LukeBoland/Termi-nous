@@ -1088,6 +1088,7 @@ inline void Snmp(const uint8_t* data, size_t size) {
     d.snmp = true;
     map.devices.push_back(d);
     Apply(map, SnmpReport(1, facts, facts.addresses), {}, true);
+    ApplyPorts(map, SnmpReport(1, facts, facts.addresses));
     Place(map, Arrange::Automatic);
     for (const Link& l : map.links)
         if (!map.Find(l.from) || !map.Find(l.to) || l.from == l.to) std::abort();

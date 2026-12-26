@@ -9590,6 +9590,93 @@ static void TestNetmapArranging() {
     CHECK(map.devices.back().positioned && std::abs(map.devices.back().y) <= 100000);
 }
 
+// What a switch sees on its ports says the port and speed of what is known to be connected to it, and connects nothing.
+static void TestNetmapPorts() {
+    using namespace netmap;
+    const auto mac = [](uint32_t n) { return Oid{2, 0, 0, 0, 0, n}; };
+    const auto join = [](Oid a, const Oid& b) { a.insert(a.end(), b.begin(), b.end()); return a; };
+    const Oid table = {1, 3, 6, 1, 2, 1, 17, 4, 3, 1, 2};
+    std::vector<VarBind> said = {{{1, 3, 6, 1, 2, 1, 31, 1, 1, 1, 1, 49177}, 4, "ten-gigabitEthernet 1/0/25", 0},
+                                 {{1, 3, 6, 1, 2, 1, 31, 1, 1, 1, 15, 49177}, 0x42, "", 10000},
+                                 {{1, 3, 6, 1, 2, 1, 17, 1, 4, 1, 2, 25}, 2, "", 49177}};
+    for (uint32_t n = 2; n <= 4; ++n) said.push_back({join(table, mac(n)), 2, "", 25});
+    const Facts facts = ReadFacts(said);
+    CHECK(facts.learned.empty() && facts.ports.size() == 3 && facts.ports[0].speed == 10000);
+    Map map;
+    for (int id = 1; id <= 4; ++id) {
+        Device d;
+        d.id = id;
+        d.byHand = true;
+        d.mac = "02:00:00:00:00:0" + std::to_string(id);
+        d.snmp = id == 1;
+        map.devices.push_back(d);
+    }
+    Connect(map, 2, 1);
+    Connect(map, 2, 3);  // 3 is behind 2, and 4 isn't known to be connected
+    const Report report = SnmpReport(1, facts, {});
+    for (int again = 0; again < 2; ++again) {
+        Apply(map, report, {}, true);
+        ApplyPorts(map, report);
+        CHECK(map.Shown().size() == 2 && map.links.size() == 3);
+        const Link l = map.Between(1, 2, false);
+        CHECK(l.speed == 10000 && l.PortOf(1) == "ten-gigabitEthernet 1/0/25" && l.PortOf(2).empty());
+        CHECK(map.Between(2, 3, false).speed == 0);
+    }
+}
+
+// Devices that don't answer as the RFCs have it: one that ignores questions for many values, sends an empty OID, and has
+// nothing to say about one part.
+static void TestNetmapSnmpAgent() {
+    using namespace netmap;
+    WSADATA data{};
+    CHECK(WSAStartup(MAKEWORD(2, 2), &data) == 0);
+    const SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    sockaddr_in at{};
+    at.sin_family = AF_INET;
+    at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int size = sizeof(at);
+    CHECK(bind(s, reinterpret_cast<sockaddr*>(&at), size) == 0 && getsockname(s, reinterpret_cast<sockaddr*>(&at), &size) == 0);
+    const Oid quiet = {1, 3, 6, 1, 2, 1, 17, 7, 1, 2, 2, 1, 2};
+    std::atomic<int> many{0};
+    std::thread agent([&] {
+        const std::vector<VarBind> tree = {{{1, 3, 6, 1, 2, 1, 1, 1, 0}, 4, "A switch", 0},
+                                           {{1, 3, 6, 1, 2, 1, 1, 2, 0}, 6, "", 0},
+                                           {{1, 3, 6, 1, 2, 1, 1, 5, 0}, 4, "sw-slow", 0}};
+        char buffer[2048];
+        for (;;) {
+            sockaddr_in who{};
+            int length = sizeof(who);
+            const int got = recvfrom(s, buffer, sizeof(buffer), 0, reinterpret_cast<sockaddr*>(&who), &length);
+            if (got <= 0) return;
+            Pdu ask, answer;
+            if (!DecodeV2(std::string_view(buffer, static_cast<size_t>(got)), "c", ask) || ask.values.size() != 1) continue;
+            if (ask.type != 0xA1) {
+                ++many;
+                continue;
+            }
+            if (ask.values[0].oid == quiet) continue;
+            answer.type = 0xA2;
+            answer.id = ask.id;
+            const auto next = std::find_if(tree.begin(), tree.end(), [&](const VarBind& v) { return ask.values[0].oid < v.oid; });
+            answer.values.push_back(next == tree.end() ? VarBind{ask.values[0].oid, 0x82, "", 0} : *next);
+            const std::string message = EncodeV2("c", answer);
+            sendto(s, message.data(), static_cast<int>(message.size()), 0, reinterpret_cast<sockaddr*>(&who), length);
+        }
+    });
+    SnmpLogin login;
+    login.community = "c";
+    std::atomic<bool> stop{false};
+    Facts facts;
+    std::string error;
+    CHECK(AskSnmp("127.0.0.1", ntohs(at.sin_port), login, stop, facts, error));
+    CHECK(facts.name == "sw-slow" && facts.description == "A switch");
+    CHECK(many == 2);  // and then no more
+    CHECK(error.find("1.3.6.1.2.1.17.7.1.2.2.1.2)") != std::string::npos);
+    closesocket(s);
+    agent.join();
+    WSACleanup();
+}
+
 static void TestNetmapSnmp() {
     using namespace netmap;
     const auto hex = [](const std::string& bytes) {
@@ -9737,6 +9824,8 @@ static void TestNetmapSnmp() {
     SnmpLogin two;
     two.community = "c";
     CHECK(!AskSnmp("127.0.0.1", 9, two, stop, none, error) && !error.empty());
+    TestNetmapSnmpAgent();
+    TestNetmapPorts();
 }
 
 static void TestNetmapControllers() {

@@ -104,6 +104,7 @@ struct Facts {
     Kind kind = Kind::Unknown;
     std::vector<Neighbour> neighbours;
     std::vector<Learned> learned;
+    std::vector<SeenPort> ports;  // all that a switch sees, and where
     std::map<std::string, std::string> addresses;  // of MAC addresses, from its ARP table
 };
 // The parts of the tree to ask for, and what was got from them.
@@ -116,7 +117,8 @@ Medium MediumOfMau(int64_t type);
 // which address each has.
 Report SnmpReport(int device, const Facts& facts, const std::map<std::string, std::string>& addresses);
 
-// Asks a device for its facts. Blocks for up to some seconds, or until `stop`. False with why.
+// Asks a device for its facts. Blocks for up to some seconds, or until `stop`. False with why; true with an
+// `error` if it answered only in part.
 bool AskSnmp(const std::string& host, int port, const SnmpLogin& login, const std::atomic<bool>& stop, Facts& facts,
              std::string& error);
 

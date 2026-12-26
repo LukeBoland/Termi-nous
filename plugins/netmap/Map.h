@@ -127,16 +127,26 @@ struct SeenLink {
     Medium medium = Medium::Unknown;
     int speed = 0;
 };
+struct SeenPort {  // a MAC address that a switch sees on a port, straight there or further on
+    std::string mac, port;
+    Medium medium = Medium::Unknown;
+    int speed = 0;
+    bool operator==(const SeenPort&) const = default;
+};
 struct Report {
     std::string source;  // "snmp:12" or "controller:Home"
     int self = 0;        // the device that devices[0] is, if known
     std::vector<Seen> devices;
     std::vector<SeenLink> links;
+    std::vector<SeenPort> ports;
     std::string note;  // what it couldn't say, and why
 };
 // Replaces what the source reported before. `addresses` gives the addresses of hosts known by name. Clients that aren't
 // on the map already are only added if `addClients`.
 void Apply(Map& map, const Report& report, const std::map<std::string, std::string>& addresses, bool addClients);
+// The ports and speeds of connections that are known already, by hand or from another source, from what a switch sees on
+// its ports. After all reports are applied.
+void ApplyPorts(Map& map, const Report& report);
 // Forgets what a source reported, such as a controller that has been removed.
 void ForgetSource(Map& map, const std::string& source);
 // Forgets what came from controllers and SNMP hosts that are no longer asked.

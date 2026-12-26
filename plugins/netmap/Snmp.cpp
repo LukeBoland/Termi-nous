@@ -21,8 +21,9 @@ namespace {
 
 constexpr size_t kMostValues = 20000;  // of one part of the tree
 constexpr int kTries = 3;
-constexpr DWORD kWaitMs = 1500;        // for an answer, each time
-constexpr int kAtATime = 25;           // values in one answer
+constexpr DWORD kWaitMs[kTries] = {1500, 2500, 4000};
+// Values asked for at once. Some devices don't answer a question for many, so it is asked again for fewer.
+constexpr int kAtATime[kTries] = {25, 5, 1};
 constexpr size_t kMostNeighbours = 1000;
 
 // --- BER
@@ -149,17 +150,18 @@ bool TakePdu(std::string_view& in, Pdu& pdu) {
         VarBind v;
         if (!Expect(list, 0x30, item) || !Expect(item, 6, contents) || !ReadOid(contents, v.oid) || !Take(item, v.type, contents))
             return false;
+        // A value that can't be read is left out, not the whole answer: some devices send an empty number or OID.
         switch (v.type) {
             case 2:
-                if (!Number(contents, true, v.number)) return false;
+                if (!Number(contents, true, v.number)) v.type = 5;
                 break;
             case 0x41: case 0x42: case 0x43: case 0x46:
-                if (!Number(contents, false, v.number)) return false;
+                if (!Number(contents, false, v.number)) v.type = 5;
                 break;
             case 6: {
                 Oid oid;
-                if (!ReadOid(contents, oid)) return false;
-                v.bytes = OidText(oid);
+                if (ReadOid(contents, oid)) v.bytes = OidText(oid);
+                else v.type = 5;
                 break;
             }
             default: v.bytes = std::string(contents);
@@ -562,6 +564,7 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
     std::map<uint32_t, std::string> interfaceName, lldpPortId, lldpPortText;
     std::map<uint32_t, uint32_t> bridgePort;                    // to its interface
     std::map<uint32_t, std::set<std::string>> learned;          // by bridge port
+    std::map<std::string, uint32_t> seenAt;                     // MAC addresses, to their bridge port
     std::set<std::string> own;
     std::map<std::pair<uint32_t, uint32_t>, Neighbour> lldp, cdp;  // by local port or interface, and a number
     std::string interfaceMac;
@@ -604,6 +607,7 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
             bridgePort[at[0]] = static_cast<uint32_t>(v.number);
         } else if (const bool vlan = Under(v.oid, kVlanTable, &at); vlan || Under(v.oid, kBridgeTable, &at)) {
             const std::string mac = MacFromBytes(Bytes(at, vlan ? 1 : 0, 6));
+            if (!mac.empty() && v.number > 0) seenAt.emplace(mac, static_cast<uint32_t>(v.number));
             // Two are enough to know that it isn't the only one.
             if (auto& macs = learned[static_cast<uint32_t>(v.number)]; !mac.empty() && v.number > 0 && macs.size() < 2) macs.insert(mac);
         } else if (Under(v.oid, kLldpLocal, &at)) {
@@ -672,8 +676,8 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
         facts.neighbours.push_back(std::move(n));
     };
     // The interface of one of LLDP's ports: the one of its name; or, by its number, the only one that it can be.
-    const auto interfaceOf = [&](uint32_t port) -> const Interface* {
-        const auto interfaceAt = [&](uint32_t number) {
+    const auto interfaceOf = [&](uint32_t port) -> Interface* {
+        const auto interfaceAt = [&](uint32_t number) -> Interface* {
             const auto it = interfaces.find(number);
             return it == interfaces.end() ? nullptr : &it->second;
         };
@@ -682,9 +686,11 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
                 for (const auto& [number, text] : interfaceName)
                     if (text == name->second) return interfaceAt(number);
         const auto bridge = bridgePort.find(port);
-        const Interface *direct = interfaceAt(port), *bridged = bridge == bridgePort.end() ? nullptr : interfaceAt(bridge->second);
+        Interface *direct = interfaceAt(port), *bridged = bridge == bridgePort.end() ? nullptr : interfaceAt(bridge->second);
         return !direct ? bridged : !bridged || bridged == direct ? direct : nullptr;
     };
+    for (const auto& [port, medium] : lldpMedium)
+        if (Interface* i = interfaceOf(port); i && i->medium == Medium::Unknown) i->medium = medium;
     for (auto& [key, n] : lldp) {
         const uint32_t port = key.first;
         if (const Interface* i = interfaceOf(port)) {
@@ -717,6 +723,13 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
         const auto i = interfaces.find(it == bridgePort.end() ? port : it->second);
         facts.learned.push_back({name, *macs.begin(), i == interfaces.end() ? Medium::Unknown : i->second.medium, i == interfaces.end() ? 0 : i->second.speed});
     }
+    for (const auto& [mac, port] : seenAt) {
+        if (own.count(mac)) continue;
+        const auto it = bridgePort.find(port);
+        const uint32_t number = it == bridgePort.end() ? port : it->second;
+        const auto i = interfaces.find(number);
+        facts.ports.push_back({mac, nameOf(number), i == interfaces.end() ? Medium::Unknown : i->second.medium, i == interfaces.end() ? 0 : i->second.speed});
+    }
     return facts;
 }
 
@@ -724,6 +737,7 @@ Report SnmpReport(int device, const Facts& facts, const std::map<std::string, st
     Report report;
     report.source = SnmpSource(device);
     report.self = device;
+    report.ports = facts.ports;
     report.devices.push_back({facts.name, "", facts.mac, facts.description, facts.kind, false});
     const auto addressOf = [&](const std::string& mac) {
         const auto it = addresses.find(mac);
@@ -797,11 +811,14 @@ public:
         for (size_t count = 0; count < kMostValues;) {
             Pdu ask, got;
             ask.type = 0xA5;
-            ask.index = kAtATime;
             ask.values.push_back({at, 5, "", 0});
             if (!Exchange(ask, got, error, nullptr)) return false;
             if (got.status != 0) {
                 if (got.status == 2) return true;  // noSuchName
+                if (got.status != 16 && fewer_ < kTries - 1) {  // such as tooBig
+                    ++fewer_;
+                    continue;
+                }
                 error = got.status == 16 ? "it doesn't let this SNMP sign-in read it." :
                                            "it answered with SNMP error " + std::to_string(got.status) + ".";
                 return false;
@@ -822,16 +839,34 @@ private:
     // Sends a question and waits for its answer, again if none comes. With `discover`, version 3's first question.
     bool Exchange(Pdu ask, Pdu& got, std::string& error, Engine* discover) {
         bool clockSet = false;
+        struct Sent {
+            int32_t id, messageId;
+            int fewer;
+        };
+        std::vector<Sent> sent;  // a late answer to an earlier try is as good
+        const auto answered = [&](int32_t Sent::*which, int32_t id) {
+            const auto it = std::find_if(sent.begin(), sent.end(), [&](const Sent& s) { return s.*which == id; });
+            if (it == sent.end()) return false;
+            fewer_ = it->fewer;
+            return true;
+        };
+        const int from0 = fewer_;
         for (int attempt = 0; attempt < kTries; ++attempt) {
+            const int fewer = std::min(from0 + attempt, kTries - 1);
+            if (ask.type == 0xA5 || ask.type == 0xA1) {
+                ask.type = kAtATime[fewer] > 1 ? 0xA5 : 0xA1;  // get-bulk or get-next
+                ask.index = kAtATime[fewer] > 1 ? kAtATime[fewer] : 0;
+            }
             ask.id = NextId();
             const int32_t messageId = NextId();
+            sent.push_back({ask.id, messageId, fewer});
             const std::string message = login_.version == 3 ? EncodeV3(login_, engine_, messageId, ask, salt_++) : EncodeV2(login_.community, ask);
             if (message.empty()) {
                 error = "Windows couldn't encrypt the question (is DES turned off by a policy?).";
                 return false;
             }
             send(socket_, message.data(), static_cast<int>(message.size()), 0);
-            const ULONGLONG until = GetTickCount64() + kWaitMs;
+            const ULONGLONG until = GetTickCount64() + kWaitMs[attempt];
             bool again = false;
             while (!again) {
                 if (stop_) {
@@ -855,15 +890,15 @@ private:
                 }
                 const std::string_view answer(buffer, static_cast<size_t>(size));
                 if (login_.version != 3) {
-                    if (DecodeV2(answer, login_.community, got) && got.type == 0xA2 && got.id == ask.id) return true;
+                    if (DecodeV2(answer, login_.community, got) && got.type == 0xA2 && answered(&Sent::id, got.id)) return true;
                     continue;
                 }
                 int32_t gotId = 0;
                 Engine from;
                 bool isSigned = false;
                 const V3 read = DecodeV3(answer, login_, engine_, got, gotId, from, isSigned);
-                if (read != V3::Ok || gotId != messageId) continue;
-                if (got.type == 0xA2 && !discover && got.id == ask.id) return true;
+                if (read != V3::Ok || !answered(&Sent::messageId, gotId)) continue;
+                if (got.type == 0xA2 && !discover && answered(&Sent::id, got.id)) return true;
                 if (got.type != 0xA8) continue;
                 if (discover) {
                     *discover = from;
@@ -902,6 +937,7 @@ private:
     Engine engine_;
     SOCKET socket_ = INVALID_SOCKET;
     bool started_ = false, refused_ = false;
+    int fewer_ = 0;  // how far down kAtATime this device needs
     uint32_t id_ = 0;
     uint64_t salt_ = 0;
 };
@@ -912,8 +948,19 @@ bool AskSnmp(const std::string& host, int port, const SnmpLogin& login, const st
     Asker asker(login, stop);
     if (!asker.Open(host, port, error)) return false;
     std::vector<VarBind> values;
-    for (const Oid& root : FactRoots())
-        if (!asker.Walk(root, values, error)) return false;
+    std::string why, missing;
+    int failed = 0;
+    for (const Oid& root : FactRoots()) {
+        if (asker.Walk(root, values, why)) continue;
+        if (stop || values.empty()) {
+            error = why;
+            return false;
+        }
+        if (root == kCdp) continue;  // Cisco's own: some others don't even say that they don't have it
+        missing += (missing.empty() ? "" : ", ") + OidText(root);
+        if (++failed == 2) break;  // it has gone, or lets nothing more be read
+    }
+    if (failed) error = "it answered, but not about all of it (" + missing + "): " + why;
     if (values.empty()) {
         error = "it answered, but has nothing for this SNMP sign-in to read.";
         return false;

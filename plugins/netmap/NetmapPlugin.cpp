@@ -210,7 +210,9 @@ struct Refresh {
             if (const auto it = results.addresses.find(h.host); it != results.addresses.end()) address = it->second;
         }
         Facts got;
-        if (!AskSnmp(address, port, login, stop, got, error)) return Failed("SNMP: " + h.name, error);
+        const bool ok = AskSnmp(address, port, login, stop, got, error);
+        if (!error.empty()) Failed("SNMP: " + h.name, error);
+        if (!ok) return;
         std::lock_guard<std::mutex> hold(lock);
         facts.emplace_back(h.id, std::move(got));
         ++results.asked;
@@ -308,6 +310,8 @@ void Finish() {
             continue;
         Apply(g_app.map, r, results.addresses, g_app.showClients);
     }
+    for (const Report& r : results.reports)
+        if (const Device* d = g_app.map.Find(r.self); d && d->snmp) ApplyPorts(g_app.map, r);
     if (!results.reports.empty()) {
         g_app.refreshed = static_cast<double>(std::time(nullptr));
         Place(g_app.map, Arrange::Automatic);

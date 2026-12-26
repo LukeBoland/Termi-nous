@@ -129,7 +129,7 @@ Everything can be done from the keyboard. Termi-nous's own shortcuts with `Ctrl`
 | [Netmap.h](../../plugins/netmap/Netmap.h) | What the window, the dialogs and the plugin share |
 | [NetmapPlugin.cpp](../../plugins/netmap/NetmapPlugin.cpp) | Refreshing, looking for ports and opening them, and the plugin's `TnPlugin` table |
 
-`core_tests` covers the map, SNMP (with the examples of RFC 3414) and the controllers' answers, malformed ones too, and `robustness_tests` gives all three damaged input. `tests/live_netmap_test.py` drives the running program against an SNMP agent, a UniFi and an Omada controller of its own on loopback. No real controller or SNMP device has been tried yet.
+`core_tests` covers the map, SNMP (with the examples of RFC 3414) and the controllers' answers, malformed ones too, and `robustness_tests` gives all three damaged input. `tests/live_netmap_test.py` drives the running program against an SNMP agent, a UniFi and an Omada controller of its own on loopback. Tried on real equipment: an Omada controller 5.15, and three TP-Link Omada switches with SNMP 2c. Some of those never answer for a part of the tree that they don't have (Cisco's CDP), so `AskSnmp` goes on without it, and asks for fewer values at a time when nothing comes. `ApplyPorts` adds a switch's ports and speeds to connections that are known already.
 
 ## See also
 

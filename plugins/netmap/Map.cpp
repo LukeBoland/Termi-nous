@@ -667,6 +667,22 @@ void Apply(Map& map, const Report& report, const std::map<std::string, std::stri
     DropLoose(map);
 }
 
+void ApplyPorts(Map& map, const Report& report) {
+    if (!map.Find(report.self)) return;
+    std::map<std::string, const SeenPort*> at;
+    for (const SeenPort& p : report.ports) at.emplace(p.mac, &p);
+    std::map<int, bool> joined;  // the devices connected to it, and whether it says so itself
+    for (const Link& l : map.links)
+        if (l.from == report.self || l.to == report.self) joined[l.from == report.self ? l.to : l.from] |= l.by == report.source;
+    for (const auto& [id, said] : joined) {
+        const Device* d = map.Find(id);
+        const auto it = said || !d || d->mac.empty() ? at.end() : at.find(d->mac);
+        if (it == at.end() || map.links.size() >= kMostLinks) continue;
+        const SeenPort& p = *it->second;
+        map.links.push_back({report.self, id, p.port, "", p.medium, p.speed, report.source});
+    }
+}
+
 void ForgetSource(Map& map, const std::string& source) {
     for (Device& d : map.devices) std::erase(d.seen, source);
     std::erase_if(map.links, [&](const Link& l) { return l.by == source; });
