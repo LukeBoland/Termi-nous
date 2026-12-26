@@ -498,6 +498,13 @@ user32.GetWindow.restype = wintypes.HWND
 user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
 
 
+def in_front(one, other):
+    h = user32.GetWindow(other, GW_HWNDPREV)
+    while h and h != one:
+        h = user32.GetWindow(h, GW_HWNDPREV)
+    return bool(h)
+
+
 def by_hand():
     telnet, page = Plain(), Server()
     services = [{'port': telnet.port, 'name': 'Console', 'plugin': 'telnet'}, {'port': page.port, 'name': 'Its page', 'plugin': 'webconsoles'}]
@@ -567,11 +574,12 @@ def by_hand():
             for what, to in (('the map', canvas), ('a button of the map', user32.GetDlgItem(outer, REFRESH))):
                 t.press(VK_P, CTRL + SHIFT, 0.8, to=to)
                 t.shot('netmap-popped-out-palette', whole_monitor=True)
-                above, h = [], user32.GetWindow(outer, GW_HWNDPREV)
-                while h:
-                    above.append(h)
-                    h = user32.GetWindow(h, GW_HWNDPREV)
-                t.check(t.hwnd in above, 'the palette is in front of the popped-out map', 'owner %s' % user32.GetWindow(outer, 4))
+                t.check(in_front(t.hwnd, outer), 'the palette is in front of the popped-out map', 'owner %s' % user32.GetWindow(outer, 4))
+                t.give_back_foreground()
+                t.press(VK_ESCAPE)
+                t.check(wait_until(lambda: in_front(outer, t.hwnd), 3.0) and not inside(), 'and Esc goes back to the map, still popped out')
+                t.shot('netmap-popped-out-esc', whole_monitor=True)
+                t.press(VK_P, CTRL + SHIFT, 0.8, to=to)
                 t.give_back_foreground()
                 t.send_text('Pop Out or Put Back')
                 time.sleep(0.4)

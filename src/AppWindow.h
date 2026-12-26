@@ -272,6 +272,7 @@ private:
     SettingsDialog settingsDialog_;
     std::unique_ptr<PluginManager> plugins_;
     std::map<HWND, Embedded> embedded_;
+    HWND overlayFrom_ = nullptr;  // the popped-out window whose shortcut opened the overlay: Esc goes back to it
     // The hosts' clocks over embedded windows (which cover what the renderer draws), by pane id.
     std::map<uint64_t, std::unique_ptr<HostClockWindow>> embeddedClocks_;
     std::vector<Profile> baseProfiles_;  // from settings and discovery, before plugins add theirs

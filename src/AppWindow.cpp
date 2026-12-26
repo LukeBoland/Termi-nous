@@ -1442,6 +1442,7 @@ void AppWindow::OpenOverlay(OverlayMode mode) {
 }
 
 void AppWindow::CloseOverlay() {
+    overlayFrom_ = nullptr;
     renderState_.overlay = OverlayMode::None;
     renderState_.overlayQuery.clear();
     renderState_.overlayItems.clear();
@@ -2096,6 +2097,7 @@ bool AppWindow::PluginPaneShortcut(const MSG& msg) {
         // Over the popped-out window, which is kept on top as the panel is.
         const bool onTop = (GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
         SetWindowPos(hwnd_, onTop ? HWND_TOPMOST : HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if (renderState_.overlay != OverlayMode::None) overlayFrom_ = window;
     }
     LayoutEmbedded();  // what it opened, such as the palette, has the keyboard before the next key comes
     return true;
@@ -2133,7 +2135,13 @@ bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {
     if (renderState_.overlay != OverlayMode::None) {
         if (vk == VK_ESCAPE) {
             if (renderState_.overlay == OverlayMode::SearchBar && ActivePane()) ActivePane()->ClearSearch();
+            const auto from = embedded_.find(overlayFrom_);
             CloseOverlay();
+            if (from != embedded_.end() && from->second.poppedOut && IsWindow(from->first)) {
+                const bool onTop = (GetWindowLongPtrW(from->first, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+                SetWindowPos(from->first, onTop ? HWND_TOPMOST : HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                SetForegroundWindow(from->first);
+            }
             return true;
         }
         if (vk == VK_RETURN) {
