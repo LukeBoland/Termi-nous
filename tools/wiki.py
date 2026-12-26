@@ -19,24 +19,28 @@ def read(path):
         return f.read()
 
 
+def headings(text):
+    """Each heading's level, title and anchor."""
+    seen, code = {}, False
+    for line in text.split('\n'):
+        if line.startswith('```'):
+            code = not code
+        m = re.match(r'(#+) (.*)', line)
+        if code or not m:
+            continue
+        title = re.sub(r'\[([^]]*)\]\([^)]*\)', r'\1', m[2]).strip()
+        slug = re.sub(r'[^\w\- ]', '', title.lower()).replace(' ', '-')  # as GitHub makes it
+        n = seen[slug] = seen.get(slug, -1) + 1
+        yield len(m[1]), title, slug + ('-%d' % n if n else '')
+
+
 def with_index(text):
     """The page with an index of its headings at the top, in place of one written by hand."""
     first = re.search(r'^## ', text, re.M)
     if first:
         top = re.sub(r'(^- \[[^\n]*\]\(#[^)\s]+\)\n)+\n?', '', text[:first.start()], flags=re.M)
         text = top + text[first.start():]
-    rows, seen, code = [], {}, False
-    for line in text.split('\n'):
-        if line.startswith('```'):
-            code = not code
-        m = re.match(r'(##+) (.*)', line)
-        if code or not m:
-            continue
-        title = re.sub(r'\[([^]]*)\]\([^)]*\)', r'\1', m[2]).strip()
-        slug = re.sub(r'[^\w\- ]', '', title.lower()).replace(' ', '-')  # as GitHub makes it
-        n = seen[slug] = seen.get(slug, -1) + 1
-        if len(m[1]) < 4:
-            rows.append('%s- [%s](#%s%s)' % ('  ' * (len(m[1]) - 2), title, slug, '-%d' % n if n else ''))
+    rows = ['%s- [%s](#%s)' % ('  ' * (level - 2), title, slug) for level, title, slug in headings(text) if level in (2, 3)]
     return '**On this page**\n\n%s\n\n%s' % ('\n'.join(rows), text) if rows else text
 
 
@@ -55,12 +59,19 @@ def main(out):
     assert len({n.lower() for n in names.values()}) == len(names), 'two pages with one name'
     names['readme.MD'] = 'Home'
 
+    # The headings there are to link to: in the wiki, a page's title isn't one.
+    anchors = {f: {slug for _, _, slug in headings(read(f).split('\n', 1)[1])} for f in names}
+
     def convert(source, text):
         def link(m):
             path, _, heading = m[1].partition('#')
-            if not path or re.match(r'[a-z]+:', path):
+            if re.match(r'[a-z]+:', path):
                 return m[0]
-            target = posixpath.normpath(posixpath.join(posixpath.dirname(source), path))
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(source), path)) if path else source
+            if heading and target in anchors and heading not in anchors[target]:
+                sys.exit('%s links to %s, but %s has no such heading below its title' % (source, m[1], target))
+            if not path:
+                return m[0]
             heading = '#' + heading if heading else ''
             if target in names:
                 return '](%s/wiki/%s%s)' % (REPO, names[target], heading)
