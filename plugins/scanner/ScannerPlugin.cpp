@@ -275,7 +275,8 @@ INT_PTR CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             SendMessageW(Item(kIdProgress), PBM_SETRANGE32, 0, 1000);
             SetText(hwnd, kIdRange, SuggestRange());
             SetText(hwnd, kIdPorts, UsualPorts(g_services));
-            SetStatus("Nothing is scanned until you choose Scan. Scan only networks that are yours, or that you may scan.");
+            SetStatus("Nothing is scanned until you choose Scan. Scan only networks that are yours, or that you may scan. "
+                      "Ports can be single ones and ranges, such as 22, 80, 8000-8100.");
             FillChoices();
             MONITORINFO mi{sizeof(mi)};
             RECT w{};
@@ -331,10 +332,10 @@ void Show() {
         INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES | ICC_PROGRESS_CLASS};
         InitCommonControlsEx(&icc);
         TemplateBuilder t(L"Network Scanner", WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | DS_MODALFRAME, 0, 0, 400, 284);
-        t.Add(kStatic, L"&Addresses:", kNoId, SS_LEFT, 8, 10, 44, 9);
-        t.Add(kEditBox, L"", kIdRange, WS_TABSTOP | ES_AUTOHSCROLL, 56, 8, 270, 13, WS_EX_CLIENTEDGE);
-        t.Add(kStatic, L"&Ports:", kNoId, SS_LEFT, 8, 28, 44, 9);
-        t.Add(kEditBox, L"", kIdPorts, WS_TABSTOP | ES_AUTOHSCROLL, 56, 26, 270, 13, WS_EX_CLIENTEDGE);
+        t.Add(kStatic, L"&Addresses:", kNoId, SS_LEFT, 8, 10, 62, 9);
+        t.Add(kEditBox, L"", kIdRange, WS_TABSTOP | ES_AUTOHSCROLL, 72, 8, 254, 13, WS_EX_CLIENTEDGE);
+        t.Add(kStatic, L"&Ports and ranges:", kNoId, SS_LEFT, 8, 28, 62, 9);
+        t.Add(kEditBox, L"", kIdPorts, WS_TABSTOP | ES_AUTOHSCROLL, 72, 26, 254, 13, WS_EX_CLIENTEDGE);
         t.Add(kButton, L"&Scan", kIdScan, WS_TABSTOP | BS_DEFPUSHBUTTON, 332, 7, 60, 15);
         t.Add(kButton, L"Port Ser&vices...", kIdServices, WS_TABSTOP | BS_PUSHBUTTON, 332, 25, 60, 15);
         t.Add(PROGRESS_CLASSW, L"", kIdProgress, 0, 8, 45, 384, 7);

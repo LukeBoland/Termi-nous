@@ -112,7 +112,7 @@ public:
     void Stop();  // and waits for its threads: a second or so at most
     bool running() const { return running_; }
     size_t done() const { return done_; }
-    size_t total() const { return total_; }
+    size_t total() const { return total_; }  // grows when ports are tried again
     // What has been found so far, in the order it was found: rows are only added at the end.
     std::vector<Found> Results() const;
     // What went wrong, such as a name that wasn't found; each is given once.
@@ -130,7 +130,7 @@ private:
 
     std::thread thread_;
     std::atomic<bool> stop_{false}, running_{false};
-    std::atomic<size_t> next_{0}, done_{0}, total_{0};
+    std::atomic<size_t> done_{0}, total_{0};
     mutable std::mutex lock_;  // for the ones below, and Run's rows
     std::vector<Found> found_;
     std::vector<std::string> problems_;

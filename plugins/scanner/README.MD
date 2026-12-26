@@ -16,7 +16,7 @@ Nothing is sent until *Scan* is chosen. Then, for each address:
 
 Last, each address that answered nothing is looked up in Windows' own table of the devices on this PC's network (ARP): a device there has to answer that, whatever its firewall does. Entries from before the scan are asked for again. It doesn't reach beyond a router or a VPN.
 
-The first two have 0.7 seconds to answer and are tried once. At most 128 checks are under way at a time, the web requests among them. A computer is listed at its first answer, including a port's refusal, and its name is then looked up (a reverse DNS query, 3 seconds at most). *Stop*, closing the window and unloading the plugin wait for the checks under way, a second or so.
+The first two have 0.7 seconds to answer. The ports that didn't, of computers that are there, are tried once more at the end, as the first connections to a device can get lost. At most 128 checks are under way at a time, the web requests among them. A computer is listed at its first answer, including a port's refusal, and its name is then looked up (a reverse DNS query, 3 seconds at most). *Stop*, closing the window and unloading the plugin wait for the checks under way, a second or so.
 
 *Addresses* starts with the network of the first adapter that has a gateway, cut to the 256 addresses around this computer if it is larger. One scan takes at most 4096 addresses and 1,000,000 checks. IPv4 only.
 

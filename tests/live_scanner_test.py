@@ -319,7 +319,7 @@ def main():
             fill(d, PORTS, '70000')
             refused(t, d, '70000', 'Ports to look for')
 
-            fill(d, PORTS, str(port))
+            fill(d, PORTS, '1-2, %d-%d' % (port, port))  # ranges
             click(d, SCAN)
             t.check(wait_until(lambda: status(d).startswith('Finished: 1 computer in the list.'), 15.0), 'the scan finishes', status(d))
             hosts = user32.GetDlgItem(d, HOSTS)

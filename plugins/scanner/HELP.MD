@@ -17,8 +17,8 @@ How to use each part of the Network Scanner plugin, what to type in its window, 
 |---|---|
 | Open it | *Network Scanner...* in the command palette, or its page in Settings. |
 | Scan your network | *Addresses* has this computer's network already. Choose *Scan*. |
-| Look for other ports | Change *Ports* before you choose *Scan*. |
-| Only see who is there | Empty *Ports*: computers are only pinged. |
+| Look for other ports | Change *Ports and ranges* before you choose *Scan*: single ports, ranges or both, such as `22, 80, 8000-8100`. |
+| Only see who is there | Empty *Ports and ranges*: computers are only pinged. |
 | Stop | *Stop*, or close the window. What was found stays in the list after *Stop*. |
 | See what a port is probably for | The last column says, from [a list you can edit](#what-each-port-is-for). |
 | List a computer that doesn't answer | Type its name or address in *Not found?*, then *Add by Hand*. See [Adding a computer by hand](#adding-a-computer-by-hand). |
@@ -49,11 +49,11 @@ Several can be given, with commas or spaces between them, up to 4096 addresses i
 | Correct | Incorrect | Why |
 |---|---|---|
 | `22`, `22, 80, 443` | `ssh` | Numbers, not names. |
-| `8000-8100` | `8100-8000` | The end comes after the start. |
+| `8000-8100`, `22, 80, 8000-8100` | `8100-8000` | The end comes after the start. |
 | `1-65535` for one computer | `0`, `70000` | 1 to 65535. |
 | nothing | | Only ping. |
 
-A scan makes at most 1,000,000 checks: addresses times ports. Every port of one computer takes some minutes; every port of a whole network is refused.
+A scan makes at most 1,000,000 checks: addresses times ports. Every port of one computer takes some minutes, twice as long if its firewall drops them; every port of a whole network is refused.
 
 The ports to begin with are those in the list below that are for a plugin: FTP 21 and 990, SSH 22 and 2222, Telnet 23, web pages 80, 443, 8006, 8080 and 8443, Remote Desktop 3389, VNC 5900 and 5901, RCON 25575 and 27015, and any you add there for a plugin.
 
@@ -91,7 +91,7 @@ An entry that can't be used is skipped, with a message, and is gone once you sav
 
 Many computers don't answer pings, Windows' own firewall among the reasons. A scan still finds those on your own network, but not those beyond a router or a VPN. Type the name or address of one in *Not found?* and choose *Add by Hand* (or press Enter). Nothing is sent to it. It is then in the list like the others, and stays there through later scans until you close the window:
 
-- *Scan Selected* looks at its ports, those in *Ports*, whether it answers a ping or not.
+- *Scan Selected* looks at its ports, those in *Ports and ranges*, whether it answers a ping or not.
 - *Add* saves it for a plugin, with an open port or the plugin's usual one.
 
 | Correct | Incorrect | Why |
@@ -141,7 +141,7 @@ Hosts you saved before stay in the plugins' own lists, and so do those you add i
 | A computer that is on isn't listed | It may be asleep. Beyond a router or a VPN, its firewall may ignore pings and drop the ports looked for, as Windows does by default. [Add it by hand](#adding-a-computer-by-hand), or look for a port that you know is open on it. |
 | A port is named wrongly | The name is a guess from the number. Change it in *Port Services...*. |
 | A web page's port has no name | It took more than 2 seconds to answer, or wants something other than a request for `/`. Use *Scan Selected* to ask again. |
-| An open port isn't shown | It was slow to answer: each has 0.7 seconds, once. Scan that computer alone. |
+| An open port isn't shown | It was slow to answer: each has 0.7 seconds, and those of a computer that was found are tried twice. Use *Scan Selected* to try again. |
 | *There is no computer called ...* | Check the name, or use the address. A name in `~/.ssh/config` isn't known to the network. |
 | *Addresses* is empty at the start | This PC isn't on a network with a way out. Type the range yourself. |
 | It suggests the wrong network | With a VPN or a virtual switch there are several. Type the one you mean. |
