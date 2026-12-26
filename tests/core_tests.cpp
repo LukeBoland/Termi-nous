@@ -8860,7 +8860,8 @@ static void TestScannerScan() {
     };
     CHECK(web(0) == Web::Http && servers[0].asked == 1);  // the redirect isn't followed
     CHECK(web(1) == Web::No && web(2) == Web::No && web(3) == Web::No);
-    CHECK(web(4) == Web::Http && servers[4].asked == 2);  // asked with TLS too, as it said 400
+    CHECK(web(4) == Web::Http);
+    CHECK(servers[4].asked >= 2);  // asked with TLS too, as it said 400; some Windows versions try TLS again
     CHECK(web(5) == Web::NotAsked && servers[5].asked == 0);
     // Stopped while one is being asked: at once.
     scanner.Start({{"", 0x7F000001}}, {servers[2].port}, {});
