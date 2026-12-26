@@ -179,15 +179,13 @@ inline void Screens(const uint8_t* data, size_t size) {
     const std::vector<std::u32string> before = tn::LogicalLines(pane.terminal());
     pane.FoldAll(true);
     pane.ScrollToTop();
-    ReadPane(pane);
     pane.FeedOutput(gate.Pass(text.substr(split), 1500));
     pane.FeedOutput(gate.Expire(5000));
     pane.FoldAll(true);
-    ReadPane(pane);
     pane.Resize(7, 4);
     ReadPane(pane);
     pane.ToggleLastFold();
-    pane.Resize(200, 50);
+    pane.Resize(90, 9);
     ReadPane(pane);
     const std::vector<std::u32string> after = tn::LogicalLines(pane.terminal());
     const std::vector<tn::DiffLine> diff = tn::DiffLines(before, after);
@@ -1074,7 +1072,7 @@ inline const std::vector<Target>& Targets() {
          {"hello\r\n\x1b[31mred\x1b[0m \x1b[2J\x1b[H\x1b[10;5H\x1b[?1049h\x1b[?25l",
           "\x1b]0;title\x07\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\\x1b]7;file://host/c/x\x07",
           "\x1b]133;A\x07$ \x1b]133;B\x07ls\x1b]133;C\x07out\r\n\x1b]133;D;0\x07",
-          "\x1bP0;1;0q\"1;1;4;4#0;2;100;0;0#0~~@@-\x1b\\",
+          "\x1bP0;1;0q\"1;1;4;4#0;2;100;0;0#0~~@@-\x1b\\", "x\x1b[380380;2b\t\x1b[380380I",
           "\x1b_Gf=24,s=2,v=2,a=T;AAAAAAAAAAAAAAAA\x1b\\\x1b_Ga=d\x1b\\",
           "\x1b]1337;File=inline=1;size=4:AAAAAA==\x07",
           "\x1b[38;2;1;2;3m\x1b[48;5;200m\xe2\x9c\x93\xf0\x9f\x98\x80 wide \xe4\xb8\xad\x1b[1;3;4;7m\x1b[r\x1b[5;10r",

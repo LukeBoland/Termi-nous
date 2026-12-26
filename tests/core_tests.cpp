@@ -4305,6 +4305,16 @@ static void TestFtpParsing() {
 
 // What AI agents and other modern terminal programs rely on.
 static void TestAgentTerminalFeatures() {
+    {
+        // Repeats and tabs asked for in huge numbers: a screenful, and the last column.
+        Terminal t(10, 3, 1000);
+        t.Feed("x\x1b[4b");
+        CHECK(t.cursorX() == 5 && t.LineText(t.firstLine()) == U"xxxxx");
+        t.Feed("\x1b[999999b");
+        CHECK(t.endLine() - t.firstLine() <= 4);
+        t.Feed("\r\x1b[999999I");
+        CHECK(t.cursorX() == 9);
+    }
     Terminal t(40, 5);
     std::string replies;
     t.onResponse = [&](const std::string& r) { replies += r; };
