@@ -153,7 +153,7 @@ struct HostEditor {
                 error = "There is already a host called \"" + h.name + "\".";
         }
         if (!error.empty()) {
-            MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide(error), HelpAt{"Each host"});
             return;
         }
         host = h;
@@ -283,7 +283,7 @@ struct TunnelEditor {
                 error = "There is already a tunnel called \"" + t.name + "\".";
         }
         if (!error.empty()) {
-            MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide(error), HelpAt{"Each tunnel"});
             return;
         }
         tunnel = t;
@@ -455,7 +455,7 @@ struct ListDialog {
     void EditTunnel(int index) {
         if (index >= static_cast<int>(values.tunnels.size())) return;
         if (values.hosts.empty()) {
-            MessageBoxW(hwnd, L"Tunnels go through a saved SSH host. Add one first.", L"Termi-nous", MB_ICONINFORMATION);
+            ErrorBox(hwnd, L"Tunnels go through a saved SSH host. Add one first.", HelpAt{"Tunnels"}, L"Termi-nous", MB_ICONINFORMATION);
             return;
         }
         TunnelEditor editor;

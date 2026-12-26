@@ -4,6 +4,7 @@
 #include "Utf.h"
 #include "Elevated.h"
 #include "ErrorLog.h"
+#include "HelpWindow.h"
 #include "SettingsDialog.h"
 #include <objbase.h>
 
@@ -13,6 +14,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     // ignores Ctrl+C (some launchers and task runners do), it would ignore it too, and pass that on: Ctrl+C would then
     // do nothing in Python's prompt and other console programs.
     SetConsoleCtrlHandler(nullptr, FALSE);
+    tn::OpenHelpWith() = [](const tn::HelpAt& help) { tn::ShowHelpWindow(help.file ? help.file : "termi-nous", help.section); };
     int argc = 0;
     bool atLogin = false;
     tn::LaunchRequest request;
@@ -81,9 +83,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
             exitCode = app.MessageLoop();
         } else {
             tn::LogError("Starting Termi-nous: its window couldn't be made", why);
-            MessageBoxW(nullptr, (L"Termi-nous couldn't start, because its window couldn't be made.\n\n" + tn::Utf8ToWide(why) +
+            tn::ErrorBox(nullptr, (L"Termi-nous couldn't start, because its window couldn't be made.\n\n" + tn::Utf8ToWide(why) +
                                   L"\n\nUpdating the graphics driver, or restarting Windows, can help. The error log is\n" +
-                                  tn::ErrorLogPath()).c_str(), L"Termi-nous", MB_ICONERROR);
+                                  tn::ErrorLogPath()), tn::kHelpTrouble, L"Termi-nous", MB_ICONERROR);
             exitCode = 1;
         }
     }

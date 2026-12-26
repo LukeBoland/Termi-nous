@@ -48,6 +48,7 @@ add_library(terminous_core STATIC
     src/Json.cpp
     src/Terminal.cpp
     src/Config.cpp
+    src/SettingsDirectory.cpp
     src/Session.cpp
     src/PacedWriter.cpp
     src/SyncGate.cpp
@@ -202,6 +203,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         src/PluginHost.cpp
         src/AppUpdate.cpp
         src/HostClockWindow.cpp
+        src/HelpWindow.cpp
         src/LoadingScreen.cpp
         src/Plugins.cpp
         src/FindFiles.cpp
@@ -213,6 +215,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     )
     target_link_libraries(Termi-nous PRIVATE
         terminous_core
+        tn_inspector
         d2d1
         dwrite
         dwmapi
@@ -232,8 +235,16 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     terminous_warnings(Termi-nous)
     target_compile_definitions(Termi-nous PRIVATE TERMINOUS_VERSION="${TERMINOUS_DISPLAY_VERSION}")
 
+    # What the Help button on errors opens: help\<name>.md next to the program. Copied again when it changes.
+    function(terminous_help name file)
+        configure_file(${CMAKE_CURRENT_SOURCE_DIR}/${file} ${CMAKE_BINARY_DIR}/help/${name}.md COPYONLY)
+        install(FILES ${CMAKE_BINARY_DIR}/help/${name}.md DESTINATION help)
+    endfunction()
+    terminous_help(termi-nous HELP.MD)
+
     # Plugins: DLLs in the "plugins" folder next to the program, built with it.
     function(terminous_plugin target output)
+        terminous_help(${output} plugins/${output}/HELP.MD)
         add_library(${target} SHARED ${ARGN})
         target_link_libraries(${target} PRIVATE terminous_core comctl32 comdlg32 shell32 ole32 user32 gdi32)
         set_target_properties(${target} PROPERTIES OUTPUT_NAME ${output}

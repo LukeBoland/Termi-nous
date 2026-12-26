@@ -74,7 +74,7 @@ void RunCommand(const char* id) {
     }
     const std::wstring program = EverythingProgram();
     if (program.empty()) {
-        plugin::Banner("Everything isn't installed (voidtools.com). Find Files uses Windows Search meanwhile.", 6000);
+        plugin::HelpBanner("Everything isn't installed (voidtools.com). Find Files uses Windows Search meanwhile.", 6000, kHelpTrouble);
         return;
     }
     ShellExecuteW(nullptr, L"open", program.c_str(), L"-startup", nullptr, SW_SHOWNORMAL);
@@ -111,7 +111,7 @@ int RunSettingsAction(const char* actionId, void*) {
         j.set("useEverything", !UseEverythingSetting());
         std::string err;
         if (!plugin::SaveSetting("everything", j, &err))
-            plugin::ErrorBanner("Could not save Everything settings: " + err, 5000);
+            plugin::ErrorBanner("Could not save Everything settings: " + err, 5000, kHelpSettingsFile);
         return 1;
     }
     if (id == "start") {

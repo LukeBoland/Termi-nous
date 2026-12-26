@@ -95,7 +95,7 @@ bool SaveSettings(const Settings& s) {
     if (!s.localServer.empty()) j.set("localServer", s.localServer);
     std::string error;
     if (plugin::SaveSetting("assistant", j, &error)) return true;
-    plugin::ErrorBanner("The assistant's settings couldn't be saved: " + error, 6000);
+    plugin::ErrorBanner("The assistant's settings couldn't be saved: " + error, 6000, kHelpSettingsFile);
     return false;
 }
 
@@ -948,7 +948,7 @@ void Grant(bool on) {
     }
     const SessionInfo s = ActiveSession();
     if (!s.any || !s.id) {
-        plugin::Banner("There is no session to let the assistant use.", 4000);
+        plugin::HelpBanner("There is no session to let the assistant use.", 4000, HelpAt{"How to use each function"});
         ShowGrant();
         return;
     }
@@ -1850,7 +1850,10 @@ void Finished() {
     const bool refused = a.stopReason == "refusal" || a.stopReason == "SAFETY" || a.stopReason == "PROHIBITED_CONTENT" ||
                          a.stopReason == "BLOCKLIST";
     if (!ok) {
-        if (!job->http.stopped()) LogError("Asking " + (job->request.model.empty() ? "a model" : job->request.model), job->error);
+        if (!job->http.stopped()) {
+            LogError("Asking " + (job->request.model.empty() ? "a model" : job->request.model), job->error);
+            plugin::HelpBanner("The AI Assistant: " + job->error, 8000, kHelpTrouble);
+        }
         Note(job->error);
     } else if (refused) {
         ok = false;
@@ -2012,7 +2015,7 @@ struct SettingsDialog {
         const Provider p = Chosen();
         std::string key = GetText(hwnd, kIdKey);
         if (key.empty() && !GetKey(p, key) && p != Provider::Local) {
-            MessageBoxW(hwnd, L"Enter an API key first.", L"Termi-nous", MB_ICONINFORMATION);
+            ErrorBox(hwnd, L"Enter an API key first.", HelpAt{"If something goes wrong"}, L"Termi-nous", MB_ICONINFORMATION);
             return;
         }
         // Where to ask: the provider's server; for a local model, the address given, or else Ollama's, LM Studio's, Foundry
@@ -2026,7 +2029,7 @@ struct SettingsDialog {
             std::string why;
             if (!ParseServer(serverText, s, &why)) {
                 SecureZeroMemory(key.data(), key.size());
-                MessageBoxW(hwnd, Utf8ToWide("The server's address can't be used: " + why).c_str(), L"Termi-nous", MB_ICONWARNING);
+                ErrorBox(hwnd, Utf8ToWide("The server's address can't be used: " + why), HelpAt{"Settings"});
                 return;
             }
             servers.push_back(s);
@@ -2087,16 +2090,14 @@ struct SettingsDialog {
             const std::string why = ok                                       ? ErrorText(p, status, body)
                                     : p == Provider::Local && unreachable ? NoLocalServer(serverText.empty(), servers.front(), error)
                                                                           : error;
-            MessageBoxW(hwnd, Utf8ToWide(why).c_str(), L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide(why), HelpAt{"If something goes wrong"});
             return;
         }
         if (p == Provider::Local && serverText.empty() && used) SetText(hwnd, kIdServer, ServerText(*used));
         listed = ParseModels(p, body);
         if (listed.empty() && p == Provider::Local) {
-            MessageBoxW(hwnd,
-                        L"The server has no models yet. With Ollama, \"ollama pull\" and a model's name (such as llama3.2) "
-                        L"fetches one; in LM Studio, download one and load it; llama.cpp's server is started with a model.",
-                        L"Termi-nous", MB_ICONINFORMATION);
+            ErrorBox(hwnd, L"The server has no models yet. With Ollama, \"ollama pull\" and a model's name (such as llama3.2) "
+                        L"fetches one; in LM Studio, download one and load it; llama.cpp's server is started with a model.", HelpAt{"If something goes wrong"}, L"Termi-nous", MB_ICONINFORMATION);
             return;
         }
         const std::string current = GetText(hwnd, kIdModelBox);
@@ -2119,7 +2120,7 @@ struct SettingsDialog {
             Server s;
             std::string why;
             if (!ParseServer(server, s, &why)) {
-                MessageBoxW(hwnd, Utf8ToWide("The server's address can't be used: " + why).c_str(), L"Termi-nous", MB_ICONWARNING);
+                ErrorBox(hwnd, Utf8ToWide("The server's address can't be used: " + why), HelpAt{"Settings"});
                 SetFocus(GetDlgItem(hwnd, kIdServer));
                 return;
             }
@@ -2131,7 +2132,7 @@ struct SettingsDialog {
             SecureZeroMemory(key.data(), key.size());
             SetText(hwnd, kIdKey, "");
             if (!saved) {
-                MessageBoxW(hwnd, L"The key couldn't be saved in Windows Credential Manager.", L"Termi-nous", MB_ICONWARNING);
+                ErrorBox(hwnd, L"The key couldn't be saved in Windows Credential Manager.", HelpAt{"If something goes wrong"});
                 return;
             }
         }
@@ -2502,7 +2503,7 @@ bool OpenPanel() {
     if (!MakePanel()) return false;
     const uint64_t id = ActiveSession().id;
     if (!id) {
-        plugin::Banner("The AI Assistant opens beside a terminal: open one first.", 4000);
+        plugin::HelpBanner("The AI Assistant opens beside a terminal: open one first.", 4000, HelpAt{"How to use each function"});
         return false;
     }
     g_active = id;

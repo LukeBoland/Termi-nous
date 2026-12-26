@@ -173,7 +173,7 @@ struct AskPassBox {
         std::string secret, why;
         if (IsManagerRef(ref)) {
             if (!AskBroker(hwnd, ref, secret, why)) {
-                MessageBoxW(hwnd, Utf8ToWide(why).c_str(), L"Termi-nous", MB_ICONWARNING);
+                ErrorBox(hwnd, Utf8ToWide(why), HelpAt{"Secret Vault and saved passwords"});
                 return false;
             }
             answer = Utf8ToWide(secret);
@@ -181,8 +181,7 @@ struct AskPassBox {
             return true;
         }
         if (!ReadCredentialRef(ref, secret)) {
-            MessageBoxW(hwnd, Utf8ToWide("The saved password " + ref + " couldn't be read from Windows Credential Manager.").c_str(),
-                        L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide("The saved password " + ref + " couldn't be read from Windows Credential Manager."), HelpAt{"Secret Vault and saved passwords"});
             return false;
         }
         answer = Utf8ToWide(secret);
@@ -239,8 +238,8 @@ struct AskPassBox {
             SavedPicker picker;
             picker.refs = ListCredentialRefs();
             if (picker.refs.empty()) {
-                MessageBoxW(hwnd, L"There are no saved passwords: none in the Secret Vault, and no generic entries in "
-                                  L"Windows Credential Manager.", L"Termi-nous", MB_ICONINFORMATION);
+                ErrorBox(hwnd, L"There are no saved passwords: none in the Secret Vault, and no generic entries in "
+                                  L"Windows Credential Manager.", HelpAt{"Secret Vault and saved passwords"}, L"Termi-nous", MB_ICONINFORMATION);
                 return TRUE;
             }
             TemplateBuilder t(L"Choose a Saved Password", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME, 0, 0, 240, 150);
@@ -1338,7 +1337,7 @@ void SettingsDialog::AssignShortcut(int row, KeyChord chord) {
         if (tabs) chord.vk = VK_F1;
         if (error.empty()) error = ValidateShortcut(chord, action == kRowPanel || action == kRowSettings);
         if (!error.empty()) {
-            MessageBoxW(hwnd_, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd_, Utf8ToWide(error), HelpAt{"Keyboard shortcuts"});
             return;
         }
         std::string users;
@@ -1429,7 +1428,7 @@ void SettingsDialog::TogglePlugin(int row, bool load) {
     const auto& p = pluginRows_[static_cast<size_t>(row)];
     if (!values_.setPluginLoaded(p.id, load, error) && !error.empty() && error != "Kept loaded.") {
         const std::wstring message = Utf8ToWide((load ? "Couldn't load " : "Couldn't unload ") + p.name + ". " + error);
-        MessageBoxW(hwnd_, message.c_str(), L"Termi-nous", MB_ICONWARNING);
+        ErrorBox(hwnd_, message, HelpAt{"Plugins"});
     }
     FillPlugins(row);  // shows how it really is now
     SyncSections();

@@ -145,7 +145,7 @@ void SaveKey(const char* key, const Json& value) {
     if (!j.isObject()) j = Json::MakeObject();
     j.set(key, value);
     std::string error;
-    if (!plugin::SaveSetting("dosbox", j, &error)) plugin::ErrorBanner("The DOSBox settings couldn't be saved: " + error, 6000);
+    if (!plugin::SaveSetting("dosbox", j, &error)) plugin::ErrorBanner("The DOSBox settings couldn't be saved: " + error, 6000, kHelpSettingsFile);
 }
 
 void SaveRecent() {
@@ -465,7 +465,7 @@ bool AddGameDialog(HWND owner, Game& game) {
                     for (const Game& g : g_games)
                         if (problem.empty() && g.name == games.front().name) problem = "There is already a game called " + g.name + ".";
                     if (!problem.empty()) {
-                        MessageBoxW(hwnd, Utf8ToWide(problem).c_str(), L"Termi-nous", MB_ICONWARNING);
+                        ErrorBox(hwnd, Utf8ToWide(problem), HelpAt{"Each game"});
                         return TRUE;
                     }
                     self->game = games.front();
@@ -692,7 +692,7 @@ int RunSettingsAction(const char* actionId, void*) {
         cur.set("embed", g_embed);
         std::string err;
         if (!plugin::SaveSetting("dosbox", cur, &err))
-            plugin::ErrorBanner("Could not save DOSBox settings: " + err, 5000);
+            plugin::ErrorBanner("Could not save DOSBox settings: " + err, 5000, kHelpSettingsFile);
         return 1;
     }
     if (id == "rescan") {

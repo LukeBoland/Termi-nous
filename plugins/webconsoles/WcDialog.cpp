@@ -103,7 +103,7 @@ struct PageEditor {
                 error = "There is already a web console called \"" + p.name + "\".";
         }
         if (!error.empty()) {
-            MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide(error), HelpAt{"Each page"});
             return;
         }
         page = std::move(p);
@@ -232,7 +232,7 @@ struct UrlBox {
             UrlParts parts;
             std::string err;
             if (!ParseUrl(raw, parts, &err)) {
-                MessageBoxW(hwnd, Utf8ToWide(err).c_str(), L"Termi-nous", MB_ICONWARNING);
+                ErrorBox(hwnd, Utf8ToWide(err), HelpAt{"Each page"});
                 return TRUE;
             }
             self->url = raw;

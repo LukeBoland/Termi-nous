@@ -157,7 +157,7 @@ struct SerialEditor {
                 error = "There is already a serial port called \"" + p.name + "\".";
         }
         if (!error.empty()) {
-            MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide(error), HelpAt{"Each configuration"});
             return;
         }
         preset = p;

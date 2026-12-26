@@ -71,7 +71,7 @@ struct SaveSecretDialog {
         const bool ok = SetVaultSecret(name, value, &error);
         WipeString(value);
         if (!ok) {
-            MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide(error), HelpAt{"Secret Vault and saved passwords"});
             SetFocus(GetDlgItem(hwnd, ValidateVaultSecretName(name).empty() ? kIdEditValue : kIdEditName));
             return;
         }
@@ -180,7 +180,7 @@ struct VaultDialog {
         if (MessageBoxW(hwnd, prompt.c_str(), L"Termi-nous", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
         std::string error;
         if (!DeleteVaultSecret(name, &error)) {
-            MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide(error), HelpAt{"Secret Vault and saved passwords"});
             return;
         }
         Refresh();

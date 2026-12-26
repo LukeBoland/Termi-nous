@@ -834,6 +834,7 @@ LRESULT WebConsoleView::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
             btnReload_ = makeBtn(L"Reload", kIdReload);
             btnHome_ = makeBtn(L"Home", kIdHome);
             btnBrowser_ = makeBtn(L"Open in Browser", kIdBrowser);
+            btnHelp_ = makeBtn(L"Help", IDHELP);
 
             hostPanel_ = CreateWindowExW(0, kHostClass, L"", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 100,
                                          100, hwnd_, nullptr, mod, nullptr);
@@ -855,6 +856,7 @@ LRESULT WebConsoleView::Handle(UINT msg, WPARAM wParam, LPARAM lParam) {
                 case kIdReload: Reload(); return 0;
                 case kIdHome: GoHome(); return 0;
                 case kIdBrowser: OpenInBrowser(); return 0;
+                case IDHELP: OpenHelp(kHelpTrouble); return 0;
             }
             break;
         case WM_ERASEBKGND:
@@ -896,6 +898,7 @@ void WebConsoleView::Layout() {
     place(btnReload_, 58);
     place(btnHome_, 52);
     place(btnBrowser_, 106);
+    place(btnHelp_, 44);
 
     const int contentW = std::max(0, static_cast<int>(rc.right - rc.left));
     const int contentH = std::max(0, static_cast<int>(rc.bottom - rc.top) - barH);
@@ -921,7 +924,7 @@ void WebConsoleView::Paint(HDC hdc) {
 
     // Draw URL / status text on the right side of the toolbar.
     const UINT dpi = GetDpiForWindow(hwnd_);
-    const int textLeft = MulDiv(290, static_cast<int>(dpi), 96);
+    const int textLeft = MulDiv(338, static_cast<int>(dpi), 96);
     if (rc.right > textLeft + 40) {
         RECT txtRc{textLeft, barRc.top, rc.right - 8, barRc.bottom};
         HGDIOBJ oldFont = font_ ? SelectObject(hdc, font_) : nullptr;

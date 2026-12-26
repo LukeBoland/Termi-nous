@@ -97,6 +97,8 @@ public:
     // send that begins starts receiving into that folder.
     bool Incoming(const char* data, size_t size);
     void SetAutoReceive(const std::filesystem::path& folder) { autoFolder_ = folder; }
+    // Told why when a transfer fails (not when the user cancels it), on whichever thread finds out, which mustn't wait.
+    void SetOnFailure(std::function<void(const std::string&)> tell) { onFailure_ = std::move(tell); }
     void Cancel(const std::string& why);
     void Stop();  // ends any transfer and the thread, for closing
 
@@ -104,7 +106,7 @@ private:
     void Loop();
     void Flush(uint64_t now);  // with mutex_ held
 
-    std::function<void(const std::string&)> write_, show_;
+    std::function<void(const std::string&)> write_, show_, onFailure_;
     mutable std::mutex mutex_;
     std::unique_ptr<Transfer> transfer_;
     std::string what_;

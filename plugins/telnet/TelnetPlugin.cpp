@@ -82,12 +82,13 @@ void EditHosts(HWND owner, bool addOne) {
     if (!EditTelnetHosts(owner, hosts, addOne)) return;
     g_hosts = hosts;
     std::string error;
-    if (!Save(error)) plugin::ErrorBanner("The telnet hosts couldn't be saved: " + error, 6000);
+    if (!Save(error)) plugin::ErrorBanner("The telnet hosts couldn't be saved: " + error, 6000, kHelpSettingsFile);
     plugin::Host()->ContributionsChanged(plugin::Host()->host, "telnet");
 }
 
 int Load(const TnHostApi* host, char*, size_t) {
     plugin::Host() = host;
+    xfer::OpenFailures();
     Reload(true);
     return 1;
 }
@@ -101,6 +102,7 @@ void Unload() {
         delete r;
     }
     g_running.clear();
+    xfer::Failures().mailbox.Close();
     g_hosts.clear();
     plugin::Host() = nullptr;
 }
@@ -152,6 +154,7 @@ int OpenSession(const char* profileId, const char*, int cols, int rows, const Tn
         [r](const std::string& bytes) { r->client->WriteRaw(bytes); },
         [r](const std::string& text) { r->io.Output(r->io.context, text.data(), text.size()); });
     if (xfer::AutoZmodem()) r->transfers->SetAutoReceive(xfer::ReceiveFolder());
+    r->transfers->SetOnFailure(xfer::TellOfFailure);
     r->client = std::make_unique<TelnetClient>(
         host->host, host->port, [r](const char* data, size_t size) { Arrived(r, data, size); },
         [r](int code) {
@@ -199,7 +202,7 @@ void RunCommand(const char* id) {
     if (!id) return;  // null: nothing to do
     if (std::string(id) == "hosts") return EditHosts(plugin::MainWindow(), false);
     Running* r = Active();
-    if (!r) return plugin::Banner("Switch to a telnet session first.", 4000);
+    if (!r) return plugin::HelpBanner("Switch to a telnet session first.", 4000, HelpAt{"File transfers"});
     xfer::RunTransferCommand(id, *r->transfers, r->hex, r->client->alive());
 }
 

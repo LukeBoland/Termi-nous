@@ -247,7 +247,7 @@ A connection that is still looking up its host name when the plugin is unloaded 
 
 ## Troubleshooting
 
-The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../readme.MD#error-log)).
 
 | Message | Meaning and what to do |
 |---|---|

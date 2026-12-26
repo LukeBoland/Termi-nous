@@ -4,6 +4,7 @@
 
 #include "../include/TermiNousPlugin.h"
 #include "ErrorLog.h"
+#include "Help.h"
 #include "Json.h"
 #include "Utf.h"
 #include "Win32Common.h"
@@ -32,6 +33,23 @@ inline HINSTANCE Module() {
     return self;
 }
 
+// The plugin's id: the name of its DLL, and of its help file.
+inline std::string Id() {
+    wchar_t path[MAX_PATH] = {};
+    GetModuleFileNameW(Module(), path, MAX_PATH);
+    std::wstring name = path;
+    name = name.substr(name.find_last_of(L'\\') + 1);
+    return WideToUtf8(name.substr(0, name.find_last_of(L'.')));
+}
+
+// The Help button of the plugin's message boxes and windows, opened by the host.
+inline const bool kHelpOpens = [] {
+    OpenHelpWith() = [](const HelpAt& help) {
+        if (Host()) Host()->ShowHelp(Host()->host, help.file ? help.file : Id().c_str(), help.section);
+    };
+    return true;
+}();
+
 inline HWND MainWindow() { return Host() ? static_cast<HWND>(Host()->MainWindow(Host()->host)) : nullptr; }
 inline HMONITOR ActiveMonitor() { return Host() ? static_cast<HMONITOR>(Host()->ActiveMonitor(Host()->host)) : nullptr; }
 
@@ -39,20 +57,26 @@ inline void Banner(const std::string& text, int milliseconds = 5000) {
     if (Host()) Host()->ShowBanner(Host()->host, text.c_str(), milliseconds);
 }
 
-// Something that went wrong: shown, and in the error log.
-inline void ErrorBanner(const std::string& text, int milliseconds = 6000) {
+// A banner with a Help button, for what is in the error log already or doesn't belong there.
+inline void HelpBanner(const std::string& text, int milliseconds, const HelpAt& help) {
+    if (Host())
+        Host()->ShowErrorBanner(Host()->host, text.c_str(), milliseconds, help.file ? help.file : Id().c_str(), help.section);
+}
+
+// Something that went wrong: shown with a Help button, and in the error log.
+inline void ErrorBanner(const std::string& text, int milliseconds = 6000, const HelpAt& help = kHelpTrouble) {
     LogError(text, "");
-    Banner(text, milliseconds);
+    HelpBanner(text, milliseconds, help);
 }
 
 // What is wrong with the settings: the first is shown, and all of them are in the error log.
 inline void Warn(const std::vector<std::string>& warnings) {
     for (const std::string& w : warnings) LogError("Reading settings.json", w);
     if (!warnings.empty())
-        Banner(warnings.front() + (warnings.size() > 1 ? " (and " + std::to_string(warnings.size() - 1) +
-                                                             " more: Open Error Log in the command palette)"
-                                                       : ""),
-               6000);
+        HelpBanner(warnings.front() + (warnings.size() > 1 ? " (and " + std::to_string(warnings.size() - 1) +
+                                                                 " more: Open Error Log in the command palette)"
+                                                           : ""),
+                   6000, HelpAt{"Settings"});
 }
 
 // A top-level key of settings.json; null if it isn't there.
@@ -257,7 +281,7 @@ public:
             if (msg == WM_APP && self && self->handler_) {
                 std::string why;
                 if (!Guarded("An unexpected error", [&] { self->handler_(w, l); }, &why))
-                    Banner("Something went wrong: " + why + " Open Error Log in the command palette has more.", 8000);
+                    HelpBanner("Something went wrong: " + why + " Open Error Log in the command palette has more.", 8000, kHelpTrouble);
                 return 0;
             }
             return DefWindowProcW(hwnd, msg, w, l);

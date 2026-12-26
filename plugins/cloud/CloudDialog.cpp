@@ -89,8 +89,7 @@ struct HostEditor {
         if (id == kIdSuggestTz) {
             const std::string tz = TimezoneForCloudRegion(GetText(hwnd, kIdRegion));
             if (!tz.empty()) SetText(hwnd, kIdTimezone, tz);
-            else MessageBoxW(hwnd, L"No automatic timezone mapping found for that region. Pick or type one.",
-                             L"Cloud & VMs", MB_ICONINFORMATION);
+            else ErrorBox(hwnd, L"No automatic timezone mapping found for that region. Pick or type one.", HelpAt{"Each saved host"}, L"Cloud & VMs", MB_ICONINFORMATION);
             return TRUE;
         }
         if (id == IDOK) { self->OnOk(); return TRUE; }
@@ -171,7 +170,7 @@ struct HostEditor {
                 error = "There is already a saved host called \"" + h.name + "\" for " + ProviderLabel(h.provider) + ".";
         }
         if (!error.empty()) {
-            MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Cloud & VMs", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide(error), HelpAt{"Each saved host"}, L"Cloud & VMs");
             return;
         }
         host = h;
@@ -224,8 +223,7 @@ struct ScopeEditor {
         if (id == kIdSuggestTz) {
             const std::string tz = TimezoneForCloudRegion(GetText(hwnd, kIdRegion));
             if (!tz.empty()) SetText(hwnd, kIdTimezone, tz);
-            else MessageBoxW(hwnd, L"No automatic timezone mapping found for that region. Pick or type one.",
-                             L"Cloud & VMs", MB_ICONINFORMATION);
+            else ErrorBox(hwnd, L"No automatic timezone mapping found for that region. Pick or type one.", HelpAt{"Each scope"}, L"Cloud & VMs", MB_ICONINFORMATION);
             return TRUE;
         }
         if (id == IDOK) { self->OnOk(); return TRUE; }
@@ -276,7 +274,7 @@ struct ScopeEditor {
         std::string err = ValidateCloudScope(s);
         if (err.empty()) err = TypedTimezoneError(s.timezone);
         if (!err.empty()) {
-            MessageBoxW(hwnd, Utf8ToWide(err).c_str(), L"Cloud & VMs", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide(err), HelpAt{"Each scope"}, L"Cloud & VMs");
             return;
         }
         scope = s;

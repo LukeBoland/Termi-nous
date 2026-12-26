@@ -713,6 +713,7 @@ INT_PTR CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 case kIdEnter:
                 case kIdUser: Use(LOWORD(wParam)); return TRUE;
                 case kIdUnlock: Unlock(); return TRUE;
+                case IDHELP: OpenHelp(kHelpTrouble); return TRUE;
                 case IDCANCEL: CloseWindow(); return TRUE;
             }
             return FALSE;
@@ -739,6 +740,7 @@ void Show() {
     t.Add(kButton, L"Type &password", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 8, 192, 62, 15);
     t.Add(kButton, L"Password and &Enter", kIdEnter, WS_TABSTOP | BS_PUSHBUTTON, 74, 192, 78, 15);
     t.Add(kButton, L"Type user &name", kIdUser, WS_TABSTOP | BS_PUSHBUTTON, 156, 192, 64, 15);
+    t.Add(kButton, L"Help", IDHELP, WS_TABSTOP | BS_PUSHBUTTON, 224, 192, 30, 15);
     t.Add(kButton, L"Close", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 258, 192, 54, 15);
     t.Add(kStatic, L"Typed into the session in use, and nowhere else.", kNoId, SS_LEFT, 8, 178, 304, 9);
     g_window = CreateDialogIndirectParamW(plugin::Module(), t.get(), plugin::MainWindow(), GuardedDialogProc<DialogProc>, 0);
@@ -827,12 +829,15 @@ void AddKeePass() {
     settings.set("keepassDatabases", list);
     std::string error;
     if (!plugin::SaveSetting("passwordManagers", settings, &error)) {
-        plugin::ErrorBanner("It couldn't be saved: " + error, 6000);
+        plugin::ErrorBanner("It couldn't be saved: " + error, 6000, kHelpSettingsFile);
         return;
     }
     FindTools();
-    plugin::Banner(FileName(chosen) + (g_kp.empty() ? " added; keepassxc-cli, which comes with KeePassXC, is needed to read it."
-                                                     : " added: Ctrl+Shift+U asks for its password."), 6000);
+    if (g_kp.empty())
+        plugin::HelpBanner(FileName(chosen) + " added; keepassxc-cli, which comes with KeePassXC, is needed to read it.", 6000,
+                           HelpAt{"Before you start"});
+    else
+        plugin::Banner(FileName(chosen) + " added: Ctrl+Shift+U asks for its password.", 6000);
 }
 
 void Commands(void* context, void (*add)(void*, const TnCommand*)) {
@@ -959,7 +964,7 @@ void ListSecrets(void* context, void (*add)(void*, const char*, const char*)) {
         const std::string label = e.title + (e.user.empty() ? "" : " (" + e.user + ")") + "   - " + WideToUtf8(SourceName(e));
         add(context, ref.c_str(), label.c_str());
     }
-    for (const std::string& p : r.problems) plugin::Banner(p, 6000);
+    for (const std::string& p : r.problems) plugin::HelpBanner(p, 6000, kHelpTrouble);
 }
 
 int ReadSecret(const char* refText, const char* purposeText, void* ownerWindow, void* context,
@@ -1232,8 +1237,7 @@ void SaveCredentialDialog(HWND owner) {
                 }
                 Wipe(secret);
                 if (!ok) {
-                    MessageBoxW(hwnd, Utf8ToWide(why.empty() ? "Couldn't save credential." : why).c_str(),
-                                L"Termi-nous", MB_ICONWARNING);
+                    ErrorBox(hwnd, Utf8ToWide(why.empty() ? "Couldn't save credential." : why), HelpAt{"If something goes wrong"});
                     return TRUE;
                 }
                 SetDlgItemTextW(hwnd, kSaveSecret, L"");

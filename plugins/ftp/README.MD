@@ -273,7 +273,7 @@ While anything is under way (a transfer, a listing or a change), unloading is re
 
 ## Troubleshooting
 
-The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../readme.MD#error-log)).
 
 Messages show in the window's status line unless said otherwise.
 

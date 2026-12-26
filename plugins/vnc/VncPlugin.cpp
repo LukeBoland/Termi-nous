@@ -37,7 +37,7 @@ void EditHosts(bool addOne) {
     for (const VncHost& h : hosts) list.push(VncHostToJson(h));
     std::string error;
     if (!plugin::SaveSetting("vncHosts", list, &error)) {
-        plugin::ErrorBanner("The VNC hosts couldn't be saved: " + error, 6000);
+        plugin::ErrorBanner("The VNC hosts couldn't be saved: " + error, 6000, kHelpSettingsFile);
         return;
     }
     g_hosts = hosts;
@@ -222,7 +222,7 @@ void RunCommand(const char* id) {
         EditHosts(false);
     } else if (which == "cad") {
         if (Running* r = ActiveRunning()) r->view->SendCtrlAltDel();
-        else plugin::Banner("The active pane isn't a VNC session.", 4000);
+        else plugin::HelpBanner("The active pane isn't a VNC session.", 4000, HelpAt{"How to use each function"});
     }
 }
 

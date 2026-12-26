@@ -123,7 +123,7 @@ Untick *Python* in **Settings > Plugins** to unload it at once: its tab, menu ro
 
 ## Troubleshooting
 
-The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../readme.MD#error-log)).
 
 | What you see | What it means | What to do |
 |---|---|---|

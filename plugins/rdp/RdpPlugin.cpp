@@ -40,7 +40,7 @@ void EditHosts(bool addOne) {
     for (const RdpHost& h : hosts) list.push(RdpHostToJson(h));
     std::string error;
     if (!plugin::SaveSetting("rdpHosts", list, &error)) {
-        plugin::ErrorBanner("The Remote Desktop hosts couldn't be saved: " + error, 6000);
+        plugin::ErrorBanner("The Remote Desktop hosts couldn't be saved: " + error, 6000, kHelpSettingsFile);
         return;
     }
     g_hosts = hosts;

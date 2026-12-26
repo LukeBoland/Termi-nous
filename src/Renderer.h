@@ -93,6 +93,7 @@ struct RenderState {
     std::string launcherFilterCategory;  // "", "local", "wsl", "ssh", "serial"
 
     std::string statusBanner;
+    bool statusBannerHelp = false;  // with a Help button
     // Where the mouse is over the terminals' window (DIPs), or -1 when it isn't: the status message fades under it.
     float mouseX = -1.0f, mouseY = -1.0f;
 
@@ -175,6 +176,7 @@ public:
     int OverlayHit(const RenderState& state, float x, float y) const;
     // Where the floating status message was last drawn (window DIPs); empty when none is shown.
     const RectF& bannerRect() const { return bannerRect_; }
+    const RectF& bannerHelpRect() const { return bannerHelpRect_; }  // its Help button; empty without one
     // Where the focus mode banner was last drawn (window DIPs); empty outside focus mode.
     const RectF& focusBannerRect() const { return focusBannerRect_; }
     // Where the hosts' clocks were last drawn or would have been (window DIPs, shown or hidden), one for each pane
@@ -229,7 +231,7 @@ private:
     void DrawOverlay(const RenderState& state, float width, float height);
     // The status message in `area` (the terminals' part of the window), out of the way of the active cursor's line.
     void DrawStatusBanner(const RenderState& state, const RectF& area);
-    RectF bannerRect_{};
+    RectF bannerRect_{}, bannerHelpRect_{};
     // "Click here to leave Focus Mode", at the top centre of `area`, while focus mode is on.
     void DrawFocusBanner(const RenderState& state, const RectF& area);
     RectF focusBannerRect_{};

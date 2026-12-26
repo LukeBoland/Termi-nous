@@ -318,7 +318,7 @@ Settings, saved keys and `assistant.log` stay. Loading the plugin again starts w
 
 ## Troubleshooting
 
-The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../readme.MD#error-log)).
 
 Notes appear in the chat in grey italics; message boxes are titled *Termi-nous*.
 

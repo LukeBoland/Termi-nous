@@ -1191,6 +1191,7 @@ void Runner::Loop() {
             transfer_.reset();
             if (show_) Guarded("Telling about a file transfer", [&] {
                 show_("\r\n\x1b[31m[" + what_ + "] It stopped because of an unexpected error: " + why + "\x1b[0m\r\n");
+                if (onFailure_) onFailure_(what_ + " stopped because of an unexpected error: " + why);
             });
         }
     }
@@ -1202,6 +1203,7 @@ void Runner::Flush(uint64_t now) {
     const Status& s = transfer_->status();
     if (s.finished) {
         if (!s.ok) LogError(what_, s.message);
+        if (!s.ok && onFailure_ && s.message.rfind("Cancelled", 0) != 0) onFailure_(what_ + " failed. " + s.message);
         if (show_)
             show_(std::string(lineOpen_ ? "\r\x1b[2K" : "\r\n") + "\x1b[" + (s.ok ? "32" : "31") + "m[" + what_ + "] " +
                   s.message + "\x1b[0m\r\n");

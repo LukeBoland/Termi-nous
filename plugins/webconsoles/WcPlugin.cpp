@@ -90,12 +90,12 @@ void EditPages(bool addOne) {
     if (!EditWebConsoles(plugin::MainWindow(), list, acceptLocalNetwork, addOne)) return;
     std::string error;
     if (!SavePages(list, &error)) {
-        plugin::ErrorBanner("The web consoles couldn't be saved: " + error, 6000);
+        plugin::ErrorBanner("The web consoles couldn't be saved: " + error, 6000, kHelpSettingsFile);
         return;
     }
     if (acceptLocalNetwork != g_acceptLocalNetwork &&
         !plugin::SaveSetting(kAcceptLocalNetworkKey, Json(acceptLocalNetwork), &error)) {
-        plugin::ErrorBanner("The web consoles' certificate setting couldn't be saved: " + error, 6000);
+        plugin::ErrorBanner("The web consoles' certificate setting couldn't be saved: " + error, 6000, kHelpSettingsFile);
         return;
     }
     g_acceptLocalNetwork = acceptLocalNetwork;
@@ -289,7 +289,7 @@ void RunCommand(const char* id) {
         EditPages(false);
     } else if (s == "reload") {
         if (Running* r = ActiveRunning()) r->view->Reload();
-        else plugin::Banner("The active pane isn't a web console.", 4000);
+        else plugin::HelpBanner("The active pane isn't a web console.", 4000, HelpAt{"How to use each function"});
     }
 }
 

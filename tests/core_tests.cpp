@@ -34,6 +34,7 @@
 #include "../src/SecretVault.h"
 #include "../src/Terminal.h"
 #include "../src/KittyKeys.h"
+#include "../src/HelpWindow.h"
 #include "../src/Images.h"
 #include "../src/SyncGate.h"
 #include "../plugins/ssh/SshConfig.h"
@@ -8424,6 +8425,60 @@ void TestHelpFiles() {
     CHECK(!game(R"("mounts":[{"drive":"D","path":"D:\\a","type":"cd"}])"));
 }
 
+// Every section that an error's Help button opens is in its help file, and no error is shown in a plain message box.
+void TestHelpButtons() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::path(TN_SOURCE_DIR);
+    auto readAll = [](const fs::path& p) {
+        std::ifstream in(p, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    std::map<std::string, inspect::md::Block> help;
+    help.emplace("termi-nous", inspect::md::Parse(readAll(root / "HELP.MD")));
+    for (const auto& e : fs::directory_iterator(root / "plugins"))
+        if (fs::exists(e.path() / "HELP.MD")) help.emplace(e.path().filename().string(), inspect::md::Parse(readAll(e.path() / "HELP.MD")));
+    CHECK(help.size() == 20);
+    for (const auto& [name, document] : help) {
+        CHECK(HelpHeading(document, "If something goes wrong") == "If something goes wrong");
+        CHECK(HelpHeading(document, "No such section").empty() && HelpHeading(document, "").empty());
+        if (name != "termi-nous") CHECK(HelpHeading(document, "Settings").rfind("Settings", 0) == 0);
+    }
+    CHECK(HelpHeading(help.at("ssh"), "Files") == "Files");
+    CHECK(HelpHeading(help.at("ssh"), "Each host").rfind("Each host", 0) == 0);
+
+    int sections = 0;
+    std::vector<std::string> problems;
+    for (const char* folder : {"src", "plugins"})
+        for (const auto& e : fs::recursive_directory_iterator(root / folder)) {
+            const std::string ext = e.path().extension().string();
+            if (ext != ".cpp" && ext != ".h") continue;
+            const std::string code = readAll(e.path()), where = e.path().filename().string();
+            const std::string owner = std::string(folder) == "src" ? "termi-nous" : e.path().parent_path().filename().string();
+            const std::string mark = "HelpAt{\"";
+            for (size_t at = code.find(mark); at != std::string::npos; at = code.find(mark, at + 1)) {
+                const size_t from = at + mark.size(), to = code.find('"', from);
+                const std::string section = code.substr(from, to - from);
+                std::vector<std::string> files{owner};
+                if (code.compare(to, 4, "\", \"") == 0) files = {code.substr(to + 4, code.find('"', to + 4) - to - 4)};
+                else if (owner == "transfer") files = {"serial", "telnet"};
+                else if (owner == "plugins") continue;  // PluginKit.h's, checked above for them all
+                for (const std::string& f : files)
+                    if (!help.count(f) || HelpHeading(help.at(f), section).empty())
+                        problems.push_back(where + ": " + f + "'s help has no section " + section);
+                ++sections;
+            }
+            for (size_t at = code.find("MessageBoxW("); at != std::string::npos; at = code.find("MessageBoxW(", at + 1)) {
+                const std::string call = code.substr(at, code.find(';', at) - at);
+                const bool error = call.find("MB_ICONWARNING") != std::string::npos || call.find("MB_ICONERROR") != std::string::npos;
+                const bool question = call.find("YESNO") != std::string::npos || call.find("OKCANCEL") != std::string::npos;
+                if (error && !question) problems.push_back(where + ": an error without a Help button: " + call.substr(0, 90));
+            }
+        }
+    for (const std::string& p : problems) std::printf("help: %s\n", p.c_str());
+    CHECK(problems.empty());
+    CHECK(sections > 60);
+}
+
 int main() {
 #ifdef _WIN32
     // Not the user's error log.
@@ -8512,6 +8567,7 @@ int main() {
     TestInspectorText();
     TestPython();
     TestHelpFiles();
+    TestHelpButtons();
     TestFileTransfer();
     TestFolds();
     TestRdp();

@@ -398,7 +398,7 @@ void SaveSettings() {
         if (o.objectSize() > 0) j.set(key, o);
     }
     std::string error;
-    if (!plugin::SaveSetting("aiAgents", j, &error)) plugin::ErrorBanner("The AI agents' settings couldn't be saved: " + error, 6000);
+    if (!plugin::SaveSetting("aiAgents", j, &error)) plugin::ErrorBanner("The AI agents' settings couldn't be saved: " + error, 6000, kHelpSettingsFile);
 }
 
 // The file a custom agent's program is: its path (with %VARIABLES% expanded, and .exe, .com, .cmd or .bat tried after
@@ -530,7 +530,7 @@ void ScanWsl() {
     if (g_scanning) return;
     const std::vector<std::string> distros = Distros();
     if (distros.empty()) {
-        plugin::Banner("No WSL distributions are installed.", 5000);
+        plugin::HelpBanner("No WSL distributions are installed.", 5000, kHelpTrouble);
         return;
     }
     plugin::Banner("Looking for AI agents in " + std::to_string(distros.size()) +
@@ -576,7 +576,8 @@ void ScanFinished() {
     std::string news = found ? "Found " + std::to_string(found) + (found == 1 ? " AI agent" : " AI agents") + " in WSL"
                              : "No AI agents were found in WSL";
     if (!g_scanProblems.empty()) news += "; " + g_scanProblems.front() + " didn't answer";
-    plugin::Banner(news, 6000);
+    if (g_scanProblems.empty()) plugin::Banner(news, 6000);
+    else plugin::HelpBanner(news, 6000, kHelpTrouble);
     plugin::Host()->ContributionsChanged(plugin::Host()->host, "agents");
 }
 
@@ -612,9 +613,10 @@ void AddAgent(HWND owner) {
     g_custom.push_back(a);
     CustomAgentsChanged();
     std::string why;
-    plugin::Banner(ResolveCustomAgent(a, why).empty() ? a.name + " was added, but its program can't be found: " + why + "."
-                                                      : a.name + " is in the AI Agents tab.",
-                   6000);
+    if (ResolveCustomAgent(a, why).empty())
+        plugin::HelpBanner(a.name + " was added, but its program can't be found: " + why + ".", 6000, HelpAt{"An agent you add"});
+    else
+        plugin::Banner(a.name + " is in the AI Agents tab.", 6000);
 }
 
 // "Your Agents", over `owner`: what was removed takes its flags and command line with it.
@@ -762,16 +764,16 @@ void MenuItemChosen(const char* id) {
         return;
     }
     if (s == "noOllamaModels") {
-        plugin::Banner("Ollama has no models yet: in a terminal, `ollama pull` and a model's name (such as llama3.2) "
+        plugin::HelpBanner("Ollama has no models yet: in a terminal, `ollama pull` and a model's name (such as llama3.2) "
                        "fetches one, and it shows up here.",
-                       10000);
+                       10000, kHelpTrouble);
         return;
     }
     if (s == "noLlamaCppModels") {
-        plugin::Banner("No .gguf models were found for llama.cpp. They are looked for in Hugging Face's cache "
+        plugin::HelpBanner("No .gguf models were found for llama.cpp. They are looked for in Hugging Face's cache "
                        "(%USERPROFILE%\\.cache\\huggingface\\hub, where `llama-cli -hf` puts them), llama.cpp's "
                        "(LLAMA_CACHE or %LOCALAPPDATA%\\llama.cpp), and a models folder beside llama.cpp.",
-                       12000);
+                       12000, kHelpTrouble);
         return;
     }
     if (s.rfind("broken:", 0) == 0) {
@@ -779,13 +781,13 @@ void MenuItemChosen(const char* id) {
         for (const BrokenInstall& b : g_broken) {
             if (b.id == agentId) {
                 if (b.id.rfind("custom-left-out:", 0) == 0)
-                    plugin::Banner(b.name + " isn't in the tab: " + b.reason +
+                    plugin::HelpBanner(b.name + " isn't in the tab: " + b.reason +
                                        " Put it right in settings.json, under aiAgents.custom.",
-                                   10000);
+                                   10000, HelpAt{"An agent you add"});
                 else if (b.custom)
                     plugin::ErrorBanner(b.name + " can't start: " + b.reason + ": " + b.path +
                                        ". Change its program in Your agents...",
-                                   10000);
+                                   10000, HelpAt{"An agent you add"});
                 else
                     plugin::ErrorBanner(b.name + " cannot start: " + b.path + " — " + b.reason +
                                        ". Reinstall the agent or run its postinstall script.",

@@ -127,6 +127,12 @@ void Redraw() {
 }
 
 void Banner(const std::string& text, int ms) { plugin::Banner(text, ms); }
+void HelpBanner(const std::string& text, int ms, const HelpAt& help = HelpAt{"Files"}) { plugin::HelpBanner(text, ms, help); }
+
+// What went wrong (in the error log already), but not a transfer the user stopped.
+void TellOfFailure(const std::string& error, const HelpAt& help = HelpAt{"Files"}) {
+    if (error.find("ancelled") == std::string::npos) HelpBanner(error, 6000, help);
+}
 
 HWND Owner() { return plugin::MainWindow(); }
 
@@ -332,6 +338,7 @@ void BrowseTo(RemoteBrowser& b, const std::string& path) {
             } else {
                 r.message = error;
                 r.error = true;
+                TellOfFailure(error, kHelpTrouble);
             }
             Redraw();
         });
@@ -346,6 +353,7 @@ void RunJob(RemoteBrowser& b, const std::string& doing, SftpConnection::Job job,
         if (!ok) {
             target->message = error;
             target->error = true;
+            TellOfFailure(error);
         } else if (refresh) {
             BrowseTo(*target, target->folder);
         }
@@ -380,6 +388,7 @@ void DownloadEntry(RemoteBrowser& b, const SftpEntry& e, const std::filesystem::
             target->message = ok ? done : folder && count->files ? error + " " + Counted(count->files, "file") + " copied." : error;
             target->error = !ok;
             if (ok) Banner(done + " to " + WideToUtf8(to.parent_path().wstring()), 6000);
+            else TellOfFailure(target->message);
             Redraw();
         });
     // Shown from when it starts; jobs before it are quick.
@@ -473,6 +482,7 @@ void ConfirmUpload(RemoteBrowser& b, std::vector<std::filesystem::path> items, i
             } else {
                 target->message = count->files ? error + " " + Counted(count->files, "file") + " copied." : error;
                 target->error = true;
+                TellOfFailure(target->message);
             }
             if (ok && target->folder == folder) BrowseTo(*target, folder);
             Redraw();
@@ -532,6 +542,7 @@ void UploadFiles(RemoteBrowser& b, std::vector<std::filesystem::path> items) {
         [target, items, counted, folder](bool ok, const std::string& error) {
             target->message = ok ? "" : error;
             target->error = !ok;
+            if (!ok) TellOfFailure(error);
             if (ok && target->folder == folder) ConfirmUpload(*target, items, counted->files, counted->bytes);
             Redraw();
         });
@@ -583,6 +594,7 @@ void OpenRow(RemoteBrowser& b, int row) {
                 if (!ok) {
                     target->message = error;
                     target->error = true;
+                    TellOfFailure(error);
                 } else if (*isFolder) {
                     BrowseTo(*target, path);
                 } else {
@@ -648,7 +660,7 @@ void ShowMenu(RemoteBrowser& b, int row) {
             std::string name = e->name;
             if (!AskForText(Owner(), L"Rename", L"New name for " + Utf8ToWide(e->name) + L":", name) || name == e->name) break;
             if (!IsPlainName(name)) {
-                Banner("A name can't be empty or contain /.", 4000);
+                HelpBanner("A name can't be empty or contain /.", 4000);
                 break;
             }
             const std::string from = SftpJoin(folderPath, e->name), to = SftpJoin(folderPath, name);
@@ -681,7 +693,7 @@ void ShowMenu(RemoteBrowser& b, int row) {
             std::string name;
             if (!AskForText(Owner(), L"New folder", L"Name of the new folder:", name)) break;
             if (!IsPlainName(name)) {
-                Banner("A name can't be empty or contain /.", 4000);
+                HelpBanner("A name can't be empty or contain /.", 4000);
                 break;
             }
             const std::string path = SftpJoin(folderPath, name);
@@ -700,7 +712,7 @@ void StartDrag(RemoteBrowser& b, int row) {
     const SftpEntry* e = b.EntryAt(row);
     if (!e || b.folder.empty()) return;
     if (b.connection->busy() || b.progress) {
-        Banner("Wait for the transfer to finish, then drag again.", 4000);
+        HelpBanner("Wait for the transfer to finish, then drag again.", 4000);
         return;
     }
     struct Collected {
@@ -719,14 +731,14 @@ void StartDrag(RemoteBrowser& b, int row) {
         error, 30000);
     SetCursor(before);
     if (!ok) {
-        Banner(error, 5000);
+        TellOfFailure(error);
         return;
     }
     static int drags = 0;
     std::error_code ec;
     const std::filesystem::path tempFolder = std::filesystem::temp_directory_path(ec);
     if (ec) {
-        Banner("There is no folder for temporary files to put it in: " + ec.message(), 6000);
+        HelpBanner("There is no folder for temporary files to put it in: " + ec.message(), 6000);
         return;
     }
     const std::filesystem::path temp = tempFolder / L"Termi-nous drags" /
@@ -1111,9 +1123,9 @@ void Toggle() {
     } else {
         const Active a = GetActive();
         if (!a.any || a.kind != "ssh")
-            Banner("The files sidebar shows the files of an SSH session's host. Switch to one to see them.", 5000);
+            HelpBanner("The files sidebar shows the files of an SSH session's host. Switch to one to see them.", 5000);
         else if (SftpCommandLine(a.commandLine).empty())
-            Banner("This SSH session runs a command of its own, so its files can't be shown.", 5000);
+            HelpBanner("This SSH session runs a command of its own, so its files can't be shown.", 5000, kHelpTrouble);
     }
     Update();
 }

@@ -222,6 +222,11 @@ TnHostApi FakeHost() {
     api.GetSessionText = [](void*, int, void*, void (*)(void*, const char*, size_t, int)) -> int { return 0; };
     api.GetSessionState = [](void*, uint64_t, void*, void (*)(void*, const TnSessionState*)) -> int { return 0; };
     api.TypeIntoSession = [](void*, uint64_t, const char*, int) -> int { return 0; };
+    api.ShowErrorBanner = [](void*, const char* text, int, const char* helpFile, const char* section) {
+        if (text) g_banners.push_back(text);
+        Check(helpFile && *helpFile && section && *section, "a plugin's error banner names no help");
+    };
+    api.ShowHelp = [](void*, const char*, const char*) {};
     api.SendKeyToSession = [](void*, uint64_t, uint32_t, uint32_t, const char*) -> int { return 0; };
     api.GetSessionTextOf = [](void*, uint64_t, int, void*, void (*)(void*, const char*, size_t, int)) -> int { return 0; };
     api.InvokePluginAction = [](void*, const char*, const char*, const char*, char* error, size_t size) -> int {
@@ -504,6 +509,8 @@ public:
     HMONITOR ActiveMonitorForPlugins() override { return MonitorFromWindow(g_main, MONITOR_DEFAULTTOPRIMARY); }
     std::string Theme() override { return "dark"; }
     void ShowBanner(const std::string& text, int) override { said.push_back(text); }
+    void ShowErrorBannerFor(const std::string& text, int, const std::string&, const std::string&) override { said.push_back(text); }
+    void ShowHelp(const std::string&, const std::string&) override {}
     void PluginContributionsChanged() override {}
     void PluginMarksChanged() override {}
     bool ActiveSessionForPlugins(ActiveSession&) override { return false; }
@@ -666,6 +673,8 @@ void TestHostSide(const std::filesystem::path& probeFolder) {
     Check(api->Theme(h) != nullptr && api->ProgramPath(h) != nullptr, "host side: Theme and ProgramPath give text");
     EachJunk([&](const char* s) {
         api->ShowBanner(h, s, 0);
+        api->ShowErrorBanner(h, s, 0, s, s);
+        api->ShowHelp(h, s, s);
         // Read only: these keys aren't settings.
         (void)api->GetSetting(h, s, nullptr, 0);
         guarded("GetSetting", [&](char* b, size_t n) { (void)api->GetSetting(h, s, b, n); });

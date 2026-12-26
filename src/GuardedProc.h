@@ -5,6 +5,7 @@
 #pragma once
 
 #include "ErrorLog.h"
+#include "Help.h"
 #include "Utf.h"
 #include "Win32Common.h"
 
@@ -20,11 +21,9 @@ inline void ReportWindowError(HWND hwnd, UINT msg) noexcept {
         if (msg == WM_PAINT) ValidateRect(hwnd, nullptr);  // or it is asked to paint again at once, for ever
         // Only for what the user chose, not for what comes by itself, such as painting.
         if (msg == WM_COMMAND || msg == WM_NOTIFY || msg == WM_INITDIALOG)
-            MessageBoxW(hwnd,
-                        Utf8ToWide("That didn't work because of an unexpected error:\n\n" + why +
-                                   "\n\nTermi-nous goes on. It is in the error log: Open Error Log in the command palette.")
-                            .c_str(),
-                        L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide("That didn't work because of an unexpected error:\n\n" + why +
+                                      "\n\nTermi-nous goes on. It is in the error log: Open Error Log in the command palette."),
+                     kHelpTrouble);
     } catch (...) {
     }
 }

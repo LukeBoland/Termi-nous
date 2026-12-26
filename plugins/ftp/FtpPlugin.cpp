@@ -443,8 +443,8 @@ void Connect(const std::string& passwordGiven = std::string(), bool asked = fals
                                           L"\n\nTrust this certificate for " + Utf8ToWide(site.name) +
                                           L" from now on? Only if the server's owner can tell you it is theirs: "
                                           L"otherwise someone could be in the middle, reading the password.";
-                if (MessageBoxW(g_window, text.c_str(), L"FTP: Certificate Not Trusted", MB_YESNO | MB_ICONWARNING |
-                                MB_DEFBUTTON2) == IDYES) {
+                if (ErrorBox(g_window, text, kHelpTrouble, L"FTP: Certificate Not Trusted", MB_YESNO | MB_ICONWARNING |
+                             MB_DEFBUTTON2) == IDYES) {
                     for (Site& s : g_sites)
                         if (s == site) s.certificate = fingerprint;
                     if (SaveSites()) {
@@ -731,18 +731,16 @@ bool EditSite(int index) {
                 else if (s.port < 1 || s.port > 65535) problem = L"The port is a number from 1 to 65535.";
                 else if (!s.user.empty() && !SafeArgument(s.user)) problem = L"The user name can't hold a line break.";
                 if (problem) {
-                    MessageBoxW(hwnd, problem, L"FTP Site", MB_OK | MB_ICONINFORMATION);
+                    ErrorBox(hwnd, problem, HelpAt{"Each site"}, L"FTP Site", MB_ICONINFORMATION);
                     return TRUE;
                 }
                 if (const std::string bad = ValidateCredentialRef(s.passwordFrom); !bad.empty()) {
-                    MessageBoxW(hwnd, Utf8ToWide(bad).c_str(), L"FTP Site", MB_OK | MB_ICONINFORMATION);
+                    ErrorBox(hwnd, Utf8ToWide(bad), HelpAt{"Each site"}, L"FTP Site", MB_ICONINFORMATION);
                     return TRUE;
                 }
                 if (!TypedTimezoneError(s.timezone).empty()) {
-                    MessageBoxW(hwnd,
-                                L"Enter an IANA timezone (such as America/New_York or UTC), a UTC offset (such as UTC+09:30), "
-                                L"or leave empty for default.",
-                                L"FTP Site", MB_OK | MB_ICONINFORMATION);
+                    ErrorBox(hwnd, L"Enter an IANA timezone (such as America/New_York or UTC), a UTC offset (such as UTC+09:30), "
+                                L"or leave empty for default.", HelpAt{"Each site"}, L"FTP Site", MB_ICONINFORMATION);
                     return TRUE;
                 }
                 if (s.name.empty()) s.name = s.host;
@@ -863,7 +861,8 @@ void Layout() {
         x += button + cw;
     }
     put(Item(kIdCancel), pad + w - button, y, button, row);
-    put(Item(kIdStatus), pad, y + row + cw, w, ch * 2);
+    put(Item(kIdStatus), pad, y + row + cw, w - button - cw, ch * 2);
+    put(Item(IDHELP), pad + w - button, y + row + cw, button, row);
 }
 
 void CloseWindow() {
@@ -990,6 +989,7 @@ INT_PTR CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     g_cancel = true;
                     SetStatus("Stopping...");
                     return TRUE;
+                case IDHELP: OpenHelp(kHelpTrouble); return TRUE;
                 case IDCANCEL: CloseWindow(); return TRUE;
             }
             return FALSE;
@@ -1028,6 +1028,7 @@ void Show() {
     t.Add(kButton, L"De&lete", kIdDelete, WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 10, 10);
     t.Add(kButton, L"Cancel", kIdCancel, WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 10, 10);
     t.Add(kStatic, L"", kIdStatus, SS_LEFT | SS_NOPREFIX, 0, 0, 10, 10);
+    t.Add(kButton, L"Help", IDHELP, WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 10, 10);
     g_window = CreateDialogIndirectParamW(plugin::Module(), t.get(), nullptr, GuardedDialogProc<DialogProc>, 0);
     if (!g_window) return;
     plugin::Host()->AddDialog(plugin::Host()->host, g_window);

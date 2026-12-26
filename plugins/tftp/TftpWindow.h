@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "Help.h"
 #include "Tftp.h"
 #include "Win32Common.h"
 
@@ -46,6 +47,7 @@ private:
     std::function<void(const TftpSettings&)> save_;
     std::vector<std::string> addresses_;  // behind the address list's rows
     std::string problem_;                 // why the last start failed
+    HelpAt problemHelp_ = kHelpTrouble;   // and what the Help button opens
     bool firewall_ = false;               // the rule is there
 };
 

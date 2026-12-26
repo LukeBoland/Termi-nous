@@ -404,7 +404,7 @@ Ticking it again loads the settings again, and starts the tunnels marked *Start 
 
 ## Troubleshooting
 
-The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../readme.MD#error-log)).
 
 | Message | What it means | What to do |
 |---|---|---|

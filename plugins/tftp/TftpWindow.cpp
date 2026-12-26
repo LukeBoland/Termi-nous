@@ -118,6 +118,7 @@ void TftpWindow::Show(HMONITOR monitor, TftpServer& server, const TftpSettings& 
     t.Add(WC_LISTVIEWW, L"", kIdTransfers,
           WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 124, 364, 110);
     t.Add(kButton, L"&Clear finished", kIdClear, WS_TABSTOP | BS_PUSHBUTTON, 8, 240, 60, 15);
+    t.Add(kButton, L"&Help", IDHELP, WS_TABSTOP | BS_PUSHBUTTON, 260, 240, 54, 15);
     t.Add(kButton, L"Close", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 318, 240, 54, 15);
     CreateDialogIndirectParamW(GetModuleHandleW(nullptr), t.get(), nullptr, GuardedDialogProc<Proc>, reinterpret_cast<LPARAM>(this));
     if (!hwnd_) return;
@@ -223,6 +224,7 @@ void TftpWindow::OnCommand(WORD id, WORD code) {
             server_->ClearFinished();
             Refresh();
             break;
+        case IDHELP: OpenHelp(problemHelp_); break;
         case IDCANCEL: CloseByUser(); break;
     }
 }
@@ -244,6 +246,7 @@ TftpSettings TftpWindow::FromControls() const {
 }
 
 void TftpWindow::StartOrStop() {
+    problemHelp_ = kHelpTrouble;
     if (server_->running()) {
         server_->Stop();
         problem_.clear();
@@ -252,8 +255,10 @@ void TftpWindow::StartOrStop() {
         std::error_code ec;
         if (s.port < 1 || s.port > 65535) {
             problem_ = "The port must be between 1 and 65535. TFTP's own is 69.";
+            problemHelp_ = HelpAt{"Settings"};
         } else if (s.folder.empty()) {
             problem_ = "Choose the folder to serve.";
+            problemHelp_ = HelpAt{"Settings"};
         } else {
             if (!std::filesystem::is_directory(s.folder, ec)) {
                 const std::wstring question = L"The folder " + s.folder + L" doesn't exist. Make it?";
@@ -302,7 +307,7 @@ bool TftpWindow::FirewallAllows() const {
 void TftpWindow::AllowThroughFirewall() {
     const int port = FromControls().port;
     if (port < 1 || port > 65535) {
-        MessageBoxW(hwnd_, L"The port must be between 1 and 65535. TFTP's own is 69.", L"TFTP Server", MB_ICONWARNING);
+        ErrorBox(hwnd_, L"The port must be between 1 and 65535. TFTP's own is 69.", HelpAt{"Settings"}, L"TFTP Server");
         return;
     }
     std::wstring self(32768, L'\0');
@@ -336,9 +341,8 @@ void TftpWindow::AllowThroughFirewall() {
     }
     firewall_ = FirewallAllows();
     if (firewall_ == removing)
-        MessageBoxW(hwnd_, removing ? L"The rule wasn't removed. Windows may not have given approval."
-                                    : L"The rule wasn't added. Windows may not have given approval.",
-                    L"TFTP Server", MB_ICONWARNING);
+        ErrorBox(hwnd_, removing ? L"The rule wasn't removed. Windows may not have given approval."
+                                    : L"The rule wasn't added. Windows may not have given approval.", HelpAt{"If something goes wrong"}, L"TFTP Server");
     UpdateControls();
 }
 

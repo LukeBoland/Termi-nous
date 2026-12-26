@@ -368,6 +368,7 @@ struct PrSyncDialogState {
                 }
                 self->PostStatus("Cancelling...");
                 return TRUE;
+            case IDHELP: OpenHelp(HelpAt{"Uploading a pull request's files"}); return TRUE;
             case IDCANCEL:
                 self->JoinWorker();
                 EndDialog(hwnd, IDCANCEL);
@@ -494,7 +495,7 @@ struct PrSyncDialogState {
         if (busy.load()) return;
         const TargetHost* targetPtr = SelectedTarget();
         if (!targetPtr) {
-            MessageBoxW(hwnd, L"Select an SSH host first.", L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, L"Select an SSH host first.", HelpAt{"Uploading a pull request's files"});
             return;
         }
         const TargetHost target = *targetPtr;
@@ -506,24 +507,23 @@ struct PrSyncDialogState {
 
         std::error_code ec;
         if (localDir.empty() || !std::filesystem::is_directory(Utf8ToWide(localDir), ec)) {
-            MessageBoxW(hwnd, L"Choose an existing local repository folder.", L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, L"Choose an existing local repository folder.", HelpAt{"Uploading a pull request's files"});
             return;
         }
         if (mode == 0 || mode == 1) {
             const std::string refErr = ValidatePrSource(sourceInput);
             if (!refErr.empty()) {
-                MessageBoxW(hwnd, Utf8ToWide(refErr).c_str(), L"Termi-nous", MB_ICONWARNING);
+                ErrorBox(hwnd, Utf8ToWide(refErr), HelpAt{"Uploading a pull request's files"});
                 return;
             }
         } else if (sourceInput.empty()) {
-            MessageBoxW(hwnd, L"Choose a PR file list on disk.", L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, L"Choose a PR file list on disk.", HelpAt{"Uploading a pull request's files"});
             return;
         }
 
         const std::string sftpCmd = SftpCommandLine(target.sshCommandLine);
         if (sftpCmd.empty()) {
-            MessageBoxW(hwnd, L"Cannot derive an SFTP command for the selected SSH host.", L"Termi-nous",
-                        MB_ICONWARNING);
+            ErrorBox(hwnd, L"Cannot derive an SFTP command for the selected SSH host.", HelpAt{"Uploading a pull request's files"});
             return;
         }
 
@@ -731,7 +731,7 @@ struct PrSyncDialogState {
         SyncChecksFromList();
         const std::vector<std::string> toUpload = SelectFilesToUpload(rows);
         if (toUpload.empty()) {
-            MessageBoxW(hwnd, L"No changed or new files are checked for upload.", L"Termi-nous", MB_ICONINFORMATION);
+            ErrorBox(hwnd, L"No changed or new files are checked for upload.", HelpAt{"Uploading a pull request's files"}, L"Termi-nous", MB_ICONINFORMATION);
             return;
         }
         const TargetHost* targetPtr = SelectedTarget();
@@ -748,8 +748,7 @@ struct PrSyncDialogState {
         }
         const std::string sftpCmd = SftpCommandLine(target.sshCommandLine);
         if (sftpCmd.empty()) {
-            MessageBoxW(hwnd, L"Cannot derive an SFTP command for the selected SSH host.", L"Termi-nous",
-                        MB_ICONWARNING);
+            ErrorBox(hwnd, L"Cannot derive an SFTP command for the selected SSH host.", HelpAt{"Uploading a pull request's files"});
             return;
         }
 
@@ -904,6 +903,7 @@ void ShowPrSyncDialog(HWND owner, const std::vector<Host>& savedHosts, const std
     t.Add(kButton, L"Select Chan&ged Only", kIdSelectChanged, WS_TABSTOP | BS_PUSHBUTTON, 8, 282, 86, 15);
     t.Add(kButton, L"&Upload Selected Changed", kIdUpload, WS_TABSTOP | BS_PUSHBUTTON, 98, 282, 104, 15);
     t.Add(kButton, L"S&top", kIdCancelOp, WS_TABSTOP | BS_PUSHBUTTON, 206, 282, 44, 15);
+    t.Add(kButton, L"&Help", IDHELP, WS_TABSTOP | BS_PUSHBUTTON, 320, 282, 54, 15);
     t.Add(kButton, L"Close", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 378, 282, 54, 15);
 
     DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<PrSyncDialogState::Proc>,

@@ -78,16 +78,22 @@
     <ResourceCompile Include="src\Termi-nous.rc" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="src\ErrorLog.cpp" />
     <ClCompile Include="src\AppWindow.cpp" />
     <ClCompile Include="src\Plugins.cpp" />
     <ClCompile Include="src\PluginHost.cpp" />
     <ClCompile Include="src\AppUpdate.cpp" />
     <ClCompile Include="src\LoadingScreen.cpp" />
+    <ClCompile Include="src\HelpWindow.cpp" />
+    <ClCompile Include="plugins\inspector\Markdown.cpp" />
+    <ClCompile Include="plugins\inspector\Rtf.cpp" />
+    <ClCompile Include="plugins\inspector\Highlight.cpp" />
     <ClCompile Include="src\Updater.cpp" />
     <ClCompile Include="src\KeyHook.cpp" />
     <ClCompile Include="src\SettingsDialog.cpp" />
     <ClCompile Include="src\TabBar.cpp" />
     <ClCompile Include="src\Config.cpp" />
+    <ClCompile Include="src\SettingsDirectory.cpp" />
     <ClCompile Include="src\Json.cpp" />
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="src\Renderer.cpp" />
@@ -126,6 +132,8 @@
   <ItemGroup>
     <ClInclude Include="src\AppWindow.h" />
     <ClInclude Include="src\DialogKit.h" />
+    <ClInclude Include="src\Help.h" />
+    <ClInclude Include="src\HelpWindow.h" />
     <ClInclude Include="src\Plugins.h" />
     <ClInclude Include="src\FileNames.h" />
     <ClInclude Include="include\TermiNousPlugin.h" />
@@ -178,4 +186,8 @@
     </CopyFileToFolders>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- What the Help button on errors opens. -->
+  <Target Name="CopyHelp" AfterTargets="Build">
+    <Copy SourceFiles="HELP.MD" DestinationFiles="$(OutDir)help\termi-nous.md" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

@@ -224,7 +224,7 @@ struct ServerEditor {
                 error = "There is already an RCON server called \"" + s.name + "\".";
         }
         if (!error.empty()) {
-            MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide(error), HelpAt{"Each server"});
             return;
         }
         server = std::move(s);
@@ -346,8 +346,7 @@ struct AddressBox {
         if (!self || msg != WM_COMMAND) return FALSE;
         if (LOWORD(wParam) == IDOK) {
             if (!ParseAddress(GetText(hwnd, kIdAddress), self->host, self->port)) {
-                MessageBoxW(hwnd, L"Enter a game server host or IP address, optionally followed by :port (default 25575).",
-                            L"Termi-nous", MB_ICONWARNING);
+                ErrorBox(hwnd, L"Enter a game server host or IP address, optionally followed by :port (default 25575).", HelpAt{"Each server"});
                 return TRUE;
             }
             EndDialog(hwnd, IDOK);

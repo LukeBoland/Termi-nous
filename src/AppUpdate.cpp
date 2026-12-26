@@ -122,7 +122,7 @@ void AppWindow::OnUpdateMessage(WPARAM what, LPARAM payload) {
     if (what == kUpdateDownloaded) {
         updateCancel_.reset();
         if (!result->ok) {
-            if (result->error != "Stopped.") ShowErrorBanner("The update couldn't be downloaded: " + result->error, 8000);
+            if (result->error != "Stopped.") ShowErrorBanner("The update couldn't be downloaded: " + result->error, 8000, HelpAt{"Updates"});
             return;
         }
         DismissStatusBanner();
@@ -131,7 +131,7 @@ void AppWindow::OnUpdateMessage(WPARAM what, LPARAM payload) {
     }
     if (what != kUpdateChecked) return;
     if (!result->ok) {  // not recorded: the next start tries again
-        if (result->asked) ShowErrorBanner("Couldn't check for updates: " + result->error, 8000);
+        if (result->asked) ShowErrorBanner("Couldn't check for updates: " + result->error, 8000, HelpAt{"Updates"});
         return;
     }
     RecordUpdateCheck();
@@ -163,7 +163,7 @@ void AppWindow::RecordUpdateCheck() {
     std::string error;
     // Only the one key is written; the rest of the file, its comments too, stays as it is.
     if (!UpdateSettingsFile({{"lastUpdateCheck", Json(settings_.lastUpdateCheck)}}, &error))
-        ShowErrorBanner("When updates were last looked for couldn't be saved: " + error, 6000);
+        ShowErrorBanner("When updates were last looked for couldn't be saved: " + error, 6000, kHelpSettingsFile);
 }
 
 void AppWindow::OfferUpdate(const update::Release& release) {
@@ -250,11 +250,11 @@ void AppWindow::OfferInstall(const update::Release& release, const std::wstring&
         DeleteFileW(file.c_str());
         ShowErrorBanner(error.empty() ? "The downloaded installer has changed since it was checked, so it was deleted."
                                        : "The downloaded installer couldn't be checked: " + error,
-                         8000);
+                         8000, HelpAt{"Updates"});
         return;
     }
     if (!update::StartInstaller(file, SelfPath(), error)) {
-        ShowErrorBanner(error, 8000);
+        ShowErrorBanner(error, 8000, HelpAt{"Updates"});
         return;
     }
     PostMessageW(hwnd_, WM_CLOSE, 0, 0);  // saves the open tabs, if they come back, and closes

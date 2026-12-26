@@ -38,7 +38,7 @@ void EditServers(bool addOne) {
     for (const RconServer& s : servers) list.push(RconServerToJson(s));
     std::string error;
     if (!plugin::SaveSetting("rconServers", list, &error)) {
-        plugin::ErrorBanner("The RCON servers couldn't be saved: " + error, 6000);
+        plugin::ErrorBanner("The RCON servers couldn't be saved: " + error, 6000, kHelpSettingsFile);
         return;
     }
     g_servers = std::move(servers);

@@ -212,7 +212,7 @@ Your saved servers stay in `settings.json` and come back when you tick it again.
 
 ## Troubleshooting
 
-The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../readme.MD#error-log)).
 
 | Message | Where | What it means and what to do |
 |---|---|---|

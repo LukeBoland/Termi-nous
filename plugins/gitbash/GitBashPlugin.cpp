@@ -80,7 +80,7 @@ void RunCommand(const char* id) {
         plugin::Host()->OpenProfileElevated(plugin::Host()->host, "gitbash", i.id.c_str());
         return;
     }
-    plugin::Banner("Git for Windows isn't installed under Program Files, where it can run as administrator.");
+    plugin::HelpBanner("Git for Windows isn't installed under Program Files, where it can run as administrator.", 5000, kHelpTrouble);
 }
 
 void SettingsChanged() { Discover(); }

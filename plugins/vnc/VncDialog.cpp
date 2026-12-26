@@ -108,7 +108,7 @@ struct HostEditor {
                 error = "There is already a VNC host called \"" + h.name + "\".";
         }
         if (!error.empty()) {
-            MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide(error), HelpAt{"Each host"});
             return;
         }
         host = h;
@@ -225,10 +225,8 @@ struct AddressBox {
             std::string host;
             int port = 0;
             if (!ParseVncAddress(GetText(hwnd, kIdAddress), host, port)) {
-                MessageBoxW(hwnd,
-                            L"Enter a computer's name or IP address, with :display (such as :1) or ::port after it if "
-                            L"it isn't display 0 (port 5900).",
-                            L"Termi-nous", MB_ICONWARNING);
+                ErrorBox(hwnd, L"Enter a computer's name or IP address, with :display (such as :1) or ::port after it if "
+                            L"it isn't display 0 (port 5900).", HelpAt{"An address typed in"});
                 return TRUE;
             }
             self->address = VncAddress(host, port);

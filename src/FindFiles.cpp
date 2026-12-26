@@ -366,6 +366,7 @@ INT_PTR CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 case kIdShow:
                 case kIdCopy:
                 case kIdUpload: Act(LOWORD(wParam)); return TRUE;
+                case IDHELP: OpenHelp(HelpAt{"Find Files"}); return TRUE;
                 case IDCANCEL: CloseFindFiles(); return TRUE;
             }
             return FALSE;
@@ -417,6 +418,7 @@ void ShowFindFiles(FindFilesHost host) {
     t.Add(kButton, L"Show in fo&lder", kIdShow, WS_TABSTOP | BS_PUSHBUTTON, 76, 214, 70, 15);
     t.Add(kButton, L"Co&py path", kIdCopy, WS_TABSTOP | BS_PUSHBUTTON, 150, 214, 66, 15);
     t.Add(kButton, L"Upload to S&FTP", kIdUpload, WS_TABSTOP | BS_PUSHBUTTON, 220, 214, 74, 15);
+    t.Add(kButton, L"&Help", IDHELP, WS_TABSTOP | BS_PUSHBUTTON, 298, 194, 54, 15);
     t.Add(kButton, L"Close", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 298, 214, 54, 15);
     g_window = CreateDialogIndirectParamW(GetModuleHandleW(nullptr), t.get(), g_host.owner, GuardedDialogProc<DialogProc>, 0);
     if (!g_window) return;

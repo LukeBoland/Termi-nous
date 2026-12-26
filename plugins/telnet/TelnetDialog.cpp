@@ -90,7 +90,7 @@ struct HostEditor {
                 error = "There is already a telnet host called \"" + h.name + "\".";
         }
         if (!error.empty()) {
-            MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide(error), HelpAt{"Each host"});
             return;
         }
         host = h;

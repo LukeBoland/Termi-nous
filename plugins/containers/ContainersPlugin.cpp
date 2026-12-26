@@ -151,9 +151,9 @@ void Looked() {
         const bool there = it != g_result.end() && it->second.answered == g_waitUp;
         if (there || GetTickCount64() > g_waitUntil) {
             KillTimer(g_mailbox.hwnd(), kWaitTimer);
-            plugin::Banner(there ? g_actDone : g_actLabel.substr(0, g_actLabel.size() - 3) + " is taking long. Use Look "
-                                                                                              "again in a while.",
-                           there ? 4000 : 8000);
+            if (there) plugin::Banner(g_actDone, 4000);
+            else plugin::HelpBanner(g_actLabel.substr(0, g_actLabel.size() - 3) + " is taking long. Use Look again in a while.", 8000,
+                                    kHelpTrouble);
             g_waitEngine.clear();
             g_actLabel.clear();
             g_acting = false;
@@ -405,7 +405,7 @@ void MenuItemChosen(const char* chosen) {
         return;
     }
     if (g_acting) {
-        if (id != "busy") plugin::Banner("Wait for " + g_actLabel.substr(0, g_actLabel.size() - 3) + " to finish.", 4000);
+        if (id != "busy") plugin::HelpBanner("Wait for " + g_actLabel.substr(0, g_actLabel.size() - 3) + " to finish.", 4000, kHelpTrouble);
         return;
     }
     const size_t colon = id.find(':');

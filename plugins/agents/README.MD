@@ -300,7 +300,7 @@ While it is looking in WSL, it refuses to unload, and Termi-nous says: *Couldn't
 
 ## Troubleshooting
 
-The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../README.MD#error-log)).
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../../readme.MD#error-log)).
 
 | Message or sign | What it means | What to do |
 |---|---|---|

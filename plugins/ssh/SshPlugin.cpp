@@ -113,11 +113,19 @@ void Poll() {
     RereadConfigHosts();
     if (!g_tunnels) return;
     const std::vector<std::string> news = g_tunnels->Poll();
+    bool failed = false;
     for (const std::string& n : news)
-        if (n.find(" is open: ") == std::string::npos) LogError(n, "");
-    if (news.size() == 1) plugin::Banner(news.front(), 6000);
-    else if (news.size() > 1)
-        plugin::Banner(news.front() + " (" + std::to_string(news.size() - 1) + " more in the SSH menu)", 8000);
+        if (n.find(" is open: ") == std::string::npos) {
+            LogError(n, "");
+            failed = true;
+        }
+    if (!news.empty()) {
+        const std::string text =
+            news.front() + (news.size() > 1 ? " (" + std::to_string(news.size() - 1) + " more in the SSH menu)" : "");
+        const int ms = news.size() > 1 ? 8000 : 6000;
+        if (failed) plugin::HelpBanner(text, ms, kHelpTrouble);
+        else plugin::Banner(text, ms);
+    }
     std::string states;
     for (size_t i = 0; i < g_tunnels->size(); ++i) states += TunnelStateName(g_tunnels->state(i));
     if (states != g_states) {
@@ -134,7 +142,7 @@ void EditSettings(HWND owner, SshDialogStart start) {
     std::string error;
     if (!plugin::SaveSetting("hosts", HostsToJson(edited.hosts, plugin::Setting("hosts")), &error) ||
         !plugin::SaveSetting("tunnels", tunnels, &error)) {
-        plugin::ErrorBanner("The SSH hosts and tunnels couldn't be saved: " + error, 6000);
+        plugin::ErrorBanner("The SSH hosts and tunnels couldn't be saved: " + error, 6000, kHelpSettingsFile);
         return;
     }
     g_settings = edited;

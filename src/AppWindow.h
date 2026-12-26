@@ -11,6 +11,8 @@
 #include "Accessibility.h"
 #include "Config.h"
 #include "DetachedWindow.h"
+#include "Help.h"
+#include "HelpWindow.h"
 #include "HostClockWindow.h"
 #include "KeyHook.h"
 #include "Renderer.h"
@@ -184,7 +186,11 @@ private:
     }
     // onClick: what a click on it does, as well as closing it (a message offering something: "Click here to ...").
     void ShowStatusBanner(const std::string& msg, UINT durationMs = 3500, std::function<void()> onClick = nullptr);
-    void ShowErrorBanner(const std::string& msg, UINT durationMs);  // and in the error log
+    // Something that went wrong: a banner with a Help button, and a line in the error log.
+    void ShowErrorBanner(const std::string& msg, UINT durationMs, const HelpAt& help);
+    void OfferHelp(const std::string& file, const std::string& section);  // the Help button on the banner shown now
+    std::pair<std::string, std::string> bannerHelp_;                      // the last one's file and section
+    void TellOfFailedSession(const PaneSession& pane, int code);
     std::function<void()> bannerAction_;
     void DismissStatusBanner();
     void TrackBannerHover(float x, float y);
@@ -215,6 +221,8 @@ private:
     HMONITOR ActiveMonitorForPlugins() override;
     std::string Theme() override { return settings_.theme; }
     void ShowBanner(const std::string& text, int milliseconds) override { ShowStatusBanner(text, static_cast<UINT>(milliseconds)); }
+    void ShowErrorBannerFor(const std::string& text, int milliseconds, const std::string& helpFile, const std::string& section) override;
+    void ShowHelp(const std::string& helpFile, const std::string& section) override;
     void PluginContributionsChanged() override;
     void PluginMarksChanged() override;
     bool ActiveSessionForPlugins(ActiveSession& out) override;

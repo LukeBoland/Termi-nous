@@ -99,6 +99,7 @@ const ShortcutInfo kShortcuts[] = {
     {"copyLastCommand", "none", "Copy the last command"},
     {"openSettings", "ctrl+,", "Open settings.json"},
     {"openErrorLog", "none", "Open the error log"},
+    {"lastErrorHelp", "none", "Help on the last error"},
 };
 
 Profile ProfileFromJson(const Json& j) {
@@ -695,19 +696,6 @@ const ColorScheme& Settings::SchemeFor(const Profile& p) const {
 }
 
 #ifdef _WIN32
-
-std::wstring SettingsDirectory() {
-    PWSTR path = nullptr;
-    std::wstring dir;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &path))) {
-        dir = std::wstring(path) + L"\\Termi-nous";
-        CoTaskMemFree(path);
-    } else {
-        dir = L".\\Termi-nous";
-    }
-    CreateDirectoryW(dir.c_str(), nullptr);
-    return dir;
-}
 
 std::wstring SettingsPath() { return SettingsDirectory() + L"\\settings.json"; }
 

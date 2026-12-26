@@ -74,7 +74,7 @@ struct EditWindow {
         CustomAgentField field = CustomAgentField::Name;
         const std::string problem = CheckCustomAgent(a, others, &field);
         if (!problem.empty()) {
-            MessageBoxW(hwnd, Utf8ToWide(problem).c_str(), title.c_str(), MB_OK | MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide(problem), HelpAt{"An agent you add"}, title.c_str());
             const WORD box = field == CustomAgentField::Options ? kIdOptions
                              : field == CustomAgentField::Path  ? kIdPath
                                                                 : kIdName;

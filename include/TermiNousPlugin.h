@@ -30,7 +30,7 @@
 extern "C" {
 #endif
 
-#define TN_PLUGIN_API_VERSION 11
+#define TN_PLUGIN_API_VERSION 12
 
 #ifdef _WIN32
 #define TN_PLUGIN_EXPORT __declspec(dllexport)
@@ -230,6 +230,12 @@ typedef struct TnHostApi {
      * forward or change the session in use. Returns 0 if there is no such session, it has ended, or the key has no
      * meaning in a terminal. */
     int (*SendKeyToSession)(void* host, uint64_t sessionId, uint32_t key, uint32_t mods, const char* text);
+
+    /* API 12: help. The help files are help\<name>.md next to Termi-nous.exe: `helpFile` is that name, usually the
+     * plugin's id, or "termi-nous" for Termi-nous' own; `section` is how one of its headings begins. */
+    /* ShowBanner for something that went wrong: with a Help button that opens the file there, if there is such a file. */
+    void (*ShowErrorBanner)(void* host, const char* text, int milliseconds, const char* helpFile, const char* section);
+    void (*ShowHelp)(void* host, const char* helpFile, const char* section);
 } TnHostApi;
 
 /* Modifiers for SendKeyToSession (API 11). */

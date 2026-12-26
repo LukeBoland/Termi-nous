@@ -423,14 +423,14 @@ void SaveSettings() {
     }
     j.set("wsl", wsl);
     std::string error;
-    if (!plugin::SaveSetting("python", j, &error)) plugin::ErrorBanner("Couldn't save what was found in WSL: " + error, 6000);
+    if (!plugin::SaveSetting("python", j, &error)) plugin::ErrorBanner("Couldn't save what was found in WSL: " + error, 6000, kHelpSettingsFile);
 }
 
 void ScanWsl() {
     if (g_scanning) return;
     const std::vector<std::string> distros = Distros();
     if (distros.empty()) {
-        plugin::Banner("No WSL distributions are installed.", 5000);
+        plugin::HelpBanner("No WSL distributions are installed.", 5000, kHelpTrouble);
         return;
     }
     plugin::Banner("Looking for Python in " + std::to_string(distros.size()) +
@@ -475,7 +475,8 @@ void ScanFinished() {
     std::string news = found ? "Found " + std::to_string(found) + (found == 1 ? " Python" : " Pythons") + " in WSL"
                              : "No Python was found in WSL";
     if (!g_scanProblems.empty()) news += "; " + g_scanProblems.front() + " didn't answer";
-    plugin::Banner(news, 6000);
+    if (g_scanProblems.empty()) plugin::Banner(news, 6000);
+    else plugin::HelpBanner(news, 6000, kHelpTrouble);
     if (plugin::Host()) plugin::Host()->ContributionsChanged(plugin::Host()->host, "python");
 }
 

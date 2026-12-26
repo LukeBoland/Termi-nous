@@ -162,6 +162,10 @@ TnHostApi PluginManager::MakeApi(PluginManager* self) {
         return path.c_str();
     };
     api.ShowBanner = [](void* h, const char* text, int ms) { Self(h)->host_.ShowBanner(Str(text), ms > 0 ? ms : 4000); };
+    api.ShowErrorBanner = [](void* h, const char* text, int ms, const char* helpFile, const char* section) {
+        Self(h)->host_.ShowErrorBannerFor(Str(text), ms > 0 ? ms : 4000, Str(helpFile), Str(section));
+    };
+    api.ShowHelp = [](void* h, const char* helpFile, const char* section) { Self(h)->host_.ShowHelp(Str(helpFile), Str(section)); };
     api.GetSetting = [](void*, const char* key, char* buffer, size_t size) -> size_t {
         const std::string json = ReadSetting(Str(key));
         if (json.empty()) return 0;
@@ -544,7 +548,7 @@ bool PluginManager::VariantChosen(const std::string& pluginId, const std::string
     if (!CallPlugin(pluginId, "choosing what to start with", [&] {
             start = m->plugin->VariantChosen(profileId.c_str(), buffer.data(), buffer.size());
         }, &why))
-        host_.ShowBanner(why, 6000);
+        host_.ShowErrorBannerFor(why, 6000, "termi-nous", HelpAt{"Plugins"}.section);
     if (!start) return false;
     buffer.back() = '\0';
     variant = buffer.data();
@@ -581,7 +585,7 @@ void PluginManager::MenuItemChosen(const std::string& pluginId, const std::strin
     std::string why;
     if (Module* m = LoadedModule(pluginId); m && m->plugin->MenuItemChosen &&
         !CallPlugin(pluginId, "doing what was chosen in its menu", [&] { m->plugin->MenuItemChosen(itemId.c_str()); }, &why))
-        host_.ShowBanner(why, 6000);
+        host_.ShowErrorBannerFor(why, 6000, "termi-nous", HelpAt{"Plugins"}.section);
 }
 
 bool PluginManager::RunCommand(const std::string& action) {
@@ -591,7 +595,7 @@ bool PluginManager::RunCommand(const std::string& action) {
     if (!m || !m->plugin->RunCommand) return false;
     std::string why;
     if (!CallPlugin(action.substr(0, dot), "running a command", [&] { m->plugin->RunCommand(action.substr(dot + 1).c_str()); }, &why))
-        host_.ShowBanner(why, 6000);
+        host_.ShowErrorBannerFor(why, 6000, "termi-nous", HelpAt{"Plugins"}.section);
     return true;
 }
 
@@ -660,7 +664,7 @@ void PluginManager::ShowSettings(const std::string& pluginId, HWND owner) {
     std::string why;
     if (Module* m = LoadedModule(pluginId); m && m->plugin->ShowSettings &&
         !CallPlugin(pluginId, "showing its settings", [&] { m->plugin->ShowSettings(owner); }, &why))
-        host_.ShowBanner(why, 6000);
+        host_.ShowErrorBannerFor(why, 6000, "termi-nous", HelpAt{"Plugins"}.section);
 }
 
 bool PluginManager::GetSettingsTab(const std::string& pluginId, SettingsTab& out) const {
@@ -734,7 +738,7 @@ bool PluginManager::RunSettingsAction(const std::string& pluginId, const std::st
     std::string why;
     if (m->plugin->RunSettingsAction &&
         !CallPlugin(pluginId, "changing its settings", [&] { refresh = m->plugin->RunSettingsAction(actionId.c_str(), owner); }, &why))
-        host_.ShowBanner(why, 6000);
+        host_.ShowErrorBannerFor(why, 6000, "termi-nous", HelpAt{"Plugins"}.section);
     return refresh != 0;
 }
 
@@ -742,7 +746,7 @@ void PluginManager::BarMarkClicked(const std::string& pluginId, const std::strin
     std::string why;
     if (Module* m = LoadedModule(pluginId); m && m->plugin->BarMarkClicked &&
         !CallPlugin(pluginId, "opening what its mark stands for", [&] { m->plugin->BarMarkClicked(markId.c_str()); }, &why))
-        host_.ShowBanner(why, 6000);
+        host_.ShowErrorBannerFor(why, 6000, "termi-nous", HelpAt{"Plugins"}.section);
 }
 
 std::vector<std::pair<std::string, std::string>> PluginManager::ListSecrets() const {
@@ -904,8 +908,8 @@ struct SaveSecretBox {
             const bool ok = self->plugins->SaveSecretToTarget(target.first, title, user, secret, hwnd, refOut, why);
             WipeString(secret);
             if (!ok) {
-                MessageBoxW(hwnd, Utf8ToWide(why.empty() ? "Couldn't save credential." : why).c_str(), L"Termi-nous",
-                            MB_ICONWARNING);
+                ErrorBox(hwnd, Utf8ToWide(why.empty() ? "Couldn't save credential." : why),
+                         HelpAt{"Secret Vault and saved passwords", "termi-nous"});
                 return TRUE;
             }
             SetDlgItemTextW(hwnd, kIdSaveSecret, L"");

@@ -68,6 +68,7 @@ private:
     HWND btnReload_ = nullptr;
     HWND btnHome_ = nullptr;
     HWND btnBrowser_ = nullptr;
+    HWND btnHelp_ = nullptr;
     HFONT font_ = nullptr;
     HBRUSH bgBrush_ = nullptr;
 

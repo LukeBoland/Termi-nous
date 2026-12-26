@@ -506,7 +506,7 @@ bool StartsWithNoCase(const std::wstring& s, const wchar_t* prefix) {
 void OpenLink(const std::wstring& url) {
     // Only web and mail links: the text is the session's output, from anywhere.
     if (!StartsWithNoCase(url, L"http://") && !StartsWithNoCase(url, L"https://") && !StartsWithNoCase(url, L"mailto:")) {
-        plugin::Banner("Only http, https and mailto links are opened from the inspector.", 4000);
+        plugin::HelpBanner("Only http, https and mailto links are opened from the inspector.", 4000, HelpAt{"What it reads, and what it doesn't"});
         return;
     }
     ShellExecuteW(g_panel, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -917,7 +917,7 @@ bool MakePanel() {
 void Inspect() {
     if (!MakePanel()) return;
     if (!plugin::Host()->GetActiveSession(plugin::Host()->host, nullptr, [](void*, const TnActiveSession*) {})) {
-        plugin::Banner("There is no session to inspect.", 4000);
+        plugin::HelpBanner("There is no session to inspect.", 4000, kHelpTrouble);
         return;
     }
     SendMessageW(g_source, CB_SETCURSEL, TN_TEXT_AUTO, 0);

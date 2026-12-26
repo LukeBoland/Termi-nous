@@ -116,7 +116,7 @@ struct HostEditor {
                 error = "There is already a Remote Desktop host called \"" + h.name + "\".";
         }
         if (!error.empty()) {
-            MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide(error), HelpAt{"Each host"});
             return;
         }
         host = h;
@@ -235,8 +235,7 @@ struct AddressBox {
             int port = 0;
             const std::string text = GetText(hwnd, kIdAddress);
             if (!ParseRdpAddress(text, host, port)) {
-                MessageBoxW(hwnd, L"Enter a computer's name or IP address, with :port after it if it isn't 3389.",
-                            L"Termi-nous", MB_ICONWARNING);
+                ErrorBox(hwnd, L"Enter a computer's name or IP address, with :port after it if it isn't 3389.", HelpAt{"An address typed in"});
                 return TRUE;
             }
             self->address = RdpAddress(host, port);

@@ -91,12 +91,13 @@ void EditPresets(HWND owner, bool addOne) {
     if (!EditSerialPresets(owner, presets, addOne)) return;
     g_presets = presets;
     std::string error;
-    if (!Save(error)) plugin::ErrorBanner("The serial ports couldn't be saved: " + error, 6000);
+    if (!Save(error)) plugin::ErrorBanner("The serial ports couldn't be saved: " + error, 6000, kHelpSettingsFile);
     plugin::Host()->ContributionsChanged(plugin::Host()->host, "serial");
 }
 
 int Load(const TnHostApi* host, char*, size_t) {
     plugin::Host() = host;
+    xfer::OpenFailures();
     Reload(true);
     return 1;
 }
@@ -109,6 +110,7 @@ void Unload() {
         delete r;
     }
     g_running.clear();
+    xfer::Failures().mailbox.Close();
     g_presets.clear();
     plugin::Host() = nullptr;
 }
@@ -180,6 +182,7 @@ int OpenSession(const char* profileId, const char* variant, int, int, const TnSe
         [r](const std::string& bytes) { r->session->WriteRaw(bytes); },
         [r](const std::string& text) { r->io.Output(r->io.context, text.data(), text.size()); });
     if (xfer::AutoZmodem()) r->transfers->SetAutoReceive(xfer::ReceiveFolder());
+    r->transfers->SetOnFailure(xfer::TellOfFailure);
     r->session = std::make_unique<SerialSession>(
         settings, [r](const char* data, size_t size) { Arrived(r, data, size); },
         [r](int code) {
@@ -225,7 +228,7 @@ void RunCommand(const char* id) {
     if (!id) return;  // null: nothing to do
     if (std::string(id) == "ports") return EditPresets(plugin::MainWindow(), false);
     Running* r = Active();
-    if (!r) return plugin::Banner("Switch to a serial session first.", 4000);
+    if (!r) return plugin::HelpBanner("Switch to a serial session first.", 4000, HelpAt{"File transfers"});
     xfer::RunTransferCommand(id, *r->transfers, r->hex, r->session->alive());
 }
 

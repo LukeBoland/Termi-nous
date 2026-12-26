@@ -434,7 +434,7 @@ void AppWindow::OnPanelSized() {
     if (!UpdateSettingsFile({{"panelWidthPercent", settings_.panelWidthPercent},
                              {"panelHeightPercent", settings_.panelHeightPercent}},
                             &error)) {
-        ShowErrorBanner(error, 5000);
+        ShowErrorBanner(error, 5000, kHelpSettingsFile);
     }
     PlacePanel();
 }
@@ -533,7 +533,7 @@ LRESULT AppWindow::BarProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                     Json arr = Json::MakeArray();
                     for (const std::string& name : settings_.sectionOrder) arr.push(name);
                     std::string error;
-                    if (!UpdateSettingsFile({{"sectionOrder", arr}}, &error)) ShowErrorBanner(error, 5000);
+                    if (!UpdateSettingsFile({{"sectionOrder", arr}}, &error)) ShowErrorBanner(error, 5000, kHelpSettingsFile);
                 } else {
                     const bool menuOpen = renderState_.overlay == OverlayMode::SectionMenu;
                     if (menuOpen && idx == renderState_.menuSection) CancelSectionMenu();
@@ -748,7 +748,7 @@ void AppWindow::ApplyHotkeys() {
         }
     }
     if (!keyHook_.Start(hwnd_, taken)) {
-        ShowErrorBanner("Some shortcuts are unavailable: the keyboard hook could not be installed", 6000);
+        ShowErrorBanner("Some shortcuts are unavailable: the keyboard hook could not be installed", 6000, HelpAt{"Keyboard shortcuts"});
     }
 }
 
@@ -836,13 +836,11 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
     auto save = [this, before = current](HWND dialog, const DialogSettings& s) {
         std::string error;
         if (s.startAtLogin != before.startAtLogin && !SetStartAtLogin(s.startAtLogin, &error)) {
-            MessageBoxW(dialog, Utf8ToWide("Starting at sign-in could not be changed: " + error).c_str(), L"Termi-nous",
-                        MB_ICONERROR);
+            ErrorBox(dialog, Utf8ToWide("Starting at sign-in could not be changed: " + error), HelpAt{"Starting with Windows, and Explorer's menu"}, L"Termi-nous", MB_ICONERROR);
             return false;
         }
         if (s.explorerMenu != before.explorerMenu && !SetExplorerMenu(s.explorerMenu, &error)) {
-            MessageBoxW(dialog, Utf8ToWide("Explorer's menu could not be changed: " + error).c_str(), L"Termi-nous",
-                        MB_ICONERROR);
+            ErrorBox(dialog, Utf8ToWide("Explorer's menu could not be changed: " + error), HelpAt{"Starting with Windows, and Explorer's menu"}, L"Termi-nous", MB_ICONERROR);
             return false;
         }
         Json order = Json::MakeArray();
@@ -871,8 +869,7 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
             ExecuteAction("reloadSettings");
             return true;
         }
-        MessageBoxW(dialog, Utf8ToWide("The settings could not be saved: " + error).c_str(), L"Termi-nous",
-                    MB_ICONERROR);
+        ErrorBox(dialog, Utf8ToWide("The settings could not be saved: " + error), kHelpSettingsFile, L"Termi-nous", MB_ICONERROR);
         return false;
     };
     settingsDialog_.Show(IsPanelFocused() && barMonitor_ ? barMonitor_ : ActiveMonitor(), page, current, capturing, save);

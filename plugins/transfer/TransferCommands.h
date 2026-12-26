@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -79,6 +80,34 @@ inline bool PickSaveName(HWND owner, const std::filesystem::path& folder, std::f
     return chosen;
 }
 
+// A transfer's failure, handed from its thread to the window's, which shows it with a Help button.
+struct FailureBox {
+    plugin::Mailbox mailbox;
+    std::mutex mutex;
+    std::string text;
+};
+inline FailureBox& Failures() {
+    static FailureBox box;
+    return box;
+}
+inline void OpenFailures() {
+    Failures().mailbox.Open(L"TermiNousTransferFailure", [](WPARAM, LPARAM) {
+        std::string text;
+        {
+            std::lock_guard<std::mutex> lock(Failures().mutex);
+            text.swap(Failures().text);
+        }
+        if (!text.empty()) plugin::HelpBanner(text, 8000, HelpAt{"File transfers"});
+    });
+}
+inline void TellOfFailure(const std::string& text) {
+    {
+        std::lock_guard<std::mutex> lock(Failures().mutex);
+        Failures().text = text;
+    }
+    Failures().mailbox.Post();
+}
+
 // The commands, labelled for the kind of session ("Serial", "Telnet").
 inline void AddTransferCommands(const std::string& kind, void* context, void (*add)(void*, const TnCommand*)) {
     const struct {
@@ -117,11 +146,11 @@ inline bool RunTransferCommand(const std::string& id, Runner& runner, std::atomi
     else if (id == "recvX") p = Protocol::XModem;
     else return false;
     if (!alive) {
-        plugin::Banner("This session has ended.", 4000);
+        plugin::HelpBanner("This session has ended.", 4000, HelpAt{"File transfers"});
         return true;
     }
     if (runner.Busy()) {
-        plugin::Banner("A file transfer is already running in this session.", 4000);
+        plugin::HelpBanner("A file transfer is already running in this session.", 4000, HelpAt{"File transfers"});
         return true;
     }
     const std::string name = ProtocolName(p);

@@ -354,7 +354,7 @@ void ShowSettings(void* owner) {
     if (!ShowCloudSettingsDialog(hwndOwner, edited, g_shown)) return;
     std::string err;
     if (!plugin::SaveSetting("cloud", CloudSettingsToJson(edited), &err)) {
-        plugin::ErrorBanner("Couldn't save Cloud & VMs settings: " + err, 5000);
+        plugin::ErrorBanner("Couldn't save Cloud & VMs settings: " + err, 5000, kHelpSettingsFile);
         return;
     }
     g_settings = std::move(edited);

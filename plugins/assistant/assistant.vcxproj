@@ -28,6 +28,9 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <Import Project="..\Plugin.props" />
   <ItemGroup>
+    <ClCompile Include="..\..\src\SettingsDirectory.cpp" />
+    <ClCompile Include="..\..\src\ErrorLog.cpp" />
+    <ClCompile Include="..\..\src\AuditLog.cpp" />
     <ClCompile Include="AssistantPlugin.cpp" />
     <ClCompile Include="AiHttp.cpp" />
     <ClCompile Include="AiCore.cpp" />
@@ -42,4 +45,8 @@
     <ClInclude Include="..\PluginKit.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- What the Help button on errors opens. -->
+  <Target Name="CopyHelp" AfterTargets="Build">
+    <Copy SourceFiles="HELP.MD" DestinationFiles="$(OutDir)..\help\$(TargetName).md" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

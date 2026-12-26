@@ -25,6 +25,8 @@ public:
     virtual HMONITOR ActiveMonitorForPlugins() = 0;
     virtual std::string Theme() = 0;
     virtual void ShowBanner(const std::string& text, int milliseconds) = 0;
+    virtual void ShowErrorBannerFor(const std::string& text, int milliseconds, const std::string& helpFile, const std::string& section) = 0;
+    virtual void ShowHelp(const std::string& helpFile, const std::string& section) = 0;
     virtual void PluginContributionsChanged() = 0;  // sections, profiles, menus or commands
     virtual void PluginMarksChanged() = 0;          // tab bar marks or the side panel
     // The active session, as plugins see it; false if there is none.

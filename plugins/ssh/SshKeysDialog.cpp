@@ -148,7 +148,7 @@ struct GenerateKeyDialog {
         };
         if (pass != confirm) {
             wipe();
-            MessageBoxW(hwnd, L"The passphrases don't match.", L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, L"The passphrases don't match.", HelpAt{"Keys and known hosts"});
             SetFocus(GetDlgItem(hwnd, kIdGenConfirm));
             return;
         }
@@ -156,7 +156,7 @@ struct GenerateKeyDialog {
         if (error.empty()) error = ValidateKeyComment(spec.comment);
         if (!error.empty()) {
             wipe();
-            MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide(error), HelpAt{"Keys and known hosts"});
             SetFocus(GetDlgItem(hwnd, kIdGenName));
             return;
         }
@@ -176,7 +176,7 @@ struct GenerateKeyDialog {
         wipe();
         SetCursor(old);
         if (!ok) {
-            MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide(error), HelpAt{"Keys and known hosts"});
             return;
         }
         generatedName = spec.name;
@@ -235,7 +235,8 @@ struct KeysDialog {
         t.Add(kButton, L"&Remove Entry", kIdHostRemove, WS_TABSTOP | BS_PUSHBUTTON, 10, 251, 68, 15);
         t.Add(kButton, L"Re&fresh", kIdRefresh, WS_TABSTOP | BS_PUSHBUTTON, 82, 251, 52, 15);
 
-        t.Add(kStatic, L"", kIdStatus, SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 10, 274, 316, 10);
+        t.Add(kStatic, L"", kIdStatus, SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 10, 274, 258, 10);
+        t.Add(kButton, L"Help", IDHELP, WS_TABSTOP | BS_PUSHBUTTON, 274, 271, 54, 15);
         t.Add(kButton, L"Close", IDCANCEL, WS_TABSTOP | BS_DEFPUSHBUTTON, 332, 271, 54, 15);
 
         DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<Proc>, reinterpret_cast<LPARAM>(this));
@@ -322,7 +323,7 @@ struct KeysDialog {
         const std::string name = WideToUtf8(src.filename().wstring());
         std::string error;
         if (!ImportSshKey(sshDir, src.wstring(), name, error)) {
-            MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide(error), HelpAt{"Keys and known hosts"});
             return;
         }
         Refresh(name);
@@ -348,7 +349,7 @@ struct KeysDialog {
         if (MessageBoxW(hwnd, prompt.c_str(), L"Termi-nous", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
         std::string error;
         if (!DeleteSshKey(key, error)) {
-            MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide(error), HelpAt{"Keys and known hosts"});
             return;
         }
         Refresh();
@@ -364,7 +365,7 @@ struct KeysDialog {
         if (MessageBoxW(hwnd, prompt.c_str(), L"Termi-nous", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
         std::string error;
         if (!RemoveKnownHostEntry(sshDir, entry.lineIndex, error)) {
-            MessageBoxW(hwnd, Utf8ToWide(error).c_str(), L"Termi-nous", MB_ICONWARNING);
+            ErrorBox(hwnd, Utf8ToWide(error), HelpAt{"Keys and known hosts"});
             return;
         }
         Refresh();
@@ -412,6 +413,7 @@ struct KeysDialog {
                 case kIdKeyDelete: self->OnDeleteKey(); return TRUE;
                 case kIdHostRemove: self->OnRemoveHost(); return TRUE;
                 case kIdRefresh: self->Refresh(); return TRUE;
+                case IDHELP: OpenHelp(HelpAt{"Keys and known hosts"}); return TRUE;
                 case IDCANCEL: EndDialog(hwnd, IDCANCEL); return TRUE;
             }
         }

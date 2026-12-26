@@ -459,7 +459,7 @@ void Renderer::Render(RenderState& state) {
     focusBannerRect_ = RectF{};
     if (state.focusMode) DrawFocusBanner(state, RectF{0.0f, 0.0f, width - state.reservedRight, height});
     if (!state.statusBanner.empty()) DrawStatusBanner(state, RectF{0.0f, 0.0f, width - state.reservedRight, height});
-    else bannerRect_ = RectF{};
+    else bannerRect_ = bannerHelpRect_ = RectF{};
 
     if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
         DiscardDeviceResources();
@@ -1446,14 +1446,16 @@ int Renderer::OverlayHit(const RenderState& state, float x, float y) const {
 }
 
 void Renderer::DrawStatusBanner(const RenderState& state, const RectF& area) {
-    bannerRect_ = RectF{};
+    bannerRect_ = bannerHelpRect_ = RectF{};
     if (!uiSmallFormat_ || !dwFactory_) return;
+    const float helpW = 52.0f, helpH = 24.0f, helpRoom = state.statusBannerHelp ? helpW + 10.0f : 0.0f;
     const float pad = 10.0f, maxWidth = std::min(520.0f, area.width() - 24.0f);
-    if (maxWidth < 2.0f * pad + 20.0f) return;
+    if (maxWidth < 2.0f * pad + 20.0f + helpRoom) return;
     // Wrapped onto up to three lines; past that, the rest cut, ending in "...".
     const std::wstring text = Utf8ToWide(state.statusBanner);
     ComPtr<IDWriteTextLayout> layout;
-    if (FAILED(dwFactory_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), uiSmallFormat_.Get(), maxWidth - 2.0f * pad,
+    if (FAILED(dwFactory_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), uiSmallFormat_.Get(),
+                                            maxWidth - 2.0f * pad - helpRoom,
                                             10000.0f, layout.GetAddressOf())))
         return;
     layout->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
@@ -1470,8 +1472,9 @@ void Renderer::DrawStatusBanner(const RenderState& state, const RectF& area) {
             layout->SetTrimming(&trimming, ellipsis.Get());
     }
     // As wide as a short message needs, so it covers no more than it has to.
-    const float boxW = lineCount > 1 ? maxWidth : std::min(maxWidth, m.widthIncludingTrailingWhitespace + 2.0f * pad + 2.0f);
-    const float boxH = static_cast<float>(lines) * lineHeight + 12.0f;
+    const float boxW = lineCount > 1 ? maxWidth : std::min(maxWidth, m.widthIncludingTrailingWhitespace + 2.0f * pad + 2.0f + helpRoom);
+    const float textH = static_cast<float>(lines) * lineHeight;
+    const float boxH = std::max(textH, state.statusBannerHelp ? helpH : 0.0f) + 12.0f;
     const RectF r = PlaceBanner(area, boxW, boxH, haveCursorLine_ ? &cursorLine_ : nullptr);
     // Faded while the mouse is over it, to show what is underneath; a click there closes it.
     const float alpha = r.contains(state.mouseX, state.mouseY) ? 0.18f : 1.0f;
@@ -1488,8 +1491,27 @@ void Renderer::DrawStatusBanner(const RenderState& state, const RectF& area) {
     }
     brush_->SetColor(RgbToD2D(ui.bannerText, alpha));
     rt_->PushAxisAlignedClip(D2D1::RectF(r.left, r.top, r.right, r.bottom), D2D1_ANTIALIAS_MODE_ALIASED);
-    rt_->DrawTextLayout(D2D1::Point2F(r.left + pad, r.top + 6.0f), layout.Get(), brush_.Get());
+    rt_->DrawTextLayout(D2D1::Point2F(r.left + pad, r.top + (r.bottom - r.top - textH) / 2.0f), layout.Get(), brush_.Get());
     rt_->PopAxisAlignedClip();
+    if (state.statusBannerHelp) {
+        // Not faded with the rest, so that it can be aimed at.
+        const float top = std::floor((r.top + r.bottom - helpH) / 2.0f), left = std::floor(r.right - pad - helpW);
+        bannerHelpRect_ = RectF{left, top, left + helpW, top + helpH};
+        const RectF& h = bannerHelpRect_;
+        const bool over = h.contains(state.mouseX, state.mouseY);
+        const D2D1_ROUNDED_RECT button = D2D1::RoundedRect(D2D1::RectF(h.left + 0.5f, h.top + 0.5f, h.right - 0.5f, h.bottom - 0.5f), 4.0f, 4.0f);  // a sharp outline
+        brush_->SetColor(RgbToD2D(over ? ui.bannerText : ui.bannerBg));
+        rt_->FillRoundedRectangle(button, brush_.Get());
+        brush_->SetColor(RgbToD2D(ui.bannerText));
+        rt_->DrawRoundedRectangle(button, brush_.Get(), 1.0f);
+        ComPtr<IDWriteTextLayout> label;
+        if (SUCCEEDED(dwFactory_->CreateTextLayout(L"Help", 4, uiSmallFormat_.Get(), helpW, helpH, label.GetAddressOf()))) {
+            label->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            label->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            brush_->SetColor(RgbToD2D(over ? ui.bannerBg : ui.bannerText));
+            rt_->DrawTextLayout(D2D1::Point2F(h.left, h.top), label.Get(), brush_.Get());
+        }
+    }
     rt_->SetTransform(saved);
     bannerRect_ = r;
 }
