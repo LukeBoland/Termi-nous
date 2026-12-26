@@ -118,7 +118,7 @@ cpack --config out/build/windows-x64-release/CPackConfig.cmake -G WIX -B out/pac
 | `plugins/transfer` | XMODEM, YMODEM and ZMODEM, running a transfer over a line, and the commands the Serial and Telnet plugins share |
 | `tools/powertoys-run` | The PowerToys Run plugin (C#, .NET 10): reading `launchers.json`, searching it, and starting Termi-nous with `--profile` or `--workspace`; `install.py` builds and installs it |
 | `src/Help.h`, `src/HelpWindow.cpp`, `HELP.MD` | The Help button on errors, the window it opens, and Termi-nous' own help file (each plugin's is `plugins/<id>/HELP.MD`) |
-| `tools/wiki.py` | Writes the GitHub wiki from `docs`, which is what to edit: run it on a clone of the wiki, then commit and push that |
+| `tools/wiki.py` | Writes the GitHub wiki from `docs` and the help files, which are what to edit: run it on a clone of the wiki, then commit and push that |
 | `tests/core_tests.cpp` | Unit tests |
 | `tests/robustness_tests.cpp`, `tests/fuzz_targets.h` | Every input parser given edge cases and seeded mutations, with heap checks (and libFuzzer's entry, `tests/fuzz_main.cpp`) |
 | `tests/plugin_contract_tests.cpp`, `tests/probe_plugin.cpp` | The plugin API on both sides: null pointers, guarded buffers, leaks, sessions closed under load, and a self-test with deliberate faults |

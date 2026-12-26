@@ -1,6 +1,6 @@
-"""Writes the pages of the GitHub wiki from docs/ and readme.MD: python tools/wiki.py <a clone of Termi-nous.wiki.git>
+"""Writes the pages of the GitHub wiki from docs/, the help files and readme.MD: python tools/wiki.py <a clone of Termi-nous.wiki.git>
 
-The wiki is a copy: edit docs/, run this, then commit and push the clone. Stops if a link leads nowhere.
+The wiki is a copy: edit those, run this, then commit and push the clone. Stops if a link leads nowhere.
 """
 import os
 import posixpath
@@ -44,13 +44,14 @@ def main(out):
         sys.exit(out + ' is not a clone of the wiki')
     tracked = subprocess.run(['git', 'ls-files'], cwd=ROOT, capture_output=True, encoding='utf-8', check=True).stdout.split('\n')
     docs = ['docs/%s.md' % n for n in ORDER] + sorted(f for f in tracked if f.startswith('docs/plugins/'))
+    helps = ['HELP.MD'] + sorted(f for f in tracked if re.fullmatch(r'plugins/\w+/HELP\.MD', f))
     missing = [f for f in tracked if f.startswith('docs/') and f.endswith('.md') and f not in docs]
     if missing:
         sys.exit('Add to ORDER: ' + ', '.join(missing))
-    titles = {f: read(f).split('\n', 1)[0].lstrip('# ').strip() for f in docs}
+    titles = {f: read(f).split('\n', 1)[0].lstrip('# ').strip() for f in docs + helps}
     # The wiki has no folders: a page's name is its title.
     names = {f: re.sub(r'[^\w-]+', '-', t.replace('&', 'and')).strip('-') for f, t in titles.items()}
-    assert len({n.lower() for n in names.values()}) == len(docs), 'two pages with one name'
+    assert len({n.lower() for n in names.values()}) == len(names), 'two pages with one name'
     names['readme.MD'] = 'Home'
 
     def convert(source, text):
@@ -73,15 +74,19 @@ def main(out):
         with open(os.path.join(out, name + '.md'), 'w', encoding='utf-8', newline='\n') as f:
             f.write(text.rstrip('\n') + '\n')
 
-    for f in ['readme.MD'] + docs:
+    for f in ['readme.MD'] + docs + helps:
         body = read(f).split('\n', 1)[1].lstrip('\n')  # the wiki shows the title itself
         write(names[f], convert(f, with_index(body)))
     item = '- [%s](' + REPO + '/wiki/%s)'
+
+    def plugin(f):  # with its help beside it
+        return item % (titles[f], names[f]) + ' ([help](%s/wiki/%s))' % (REPO, names['plugins/%s/HELP.MD' % posixpath.basename(f)[:-3]])
     write('_Sidebar', '\n'.join(
         [item % ('Home', 'Home')] + [item % (titles[f], names[f]) for f in docs if not f.startswith('docs/plugins/')] +
-        ['', '**Plugins**', ''] + [item % (titles[f], names[f]) for f in docs if f.startswith('docs/plugins/')]))
-    write('_Footer', 'This wiki is a copy of [docs](%s/tree/main/docs) in the repository, and changes made here are overwritten.' % REPO)
-    print(len(docs) + 1, 'pages')
+        [item % ('Help on errors', names['HELP.MD'])] +
+        ['', '**Plugins**', ''] + [plugin(f) for f in docs if f.startswith('docs/plugins/')]))
+    write('_Footer', 'This wiki is a copy of [docs](%s/tree/main/docs) and the help files in the repository, and changes made here are overwritten.' % REPO)
+    print(len(names), 'pages')
 
 
 if __name__ == '__main__':

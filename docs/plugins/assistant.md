@@ -2,7 +2,7 @@
 
 The AI Assistant plugin (`assistant.dll`) adds a chat panel along the right of the terminal. In it you talk to Claude (Anthropic), Gemini (Google) or a local model served on your own computer or network (Ollama, LM Studio, Foundry Local, llama.cpp's `llama-server`, or another server that speaks OpenAI's chat completions API). The assistant knows which kind of session is active and its folder, and can be shown the session's output, with secrets masked first.
 
-New to it? [HELP.MD](../../plugins/assistant/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+New to it? Its [help](../../plugins/assistant/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
 
 It can also turn a description into one command and type it at the prompt for you to run, explain the last command's output, and, in a session you grant it, run commands and press keys in interactive programs itself: each one shown to you and approved before it runs, and written to a log. It appears as a side panel, in the command palette (commands starting with *AI*), and as its own tab in the Settings dialog.
 

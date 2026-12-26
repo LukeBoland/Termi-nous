@@ -2,7 +2,7 @@
 
 The RCON plugin connects to game servers' remote consoles over Source RCON, the protocol Minecraft (Java Edition), Counter-Strike 2 and other Source games, Factorio, Ark, Palworld and many others use. Each console opens in a Termi-nous terminal pane, with its own client (no other program is needed): type a command, press Enter, and the server's answer appears, with Minecraft's colour codes shown as colours.
 
-New to it? [HELP.MD](../../plugins/rcon/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+New to it? Its [help](../../plugins/rcon/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
 
 It is `rcon.dll` in the `plugins` folder next to `Termi-nous.exe`, and adds the *RCON* tab to the tab bar, a command to the command palette, and an *RCON* page to the Settings dialog. Its plugin id is `rcon`.
 

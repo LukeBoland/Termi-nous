@@ -2,7 +2,7 @@
 
 The SSH plugin adds the *SSH* tab to Termi-nous. It lists your saved SSH hosts and the hosts named in `~/.ssh/config`, and opens each in a terminal session running Windows' `ssh.exe`. It also keeps tunnels (port forwards) open in the background, shows a sidebar with the files on the host of the SSH session in use (over SFTP), manages your SSH keys and `known_hosts`, and compares a pull request's files with a folder on a host and uploads only the ones that changed.
 
-New to it? [HELP.MD](../../plugins/ssh/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+New to it? Its [help](../../plugins/ssh/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
 
 It is `ssh.dll` in the `plugins` folder next to `Termi-nous.exe` (plugin id `ssh`, version 1.0). Its tab and sessions are coloured red (`#C0392B`); hosts from `~/.ssh/config` carry a 🔐 icon. When there are no hosts, the tab's menu says *No SSH hosts*.
 

@@ -2,7 +2,7 @@
 
 The TFTP Server plugin serves a folder over TFTP, for switches, routers, phones and other devices that load firmware and configurations that way, or save them back. Devices can download files from the folder, and, if you let them, upload files into it.
 
-New to it? [HELP.MD](../../plugins/tftp/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+New to it? Its [help](../../plugins/tftp/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
 
 It is `tftp.dll`, in the `plugins` folder, and shows as **TFTP Server** in **Settings > Plugins**. It adds *TFTP Server...* and *Stop TFTP Server* to the command palette, a **TFTP Server** tab to the Settings dialog, and, while the server runs, a green **TFTP** mark at the end of the tab bar. Everything is set up in the *TFTP Server* window.
 

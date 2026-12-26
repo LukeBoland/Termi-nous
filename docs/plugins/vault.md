@@ -2,7 +2,7 @@
 
 The Password Managers plugin types a password or user name from your password manager into the session you are in, such as at a login or `sudo` prompt. Press `Ctrl+Shift+U`, find the entry, and choose to type it. The entries come from Windows Credential Manager, 1Password, Bitwarden, KeePassXC databases, Dashlane and Keeper. It also saves new credentials into Termi-nous's Secret Vault, Windows Credential Manager, 1Password, Bitwarden, KeePassXC or Keeper, and it reads a password manager's entry when a saved host (SSH, RDP, VNC, RCON, FTP) names one as its password.
 
-New to it? [HELP.MD](../../plugins/vault/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+New to it? Its [help](../../plugins/vault/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
 
 It is the plugin `vault.dll`, listed as *Password Managers* in **Settings > Plugins**. It adds four commands to the command palette, the shortcut `Ctrl+Shift+U`, a page of its own in Settings, and the `passwordManagers` key in `settings.json`. It has no tab and no sessions. Choosing an entry is the approval for that one use: what it gets is typed into that session alone and then wiped, never shown, logged, saved or put on the clipboard.
 

@@ -2,7 +2,7 @@
 
 The AI Agents plugin adds the *AI Agents* tab. It lists the AI coding agents and terminal harnesses installed on your PC, in Windows or inside WSL, and starts each one in a project folder you choose when it opens. It also lists the local models that [Ollama](https://ollama.com/) and [llama.cpp](https://github.com/ggml-org/llama.cpp) have, so you can chat with them in a terminal, offline, and it starts llama.cpp's server for a model, which the AI Assistant finds by itself. You can change the command line of anything it lists, add flags of your own, and add agents it doesn't know.
 
-New to it? [HELP.MD](../../plugins/agents/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+New to it? Its [help](../../plugins/agents/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
 
 It is the plugin `agents.dll`, listed as *AI Agents* in **Settings > Plugins**. It adds the *AI Agents* tab (purple), rows at the end of that tab's menu, four commands in the command palette, a page of its own in Settings, and the `aiAgents` key in `settings.json`.
 

@@ -2,7 +2,7 @@
 
 Everything Search makes Termi-nous's *Find Files* window (`Ctrl+Shift+J`) search every drive with [Everything](https://www.voidtools.com/) by voidtools, while Everything is running. Results come back as you type, from Everything's own index, in Everything's own search syntax. When Everything isn't running, or you turn the plugin's search off, *Find Files* uses its built-in search (Windows Search and a scan of the active session's folder), as it does without the plugin.
 
-New to it? [HELP.MD](../../plugins/everything/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+New to it? Its [help](../../plugins/everything/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
 
 It is the plugin `everything.dll`, listed as *Everything Search* in **Settings > Plugins**. It adds no tab and no window of its own: it answers *Find Files*, adds the command *Start Everything* to the command palette, and has a page in Settings.
 

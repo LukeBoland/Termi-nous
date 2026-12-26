@@ -2,7 +2,7 @@
 
 The Cloud & VMs plugin adds a *Cloud & VMs* tab to Termi-nous. It lists the Hyper-V virtual machines running on this PC and the machines you can reach through your cloud command-line tools: AWS Systems Manager (SSM), Azure (through Azure Bastion or the Azure CLI's own SSH) and Google Cloud (through IAP). Choosing one opens a terminal session on it, run by the matching tool. You can also save hosts of your own, mark hosts or whole regions as Production, and give them a timezone, so that the session shows a red warning and the remote clock.
 
-New to it? [HELP.MD](../../plugins/cloud/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+New to it? Its [help](../../plugins/cloud/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
 
 It is `cloud.dll`, in the `plugins` folder next to `Termi-nous.exe`, and appears in **Settings > Plugins** as *Cloud & VMs* (version 1.1). It looks for machines in the background, so the tab fills in a little after Termi-nous starts.
 

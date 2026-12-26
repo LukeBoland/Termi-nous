@@ -2,7 +2,7 @@
 
 The Serial plugin opens sessions on the computer's serial ports: real COM ports, USB serial adapters and virtual ports. You save a configuration by name, with its speed, data bits, parity, stop bits, flow control, sending delays, local echo and what `Enter` sends. A configuration can use a fixed port, or ask which port to open each time. In a session you can send and receive files with XMODEM, YMODEM and ZMODEM, and show the bytes that arrive in hex.
 
-New to it? [HELP.MD](../../plugins/serial/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+New to it? Its [help](../../plugins/serial/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
 
 It is the plugin `serial.dll`, listed as *Serial* in **Settings > Plugins**. It adds the *Serial* tab to the tab bar, the *Serial Ports* window, nine commands in the command palette, and a page of its own in Settings. Its configurations are kept under `serialPorts` in `settings.json`.
 

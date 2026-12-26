@@ -2,7 +2,7 @@
 
 The Python plugin adds a *Python* tab to Termi-nous, listing every version of Python installed on the PC. Choosing one opens Python's interactive prompt (`>>>`) in that version. It finds Pythons in Windows by itself, and in WSL when you ask.
 
-New to it? [HELP.MD](../../plugins/python/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+New to it? Its [help](../../plugins/python/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
 
 It is `python.dll`, in the `plugins` folder next to `Termi-nous.exe`, and appears in **Settings > Plugins** as *Python* (version 1.0). Its only setting is what it found in WSL.
 

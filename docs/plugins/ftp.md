@@ -2,7 +2,7 @@
 
 The FTP plugin lets you browse, download and upload files on FTP servers, in a window of their own. Connections are protected with TLS (FTPS) unless you set a site to plain FTP. You save each server as a *site*: its host and port, a user name, how the connection is protected, a folder to start in, and where its password is saved, if it is.
 
-New to it? [HELP.MD](../../plugins/ftp/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+New to it? Its [help](../../plugins/ftp/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
 
 It is `ftp.dll`, in the `plugins` folder, and shows as **FTP** in **Settings > Plugins**. It adds *FTP Sites...* to the command palette, *FTP sites...* to the SSH tab's menu, and an **FTP** tab to the Settings dialog. It has no tab of its own on the tab bar, and no sessions: everything happens in the *FTP* window.
 

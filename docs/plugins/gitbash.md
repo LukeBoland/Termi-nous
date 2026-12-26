@@ -2,7 +2,7 @@
 
 The Git Bash plugin adds a *Git Bash* tab to Termi-nous, with sessions of Git for Windows' bash, and a way to open one as administrator.
 
-New to it? [HELP.MD](../../plugins/gitbash/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+New to it? Its [help](../../plugins/gitbash/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
 
 It is `gitbash.dll`, in the `plugins` folder next to `Termi-nous.exe`, and appears in **Settings > Plugins** as *Git Bash* (version 1.0). It has no settings of its own.
 

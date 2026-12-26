@@ -2,7 +2,7 @@
 
 The Web Consoles plugin keeps the web pages you manage things with (a router, a NAS, Proxmox or ESXi, iLO or iDRAC, a printer, Home Assistant) one click away. Each page opens in a Termi-nous pane, in Windows' Edge WebView2, under a small toolbar with *Back*, *Reload*, *Home* and *Open in Browser*. Sign-ins are remembered between sessions.
 
-New to it? [HELP.MD](../../plugins/webconsoles/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
+New to it? Its [help](../../plugins/webconsoles/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
 
 It is `webconsoles.dll` in the `plugins` folder next to `Termi-nous.exe`, and adds the *Web Consoles* tab to the tab bar, two commands to the command palette, and a *Web Consoles* page to the Settings dialog. Its plugin id is `webconsoles`.
 
