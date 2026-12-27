@@ -261,10 +261,11 @@ void EditServiceList() {
 // second window isn't an answer, so the next scan asks again.
 void AskAboutNewPorts() {
     // Wait for a box open over this window, and don't come up under the hands of someone typing in a terminal.
+    // There is no window in front while Windows changes from one to another.
     DWORD process = 0;
     const HWND front = GetForegroundWindow();
     GetWindowThreadProcessId(front, &process);
-    if (g_boxes || g_scanning || IsIconic(g_window) || (process == GetCurrentProcessId() && front != g_window)) return;
+    if (g_boxes || g_scanning || IsIconic(g_window) || !front || (process == GetCurrentProcessId() && front != g_window)) return;
     KillTimer(g_window, kAskTimer);
     std::vector<NewPort> ports = FindNewPorts();
     if (ports.empty()) return;
@@ -313,7 +314,7 @@ void AskAboutNewPorts() {
     }
     if (!failed.empty()) g_help = kHelpTrouble;
     if (!g_window) return;
-    SetStatus((added == 0 ? "No new ports were added." : added == 1 ? "1 port is in its plugin's tab, to connect to." :
+    SetStatus((added == 0 ? "No new ports were added." : !off.empty() ? added == 1 ? "1 port is saved." : std::to_string(added) + " ports are saved." : added == 1 ? "1 port is in its plugin's tab, to connect to." :
                                                                       std::to_string(added) + " ports are in their plugins' tabs, to connect to.") +
               off + failed);
 }

@@ -591,9 +591,11 @@ bool ReadController(const Controller& controller, const std::string& secret, con
         ++devices;
         if (!joined.count(at[d.key])) loose.insert(d.key);
     }
-    if (devices > 1 && !loose.empty() && (!unsaid.empty() || joined.empty()))
+    if (devices > 1 && !loose.empty() && (!unsaid.empty() || joined.empty())) {
+        for (const std::string& key : loose) report.loose.push_back(at[key]);
         report.note = "it didn't say what " + std::to_string(loose.size()) + " of its " + std::to_string(devices) + " devices are connected to" +
                       (unsaid.empty() ? "." : ": " + unsaid) + " Connect them by hand, or ask the switches with SNMP.";
+    }
     return true;
 }
 

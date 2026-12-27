@@ -250,7 +250,6 @@ struct Refresh {
         std::lock_guard<std::mutex> hold(lock);
         if (stop) return;
         if (ok) {
-            if (!report.note.empty()) results.problems.push_back({what, report.note});
             results.reports.push_back(std::move(report));
             ++results.asked;
         } else if (!untrusted.empty() && s.controller.certificate.empty()) {
@@ -294,7 +293,7 @@ std::string Count(size_t n, const char* one, const char* many) { return std::to_
 void Finish() {
     if (!g_refresh || !g_refresh->done) return;
     if (g_refresh->thread.joinable()) g_refresh->thread.join();
-    const Results results = std::move(g_refresh->results);
+    Results results = std::move(g_refresh->results);
     const bool stopped = g_refresh->stop;
     g_refresh.reset();
     g_app.refreshing = false;
@@ -312,6 +311,8 @@ void Finish() {
     }
     for (const Report& r : results.reports)
         if (const Device* d = g_app.map.Find(r.self); d && d->snmp) ApplyPorts(g_app.map, r);
+    for (const Report& r : results.reports)
+        if (!r.note.empty() && StillLoose(g_app.map, r)) results.problems.push_back({r.source.substr(r.source.find(':') + 1), r.note});
     if (!results.reports.empty()) {
         g_app.refreshed = static_cast<double>(std::time(nullptr));
         Place(g_app.map, Arrange::Automatic);

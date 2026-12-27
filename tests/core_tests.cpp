@@ -9970,6 +9970,21 @@ static void TestNetmapControllers() {
     // An old controller that says nothing of them: it is told of, with its reason, and the devices are there.
     CHECK(ReadController(c, "AK-1", ask, r, error) && r.devices.size() == 6 && r.links.empty());
     CHECK(r.note.find("5 of its 5 devices") != std::string::npos && r.note.find("6.0 or later can.") != std::string::npos);
+    // That is only said while one of them has no connection on the map, by hand or from another source.
+    Map joinedMap;
+    Apply(joinedMap, r, {}, true);
+    std::vector<int> own;
+    for (const size_t i : r.loose)
+        for (const Device& d : joinedMap.devices)
+            if (d.mac == r.devices[i].mac) own.push_back(d.id);
+    CHECK(r.loose.size() == 5 && own.size() == 5 && StillLoose(joinedMap, r));
+    for (size_t i = 1; i < own.size(); ++i) {
+        CHECK(StillLoose(joinedMap, r));
+        Connect(joinedMap, own[0], own[i]);
+    }
+    CHECK(!StillLoose(joinedMap, r));
+    Disconnect(joinedMap, own[0], own[4]);
+    CHECK(StillLoose(joinedMap, r));
     // 5.13: only the access points.
     pages[o + "/site1/aps/02-00-00-00-00-02/wired-uplink"] =
         R"({"errorCode":0,"result":{"wiredUplink":{"uplinkMac":"02-00-00-00-00-01","type":"switch","rate":"1000","portType":0,"uplinkPort":"5"}}})";

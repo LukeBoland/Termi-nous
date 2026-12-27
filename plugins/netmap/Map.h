@@ -140,6 +140,7 @@ struct Report {
     std::vector<SeenLink> links;
     std::vector<SeenPort> ports;
     std::string note;  // what it couldn't say, and why
+    std::vector<size_t> loose;  // the devices that is about, places in `devices`
 };
 // Replaces what the source reported before. `addresses` gives the addresses of hosts known by name. Clients that aren't
 // on the map already are only added if `addClients`.
@@ -147,6 +148,9 @@ void Apply(Map& map, const Report& report, const std::map<std::string, std::stri
 // The ports and speeds of connections that are known already, by hand or from another source, from what a switch sees on
 // its ports. After all reports are applied.
 void ApplyPorts(Map& map, const Report& report);
+// Whether a device that `report.note` is about is on the map without a connection to another of the network's own
+// devices that it reports. After all reports are applied: by hand or from another source counts too.
+bool StillLoose(const Map& map, const Report& report);
 // Forgets what a source reported, such as a controller that has been removed.
 void ForgetSource(Map& map, const std::string& source);
 // Forgets what came from controllers and SNMP hosts that are no longer asked.

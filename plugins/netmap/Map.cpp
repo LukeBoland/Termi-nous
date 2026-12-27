@@ -667,6 +667,20 @@ void Apply(Map& map, const Report& report, const std::map<std::string, std::stri
     DropLoose(map);
 }
 
+bool StillLoose(const Map& map, const Report& report) {
+    const auto idOf = [&](const Seen& s) {
+        const auto it = std::find_if(map.devices.begin(), map.devices.end(), [&](const Device& d) { return !s.mac.empty() && d.mac == s.mac; });
+        return it == map.devices.end() ? 0 : it->id;
+    };
+    std::set<int> own, joined;
+    for (const Seen& s : report.devices)
+        if (!s.client) own.insert(idOf(s));
+    for (const Link& l : map.Shown())
+        if (own.count(l.from) && own.count(l.to)) joined.insert({l.from, l.to});
+    return std::any_of(report.loose.begin(), report.loose.end(),
+                       [&](size_t i) { return i < report.devices.size() && !joined.count(idOf(report.devices[i])); });
+}
+
 void ApplyPorts(Map& map, const Report& report) {
     if (!map.Find(report.self)) return;
     std::map<std::string, const SeenPort*> at;

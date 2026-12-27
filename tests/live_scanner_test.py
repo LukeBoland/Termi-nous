@@ -14,24 +14,28 @@
 #   - a computer added by hand: refused if it isn't one, listed once, its ports scanned alone, kept by the next scan,
 #     and saved for SSH though nothing by that name answers;
 #   - new open ports: asked about together once a scan ends, but not one that is a host already; Yes asks which plugin
-#     opens each, and they are hosts of it at once; what was answered isn't asked again, and what was cancelled is.
+#     opens each, and they are hosts of it at once; what was answered isn't asked again, and what was cancelled is;
+#   - the same with a plugin that is off, a settings.json that can't be written and many ports; and the question waits
+#     while Termi-nous's main window is in front (it is brought there for some seconds) or the scanner is minimised.
 #
 # Only 127.0.0.x is scanned, and only messages are posted. settings.json is put back by the harness.
 #
-#   python tests\live_scanner_test.py [main] [every_plugin] [ports_and_by_hand] [new_ports]     (all by default)
+#   python tests\live_scanner_test.py [main] [every_plugin] [ports_and_by_hand] [new_ports] [new_ports_rest]     (all by default)
+import ctypes
 import json
 import os
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 
-from live_dialogs import (IDCANCEL, IDOK, WM_COMMAND, click_button, dismiss_box, listview_rows, listview_select, message_boxes,
+from live_dialogs import (IDCANCEL, IDOK, WM_COMMAND, class_of, click_button, dismiss_box, listview_rows, listview_select, message_boxes,
                           shot_window, text_of, wait_until)
 from live_editors_test import CB_GETCOUNT, click, closed, combo_items, fill, palette, saved, window
-from live_harness import DEFAULT_EXE, Live, pane, user32
+from live_harness import DEFAULT_EXE, Live, pane, to_front, user32
 from live_help_test import helped
 from live_web_consoles_test import Server, make_certificate
 
@@ -380,6 +384,109 @@ def new_ports():
     return t.failures
 
 
+def idle_seconds():
+    """How long nobody has used the real mouse or keyboard."""
+    last = (ctypes.c_uint * 2)(8, 0)  # LASTINPUTINFO
+    user32.GetLastInputInfo(ctypes.byref(last))
+    return ((ctypes.windll.kernel32.GetTickCount() - last[1]) & 0xFFFFFFFF) / 1000
+
+
+def new_ports_rest():
+    """A plugin that is off, hosts that can't be added, answers that can't be saved, many ports, and when the question waits."""
+    one, two = Plain(), Plain()
+    many = [Plain() for _ in range(14)]
+    settings = {'telnetHosts': [], 'webConsoles': [], 'hostLookup': [], 'portServices': None, 'scannedPorts': None, 'disabledPlugins': ['telnet']}
+    with Live(tabs=[pane('Command Prompt')], start_wait=5, settings=settings) as t:
+        d = open_scanner(t)
+        rows = lambda w: listview_rows(user32.GetDlgItem(w, 300), t.proc.pid, 3)
+
+        def choose(ports, plugin, rows_to_change):
+            """Scans, says Yes, has `plugin` open those rows, and OK."""
+            scan(t, d, '127.0.0.1', ports, answer=False)
+            box, text = new_ports_box(t, d, 5.0)
+            if not t.check(bool(box), 'it asks', status(d)):
+                return ''
+            click_button(box, 'Yes')
+            w = window('Open Ports With')
+            time.sleep(0.5)
+            lines = user32.GetDlgItem(w, 300)
+            for row in rows_to_change:
+                listview_select(lines, t.proc.pid, row)
+            time.sleep(0.3)
+            combo = user32.GetDlgItem(w, 150)
+            user32.SendMessageW(combo, CB_SETCURSEL, combo_items(w, 150).index(plugin), 0)
+            user32.SendMessageW(w, WM_COMMAND, (1 << 16) | 150, combo)  # CBN_SELCHANGE
+            time.sleep(0.5)
+            t.check([r[2] for r in rows(w)] == [plugin if i in rows_to_change else "(don't add)" for i in range(len(rows(w)))], 'the plugin is chosen',
+                    repr(rows(w)))
+            click(w, IDOK)
+            t.check(closed(w), 'OK closes it')
+            return text
+
+        # A plugin that is turned off.
+        choose([one.port], 'Telnet', [0])
+        t.check(wait_until(lambda: status(d).startswith('1 port is saved. Telnet is turned off'), 4.0), 'it says that the plugin is off', status(d))
+        shared = saved(t, 'hostLookup') or []
+        t.check(len(shared) == 1 and shared[0]['plugins'].get('telnet', {}).get('port') == one.port, 'and the host is there for it', json.dumps(shared))
+
+        # settings.json can't be written: nothing is added or remembered.
+        os.chmod(t.settings_path, stat.S_IREAD)
+        try:
+            choose([two.port], 'Telnet', [0])
+            t.check(wait_until(lambda: "couldn't be added to Telnet" in status(d), 4.0), "a host that can't be saved is said", status(d))
+        finally:
+            os.chmod(t.settings_path, stat.S_IWRITE)
+        t.check(len(saved(t, 'hostLookup')) == 1 and saved(t, 'scannedPorts') == {'127.0.0.1': [one.port]}, 'and is not taken as answered',
+                json.dumps(saved(t, 'scannedPorts')))
+
+        # The question waits while the main window is in front, and while the scanner is minimised.
+        def cancel(box):
+            """Yes, then Cancel, so that it is asked again."""
+            w = None
+            for _ in range(4):  # Windows ignores the first click on a box that isn't active
+                w = w or (click_button(box, 'Yes') and window('Open Ports With', 1.5))
+            time.sleep(0.5)
+            if t.check(bool(w), 'Yes opens the window'):
+                click(w, IDCANCEL)
+                t.check(closed(w), 'and Cancel closes it')
+
+        for what, hide, show, hidden in (
+                ('Termi-nous is in front', lambda: to_front(t.hwnd), lambda: to_front(d), lambda: user32.GetForegroundWindow() == t.hwnd),
+                ('the scanner is minimised', lambda: user32.ShowWindow(d, 6), lambda: user32.ShowWindow(d, 9), lambda: bool(user32.IsIconic(d)))):
+            if what.endswith('in front') and not wait_until(lambda: idle_seconds() > 15, 60.0, 1.0):
+                print('NOT CHECKED: the question waits while %s (the PC is in use)' % what)
+                continue
+            for _ in range(4):  # another program may come to the front meanwhile, and then it is right to ask
+                hide()
+                scan(t, d, '127.0.0.1', [two.port], answer=False)
+                early = wait_until(lambda: new_ports_box(t, d, 0.05)[0] or not hidden(), 3.0)
+                if not early or hidden():
+                    break
+                print('       in front instead: ' + class_of(user32.GetForegroundWindow()))
+                show()
+                box = new_ports_box(t, d, 5.0)[0]
+                if box:
+                    cancel(box)
+            t.check(not early and hidden(), 'the question waits while ' + what, 'asked or shown: %r, still so: %s' % (early, hidden()))
+            show()
+            box, text = new_ports_box(t, d, 5.0)
+            t.check(bool(box) and str(two.port) in text, 'and comes after', text)
+            if box:
+                cancel(box)
+            t.give_back_foreground()
+
+        # Many ports: the box names twelve, the window lists all, and all can be changed together.
+        text = choose([p.port for p in many], 'SSH', range(len(many)))
+        t.check('14 new open ports' in text and 'and 2 more' in text, 'the box says how many more there are', text)
+        t.check(wait_until(lambda: status(d).startswith('14 ports are in'), 40.0), 'all of them are added', status(d))
+        t.check(len(saved(t, 'scannedPorts')['127.0.0.1']) == 15, 'and remembered', json.dumps(saved(t, 'scannedPorts')))
+        names = [h['name'] for h in saved(t, 'hostLookup')]
+        t.check(len(names) == len(set(names)) == 14, 'each host with a name of its own', repr(names))
+        click(d, IDCANCEL)
+        t.check(closed(d), 'the window closes')
+    return t.failures
+
+
 def main():
     plain = Plain()
     port, greeted = plain.port, plain.greeted
@@ -478,5 +585,5 @@ def main():
 
 
 if __name__ == '__main__':
-    parts = [main, every_plugin, ports_and_by_hand, new_ports]
+    parts = [main, every_plugin, ports_and_by_hand, new_ports, new_ports_rest]
     raise SystemExit(1 if sum(p() for p in parts if not sys.argv[1:] or p.__name__ in sys.argv[1:]) else 0)
