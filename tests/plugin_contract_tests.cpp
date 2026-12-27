@@ -506,7 +506,12 @@ void TestPlugin(const std::filesystem::path& dll) {
 #if defined(_DEBUG) && !defined(__SANITIZE_ADDRESS__)
         if (cycle == 1) _CrtMemCheckpoint(&heapBefore);  // after the first rounds, which may set up for good
 #endif
-        if (cycle == 1) settled = Now();
+        // Windows' own USER objects can be one fewer for a moment: the more of the two rounds is what is usual.
+        if (cycle < 2) {
+            const DWORD user = settled.user;
+            settled = Now();
+            settled.user = std::max(settled.user, user);
+        }
     }
 #if defined(_DEBUG) && !defined(__SANITIZE_ADDRESS__)
     Check(_CrtCheckMemory() != 0, name + ": the heap was damaged");
