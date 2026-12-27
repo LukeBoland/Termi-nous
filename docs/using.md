@@ -1,5 +1,6 @@
 # Using Termi-nous
 
+- [Installing, code signing and SmartScreen](#installing-code-signing-and-smartscreen)
 - [The panel](#the-panel)
 - [Session names](#session-names)
 - [Selecting and pasting](#selecting-and-pasting)
@@ -16,6 +17,32 @@
 - [Accessibility (screen readers)](#accessibility-screen-readers)
 - [Updates](#updates)
 - [Limitations](#limitations)
+
+## Installing, code signing and SmartScreen
+
+Download the newest `.msi` from the [Releases](https://github.com/LukeBoland/Termi-nous/releases) page and run it.
+
+The installer, `Termi-nous.exe` and the plugins aren't code-signed: they carry no certificate that tells Windows who made them. The warnings below are about that. They don't mean that Windows found something harmful, nor that the file is safe.
+
+| You may see | What to do |
+|---|---|
+| Your browser says that the file isn't commonly downloaded, or holds it back | Keep it, if it came from the Releases page |
+| *Windows protected your PC* (Microsoft Defender SmartScreen) | Choose *More info*, then *Run anyway* |
+| A permission prompt that gives the publisher as unknown | Choose *Yes* to install |
+| Smart App Control (Windows 11) blocks it | It has no *Run anyway*, and can't allow a single program. Termi-nous may not run while it is on |
+| No *Run anyway*, on a PC managed by work or school | Ask whoever manages the PC |
+
+A new release may bring the SmartScreen warning again, as Windows doesn't know the new file yet.
+
+**To check the download first,** compare its SHA-256 with the one on its release page. In PowerShell, in the folder you downloaded it to:
+
+```powershell
+Get-FileHash .\Termi-nous-*-win64.msi -Algorithm SHA256
+```
+
+If they differ, delete the file and download it again. If they match, you have the file that is on GitHub; that isn't a signature, and doesn't prove who made it. *Check for Updates...* makes the same comparison [by itself](#updates) before it installs anything.
+
+If you would rather not run an unsigned installer, you can [build Termi-nous yourself](development.md).
 
 ## The panel
 

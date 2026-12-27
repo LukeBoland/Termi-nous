@@ -17,11 +17,17 @@ The [full list of features](docs/features.md) has the details.
 
 ## Install
 
-Download the newest `.msi` from the [Releases](https://github.com/LukeBoland/Termi-nous/releases) page and run it. The installer isn't code-signed, so Windows SmartScreen may warn you first. Termi-nous can look for [updates](docs/using.md#updates) itself afterwards.
+Download the newest `.msi` from the [Releases](https://github.com/LukeBoland/Termi-nous/releases) page and run it. Termi-nous can look for [updates](docs/using.md#updates) itself afterwards.
 
 It needs 64-bit Windows 10 version 1809 or later, or Windows 11. Some tabs need another program: Git for Windows for Git Bash, the OpenSSH client for SSH, and WSL for Linux.
 
 To build it yourself, see [Building and development](docs/development.md).
+
+### Code signing and SmartScreen
+
+The installer and `Termi-nous.exe` aren't code-signed, so Windows can't say who made them. Microsoft Defender SmartScreen may show *Windows protected your PC* when you run the installer. If you downloaded it from the Releases page above, choose *More info*, then *Run anyway*. When Windows then asks for permission, it gives the publisher as unknown.
+
+You can [check the download](docs/using.md#installing-code-signing-and-smartscreen) against the SHA-256 on its release page first. On a PC with Smart App Control turned on, Windows may block Termi-nous with no way to allow it.
 
 ## First steps
 
