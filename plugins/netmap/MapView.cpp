@@ -37,7 +37,7 @@ constexpr wchar_t kCanvasClass[] = L"TermiNousNetworkMapCanvas";
 constexpr UINT_PTR kPortsTimer = 1;
 constexpr double kLeastZoom = 0.15, kMostZoom = 3.0;
 constexpr float kTile = 23;                                      // half of a device's square
-constexpr double kReachX = 40, kReachUp = 27, kReachDown = 50;  // what of a device can be clicked, with its name
+constexpr double kReachX = 40, kReachUp = 47, kReachDown = 50;  // what of a device can be clicked, with its name
 constexpr double kStep = 10;                                     // moved by Ctrl and an arrow key
 
 enum : int { kIdRefresh = 200, kIdAdd, kIdArrange, kIdFit, kIdControllers, kIdSnmp, kIdStatus };
@@ -272,19 +272,24 @@ struct MapView::State {
         double x = 0, y = 0;
         ToMap(at, x, y);
         const auto& devices = TheApp().map.devices;
+        const std::map<int, Box> boxes = Boxes(TheApp().map, TheApp().map.Shown());
         for (size_t i = devices.size(); i-- > 0;) {
             const Device& d = devices[i];
-            if (!d.hidden && d.id != but && std::abs(x - d.x) <= kReachX && y >= d.y - kReachUp && y <= d.y + kReachDown) return d.id;
+            if (d.hidden || d.id == but) continue;
+            const Box& b = boxes.at(d.id);
+            if (std::abs(x - d.x) <= (b.ports ? b.halfWidth : kReachX) && y >= d.y - b.up - 4 && y <= d.y + (b.ports ? b.down : kReachDown)) return d.id;
         }
         return 0;
     }
     void Fit() {
         double left = 0, right = 0, top = 0, bottom = 0;
         bool any = false;
+        const std::map<int, Box> boxes = Boxes(TheApp().map, TheApp().map.Shown());
         for (const Device& d : TheApp().map.devices) {
             if (d.hidden) continue;
-            left = any ? std::min(left, d.x) : d.x;
-            right = any ? std::max(right, d.x) : d.x;
+            const double wider = std::max(0.0, boxes.at(d.id).halfWidth + 10 - kCellWidth / 2);
+            left = any ? std::min(left, d.x - wider) : d.x - wider;
+            right = any ? std::max(right, d.x + wider) : d.x + wider;
             top = any ? std::min(top, d.y) : d.y;
             bottom = any ? std::max(bottom, d.y) : d.y;
             any = true;
@@ -300,7 +305,9 @@ struct MapView::State {
         const D2D1_RECT_F legend = LegendAt();
         const bool covered = std::any_of(TheApp().map.devices.begin(), TheApp().map.devices.end(), [&](const Device& d) {
             const double x = (d.x - middleX) * zoom + size.width / 2, y = (d.y - middleY) * zoom + size.height / 2;
-            return !d.hidden && x + kReachX * zoom > legend.left && x - kReachX * zoom < legend.right && y + kReachDown * zoom > legend.top &&
+            if (d.hidden) return false;
+            const double wide = std::max(kReachX, boxes.at(d.id).halfWidth) * zoom;
+            return x + wide > legend.left && x - wide < legend.right && y + kReachDown * zoom > legend.top &&
                    y - kReachUp * zoom < legend.bottom;
         });
         if (!covered) return;
@@ -331,17 +338,15 @@ struct MapView::State {
         ToMap(at, x, y);
         double least = 7 / zoom;
         bool any = false;
-        const Map& map = TheApp().map;
-        for (const Link& l : map.Shown()) {
-            const Device &a = *map.Find(l.from), &b = *map.Find(l.to);
-            const double dx = b.x - a.x, dy = b.y - a.y, length = dx * dx + dy * dy;
-            const double along = length > 0 ? std::clamp(((x - a.x) * dx + (y - a.y) * dy) / length, 0.0, 1.0) : 0;
-            const double away = std::hypot(x - a.x - along * dx, y - a.y - along * dy);
-            if (away >= least) continue;
-            least = away;
-            found = l;
-            any = true;
-        }
+        for (const Route& r : Routes(TheApp().map))
+            for (size_t i = 1; i < r.points.size(); ++i) {  // each of them across or down
+                const Spot &a = r.points[i - 1], &b = r.points[i];
+                const double away = std::hypot(x - std::clamp(x, std::min(a.x, b.x), std::max(a.x, b.x)), y - std::clamp(y, std::min(a.y, b.y), std::max(a.y, b.y)));
+                if (away >= least) continue;
+                least = away;
+                found = r.link;
+                any = true;
+            }
         return any;
     }
     void Zoom(double by, POINT at) {
@@ -500,19 +505,69 @@ struct MapView::State {
     }
 
     void DrawStripes(D2D1_POINT_2F from, D2D1_POINT_2F to, uint32_t outer, uint32_t inner, bool dashed, bool chosen, float width) const {
+        Stripe(outer, inner, dashed, chosen, width, [&](float wide, ID2D1StrokeStyle* style) { target->DrawLine(from, to, brush.Get(), wide, style); });
+    }
+    void Stripe(uint32_t outer, uint32_t inner, bool dashed, bool chosen, float width, const std::function<void(float, ID2D1StrokeStyle*)>& draw) const {
         const float gap = width * 0.4f, whole = width * 3 + gap * 2;
         if (chosen) {
             brush->SetColor(Colour(colours.select));
             brush->SetOpacity(0.45f);
-            target->DrawLine(from, to, brush.Get(), whole + width * 4);
+            draw(whole + width * 4, nullptr);
             brush->SetOpacity(1);
         }
         brush->SetColor(Colour(outer));
-        target->DrawLine(from, to, brush.Get(), whole, dashed ? dashes.Get() : nullptr);
+        draw(whole, dashed ? dashes.Get() : nullptr);
         brush->SetColor(Colour(colours.background));
-        target->DrawLine(from, to, brush.Get(), width + gap * 2);
+        draw(width + gap * 2, nullptr);
         brush->SetColor(Colour(inner));
-        target->DrawLine(from, to, brush.Get(), width);
+        draw(width, nullptr);
+    }
+
+    void DrawRoute(const Route& r, uint32_t outer, uint32_t inner, bool dashed, bool chosen, float width) const {
+        ComPtr<ID2D1PathGeometry> path;
+        ComPtr<ID2D1GeometrySink> sink;
+        if (r.points.size() < 2 || FAILED(d2d->CreatePathGeometry(path.GetAddressOf())) || FAILED(path->Open(sink.GetAddressOf()))) return;
+        // From the top, so that the dashes of lines that begin as one fall on each other.
+        const bool turned = r.points.front().y > r.points.back().y;
+        const auto at = [&](size_t n) {
+            const size_t i = turned ? r.points.size() - 1 - n : n;
+            return D2D1::Point2F(static_cast<float>(r.points[i].x), static_cast<float>(r.points[i].y));
+        };
+        sink->BeginFigure(at(0), D2D1_FIGURE_BEGIN_HOLLOW);
+        for (size_t i = 1; i < r.points.size(); ++i) sink->AddLine(at(i));
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        if (FAILED(sink->Close())) return;
+        Stripe(outer, inner, dashed, chosen, width, [&](float wide, ID2D1StrokeStyle* style) { target->DrawGeometry(path.Get(), brush.Get(), wide, style); });
+    }
+
+    // A switch as it is from the front: its name, and its ports from the left, in two rows the odd ones above. Those in
+    // use have the colour of their speed.
+    void DrawSwitch(const Device& d, const Box& b, const std::map<int, uint32_t>& used, bool readable) const {
+        const float x = static_cast<float>(d.x), top = static_cast<float>(d.y - b.up), half = static_cast<float>(b.halfWidth);
+        const float pitch = static_cast<float>(kPortPitch), first = top + static_cast<float>(kPlateHeader);
+        const int columns = (b.ports + b.rows - 1) / b.rows;
+        for (int port = 1; port <= b.ports; ++port) {
+            const float px = x + (static_cast<float>((port - 1) / b.rows) - static_cast<float>(columns) / 2) * pitch + 2;
+            const float py = first + static_cast<float>((port - 1) % b.rows) * pitch;
+            const D2D1_RECT_F socket = D2D1::RectF(px, py, px + pitch - 4, py + pitch - 5);
+            const auto it = used.find(port);
+            brush->SetColor(Colour(it == used.end() ? colours.background : it->second));
+            target->FillRectangle(socket, brush.Get());
+            brush->SetColor(Colour(it == used.end() ? colours.border : colours.dim));
+            target->DrawRectangle(socket, brush.Get());
+            if (!readable) continue;
+            const uint32_t on = it == used.end() ? colours.background : it->second;
+            const bool pale = ((on >> 16) & 0xFF) * 3 + ((on >> 8) & 0xFF) * 6 + (on & 0xFF) > 1150;
+            Text(std::to_string(port), smallFormat.Get(), {socket.left, socket.top + 3, socket.right, socket.bottom},
+                 it == used.end() ? colours.dim : pale ? 0x101010 : 0xFFFFFF);
+        }
+        brush->SetColor(Colour(KindColour(d.kind, colours)));
+        target->FillRectangle(D2D1::RectF(x - half + 1, top + 5, x - half + 4, first - 5), brush.Get());
+        if (!readable) return;
+        const std::string name = d.Name();
+        const bool both = !d.host.empty() && d.host != name;
+        Text(name, nameFormat.Get(), D2D1::RectF(x - half + 6, top + (both ? 3 : 8), x + half - 6, top + (both ? 18 : 23)), colours.text);
+        if (both) Text(d.host, smallFormat.Get(), D2D1::RectF(x - half + 6, top + 17, x + half - 6, top + 30), colours.dim);
     }
 
     void DrawLegend() const {
@@ -552,44 +607,56 @@ struct MapView::State {
         target->SetTransform(D2D1::Matrix3x2F(static_cast<float>(zoom), 0, 0, static_cast<float>(zoom), static_cast<float>(size.width / 2 - middleX * zoom),
                                               static_cast<float>(size.height / 2 - middleY * zoom)));
         const double halfWidth = size.width / 2 / zoom, halfHeight = size.height / 2 / zoom;
-        std::map<int, const Device*> byId;
-        for (const Device& d : map.devices) byId[d.id] = &d;
         const bool readable = zoom >= 0.45;
+        const std::vector<Link> shown = map.Shown();
+        const std::map<int, Box> boxes = Boxes(map, shown);
+        std::vector<Route> routes = RouteLinks(boxes, shown);
+        // The chosen device's last, so that they are on top.
+        const auto of = [&](const Route& r) { return selected && (r.link.from == selected || r.link.to == selected); };
+        std::stable_partition(routes.begin(), routes.end(), [&](const Route& r) { return !of(r); });
         std::vector<std::pair<std::string, D2D1_RECT_F>> ports;
+        std::map<int, std::map<int, uint32_t>> used;  // the ports of each switch, with the colour of their speed
         const Stripes& stripes = StripesOn(colours.background);
         const float width = std::max(2.0f, static_cast<float>(1 / zoom));  // at least a pixel each, however small the map
-        for (const Link& l : map.Shown()) {
-            const Device &a = *byId[l.from], &b = *byId[l.to];
-            if (std::max(a.x, b.x) < middleX - halfWidth || std::min(a.x, b.x) > middleX + halfWidth || std::max(a.y, b.y) < middleY - halfHeight ||
-                std::min(a.y, b.y) > middleY + halfHeight)
-                continue;
-            const bool of = selected && (l.from == selected || l.to == selected);
-            const D2D1_POINT_2F from = D2D1::Point2F(static_cast<float>(a.x), static_cast<float>(a.y)),
-                                to = D2D1::Point2F(static_cast<float>(b.x), static_cast<float>(b.y));
-            DrawStripes(from, to, stripes.medium[static_cast<size_t>(l.medium)], stripes.speed[SpeedClass(l.speed)], l.medium == Medium::Wireless, of, width);
+        for (const Route& r : routes) {
+            const Link& l = r.link;
+            const uint32_t speed = stripes.speed[SpeedClass(l.speed)];
+            for (const int id : {l.from, l.to})
+                if (const int port = PortNumber(l.PortOf(id))) used[id][port] = speed;
+            const auto [x1, x2] = std::minmax_element(r.points.begin(), r.points.end(), [](const Spot& a, const Spot& b) { return a.x < b.x; });
+            const auto [y1, y2] = std::minmax_element(r.points.begin(), r.points.end(), [](const Spot& a, const Spot& b) { return a.y < b.y; });
+            if (x2->x < middleX - halfWidth || x1->x > middleX + halfWidth || y2->y < middleY - halfHeight || y1->y > middleY + halfHeight) continue;
+            DrawRoute(r, stripes.medium[static_cast<size_t>(l.medium)], speed, l.medium == Medium::Wireless, of(r), width);
             if (!readable) continue;
-            // Each port next to its device, where the line comes out from under the picture and the name.
-            const auto label = [&](const std::string& port, D2D1_POINT_2F at, D2D1_POINT_2F other) {
-                if (port.empty()) return;
-                const float dx = other.x - at.x, dy = other.y - at.y;
-                const float across = dx == 0 ? 1.0f : 42 / std::abs(dx), down = dy == 0 ? 1.0f : (dy > 0 ? 62.0f : 36.0f) / std::abs(dy);
-                const float t = std::min({across, down, 0.42f}), x = at.x + dx * t, y = at.y + dy * t;
-                ports.emplace_back(ShortPort(port), D2D1::RectF(x - 45, y - 7, x + 45, y + 7));
+            // Each port next to its device. A switch's is its number, as there are many side by side.
+            const auto label = [&](int id, const Spot& at) {
+                const std::string& port = l.PortOf(id);
+                if (port.empty() || (r.shared && !boxes.at(id).ports && boxes.at(id).y < boxes.at(id == l.from ? l.to : l.from).y)) return;
+                const int number = boxes.at(id).ports ? PortNumber(port) : 0;
+                const float x = static_cast<float>(at.x), y = static_cast<float>(at.y), wide = number ? 8.0f : 45.0f;
+                ports.emplace_back(number ? std::to_string(number) : ShortPort(port), D2D1::RectF(x - wide, y - 7, x + wide, y + 7));
             };
-            label(l.port, from, to);
-            label(l.farPort, to, from);
+            label(l.from, r.portAt);
+            label(l.to, r.farPortAt);
         }
         for (const auto& [port, where] : ports) TextOverLines(port, smallFormat.Get(), where, colours.text);
         const bool focused = GetFocus() == canvas;
         for (const Device& d : map.devices) {
-            if (d.hidden || std::abs(d.x - middleX) > halfWidth + 80 || std::abs(d.y - middleY) > halfHeight + 60) continue;
+            if (d.hidden || std::abs(d.x - middleX) > halfWidth + std::max(80.0, boxes.at(d.id).halfWidth) || std::abs(d.y - middleY) > halfHeight + 60) continue;
+            const Box& box = boxes.at(d.id);
             const float x = static_cast<float>(d.x), y = static_cast<float>(d.y);
             const bool chosen = d.id == selected, marked = d.id == dropOn || d.id == connecting;
-            const D2D1_ROUNDED_RECT tile = D2D1::RoundedRect(D2D1::RectF(x - kTile, y - kTile, x + kTile, y + kTile), 9, 9);
+            const D2D1_ROUNDED_RECT tile = D2D1::RoundedRect(D2D1::RectF(x - static_cast<float>(box.halfWidth), y - static_cast<float>(box.up),
+                                                                           x + static_cast<float>(box.halfWidth), y + static_cast<float>(box.down)),
+                                                              box.ports ? 5.0f : 9.0f, box.ports ? 5.0f : 9.0f);
             brush->SetColor(Colour(colours.tile));
             target->FillRoundedRectangle(tile, brush.Get());
             brush->SetColor(Colour(chosen || marked ? colours.select : colours.border));
             target->DrawRoundedRectangle(tile, brush.Get(), marked ? 4.0f : chosen ? (focused ? 3.0f : 2.0f) : 1.0f);
+            if (box.ports) {
+                DrawSwitch(d, box, used[d.id], readable || chosen);
+                continue;
+            }
             brush->SetColor(Colour(KindColour(d.kind, colours)));
             const wchar_t* glyph = Glyph(d.kind);
             target->DrawText(glyph, 1, glyphFormat.Get(), D2D1::RectF(x - kTile, y - kTile, x + kTile, y + kTile), brush.Get());

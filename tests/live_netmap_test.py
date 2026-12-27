@@ -413,7 +413,8 @@ def point(t, canvas, name):
     user32.GetClientRect(canvas, ctypes.byref(r))
     scale = user32.GetDpiForWindow(canvas) / 96
     w, h = r.right / scale, r.bottom / scale
-    xs, ys = [d['x'] for d in shown], [d['y'] for d in shown]
+    wider = lambda d: 39 if d.get('kind') == 'switch' else 0  # one with 8 ports
+    xs, ys = [d['x'] + side * wider(d) for d in shown for side in (-1, 1)], [d['y'] for d in shown]
     zoom = min(1, w / (max(xs) - min(xs) + 150), h / (max(ys) - min(ys) + 120))
     d = device(t, name)
     return (int(((d['x'] - (min(xs) + max(xs)) / 2) * zoom + w / 2) * scale), int(((d['y'] - (min(ys) + max(ys)) / 2) * zoom + h / 2) * scale)), zoom * scale

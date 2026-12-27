@@ -1,5 +1,6 @@
 // Portable unit tests for Terminal, Json, Config, PaneSession, and Workspace.
 // Build on any platform:  cmake -B build -DTERMINOUS_TESTS_ONLY=ON && cmake --build build && ctest --test-dir build
+#include <random>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -9564,6 +9565,133 @@ static void TestNetmapMap() {
     CHECK(MapFromJson(Json("x")).devices.empty() && MapFromJson(Json()).devices.empty());
 }
 
+// How many times the map's lines cross, run along each other, go through a device or its name, or are slanted.
+static int NetmapTangles(const netmap::Map& map) {
+    using namespace netmap;
+    const auto routes = Routes(map);
+    const auto boxes = Boxes(map, map.Shown());
+    struct Piece {
+        double x1, y1, x2, y2;
+        size_t route;
+    };
+    std::vector<Piece> across, down;
+    int tangles = 0;
+    for (size_t i = 0; i < routes.size(); ++i)
+        for (size_t j = 1; j < routes[i].points.size(); ++j) {
+            const Spot &a = routes[i].points[j - 1], &b = routes[i].points[j];
+            const Piece p{std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x), std::max(a.y, b.y), i};
+            if (p.x2 - p.x1 > 0.01 && p.y2 - p.y1 > 0.01) ++tangles;
+            (p.x2 - p.x1 > p.y2 - p.y1 ? across : down).push_back(p);
+            for (const auto& [id, box] : boxes) {
+                if (id == routes[i].link.from || id == routes[i].link.to) continue;
+                const double wide = box.ports ? box.halfWidth : 70;
+                if (p.x2 > box.x - wide && p.x1 < box.x + wide && p.y2 > box.y - box.up && p.y1 < box.y + box.under) ++tangles;
+            }
+        }
+    for (const Piece& h : across)
+        for (const Piece& v : down)
+            if (h.route != v.route && v.x1 > h.x1 + 0.5 && v.x1 < h.x2 - 0.5 && h.y1 > v.y1 + 0.5 && h.y1 < v.y2 - 0.5) ++tangles;
+    // Those of one kind from the same device are one line that branches.
+    const auto apart = [&](const Piece& a, const Piece& b) { return a.route < b.route && !(routes[a.route].shared && routes[b.route].shared); };
+    for (const Piece& a : across)
+        for (const Piece& b : across)
+            if (apart(a, b) && std::abs(a.y1 - b.y1) < 7 && a.x1 < b.x2 && b.x1 < a.x2) ++tangles;
+    for (const Piece& a : down)
+        for (const Piece& b : down)
+            if (apart(a, b) && std::abs(a.x1 - b.x1) < 7 && a.y1 < b.y2 && b.y1 < a.y2) ++tangles;
+    return tangles;
+}
+
+static void TestNetmapLines() {
+    using namespace netmap;
+    // How large a switch is.
+    Map one;
+    const auto ports = [&](const char* details, const char* port) {
+        one = {};
+        one.devices.resize(2);
+        one.devices[0].id = 1;
+        one.devices[0].kind = Kind::Switch;
+        one.devices[0].details = details;
+        one.devices[1].id = 2;
+        one.links = {{1, 2, port}};
+        return Boxes(one, one.Shown()).at(1);
+    };
+    CHECK(ports("Omada 24-Port 2.5GBASE-T L2+ Managed Switch with 4 10GE SFP+ Slots", "").ports == 28);
+    CHECK(ports("Omada 6-Port 10GE L2+ Managed Switch with 4-Port PoE++", "").ports == 6 && ports("8-port switch, 2 SFP", "").ports == 10);
+    CHECK(ports("ES210GP", "port 9").ports == 10 && ports("", "").ports == 8 && ports("", "GigabitEthernet1/0/30").ports == 48);
+    CHECK(ports("8-port switch", "port 12").ports == 12 && ports("99-port 99 sfp", "port 999").ports == kMostSockets && ports("port sfp -port", "").ports == 8);
+    CHECK(ports("48-port", "").halfWidth > ports("24-port", "").halfWidth && ports("24-port", "").halfWidth > ports("8-port", "").halfWidth);
+    CHECK(PortNumber("GigabitEthernet1/0/4") == 4 && PortNumber("Gi0/7") == 7 && PortNumber("Port6") == 6 && PortNumber("12") == 12 && PortNumber("eth0") == 0 &&
+          PortNumber("GigabitEthernet2/0/4") == 0 && PortNumber("") == 0);
+    // Networks of all shapes, without a ring: arranged, no line is in the way of another or of a device.
+    std::mt19937 random(7);
+    const auto upTo = [&](int n) { return static_cast<int>(random() % static_cast<unsigned>(n)); };
+    for (int run = 0; run < 150; ++run) {
+        Map map;
+        const int count = 2 + upTo(run % 10 == 0 ? 150 : 60), hubs = 1 + upTo(12);
+        for (int i = 1; i <= count; ++i) {
+            Device d;
+            d.id = i;
+            d.host = "h";
+            constexpr Kind kinds[] = {Kind::Router, Kind::Switch, Kind::Switch, Kind::AccessPoint, Kind::Server, Kind::Unknown};
+            d.kind = i <= hubs ? kinds[upTo(6)] : upTo(12) ? Kind::Unknown : Kind::Switch;
+            if (upTo(2)) d.details = std::to_string(5 + upTo(44)) + "-port";
+            map.devices.push_back(d);
+            if (i == 1 || !upTo(15)) continue;  // some on their own, or the first of a network of their own
+            Link l{i, 1 + upTo(std::min(i - 1, hubs))};
+            if (upTo(2)) std::swap(l.from, l.to);
+            if (upTo(2)) l.port = "port " + std::to_string(1 + upTo(30));
+            l.medium = static_cast<Medium>(upTo(4));
+            l.speed = upTo(3) * 1000;
+            map.links.push_back(l);
+        }
+        Place(map, Arrange::All);
+        const int tangles = NetmapTangles(map);
+        if (tangles) std::printf("network %d of %d devices: %d tangles\n", run, count, tangles);
+        CHECK(tangles == 0 && Routes(map).size() == map.links.size());
+        const auto boxes = Boxes(map, map.Shown());
+        for (const auto& [a, p] : boxes)
+            for (const auto& [b, q] : boxes)
+                if (a < b) CHECK(std::abs(p.x - q.x) >= p.halfWidth + q.halfWidth || std::abs(p.y - q.y) >= p.under + q.up);
+    }
+    // Between two beside each other, around the one in the middle.
+    Map beside;
+    for (int i = 1; i <= 3; ++i) {
+        Device d;
+        d.id = i;
+        d.x = i * 200;
+        beside.devices.push_back(d);
+    }
+    beside.links = {{1, 3}};
+    CHECK(NetmapTangles(beside) == 0 && Routes(beside)[0].points.size() == 4);
+    beside.links = {{2, 1}};
+    CHECK(NetmapTangles(beside) == 0 && Routes(beside)[0].points.size() == 2);
+    // Wherever they are put by hand, a line goes from the one to the other.
+    for (int run = 0; run < 200; ++run) {
+        Map map;
+        for (int i = 1; i <= 8; ++i) {
+            Device d;
+            d.id = i;
+            d.kind = i < 4 ? Kind::Switch : Kind::Unknown;
+            d.x = upTo(5) * 40;
+            d.y = upTo(5) * 40;
+            map.devices.push_back(d);
+            for (int j = 1; j < i; ++j)
+                if (upTo(2)) map.links.push_back({i, j});
+        }
+        const auto boxes = Boxes(map, map.Shown());
+        for (const Route& r : Routes(map)) {
+            CHECK(r.points.size() >= 2);
+            const auto at = [&](const Spot& s, int id) {
+                const Box& b = boxes.at(id);
+                return std::abs(s.x - b.x) <= b.halfWidth + 0.01 && std::abs(s.y - b.y) <= b.up + 0.01;
+            };
+            CHECK(at(r.points.front(), r.link.from) && at(r.points.back(), r.link.to));
+            for (size_t i = 1; i < r.points.size(); ++i) CHECK(std::abs(r.points[i].x - r.points[i - 1].x) < 0.01 || std::abs(r.points[i].y - r.points[i - 1].y) < 0.01);
+        }
+    }
+}
+
 static void TestNetmapArranging() {
     using namespace netmap;
     Map map;
@@ -9644,6 +9772,65 @@ static void TestNetmapPorts() {
         CHECK(l.speed == 10000 && l.PortOf(1) == "ten-gigabitEthernet 1/0/25" && l.PortOf(2).empty());
         CHECK(map.Between(2, 3, false).speed == 0);
     }
+}
+
+// As a real Omada controller and its switches have it: a neighbour that says only its name, and clients listed on the
+// port that leads to another switch.
+static void TestNetmapUplinks() {
+    using namespace netmap;
+    const auto mac = [](int n) { return "02:00:00:00:00:0" + std::to_string(n); };
+    Report home;
+    home.source = "controller:Home";
+    home.devices = {{"core", "192.0.2.1", mac(1), "", Kind::Switch, false}, {"front", "192.0.2.2", mac(2), "", Kind::Switch, false},
+                    {"desk", "192.0.2.3", mac(3), "", Kind::Switch, false}, {"cam", "192.0.2.4", mac(4), "", Kind::Camera, true},
+                    {"pc", "192.0.2.5", mac(5), "", Kind::Computer, true},  {"tv", "192.0.2.6", mac(6), "", Kind::Tv, true},
+                    {"old switch", "192.0.2.7", mac(7), "", Kind::Switch, true}, {"far", "192.0.2.8", mac(8), "", Kind::Computer, true}};
+    home.links = {{0, 1, "port 28"}, {0, 2, "port 27"}, {1, 3, "port 6"}, {1, 4, "port 6"}, {1, 5, "port 4"}, {1, 6, "port 6"}, {1, 7, "port 6"}};
+    Report front;
+    front.source = SnmpSource(2);
+    front.self = 2;
+    front.devices = {{"front", "", mac(2), "", Kind::Switch, false}, {"Core", "", "", "Linux", Kind::Server, false}};
+    front.links = {{0, 1, "Port6", "ten-gigabitEthernet 1/0/28", Medium::Fibre, 10000}};
+    front.ports = {{mac(4), "ten-gigabitEthernet 1/0/6"}, {mac(6), "ten-gigabitEthernet 1/0/4"}};
+    Report core;
+    core.source = SnmpSource(1);
+    core.self = 1;
+    core.devices = {{"core", "", mac(1), "", Kind::Switch, false}};
+    core.ports = {{mac(4), "two-gigabitEthernet 1/0/9", Medium::Copper, 1000}, {mac(5), "ten-gigabitEthernet 1/0/27"},
+                  {mac(7), "two-gigabitEthernet 1/0/15"}, {mac(8), "ten-gigabitEthernet 1/0/28"}};
+    Map map;
+    const auto refresh = [&] {
+        std::vector<Applied> applied;
+        for (const Report* r : {&home, &core, &front}) applied.push_back({r, Apply(map, *r, {}, true)});
+        FollowUplinks(map, applied);
+        for (const Report* r : {&core, &front}) ApplyPorts(map, *r);
+    };
+    for (int again = 0; again < 2; ++again) {
+        refresh();
+        CHECK(map.devices.size() == 8 && map.Find(1)->kind == Kind::Switch && map.Find(1)->mac == mac(1));
+        const auto joined = [&](int a, int b) {
+            const auto shown = map.Shown();
+            return std::any_of(shown.begin(), shown.end(), [&](const Link& l) { return l.Joins(a, b); });
+        };
+        CHECK(joined(1, 2) && map.Between(1, 2, false).medium == Medium::Fibre);
+        CHECK(joined(1, 4) && !joined(2, 4) && map.Between(1, 4, false).speed == 1000);  // on the switch behind port 6
+        CHECK(joined(3, 5) && !joined(2, 5) && !joined(1, 5));                           // and on the one behind that
+        CHECK(joined(2, 6) && joined(1, 7) && !joined(2, 7));
+        CHECK(joined(2, 8) && !joined(1, 8));  // each has it behind the other
+        CHECK(map.Shown().size() == 7);
+    }
+    // One connected by hand stays there; and of two with the name, neither is taken for the neighbour.
+    Connect(map, 2, 4);
+    refresh();
+    CHECK(map.Between(2, 4, false).port == "port 6" && map.Between(1, 4, false).port.empty());
+    Device other;
+    other.id = 20;
+    other.name = "core";
+    other.host = "192.0.2.20";
+    other.byHand = true;
+    map.devices.push_back(other);
+    refresh();
+    CHECK(map.devices.size() == 10);
 }
 
 // Devices that don't answer as the RFCs have it: one that ignores questions for many values, sends an empty OID, and has
@@ -9848,6 +10035,8 @@ static void TestNetmapSnmp() {
     CHECK(!AskSnmp("127.0.0.1", 9, two, stop, none, error) && !error.empty());
     TestNetmapSnmpAgent();
     TestNetmapPorts();
+    TestNetmapUplinks();
+    TestNetmapLines();
 }
 
 static void TestNetmapControllers() {

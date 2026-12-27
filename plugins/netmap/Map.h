@@ -71,6 +71,8 @@ std::string SpeedText(int mbps);  // "2.5 Gbps"; empty if not known
 std::string CleanPort(const std::string& text);
 // As short as it can be on the map: "4" of "port 4", "Gi1/0/4" of "GigabitEthernet1/0/4".
 std::string ShortPort(const std::string& port);
+// Its number on the front of the switch: 4 of "port 4" and of "GigabitEthernet1/0/4"; 0 if that isn't known.
+int PortNumber(const std::string& port);
 
 struct Link {
     int from = 0, to = 0;
@@ -143,8 +145,16 @@ struct Report {
     std::vector<size_t> loose;  // the devices that is about, places in `devices`
 };
 // Replaces what the source reported before. `addresses` gives the addresses of hosts known by name. Clients that aren't
-// on the map already are only added if `addClients`.
-void Apply(Map& map, const Report& report, const std::map<std::string, std::string>& addresses, bool addClients);
+// on the map already are only added if `addClients`. Returns which device each of `report.devices` is, 0 for none.
+std::vector<int> Apply(Map& map, const Report& report, const std::map<std::string, std::string>& addresses, bool addClients);
+// A report that has been applied, and what Apply returned for it.
+struct Applied {
+    const Report* report;
+    std::vector<int> ids;
+};
+// Moves clients that a controller has on a port leading to another switch to that switch, or the one that it is seen on
+// from there. After all reports are applied, and before ApplyPorts.
+void FollowUplinks(Map& map, const std::vector<Applied>& reports);
 // The ports and speeds of connections that are known already, by hand or from another source, from what a switch sees on
 // its ports. After all reports are applied.
 void ApplyPorts(Map& map, const Report& report);
@@ -166,8 +176,34 @@ void Remove(Map& map, int id);
 // Makes `gone` part of `kept`: they turned out to be the same device.
 void Absorb(Map& map, int kept, int gone);
 
+// What a device takes up on the map, around its place. A switch is as wide as its ports need; the rest are square.
+inline constexpr int kMostSockets = 64;
+inline constexpr double kPortPitch = 24, kPlateHeader = 32;  // of a switch: from port to port, and its name above them
+struct Box {
+    double x = 0, y = 0;
+    double halfWidth = 23, up = 23, down = 23;
+    double under = 52;       // to below its name, where its lines part
+    int ports = 0, rows = 0;  // of a switch
+};
+std::map<int, Box> Boxes(const Map& map, const std::vector<Link>& shown);
+struct Spot {
+    double x = 0, y = 0;
+};
+// The line of a connection, from `link.from`: across and down only.
+struct Route {
+    Link link;
+    std::vector<Spot> points;
+    Spot portAt, farPortAt;  // the middle of where each port is written
+    bool shared = false;     // its beginning is that of others too
+};
+// Those of `shown`. The lines from a device to those below it don't cross each other. `lanes`: how many go across below
+// each device, one under another.
+std::vector<Route> RouteLinks(const std::map<int, Box>& boxes, const std::vector<Link>& shown, std::map<int, int>* lanes = nullptr);
+std::vector<Route> Routes(const Map& map);
+
 enum class Arrange { Missing, Automatic, All };
-// Places devices as a tree under the routers: those without a place, those not placed by hand, or all of them.
+// Places devices as a tree under the routers: those without a place, those not placed by hand, or all of them. With all
+// of them, no lines cross but those that make a ring.
 void Place(Map& map, Arrange which);
 
 }  // namespace tn::netmap

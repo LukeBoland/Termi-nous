@@ -30,6 +30,12 @@ A connection is drawn as three stripes, and the legend, always in one of the map
 - **The inner one** is its speed: below 1 Gbps, 1 Gbps, 2.5 to 5, 10, or 25 Gbps and more.
 - **Grey** is not known.
 
+Lines go across and down only. From a switch, each port has a line of its own; from any other device, connections of the same type and speed are drawn as one line that branches.
+
+A switch is drawn from the front, as wide as its ports need, with those in use in the colour of their speed. How many it has is read from its description ("24-Port ... with 4 SFP+"); if that doesn't say, it is the usual size that has the highest port in use, and 8 at least.
+
+*Arrange* gives each device a strip of the map for all that hangs from it, so that no lines cross, unless connections make a ring. Lines of devices placed by hand can cross.
+
 The port is shown at each end, if it is known. Type, speed and ports can each be [set by hand](../../plugins/netmap/HELP.MD#connections), which goes before what is found.
 
 ## Limits
@@ -53,7 +59,9 @@ Device kinds that aren't set by hand are a guess from the name and description, 
 
 A source that fails changes nothing: what it said before stays. Removing a controller, or turning *Ask with SNMP* off for a device, takes away what only it reported.
 
-A reported device is taken to be one that is on the map if it has the same MAC address, or else the same IP address. Names in the lookup list are looked up for that.
+A reported device is taken to be one that is on the map if it has the same MAC address, or else the same IP address. Names in the lookup list are looked up for that. A switch's neighbour that gives only its name is taken to be the device with that name, if there is just one.
+
+A controller may list a client on the port that leads to another switch. It is then shown on that other switch, or on the one further on where SNMP says it is, unless you connected the two by hand.
 
 ## Refreshing
 
@@ -121,7 +129,7 @@ Everything can be done from the keyboard. Termi-nous's own shortcuts with `Ctrl`
 
 | File | What it has |
 |---|---|
-| [Map.cpp](../../plugins/netmap/Map.cpp), [Map.h](../../plugins/netmap/Map.h) | The devices and connections, putting a source's report on the map (`Apply`), arranging (`Place`), saving and reading |
+| [Map.cpp](../../plugins/netmap/Map.cpp), [Map.h](../../plugins/netmap/Map.h) | The devices and connections, putting a source's report on the map (`Apply`), arranging (`Place`), where the lines go (`Routes`), saving and reading |
 | [Snmp.cpp](../../plugins/netmap/Snmp.cpp), [Snmp.h](../../plugins/netmap/Snmp.h) | SNMP messages, signing and encryption, asking a device (`AskSnmp`) and what its answers mean (`ReadFacts`) |
 | [Controllers.cpp](../../plugins/netmap/Controllers.cpp), [Controllers.h](../../plugins/netmap/Controllers.h) | Reading UniFi and Omada controllers, and HTTPS with the certificate check (`PinnedHttps`) |
 | [MapView.cpp](../../plugins/netmap/MapView.cpp) | The map's window: drawing, mouse, keyboard and menus |

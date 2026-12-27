@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <set>
+#include <tuple>
 
 #include "Utf.h"
 
@@ -13,7 +14,12 @@ namespace {
 
 constexpr double kFarthest = 100000;  // from the middle, in either direction
 constexpr size_t kMostPorts = 1000;   // of one device
-constexpr size_t kWidestRow = 6;      // of devices with nothing beyond them
+constexpr size_t kWidestRow = 4;      // of devices with nothing beyond them; more are in columns
+constexpr double kSlotPitch = 16;     // between the lines out of a device
+constexpr double kLanePitch = 12;     // and where they go across
+constexpr double kBeforeLanes = 20;   // to the first of those
+constexpr double kBeside = 8;         // nearer than this, two lines down would touch
+constexpr double kGutter = 56, kGutterPitch = 11;  // from a device to the lines down beside its column, past its name
 
 std::string Lower(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -68,6 +74,19 @@ void Fill(Link& have, const Link& more) {
     if (have.farPort.empty()) have.farPort = same.farPort;
     if (have.medium == Medium::Unknown) have.medium = same.medium;
     if (!have.speed) have.speed = same.speed;
+}
+
+// What one port is called alike by a controller ("port 6") and by the switch ("Port6", "ten-gigabitEthernet 1/0/6").
+std::string PortKey(const std::string& port) {
+    const std::string text = Lower(port);
+    const size_t slash = text.rfind('/'), end = text.find_last_not_of("0123456789");
+    const std::string number = end == std::string::npos ? text : text.substr(end + 1);
+    if (number.empty()) return text;
+    const std::string before = end == std::string::npos ? "" : text.substr(0, end + 1);
+    if (before.empty() || before == "port" || before == "port ") return number;
+    // The first of a stack only: 2/0/6 is another port.
+    const size_t unit = before.find_first_of("0123456789");
+    return slash == end && unit != std::string::npos && (before.compare(unit, 2, "1/") == 0 || before.compare(unit, 2, "0/") == 0) ? number : text;
 }
 
 int Rank(Kind kind) {
@@ -240,6 +259,12 @@ std::string ShortPort(const std::string& port) {
         if (lower.rfind(text, 0) == 0 && size < port.size() && std::isdigit(static_cast<unsigned char>(port[size]))) return to + port.substr(size);
     }
     return port;
+}
+
+int PortNumber(const std::string& port) {
+    const std::string key = PortKey(port);
+    const bool digits = !key.empty() && key.size() <= 3 && key.find_first_not_of("0123456789") == std::string::npos;
+    return digits ? std::stoi(key) : 0;
 }
 
 std::string SnmpSource(int id) { return "snmp:" + std::to_string(id); }
@@ -590,7 +615,7 @@ void Absorb(Map& map, int kept, int gone) {
     std::erase_if(map.devices, [&](const Device& d) { return d.id == gone; });
 }
 
-void Apply(Map& map, const Report& report, const std::map<std::string, std::string>& addresses, bool addClients) {
+std::vector<int> Apply(Map& map, const Report& report, const std::map<std::string, std::string>& addresses, bool addClients) {
     std::set<int> before;  // what this source reported last time
     for (Device& d : map.devices)
         if (std::erase(d.seen, report.source)) before.insert(d.id);
@@ -609,6 +634,10 @@ void Apply(Map& map, const Report& report, const std::map<std::string, std::stri
         // Of two at an address, the one from the lookup list.
         if (!added && !d.lookup.empty() && map.Find(it->second)->lookup.empty()) it->second = d.id;
     }
+    std::map<std::string, int> byName;  // 0 if there are several
+    for (const Device& d : map.devices)
+        if (d.id != report.self && (!d.mac.empty() || !d.host.empty()))
+            if (const auto [it, added] = byName.emplace(Lower(d.Name()), d.id); !added) it->second = 0;
 
     std::vector<int> ids(report.devices.size(), 0);
     std::set<int> used;
@@ -630,6 +659,10 @@ void Apply(Map& map, const Report& report, const std::map<std::string, std::stri
                 addressId = 0;
         }
         int id = i == 0 && report.self && map.Find(report.self) ? report.self : macId ? macId : addressId;
+        // Some neighbours say their name and nothing else to know them by.
+        const bool nameOnly = !id && s.mac.empty() && address.empty();
+        if (nameOnly) id = find(byName, Lower(s.name));
+        const bool byNameOnly = nameOnly && id;
         // Known by its MAC address so far, and now seen to be the device asked, or a host of the list.
         const int really = report.self && id == report.self ? id : addressId && !map.Find(addressId)->lookup.empty() ? addressId : 0;
         if (macId && really && macId != really && map.Find(macId)->lookup.empty() && !used.count(macId)) {
@@ -652,8 +685,9 @@ void Apply(Map& map, const Report& report, const std::map<std::string, std::stri
         if (!d.nameByHand && d.lookup.empty() && !s.name.empty()) d.name = s.name;
         if (d.lookup.empty() && !d.byHand && !s.address.empty()) d.host = s.address;
         if (!d.macByHand && !s.mac.empty()) d.mac = s.mac;
-        if (!s.details.empty()) d.details = s.details;
-        if (!d.kindByHand && s.kind != Kind::Unknown) d.kind = s.kind;
+        // What a neighbour says of one known by its name alone is less than what is known already.
+        if (!s.details.empty() && (!byNameOnly || d.details.empty())) d.details = s.details;
+        if (!d.kindByHand && s.kind != Kind::Unknown && (!byNameOnly || d.kind == Kind::Unknown)) d.kind = s.kind;
         if (!d.mac.empty()) byMac.emplace(d.mac, id);
         if (!address.empty()) byAddress.emplace(address, id);
     }
@@ -665,6 +699,57 @@ void Apply(Map& map, const Report& report, const std::map<std::string, std::stri
         map.links.push_back({from, to, l.port, l.farPort, l.medium, l.speed, report.source});
     }
     DropLoose(map);
+    return ids;
+}
+
+void FollowUplinks(Map& map, const std::vector<Applied>& reports) {
+    const auto isSwitch = [&](int id) {
+        const Device* d = map.Find(id);
+        return d && d->kind == Kind::Switch;
+    };
+    std::map<int, std::map<std::string, int>> uplinks;  // of each switch, by port: the switch there, 0 if several are
+    std::map<int, std::map<std::string, std::string>> seenAt;  // on each switch, by MAC address: the port
+    for (const auto& [report, ids] : reports) {
+        for (const SeenPort& p : report->ports) seenAt[report->self].emplace(p.mac, p.port);
+        for (const SeenLink& l : report->links) {
+            if (l.from >= ids.size() || l.to >= ids.size() || report->devices[l.from].client || report->devices[l.to].client) continue;
+            const int from = ids[l.from], to = ids[l.to];
+            if (from == to || !isSwitch(from) || !isSwitch(to)) continue;
+            const auto leads = [&](int a, const std::string& port, int b) {
+                if (port.empty()) return;
+                if (const auto [it, added] = uplinks[a].emplace(PortKey(port), b); !added && it->second != b) it->second = 0;
+            };
+            leads(from, l.port, to);
+            leads(to, l.farPort, from);
+        }
+    }
+    for (const auto& [report, ids] : reports) {
+        if (report->self) continue;  // a switch says itself what is next to it
+        std::set<int> clients;
+        for (size_t i = 0; i < ids.size(); ++i)
+            if (ids[i] && report->devices[i].client) clients.insert(ids[i]);
+        for (Link& l : map.links) {
+            const Device* client = map.Find(l.to);
+            if (l.by != report->source || !clients.count(l.to) || !client) continue;
+            if (std::any_of(map.links.begin(), map.links.end(), [&](const Link& hand) { return hand.by.empty() && hand.Joins(l.from, l.to); })) continue;
+            int at = l.from;
+            std::string port = l.port;
+            std::set<int> passed = {at};
+            while (!port.empty()) {
+                const auto it = uplinks[at].find(PortKey(port));
+                if (it == uplinks[at].end() || !it->second) break;
+                // Two switches that each have it behind the other: as the controller says, then.
+                if (it->second == l.to || !passed.insert(it->second).second) {
+                    at = l.from;
+                    break;
+                }
+                at = it->second;
+                const auto seen = seenAt[at].find(client->mac);
+                port = client->mac.empty() || seen == seenAt[at].end() ? "" : seen->second;
+            }
+            if (at != l.from) l = {at, l.to, port, "", Medium::Unknown, 0, l.by};
+        }
+    }
 }
 
 bool StillLoose(const Map& map, const Report& report) {
@@ -750,14 +835,235 @@ void Remove(Map& map, int id) {
     std::erase_if(map.cut, [&](const auto& c) { return c.first == id || c.second == id; });
 }
 
+// --- How it is drawn
+
+// How many ports a description says: 28 for "24-Port 2.5GBASE-T Switch with 4 10GE SFP+ Slots"; 0 if it doesn't.
+int PortsIn(const std::string& details) {
+    std::vector<std::string> words(1);
+    for (const char c : Lower(details)) {
+        if (c == ' ' || c == '-') words.emplace_back();
+        else words.back() += c;
+    }
+    const auto count = [&](size_t i) {
+        const std::string& w = words[i];
+        const bool digits = !w.empty() && w.size() <= 2 && w.find_first_not_of("0123456789") == std::string::npos;
+        return digits ? std::stoi(w) : 0;
+    };
+    int ports = 0, slots = 0;
+    for (size_t i = 1; i < words.size(); ++i) {
+        if (!ports && (words[i] == "port" || words[i] == "ports")) ports = count(i - 1);
+        // "4 SFP", or with a speed between: "4 10GE SFP+".
+        if (!slots && words[i].rfind("sfp", 0) == 0) slots = count(i - 1) || i < 2 ? count(i - 1) : count(i - 2);
+    }
+    return ports ? ports + slots : 0;
+}
+
+std::map<int, Box> Boxes(const Map& map, const std::vector<Link>& shown) {
+    std::map<int, Box> boxes;
+    for (const Device& d : map.devices) {
+        if (d.hidden) continue;
+        Box& b = boxes[d.id];
+        b.x = d.x;
+        b.y = d.y;
+        if (d.kind == Kind::Switch) b.ports = PortsIn(d.details);
+    }
+    std::map<int, int> joined, highest;
+    std::map<int, std::set<std::pair<int, int>>> kinds;  // of lines, as they look
+    for (const Link& l : shown)
+        for (const int id : {l.from, l.to}) {
+            ++joined[id];
+            kinds[id].emplace(static_cast<int>(l.medium), SpeedClass(l.speed));
+            highest[id] = std::max(highest[id], PortNumber(l.PortOf(id)));
+        }
+    for (const Device& d : map.devices) {
+        if (d.hidden) continue;
+        Box& b = boxes[d.id];
+        if (d.kind != Kind::Switch) {  // two of each: to those with more beyond them, and to the others
+            b.halfWidth = std::max(b.halfWidth, 10 + static_cast<double>(std::min<size_t>(kinds[d.id].size() * 2, static_cast<size_t>(joined[d.id])) - (joined[d.id] ? 1 : 0)) * kGutterPitch / 2);
+            continue;
+        }
+        if (!b.ports) {  // not said: the usual size that has the highest port in use
+            for (const int size : {8, 10, 16, 18, 24, 28, 48, 52})
+                if (b.ports = size; size >= highest[d.id]) break;
+        }
+        b.ports = std::clamp(std::max(b.ports, highest[d.id]), 1, kMostSockets);
+        b.rows = b.ports > 10 ? 2 : 1;
+        const int columns = (b.ports + b.rows - 1) / b.rows;
+        b.halfWidth = std::max({75.0, columns * kPortPitch / 2 + 8, std::min(joined[d.id], 60) * kSlotPitch / 2 + 10});
+        b.up = b.down = b.under = (kPlateHeader + b.rows * kPortPitch + 6) / 2;
+    }
+    return boxes;
+}
+
+std::vector<Route> RouteLinks(const std::map<int, Box>& boxes, const std::vector<Link>& shown, std::map<int, int>* lanesOf) {
+    std::vector<Route> routes(shown.size());
+    std::map<int, int> joined;
+    std::map<int, std::vector<size_t>> fans;  // of each device, the lines to those below it
+    for (size_t i = 0; i < shown.size(); ++i) {
+        const Link& l = shown[i];
+        Route& r = routes[i];
+        r.link = l;
+        ++joined[l.from];
+        ++joined[l.to];
+        const Box &a = boxes.at(l.from), &b = boxes.at(l.to);
+        const bool down = a.y < b.y;
+        const Box &upper = down ? a : b, &lower = down ? b : a;
+        if (lower.y - lower.up - upper.y - upper.under >= 24) {
+            fans[down ? l.from : l.to].push_back(i);
+            continue;
+        }
+        // Beside each other: out of the side of one and into the side of the other.
+        const double way = a.x < b.x ? 1 : -1, from = a.x + way * a.halfWidth, to = b.x - way * b.halfWidth;
+        const auto between = [&](const auto& other) {
+            const auto& [id, o] = other;
+            return id != l.from && id != l.to && (o.x - from) * way > -o.halfWidth && (to - o.x) * way > -o.halfWidth &&
+                   std::max(a.y, b.y) > o.y - o.up && std::min(a.y, b.y) < o.y + o.under;
+        };
+        if ((to - from) * way > 0 && std::any_of(boxes.begin(), boxes.end(), between)) {
+            // Under those between them.
+            const double out = from - way * 3, in = to + way * 3, below = std::max(a.y + a.under, b.y + b.under) + 14;
+            r.points = {{out, a.y + a.down}, {out, below}, {in, below}, {in, b.y + b.down}};
+            r.portAt = {out, a.y + a.under + 7};
+            r.farPortAt = {in, b.y + b.under + 7};
+        } else if ((to - from) * way > 0) {
+            const double middle = (from + to) / 2;
+            r.points = {{from, a.y}};
+            if (a.y != b.y) r.points.insert(r.points.end(), {{middle, a.y}, {middle, b.y}});
+            r.points.push_back({to, b.y});
+            r.portAt = {from + way * 16, a.y - 9};
+            r.farPortAt = {to - way * 16, b.y - 9};
+        } else {
+            r.points = {{a.x, a.y}, {b.x, a.y}, {b.x, b.y}};
+            r.portAt = r.farPortAt = {(a.x + b.x) / 2, (a.y + b.y) / 2};
+        }
+    }
+    struct Way {  // to one below
+        size_t route = 0;
+        int id = 0;
+        double x = 0;       // where it goes down
+        bool side = false;  // and into the side of it, past those above
+        std::tuple<int, int, size_t> key;
+    };
+    for (const auto& [id, lines] : fans) {
+        const Box& top = boxes.at(id);
+        std::vector<Way> ways;
+        for (const size_t i : lines) {
+            const Link& l = shown[i];
+            const int to = l.from == id ? l.to : l.from;
+            // Each port of a switch has a line of its own. Of other devices, those that look the same are one that branches.
+            ways.push_back({i, to, boxes.at(to).x, false,
+                            top.ports ? std::tuple(0, 0, i + 1)
+                                      : std::tuple(static_cast<int>(l.medium) * 2 + (joined[to] > 1 || boxes.at(to).ports ? 1 : 0), SpeedClass(l.speed), size_t{0})});
+        }
+        std::sort(ways.begin(), ways.end(), [&](const Way& a, const Way& b) { return std::tuple(a.x, boxes.at(a.id).y, a.id) < std::tuple(b.x, boxes.at(b.id).y, b.id); });
+        // One with another right above it is gone to along the left of their column: the lowest furthest out.
+        std::vector<double> down(ways.size());
+        for (size_t i = 0; i < ways.size(); ++i) {
+            const Box& box = boxes.at(ways[i].id);
+            std::vector<std::pair<double, size_t>> above;
+            const auto look = [&](size_t j) {
+                if (const Box& b = boxes.at(ways[j].id); b.y < box.y - 40) above.emplace_back(b.y, j);
+            };
+            for (size_t j = i; j-- > 0 && box.x - ways[j].x < 70;) look(j);
+            for (size_t j = i + 1; j < ways.size() && ways[j].x - box.x < 70; ++j) look(j);
+            down[i] = ways[i].x;
+            if (above.empty()) continue;
+            std::sort(above.begin(), above.end());
+            std::vector<std::tuple<int, int, size_t>> keys;
+            for (size_t j = 1; j < above.size(); ++j)
+                if (const auto& key = ways[above[j].second].key; std::find(keys.begin(), keys.end(), key) == keys.end()) keys.push_back(key);
+            const auto own = std::find(keys.begin(), keys.end(), ways[i].key) - keys.begin();
+            down[i] = box.x - box.halfWidth - kGutter - static_cast<double>(own) * kGutterPitch;
+            ways[i].side = true;
+        }
+        struct Group {
+            double least = 0, most = 0, slot = 0;
+            int lane = 0;
+            std::vector<size_t> ways;
+        };
+        std::map<std::tuple<int, int, size_t>, Group> byKey;
+        for (size_t i = 0; i < ways.size(); ++i) {
+            ways[i].x = down[i];
+            Group& g = byKey[ways[i].key];
+            g.least = g.ways.empty() ? down[i] : std::min(g.least, down[i]);
+            g.most = g.ways.empty() ? down[i] : std::max(g.most, down[i]);
+            g.ways.push_back(i);
+        }
+        std::vector<Group> groups;
+        for (auto& [key, g] : byKey) groups.push_back(std::move(g));
+        std::stable_sort(groups.begin(), groups.end(), [](const Group& a, const Group& b) { return std::pair(a.least, a.most) < std::pair(b.least, b.most); });
+        // Where each comes out: in the order of where they go, straight above it if there is room.
+        const size_t n = groups.size();
+        const double low = top.x - top.halfWidth + 10, high = top.x + top.halfWidth - 10;
+        const double pitch = n > 1 ? std::min(top.ports ? kSlotPitch : kGutterPitch, (high - low) / static_cast<double>(n - 1)) : 0;
+        for (size_t i = 0; i < n; ++i) {
+            Group& g = groups[i];
+            g.slot = std::clamp(g.ways.size() == 1 ? g.least : std::clamp(top.x, g.least, g.most), low + pitch * static_cast<double>(i),
+                                std::max(low + pitch * static_cast<double>(i), high - pitch * static_cast<double>(n - 1 - i)));
+            if (i) g.slot = std::max(g.slot, groups[i - 1].slot + pitch);
+        }
+        // How far down each goes across. Of two that would cross, the one that goes further is above, and none does.
+        int lanes = 0;
+        for (size_t i = 1; i < n; ++i)
+            if (groups[i].least < groups[i - 1].slot + kBeside) groups[i].lane = groups[i - 1].lane + 1;
+        for (size_t i = n - 1, lane = 0; i-- > 0;) {
+            lane = groups[i].most > groups[i + 1].slot - kBeside ? lane + 1 : 0;
+            groups[i].lane = std::max(groups[i].lane, static_cast<int>(lane));
+        }
+        double room = 1e9;
+        for (const Group& g : groups) lanes = std::max(lanes, g.lane + 1);
+        for (const Way& w : ways) room = std::min(room, boxes.at(w.id).y - boxes.at(w.id).up - top.y - top.under);
+        if (lanesOf) (*lanesOf)[id] = lanes;
+        const double first = std::min(kBeforeLanes, room / 3), between = std::min(kLanePitch, (room - first) / (lanes + 1));
+        for (const Group& g : groups) {
+            const double across = top.y + top.under + first + g.lane * between;
+            for (const size_t i : g.ways) {
+                const Way& w = ways[i];
+                const Box& to = boxes.at(w.id);
+                Route& r = routes[w.route];
+                const bool straight = std::abs(g.slot - w.x) < 0.5;
+                r.points = {{straight ? w.x : g.slot, top.y + top.down}};
+                if (!straight) r.points.insert(r.points.end(), {{g.slot, across}, {w.x, across}});
+                if (w.side) r.points.insert(r.points.end(), {{w.x, to.y}, {to.x - to.halfWidth, to.y}});
+                else r.points.push_back({w.x, to.y - to.up});
+                r.portAt = {g.slot, top.y + top.under + 8};
+                r.farPortAt = w.side ? Spot{to.x - to.halfWidth - 24, to.y - 9} : Spot{w.x, to.y - to.up - 9};
+                r.shared = g.ways.size() > 1;
+                if (r.link.from != id) {
+                    std::reverse(r.points.begin(), r.points.end());
+                    std::swap(r.portAt, r.farPortAt);
+                }
+            }
+        }
+    }
+    return routes;
+}
+
+std::vector<Route> Routes(const Map& map) {
+    const std::vector<Link> shown = map.Shown();
+    return RouteLinks(Boxes(map, shown), shown);
+}
+
 // --- Arranging
 
 void Place(Map& map, Arrange which) {
-    std::map<int, std::vector<int>> next;
-    for (const Link& l : map.Shown()) {
-        next[l.from].push_back(l.to);
-        next[l.to].push_back(l.from);
+    struct Next {
+        int id = 0, port = 0;  // the port here
+        std::pair<int, int> looks;
+    };
+    const std::vector<Link> shown = map.Shown();
+    std::map<int, Box> boxes = Boxes(map, shown);
+    std::map<int, std::vector<Next>> next;
+    for (const Link& l : shown) {
+        const std::pair<int, int> looks{static_cast<int>(l.medium), SpeedClass(l.speed)};
+        next[l.from].push_back({l.to, PortNumber(l.port), looks});
+        next[l.to].push_back({l.from, PortNumber(l.farPort), looks});
     }
+    // Along a switch by port; from other devices, those whose lines are drawn as one together.
+    for (auto& [id, to] : next)
+        std::stable_sort(to.begin(), to.end(), [&, byPort = boxes[id].ports > 0](const Next& a, const Next& b) {
+            return byPort ? std::pair(!a.port, a.port) < std::pair(!b.port, b.port) : a.looks < b.looks;
+        });
     // The devices in the order that trees are begun from: routers, then switches, then those with the most connections.
     std::vector<const Device*> order;
     for (const Device& d : map.devices)
@@ -769,16 +1075,18 @@ void Place(Map& map, Arrange which) {
         return na > nb;
     });
 
-    // Cells, a column and a row each. Breadth first, so that a device hangs from the nearest to the root; then, from
-    // the last back, how wide each one's branch is.
+    // Each device has a strip of the map to itself and all that hangs from it, so that no line has to cross into
+    // another's. Breadth first, so that it hangs from the nearest to the root; then, from the last back, how wide.
     struct Branch {
         std::vector<int> leaves, branches;
-        double width = 1;
-        int leafColumns = 0, leafRows = 0;
+        double width = 0, below = 0;  // with its strip, and what the strips of those below take
+        size_t rows = 0;
+        double column = 0;  // of the leaves
+        size_t level = 0;
     };
     std::map<int, Branch> tree;
-    std::map<int, std::pair<double, double>> cell;
-    double left = 0, deepest = 0;
+    std::map<int, size_t> row;  // of a leaf, in its column
+    double left = 0;
     std::vector<int> alone;
     for (const Device* root : order) {
         if (tree.count(root->id)) continue;
@@ -790,92 +1098,113 @@ void Place(Map& map, Arrange which) {
         std::map<int, std::vector<int>> children;
         tree[root->id];
         for (size_t i = 0; i < queue.size(); ++i)
-            for (const int to : next[queue[i]])
-                if (tree.emplace(to, Branch{}).second) {
-                    children[queue[i]].push_back(to);
-                    queue.push_back(to);
+            for (const Next& to : next[queue[i]])
+                if (tree.emplace(to.id, Branch{}).second) {
+                    tree[to.id].level = tree[queue[i]].level + 1;
+                    children[queue[i]].push_back(to.id);
+                    queue.push_back(to.id);
                 }
         for (size_t i = queue.size(); i-- > 0;) {
             Branch& b = tree[queue[i]];
-            double wide = 0;
             for (const int c : children[queue[i]]) {
-                if (children[c].empty()) b.leaves.push_back(c);
+                if (children[c].empty() && !boxes[c].ports) b.leaves.push_back(c);
                 else {
                     b.branches.push_back(c);
-                    wide += tree[c].width;
+                    b.below += tree[c].width;
                 }
             }
-            if (!b.leaves.empty()) {
-                const size_t columns = b.leaves.size() <= kWidestRow
-                                           ? b.leaves.size()
-                                           : std::max(kWidestRow, static_cast<size_t>(std::ceil(std::sqrt(b.leaves.size() * 2.0))));
-                b.leafColumns = static_cast<int>(columns);
-                b.leafRows = static_cast<int>((b.leaves.size() + columns - 1) / columns);
-                wide += b.leafColumns;
+            if (const size_t n = b.leaves.size()) {
+                b.rows = n <= kWidestRow ? 1 : static_cast<size_t>(std::ceil(std::sqrt(static_cast<double>(n))));
+                // With room for the lines that go down beside it.
+                b.column = kCellWidth + (b.rows > 1 ? kGutterPitch * static_cast<double>(b.rows) : 0);
+                b.below += b.column * static_cast<double>((n + b.rows - 1) / b.rows);
             }
-            b.width = std::max(1.0, wide);
+            b.width = std::max({kCellWidth, boxes[queue[i]].halfWidth * 2 + 20, b.below});
         }
-        // From the root down: each branch's left edge and row.
-        std::map<int, std::pair<double, double>> edge;
-        edge[root->id] = {left, 0};
+        std::map<int, double> edge{{root->id, left}};
         for (const int id : queue) {
             if (!edge.count(id)) continue;  // a leaf, placed with its parent
-            const auto [x, y] = edge[id];
             const Branch& b = tree[id];
-            cell[id] = {x + (b.width - 1) / 2, y};
-            double at = x;
+            boxes[id].x = edge[id] + b.width / 2;
+            double at = edge[id] + (b.width - b.below) / 2;
             for (const int c : b.branches) {
-                edge[c] = {at, y + 1};
+                edge[c] = at;
                 at += tree[c].width;
             }
-            for (size_t i = 0; i < b.leaves.size(); ++i)
-                cell[b.leaves[i]] = {at + static_cast<double>(i % static_cast<size_t>(b.leafColumns)),
-                                     y + 1 + static_cast<double>(i / static_cast<size_t>(b.leafColumns))};
-            deepest = std::max(deepest, y + 1 + b.leafRows);
+            for (size_t i = 0; i < b.leaves.size(); ++i) {
+                const size_t column = i / b.rows, inColumn = std::min(b.rows, b.leaves.size() - column * b.rows);
+                row[b.leaves[i]] = inColumn - 1 - i % b.rows;  // the first at the bottom, as its line is furthest left
+                boxes[b.leaves[i]].x = at + b.column * static_cast<double>(column + 1) - kCellWidth / 2;
+            }
         }
-        left += tree[root->id].width + 0.5;
+        left += tree[root->id].width + kCellWidth / 2;
+    }
+    // Then how far apart the levels are, for the lines between them: far apart first, to see how many go across.
+    std::vector<double> up, under;
+    for (const auto& [id, b] : tree) {
+        Box& box = boxes[id];
+        box.y = static_cast<double>(b.level) * 1e6 + static_cast<double>(row[id]) * kCellHeight;
+        if (up.size() <= b.level) {
+            up.resize(b.level + 1);
+            under.resize(b.level + 1);
+        }
+        up[b.level] = std::max(up[b.level], box.up);
+        under[b.level] = std::max(under[b.level], box.under);
+    }
+    std::vector<int> lanes(up.size());
+    std::map<int, int> lanesOf;
+    RouteLinks(boxes, shown, &lanesOf);
+    for (const auto& [id, n] : lanesOf) lanes[tree[id].level] = std::max(lanes[tree[id].level], n);
+    std::vector<double> level(up.size());
+    for (size_t i = 1; i < level.size(); ++i)
+        level[i] = level[i - 1] + std::max(kCellHeight, under[i - 1] + kBeforeLanes + lanes[i - 1] * kLanePitch + 14 + up[i]);
+    double deepest = -kCellHeight * 1.5;
+    for (const auto& [id, b] : tree) {
+        boxes[id].y = level[b.level] + static_cast<double>(row[id]) * kCellHeight;
+        deepest = std::max(deepest, boxes[id].y);
     }
     // Those connected to nothing, in rows underneath.
-    const size_t columns = std::max<size_t>(8, static_cast<size_t>(std::ceil(std::sqrt(alone.size() * 2.0))));
-    const double top = left > 0 ? deepest + 0.5 : 0;
-    for (size_t i = 0; i < alone.size(); ++i)
-        cell[alone[i]] = {static_cast<double>(i % columns), top + static_cast<double>(i / columns)};
+    const size_t columns = std::max<size_t>(8, static_cast<size_t>(std::ceil(std::sqrt(static_cast<double>(alone.size()) * 2.0))));
+    double along = 0;
+    for (size_t i = 0; i < alone.size(); ++i) {
+        if (i % columns == 0) along = 0;
+        Box& box = boxes[alone[i]];
+        const double width = std::max(kCellWidth, box.halfWidth * 2 + 20);
+        box.x = along + width / 2;
+        box.y = deepest + kCellHeight * (1.5 + static_cast<double>(i / columns));
+        along += width;
+    }
 
     if (which == Arrange::All)
         for (Device& d : map.devices) d.placed = false;
     const auto moves = [&](const Device& d) { return !d.hidden && (which == Arrange::Missing ? !d.positioned : !d.placed); };
-    // The cells taken by what stays where it is. A device stands across up to four of them.
+    // What is taken by what stays where it is, in small squares: the gap left around each is wider than one.
     std::set<std::pair<int, int>> taken;
-    const auto cells = [](double x, double y) {
-        const double cx = x / kCellWidth, cy = y / kCellHeight;
-        std::vector<std::pair<int, int>> out;
-        for (const double a : {std::floor(cx + 0.2), std::ceil(cx - 0.2)})
-            for (const double b : {std::floor(cy + 0.2), std::ceil(cy - 0.2)}) out.emplace_back(static_cast<int>(a), static_cast<int>(b));
-        return out;
-    };
-    const auto take = [&](double x, double y) {
-        for (const auto& c : cells(x, y)) taken.insert(c);
-    };
-    const auto isFree = [&](double x, double y) {
-        for (const auto& c : cells(x, y))
-            if (taken.count(c)) return false;
+    const auto squares = [&](int id, double x, double y, const auto& each) {
+        constexpr double size = 25;
+        const double wide = std::max(kCellWidth / 2, boxes[id].halfWidth) - 13, high = kCellHeight / 2 - 13;
+        for (int a = static_cast<int>(std::floor((x - wide) / size)); a <= static_cast<int>(std::floor((x + wide) / size)); ++a)
+            for (int b = static_cast<int>(std::floor((y - high) / size)); b <= static_cast<int>(std::floor((y + high) / size)); ++b)
+                if (!each(std::pair(a, b))) return false;
         return true;
     };
+    const auto take = [&](const Device& d) { squares(d.id, d.x, d.y, [&](const auto& s) { return taken.insert(s), true; }); };
+    const auto isFree = [&](int id, double x, double y) { return squares(id, x, y, [&](const auto& s) { return !taken.count(s); }); };
     for (const Device& d : map.devices)
-        if (!d.hidden && !moves(d)) take(d.x, d.y);
+        if (!d.hidden && !moves(d)) take(d);
     const bool obstacles = !taken.empty();
     for (Device& d : map.devices) {
         if (!moves(d)) continue;
-        double x = cell[d.id].first * kCellWidth, y = cell[d.id].second * kCellHeight;
+        const Box& own = boxes[d.id];
+        double x = own.x, y = own.y;
         // Next to one placed by hand rather than on it: outward from its own place, a ring of cells at a time.
-        for (int ring = 1; obstacles && !isFree(x, y) && ring < 80; ++ring)
+        for (int ring = 1; obstacles && !isFree(d.id, x, y) && ring < 80; ++ring)
             for (int step = 0; step < ring * 8; ++step) {
-                const int side = step / (ring * 2), along = step % (ring * 2) - ring;
-                const int dx = side == 0 ? along : side == 1 ? ring : side == 2 ? -along : -ring;
-                const int dy = side == 0 ? ring : side == 1 ? -along : side == 2 ? -ring : along;
-                const double tx = cell[d.id].first * kCellWidth + dx * kCellWidth;
-                const double ty = cell[d.id].second * kCellHeight + dy * kCellHeight;
-                if (isFree(tx, ty)) {
+                const int side = step / (ring * 2), beside = step % (ring * 2) - ring;
+                const int dx = side == 0 ? beside : side == 1 ? ring : side == 2 ? -beside : -ring;
+                const int dy = side == 0 ? ring : side == 1 ? -beside : side == 2 ? -ring : beside;
+                const double tx = own.x + dx * kCellWidth, ty = own.y + dy * kCellHeight;
+                if (isFree(d.id, tx, ty)) {
                     x = tx;
                     y = ty;
                     break;
@@ -884,7 +1213,7 @@ void Place(Map& map, Arrange which) {
         d.x = std::clamp(x, -kFarthest, kFarthest);
         d.y = std::clamp(y, -kFarthest, kFarthest);
         d.positioned = true;
-        if (obstacles) take(d.x, d.y);
+        if (obstacles) take(d);
     }
 }
 

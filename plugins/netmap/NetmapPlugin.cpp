@@ -301,14 +301,16 @@ void Finish() {
         SetStatus("Stopped. The map is as it was.");
         return;
     }
+    std::vector<Applied> applied;
     for (const Report& r : results.reports) {
         // One taken away while it was being asked.
         if (r.self && (!g_app.map.Find(r.self) || !g_app.map.Find(r.self)->snmp)) continue;
         if (!r.self && std::none_of(g_app.controllers.begin(), g_app.controllers.end(),
                                     [&](const Controller& c) { return "controller:" + c.name == r.source; }))
             continue;
-        Apply(g_app.map, r, results.addresses, g_app.showClients);
+        applied.push_back({&r, Apply(g_app.map, r, results.addresses, g_app.showClients)});
     }
+    FollowUplinks(g_app.map, applied);
     for (const Report& r : results.reports)
         if (const Device* d = g_app.map.Find(r.self); d && d->snmp) ApplyPorts(g_app.map, r);
     for (const Report& r : results.reports)
