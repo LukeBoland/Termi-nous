@@ -36,8 +36,8 @@ void HostClockWindow::MakeFont(float scale) {
     fontScale_ = scale;
 }
 
-void HostClockWindow::Show(HWND parent, const RECT& content, const std::string& tz, bool production, const UiPalette& ui,
-                           float scale) {
+void HostClockWindow::Show(HWND parent, HWND over, const RECT& content, const std::string& tz, bool production,
+                           const UiPalette& ui, float scale) {
     static bool registered = false;
     if (!registered) {
         WNDCLASSW wc{};
@@ -57,7 +57,10 @@ void HostClockWindow::Show(HWND parent, const RECT& content, const std::string& 
                                 GetModuleHandleW(nullptr), this);
         if (!hwnd_) return;
         SetTimer(hwnd_, kTickTimer, kTickMs, nullptr);
+        box_ = {};
     }
+    const std::wstring before = text_;
+    bool redraw = production != production_ || scale != scale_ || !(ui == ui_);
     parent_ = parent;
     tz_ = tz;
     production_ = production;
@@ -93,9 +96,12 @@ void HostClockWindow::Show(HWND parent, const RECT& content, const std::string& 
         const int w = r.right - r.left, h = r.bottom - r.top, round = static_cast<int>(16.0f * scale_);
         SetWindowRgn(hwnd_, CreateRoundRectRgn(0, 0, w + 1, h + 1, round, round), FALSE);
     }
-    // At the top of the parent's children: above the window it is shown over.
-    SetWindowPos(hwnd_, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
-    InvalidateRect(hwnd_, nullptr, TRUE);
+    bool under = false;
+    for (HWND w = GetWindow(hwnd_, GW_HWNDPREV); w && !under; w = GetWindow(w, GW_HWNDPREV)) under = w == over;
+    if (moved || under)
+        SetWindowPos(hwnd_, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
+    redraw = redraw || moved || text_ != before;
+    if (redraw) InvalidateRect(hwnd_, nullptr, TRUE);
     Tick();
 }
 

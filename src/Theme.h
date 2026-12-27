@@ -33,6 +33,8 @@ std::vector<Json> ParseSchemeFile(const std::string& text, const std::string& fa
 // Consistent UI chrome colours for dark, light, and highContrast themes across the tab bar, section menus, pane
 // headers, split dividers, overlays (command palette, launcher, search, history, icon packs) and status banners.
 struct UiPalette {
+    bool operator==(const UiPalette&) const = default;
+
     bool isLight = false;
     bool isHighContrast = false;
 

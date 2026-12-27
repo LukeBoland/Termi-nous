@@ -75,8 +75,9 @@ void AppWindow::EmbeddedWindowsChanged() {
 namespace {
 
 constexpr LONG_PTR kFrameStyles = WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
-constexpr LONG_PTR kFrameExStyles =
-    WS_EX_APPWINDOW | WS_EX_WINDOWEDGE | WS_EX_DLGMODALFRAME | WS_EX_CLIENTEDGE | WS_EX_TOPMOST;
+// Not WS_EX_TOPMOST, which a window owned by the panel has: SetWindowLongPtr can't take it away, so the window would look
+// changed, and be placed again (flickering), every time.
+constexpr LONG_PTR kFrameExStyles = WS_EX_APPWINDOW | WS_EX_WINDOWEDGE | WS_EX_DLGMODALFRAME | WS_EX_CLIENTEDGE;
 
 // A child without a frame of its own, clipped to the terminal's window and moved with it. False if it already was.
 bool MakeFramelessChild(HWND window) {
@@ -227,7 +228,7 @@ void AppWindow::LayoutEmbedded() {
         if (!tz.empty()) {
             auto& clock = embeddedClocks_[pane->id()];
             if (!clock) clock = std::make_unique<HostClockWindow>();
-            clock->Show(hwnd_, r, tz, pane->profile().production, UiPaletteFor(settings_.theme), renderer_.dpiScale());
+            clock->Show(hwnd_, window, r, tz, pane->profile().production, UiPaletteFor(settings_.theme), renderer_.dpiScale());
         }
         // The terminal behind it can't use the keyboard, so the window in front gets it.
         if (pane == ActivePane() && GetForegroundWindow() == hwnd_ && GetFocus() == hwnd_) SetFocus(window);

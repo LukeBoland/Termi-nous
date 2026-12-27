@@ -7,8 +7,8 @@
 #       scottyhardy/docker-remote-desktop:latest
 #   docker stop tn-popout-vnc tn-popout-rdp       (afterwards)
 #
-# For each: the connection ends at the server, the window goes, Termi-nous goes on with the tab still there, and the
-# host can be opened again. With "rdp", nobody signs in: it stays at xrdp's own sign-in screen. With "signed-in", the
+# For each: in its pane, the screen is left where it is, under the host's clock; popped out and closed, the connection
+# ends at the server, the window goes, Termi-nous goes on with the tab still there, and the host can be opened again. With "rdp", nobody signs in: it stays at xrdp's own sign-in screen. With "signed-in", the
 # container's "ubuntu" user gets a random password for the run, saved in Windows Credential Manager under a throw-away
 # name (deleted afterwards), and the remote session has to go on after the window closes, and be the same one when the
 # host is opened again.
@@ -23,11 +23,13 @@ import time
 from live_dialogs import children, class_of, click_button, dialogs_of, wait_until
 from live_harness import CTRL, DEFAULT_EXE, SHIFT, Live, pane, user32
 from live_editors_test import CREDENTIAL, advapi32, palette
+from live_embedded_still_test import check_clock_above, check_still
 
 HOSTS = {
-    'vnc': ('vncHosts', 'TermiNousVncSession', 'tn-popout-vnc', 5900, {'name': 'popout vnc', 'host': '127.0.0.1', 'port': 35901}),
+    'vnc': ('vncHosts', 'TermiNousVncSession', 'tn-popout-vnc', 5900, {'name': 'popout vnc', 'host': '127.0.0.1', 'port': 35901,
+                                                                              'timezone': 'Asia/Tokyo'}),
     'rdp': ('rdpHosts', 'TermiNousRdpSession', 'tn-popout-rdp', 3389,
-            {'name': 'popout rdp', 'host': '127.0.0.1', 'port': 33891, 'user': 'ubuntu', 'nla': False}),
+            {'name': 'popout rdp', 'host': '127.0.0.1', 'port': 33891, 'user': 'ubuntu', 'nla': False, 'timezone': 'Asia/Tokyo'}),
 }
 TARGET = 'TermiNousLivePopout-' + secrets.token_hex(4)
 HOSTS['signed-in'] = HOSTS['rdp'][:4] + (dict(HOSTS['rdp'][4], passwordFrom='cred:' + TARGET),)
@@ -91,6 +93,9 @@ def run(kind):
             window = connect(' connects' + (' again' if again else ''))
             if not window:
                 return t.failures
+            if not again:
+                check_still(t, window, 'its screen')
+                check_clock_above(t, window, 'it')
             palette(t, 'Pop Out or Put Back')
             if not t.check(wait_until(lambda: not user32.IsChild(t.hwnd, window), 5.0), 'and is popped out'):
                 return t.failures

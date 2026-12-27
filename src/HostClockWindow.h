@@ -20,10 +20,10 @@ public:
     HostClockWindow& operator=(const HostClockWindow&) = delete;
     ~HostClockWindow();
 
-    // Shows `tz`'s time at the top right of `content` (`parent`'s client pixels), at the top of the parent's children
-    // (so above the window shown there, when called after that one is placed). `scale` is the parent's DPI scale.
-    // Hidden if it doesn't fit there.
-    void Show(HWND parent, const RECT& content, const std::string& tz, bool production, const UiPalette& ui, float scale);
+    // Shows `tz`'s time at the top right of `content` (`parent`'s client pixels), above `over`, the parent's child shown
+    // there. `scale` is the parent's DPI scale. Hidden if it doesn't fit there. Called many times a second: it only moves,
+    // raises or redraws what has changed.
+    void Show(HWND parent, HWND over, const RECT& content, const std::string& tz, bool production, const UiPalette& ui, float scale);
     void Hide();
 
     HWND hwnd() const { return hwnd_; }
