@@ -9,12 +9,14 @@
 #               nothing; no secret is in settings.json or the error log
 #   windows     devices added, edited, removed, hidden and arranged; a controller and an SNMP sign-in typed in; asking all
 #               hosts; a port opened in FTP's window
+#   copy_ip     Copy IP in the menu of a host known by address, by name, by a name that isn't found, and of a device without
+#               an address; the clipboard is put back
 #   version_2c  the same agent by community, one it doesn't know, and nobody there
 #
 # Mouse and keys are posted to the map, not typed. The saved passwords it needs are made-up entries of Credential
 # Manager, for this sign-in only and deleted afterwards.
 #
-#   python tests\live_netmap_test.py [by_hand|refreshing|windows|version_2c]
+#   python tests\live_netmap_test.py [by_hand|copy_ip|refreshing|windows|version_2c]
 import ctypes
 import hashlib
 import hmac
@@ -40,7 +42,7 @@ except ImportError:
 
 from live_dialogs import children, class_of, click_button, dismiss_box, message_boxes, shot_window, text_of, wait_until
 from live_editors_test import CREDENTIAL, advapi32, click, closed, fill, palette, refused, saved, window
-from live_harness import CTRL, ERROR_LOG, SHIFT, Live, pane, user32
+from live_harness import CTRL, ERROR_LOG, SHIFT, Live, get_clipboard, pane, set_clipboard, user32
 from live_help_test import helped
 from live_inspector_more_test import menu_window
 from live_scanner_test import HOSTS as FOUND, RANGE, STATUS as SCAN_STATUS, Plain, listview_rows, say_no
@@ -649,6 +651,35 @@ def by_hand():
     return failures + t.failures
 
 
+def copy_ip():
+    before = get_clipboard()
+    if before is None and user32.CountClipboardFormats():
+        print('NOT CHECKED: the clipboard has something other than text, which could not be put back')
+        return 0
+    hosts = [{'name': 'nas', 'host': '127.0.0.1'}, {'name': 'by name', 'host': 'localhost'}, {'name': 'lost', 'host': 'nowhere.invalid'},
+             {'name': 'six', 'host': '::1'}]
+    network = {'devices': [{'id': 1, 'name': 'bare', 'x': 0, 'y': 0, 'byHand': True}]}
+    try:
+        with Live(tabs=[pane('Network Map')], start_wait=5, settings={'hostLookup': hosts, 'networkMap': network, 'disabledPlugins': []}) as t:
+            canvas = canvas_of(t)
+            if not t.check(bool(canvas), 'the map is there'):
+                return t.failures
+            for name, copied, says in (('nas', '127.0.0.1', 'Copied 127.0.0.1'), ('by name', '127.0.0.1', 'Copied 127.0.0.1'), ('six', '::1', 'Copied ::1'),
+                                       ('lost', 'untouched', 'No IP address was found for nowhere.invalid')):
+                set_clipboard('untouched')
+                t.check(select(canvas, name), name + ' is selected', text_of(canvas))
+                shown = menu(canvas, ['Copy IP'], shot=lambda _: t.shot('netmap-copy-ip') if name == 'nas' else None)
+                t.check('Copy IP' in shown, 'its menu has Copy IP', repr(list(shown)))
+                t.check(wait_until(lambda: status(canvas).startswith(says), 6.0), 'the status line says what was done', status(canvas))
+                t.check(get_clipboard() == copied, 'the clipboard has ' + copied, repr(get_clipboard()))
+            t.check(select(canvas, 'bare'), 'the device without an address is selected', text_of(canvas))
+            shown = menu(canvas, [])
+            t.check('Copy IP (not known)' in shown, 'its menu says that its address is not known', repr(list(shown)))
+        return t.failures
+    finally:
+        print('clipboard put back: %s' % set_clipboard(before))
+
+
 def certificate_box(t, canvas, name, controllers):
     boxes = wait_until(lambda: message_boxes(t.proc.pid, 'Network Map: Certificate Not Trusted'), 15.0) or []
     if not t.check(len(boxes) == 1 and boxes[0][1].startswith(name) and 'SHA-256' in boxes[0][1], "%s's certificate is asked about" % name, repr(boxes)):
@@ -1050,7 +1081,7 @@ def main():
             raise SystemExit('CredWrite failed (%d)' % ctypes.get_last_error())
     try:
         failures = 0
-        for part in (by_hand, closing, stripes, refreshing, windows, version_2c):
+        for part in (by_hand, copy_ip, closing, stripes, refreshing, windows, version_2c):
             if len(sys.argv) < 2 or part.__name__ in sys.argv[1:]:
                 print('--- ' + part.__name__, flush=True)
                 failures += part()

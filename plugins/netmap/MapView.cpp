@@ -837,6 +837,7 @@ struct MapView::State {
             });
             menu.Line();
         }
+        menu.Add(d.host.empty() ? "Copy IP (not known)" : "Copy IP", [id] { CopyAddress(id); }, d.host.empty() ? MF_GRAYED : 0u);
         const TnHostApi* api = plugin::Host();
         if (char why[256]; !d.host.empty() && api->InvokePluginAction(api->host, "scanner", "available", "", why, sizeof(why))) {
             menu.Add("Port Scan...", [name = d.Name(), host = d.host] {
@@ -846,8 +847,8 @@ struct MapView::State {
                 LogError("Scanning the ports of " + name + " from the network map", error);
                 SetStatus(name + " couldn't be scanned. " + error);
             });
-            menu.Line();
         }
+        menu.Line();
         const HMENU kinds = menu.Sub("Kind");
         for (const KindName& k : Kinds())
             menu.Add(k.label, [id, kind = k.kind] {

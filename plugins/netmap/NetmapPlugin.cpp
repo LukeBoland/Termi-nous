@@ -122,6 +122,32 @@ struct Results {
     size_t asked = 0;
 };
 
+// The IPv4 address of a name, or nothing. With a time limit, in tenths of a second, and an end when stopped: a name server
+// that doesn't answer takes long.
+std::string LookUpAddress(const std::string& name, int tenths, const std::atomic<bool>& stop) {
+    ADDRINFOEXW hints{}, *found = nullptr;
+    hints.ai_family = AF_INET;
+    OVERLAPPED overlapped{};
+    overlapped.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!overlapped.hEvent) return {};
+    HANDLE cancel = nullptr;
+    INT result = GetAddrInfoExW(Utf8ToWide(name).c_str(), nullptr, NS_ALL, nullptr, &hints, &found, nullptr, &overlapped, nullptr, &cancel);
+    if (result == WSA_IO_PENDING) {
+        for (int i = 0; i < tenths && !stop && WaitForSingleObject(overlapped.hEvent, 100) == WAIT_TIMEOUT; ++i) {}
+        if (WaitForSingleObject(overlapped.hEvent, 0) == WAIT_TIMEOUT) GetAddrInfoExCancel(&cancel);
+        WaitForSingleObject(overlapped.hEvent, INFINITE);
+        result = GetAddrInfoExOverlappedResult(&overlapped);
+    }
+    CloseHandle(overlapped.hEvent);
+    std::string address;
+    wchar_t text[INET_ADDRSTRLEN] = {};
+    if (result == NO_ERROR && found && found->ai_addr && found->ai_family == AF_INET &&
+        InetNtopW(AF_INET, &reinterpret_cast<const sockaddr_in*>(found->ai_addr)->sin_addr, text, INET_ADDRSTRLEN))
+        address = WideToUtf8(text);
+    if (found) FreeAddrInfoExW(found);
+    return address;
+}
+
 struct Refresh {
     struct Host {
         int id = 0;
@@ -179,28 +205,10 @@ struct Refresh {
     }
 
     void LookUp(const std::string& name) {
-        // With a time limit, and an end when stopped: a name server that doesn't answer takes long.
-        ADDRINFOEXW hints{}, *found = nullptr;
-        hints.ai_family = AF_INET;
-        OVERLAPPED overlapped{};
-        overlapped.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        if (!overlapped.hEvent) return;
-        HANDLE cancel = nullptr;
-        INT result = GetAddrInfoExW(Utf8ToWide(name).c_str(), nullptr, NS_ALL, nullptr, &hints, &found, nullptr, &overlapped, nullptr, &cancel);
-        if (result == WSA_IO_PENDING) {
-            for (int i = 0; i < 40 && !stop && WaitForSingleObject(overlapped.hEvent, 100) == WAIT_TIMEOUT; ++i) {}
-            if (WaitForSingleObject(overlapped.hEvent, 0) == WAIT_TIMEOUT) GetAddrInfoExCancel(&cancel);
-            WaitForSingleObject(overlapped.hEvent, INFINITE);
-            result = GetAddrInfoExOverlappedResult(&overlapped);
-        }
-        CloseHandle(overlapped.hEvent);
-        wchar_t text[INET_ADDRSTRLEN] = {};
-        if (result == NO_ERROR && found && found->ai_addr && found->ai_family == AF_INET &&
-            InetNtopW(AF_INET, &reinterpret_cast<const sockaddr_in*>(found->ai_addr)->sin_addr, text, INET_ADDRSTRLEN)) {
-            std::lock_guard<std::mutex> hold(lock);
-            results.addresses[name] = WideToUtf8(text);
-        }
-        if (found) FreeAddrInfoExW(found);
+        std::string address = LookUpAddress(name, 40, stop);
+        if (address.empty()) return;
+        std::lock_guard<std::mutex> hold(lock);
+        results.addresses[name] = std::move(address);
     }
 
     void AskHost(const Host& h) {
@@ -285,6 +293,23 @@ std::unique_ptr<Refresh> g_refresh;
 bool IsAddress(const std::string& text) {
     in_addr address{};
     return InetPtonW(AF_INET, Utf8ToWide(text).c_str(), &address) == 1;
+}
+
+bool SetClipboardText(const std::wstring& text) {
+    if (!OpenClipboard(plugin::MainWindow())) return false;
+    EmptyClipboard();
+    const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    bool done = false;
+    if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+        if (void* p = GlobalLock(mem)) {
+            memcpy(p, text.c_str(), bytes);
+            GlobalUnlock(mem);
+            done = SetClipboardData(CF_UNICODETEXT, mem) != nullptr;
+        }
+        if (!done) GlobalFree(mem);
+    }
+    CloseClipboard();
+    return done;
 }
 
 std::string Count(size_t n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
@@ -539,6 +564,25 @@ void LookForPorts(const Device& device) {
     g_scanned = device.id;
     g_scannedHost = device.host;
     g_scanner->Start({target}, ports, known);
+}
+
+void CopyAddress(int id) {
+    const Device* d = g_app.map.Find(id);
+    if (!d || d->host.empty()) return;
+    const std::string device = d->Name();
+    std::string address = d->host;
+    in6_addr six{};
+    if (!IsAddress(address) && InetPtonW(AF_INET6, Utf8ToWide(address).c_str(), &six) != 1) {
+        const HCURSOR before = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+        WSADATA data{};
+        const bool sockets = WSAStartup(MAKEWORD(2, 2), &data) == 0;
+        address = LookUpAddress(address, 20, false);
+        if (sockets) WSACleanup();
+        SetCursor(before);
+        if (address.empty()) return SetStatus("No IP address was found for " + d->host + ", so nothing was copied.");
+    }
+    SetStatus(SetClipboardText(Utf8ToWide(address)) ? "Copied " + address + ", the IP address of " + device + "."
+                                                    : "The IP address couldn't be copied: another program is using the clipboard. Try again.");
 }
 
 void OpenPort(int id, const scan::Choice& choice) {

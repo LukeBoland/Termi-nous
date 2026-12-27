@@ -50,6 +50,8 @@ const std::vector<scan::OpenPort>* KnownPorts(const Device& device);
 void LookForPorts(const Device& device);
 bool LookingForPorts();
 const std::vector<scan::Service>& Services();
+// Puts a device's IP address on the clipboard, looking it up first (up to 2 seconds) if only its name is known.
+void CopyAddress(int device);
 // Opens a port of a device in the tab or window of the plugin it is for.
 void OpenPort(int device, const scan::Choice& choice);
 

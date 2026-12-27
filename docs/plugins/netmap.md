@@ -115,7 +115,9 @@ A device's menu first looks for its open ports, with the [Network Scanner](scann
 
 Choosing one saves the host for that plugin in the host lookup list, if it isn't there yet, and opens it: SSH, Telnet, Remote Desktop, VNC, RCON and Web Consoles in a tab, FTP in its window. User names and passwords are then set in the plugin's own window, such as *SSH Hosts*.
 
-*Port Scan...*, further down the menu, scans that one device in the [Network Scanner](scanner.md)'s window, for the ports set there. It is only there while that plugin is on.
+*Copy IP*, below the ports, puts the device's IP address on the clipboard. The name of a host known by name is looked up then, for at most 2 seconds. It is greyed out for a device without an address.
+
+*Port Scan...*, below that, scans that one device in the [Network Scanner](scanner.md)'s window, for the ports set there. It is only there while that plugin is on.
 
 ## Settings
 

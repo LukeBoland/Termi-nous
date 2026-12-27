@@ -24,6 +24,7 @@ How to use each part of the Network Map plugin, what to type in its windows, and
 | Set a connection's type, speed or ports | Double-click the line. Or right-click a device, *Edit connection to*. See [Connections](#connections). |
 | Put the legend in another corner | Right-click it, or an empty part of the map, *Legend*. |
 | Open a port of a device | Right-click it. Its open ports are looked for, then listed with the tab each opens in. *Open with* has the others. |
+| Copy a device's IP address | Right-click it, *Copy IP*. For a host known by name, the address that name has now is copied. |
 | Add a device that isn't a host | *Add Device...*, such as for a switch without an address. |
 | Change a device | Double-click it, or press `F2`. |
 | Take a device off | Right-click it, *Hide* or *Remove from the map*, or press `Delete`. |
