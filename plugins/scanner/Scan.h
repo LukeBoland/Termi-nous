@@ -100,6 +100,21 @@ struct Found {
     bool operator==(const Found&) const = default;
 };
 
+// An open port that isn't saved as a host for any plugin, and that the user hasn't been asked about.
+struct NewPort {
+    std::string host;  // its computer, as it would be saved
+    std::string name;
+    OpenPort port;
+    std::string plugin;  // the one to open it with: the likeliest to begin with, empty for none
+    bool https = false;  // for webconsoles
+    bool operator==(const NewPort&) const = default;
+};
+// `saved`: the addresses, in lower case, and ports of the plugins' hosts. `asked`: "scannedPorts" in settings.json, the
+// ports asked about before under each computer: {"192.168.1.5": [22, 80]}.
+std::vector<NewPort> NewPorts(const std::vector<Found>& found, const std::vector<Service>& services,
+                              const std::set<std::pair<std::string, int>>& saved, const Json& asked);
+Json WithAsked(const Json& asked, const std::vector<NewPort>& ports);
+
 // One scan at a time, on threads of its own. The functions are for one thread, such as the window's.
 class Scanner {
 public:

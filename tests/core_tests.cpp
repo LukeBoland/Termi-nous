@@ -8474,8 +8474,9 @@ void TestHelpFiles() {
     const SshSettings ssh = LoadSshSettings(read("ssh", "hosts"), read("ssh", "tunnels"), &warnings);
     CHECK(ssh.hosts.size() == 1 && ssh.tunnels.size() == 1);
     CHECK(scan::LoadServices(HelpExample("scanner")["portServices"], &warnings).size() == 4 && warnings.empty());
-    CHECK(LoadSshSettings(HostsFor(HelpExample("scanner", 1), "ssh"), Json(), &warnings).hosts.at(0).user == "me");
-    CHECK(wc::LoadWebConsoles(HostsFor(HelpExample("scanner", 1), "webconsoles"), &warnings).at(0).url == "https://192.168.1.20:5001/");
+    CHECK(HelpExample("scanner", 1)["scannedPorts"]["192.168.1.20"].size() == 3);
+    CHECK(LoadSshSettings(HostsFor(HelpExample("scanner", 2), "ssh"), Json(), &warnings).hosts.at(0).user == "me");
+    CHECK(wc::LoadWebConsoles(HostsFor(HelpExample("scanner", 2), "webconsoles"), &warnings).at(0).url == "https://192.168.1.20:5001/");
     const auto cloud = cloud::ParseCloudSettings(read("cloud", "cloud"));
     CHECK(cloud.scopes.size() == 1 && cloud.hosts.size() == 1);
     CHECK(dosbox::ParseGames(read("dosbox", "dosbox")["games"], &warnings).size() == 2);
@@ -9354,6 +9355,27 @@ static void TestScannerInput() {
           url(9000) == "http://10.0.0.5:9000/");
     CHECK(HostEntry({"webconsoles", 9443, "", true}, "10.0.0.5", "")["url"].asString() == "https://10.0.0.5:9443/");
     CHECK(HostEntry({"ssh", 22, ""}, "10.0.0.5", "")["name"].asString() == "10.0.0.5");
+
+    // New ports: not those saved for a plugin, by address or name, nor those asked about before.
+    Json rdp, web;
+    CHECK(Json::Parse(R"([{"name": "pc", "host": "10.0.0.5"}, {"host": ""}])", rdp) && Json::Parse(R"([{"url": "https://NAS.lan:9443/"}])", web));
+    std::set<std::pair<std::string, int>> saved = HostPlaces("rdp", rdp);
+    CHECK(saved.size() == 1 && saved.count({"10.0.0.5", 3389}) && HostPlaces("cloud", rdp).empty() && HostPlaces("x", rdp).empty());
+    saved.merge(HostPlaces("webconsoles", web));
+    const std::vector<Found> found = {{0x0A000005, "", "", {{22}, {3389}, {3306}, {9000, Web::Https}}},
+                                      {0x0A000006, "", "nas.lan", {{443}, {9443, Web::Https}}},
+                                      {0x0A000007, "Box", "Box", {{7000, Web::No}}}};
+    const std::vector<NewPort> fresh = NewPorts(found, usual, saved, Json());
+    CHECK(fresh.size() == 5 && fresh[0].host == "10.0.0.5" && fresh[0].plugin == "ssh" && fresh[1].port.port == 3306 && fresh[1].plugin.empty());
+    CHECK(fresh[2].plugin == "webconsoles" && fresh[2].https && fresh[3].name == "nas.lan" && fresh[3].https && fresh[4].host == "Box" && fresh[4].plugin.empty());
+    Json asked = WithAsked(Json(), {fresh[0], fresh[4]});
+    CHECK(asked.Dump(0) == WithAsked(asked, {fresh[4]}).Dump(0) && NewPorts(found, usual, saved, asked).size() == 3);
+    asked = WithAsked(asked, fresh);
+    CHECK(NewPorts(found, usual, saved, asked).empty() && asked["10.0.0.5"].size() == 3 && asked["box"].size() == 1);
+    for (const char* bad : {"[]", "7", R"({"10.0.0.5": 22, "box": ["7000", null, {}]})"}) {
+        Json odd;
+        CHECK(Json::Parse(bad, odd) && NewPorts(found, usual, saved, odd).size() == 5 && NewPorts(found, usual, saved, WithAsked(odd, fresh)).empty());
+    }
 
     // One computer, typed to be added by hand.
     Target one;

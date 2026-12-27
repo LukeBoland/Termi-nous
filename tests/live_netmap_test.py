@@ -43,7 +43,7 @@ from live_editors_test import CREDENTIAL, advapi32, click, closed, fill, palette
 from live_harness import CTRL, ERROR_LOG, SHIFT, Live, pane, user32
 from live_help_test import helped
 from live_inspector_more_test import menu_window
-from live_scanner_test import HOSTS as FOUND, RANGE, STATUS as SCAN_STATUS, Plain, listview_rows
+from live_scanner_test import HOSTS as FOUND, RANGE, STATUS as SCAN_STATUS, Plain, listview_rows, say_no
 from live_web_consoles_test import Server, make_certificate
 
 WM_KEYDOWN, WM_CONTEXTMENU, WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP = 0x100, 0x7B, 0x200, 0x201, 0x202
@@ -599,13 +599,15 @@ def by_hand():
         # Port Scan... scans that one computer in the Network Scanner.
         t.check(select(canvas, 'nas'), 'the nas is selected for a port scan', text_of(canvas))
         menu(canvas, ['Port Scan...'])
-        scanner = window('Network Scanner')
+        # Not the box about new ports, which has the same title and may be up already.
+        scanner = wait_until(lambda: next((b[0] for b in message_boxes(t.proc.pid, 'Network Scanner') if user32.GetDlgItem(b[0], FOUND)), None), 8.0)
         if t.check(bool(scanner), 'Port Scan... opens the Network Scanner'):
             said = lambda: text_of(user32.GetDlgItem(scanner, SCAN_STATUS))
             t.check(wait_until(lambda: said().startswith('Finished:'), 30.0), 'which scans', said())
             rows = listview_rows(user32.GetDlgItem(scanner, FOUND), t.proc.pid, 3)
             t.check(len(rows) == 1 and '127.0.0.1' in rows[0][0] and str(telnet.port) in rows[0][2], 'that one computer', repr(rows))
             t.shot('netmap-port-scan', whole_monitor=True)
+            say_no(t, scanner)
             user32.PostMessageW(scanner, 0x0010, 0, 0)  # WM_CLOSE
             t.check(closed(scanner), 'and closes')
         # Opening a port brings Termi-nous to the front, which Windows allows once nobody used the PC for 200 s.

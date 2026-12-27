@@ -24,13 +24,14 @@ How to use each part of the Network Scanner plugin, what to type in its window, 
 | List a computer that doesn't answer | Type its name or address in *Not found?*, then *Add by Hand*. See [Adding a computer by hand](#adding-a-computer-by-hand). |
 | Look at one computer's ports | Select it, then *Scan Selected*. The rest of the list stays. |
 | Scan a device on the Network Map | Right-click it there, *Port Scan...*. It is scanned at once, for the ports in *Ports and ranges*. |
+| Connect to ports that were just found | Answer *Yes* when the scan ends, then choose the plugin that opens each. See [New open ports](#new-open-ports). |
 | Save a computer for another plugin | Select it, choose what for in *Add to*, then *Add*. See [Adding a host](#adding-a-host). |
 
 A computer is listed when it answers a ping, or when one of the ports answers, even to say that it is closed. One on your own network that ignores both is listed at the end of the scan, if Windows found it there. *Name* is what the network calls it, if it has a name there.
 
 ## Settings: correct and incorrect values
 
-The list of what each port is for is saved. The boxes at the top of the window start afresh each time.
+The list of what each port is for is saved, and which ports you were asked about. The boxes at the top of the window start afresh each time.
 
 ### Addresses to scan
 
@@ -103,6 +104,23 @@ Many computers don't answer pings, Windows' own firewall among the reasons. A sc
 
 If it is in the list already, it is selected there instead.
 
+## New open ports
+
+When a scan ends, or you stop it, and there are new open ports in the list, Termi-nous asks once about all of them: *Make them available for direct connection?*
+
+- **Yes** opens *Open Ports With*, where you choose which plugin opens each port. The likeliest is chosen already, going by [the list](#what-each-port-is-for) and by which ports served a web page; the others say *(don't add)*. Select one port or several (`Ctrl` or `Shift` and click), choose in *Open with*, then *OK*. The ports are then in those plugins' tabs, as if you had [added them](#adding-a-host).
+- **No** adds nothing.
+
+A port is new if no plugin has a host with that address and port, and you haven't answered about it before. Ports you said *No* to, or left at *(don't add)*, aren't asked about again; *Add to* still adds them. *Cancel* in *Open Ports With* isn't an answer: the next scan asks again. While you are working in another window of Termi-nous, the question waits until you come back to the scanner.
+
+The ports you answered about are kept in `scannedPorts` in `settings.json`, under the address or name they were scanned by. To be asked again about a computer, take its line out; to be asked about everything again, take `scannedPorts` out.
+
+```json
+"scannedPorts": { "192.168.1.20": [22, 80, 3306] }
+```
+
+This goes by address: a computer that gets another one is asked about again, and one that gets the address of another isn't asked about the same ports. Scan by name where addresses change.
+
 ## Adding a host
 
 *Add to* starts with the plugins that suit the ports found open, going by [the list](#what-each-port-is-for) and by which ports served a web page. After them come the other open ports, for each plugin, then every plugin with its usual port, for a computer whose port wasn't looked for. Double-clicking a computer adds it to the one shown.
@@ -142,6 +160,7 @@ Hosts you saved before stay in the plugins' own lists, and so do those you add i
 | A computer that is on isn't listed | It may be asleep. Beyond a router or a VPN, its firewall may ignore pings and drop the ports looked for, as Windows does by default. [Add it by hand](#adding-a-computer-by-hand), or look for a port that you know is open on it. |
 | A port is named wrongly | The name is a guess from the number. Change it in *Port Services...*. |
 | A web page's port has no name | It took more than 2 seconds to answer, or wants something other than a request for `/`. Use *Scan Selected* to ask again. |
+| It doesn't ask about an open port | You answered about it before, or a plugin has it already. Select the computer and use *Add to*. See [New open ports](#new-open-ports). |
 | An open port isn't shown | It was slow to answer: each has 0.7 seconds, and those of a computer that was found are tried twice. Use *Scan Selected* to try again. |
 | *There is no computer called ...* | Check the name, or use the address. A name in `~/.ssh/config` isn't known to the network. |
 | *Addresses* is empty at the start | This PC isn't on a network with a way out. Type the range yourself. |

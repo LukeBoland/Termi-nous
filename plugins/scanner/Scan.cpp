@@ -12,6 +12,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <functional>
+#include <map>
 #include <set>
 #include <utility>
 
@@ -538,6 +539,40 @@ Json HostEntry(const Choice& choice, const std::string& host, const std::string&
     if (choice.plugin == "ftp" && choice.port == 990) j.set("security", "implicit");
     if (choice.plugin == "rcon" && choice.port == 27015) j.set("game", "source");
     return j;
+}
+
+std::vector<NewPort> NewPorts(const std::vector<Found>& found, const std::vector<Service>& services,
+                              const std::set<std::pair<std::string, int>>& saved, const Json& asked) {
+    std::vector<NewPort> out;
+    for (const Found& f : found) {
+        const std::string address = f.address ? AddressText(f.address) : "", host = f.typed.empty() ? address : f.typed;
+        const Json& before = asked[Lower(host)];
+        std::set<int> known;
+        for (size_t i = 0; before.isArray() && i < before.size(); ++i) known.insert(before.at(i).asInt());
+        for (const OpenPort& p : f.ports) {
+            // It may be saved by its name, or by its address.
+            if (known.count(p.port) || saved.count({Lower(host), p.port}) || saved.count({Lower(f.name), p.port}) || saved.count({address, p.port}))
+                continue;
+            const Service* s = FindService(services, p.port);
+            const bool page = !s && (p.web == Web::Http || p.web == Web::Https);
+            out.push_back({host, f.name, p, page ? "webconsoles" : s ? s->plugin : "", page ? p.web == Web::Https : s && s->https});
+        }
+    }
+    return out;
+}
+
+Json WithAsked(const Json& asked, const std::vector<NewPort>& ports) {
+    std::map<std::string, std::set<int>> added;
+    for (const NewPort& p : ports) added[Lower(p.host)].insert(p.port.port);
+    Json out = asked.isObject() ? asked : Json::MakeObject();
+    for (auto& [host, numbers] : added) {
+        const Json& before = out[host];
+        for (size_t i = 0; before.isArray() && i < before.size(); ++i) numbers.insert(before.at(i).asInt());
+        Json list = Json::MakeArray();
+        for (int port : numbers) list.push(port);
+        out.set(host, list);
+    }
+    return out;
 }
 
 void Scanner::Start(std::vector<Target> targets, std::vector<int> ports, std::set<int> known, std::vector<Found> kept) {

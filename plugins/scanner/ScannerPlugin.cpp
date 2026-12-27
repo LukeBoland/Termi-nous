@@ -9,6 +9,7 @@
 #include "../PluginKit.h"
 #include "DialogKit.h"
 #include "GuardedProc.h"
+#include "HostLookup.h"
 #include "Scan.h"
 #include "ServicesDialog.h"
 
@@ -20,8 +21,9 @@ using namespace tn;
 using namespace tn::scan;
 
 enum : WORD { kIdRange = 400, kIdPorts, kIdScan, kIdProgress, kIdStatus, kIdHosts, kIdAddAs, kIdAdd, kIdServices, kIdHand, kIdHandAdd, kIdScanOne };
-constexpr UINT_PTR kTimer = 1;
+constexpr UINT_PTR kTimer = 1, kAskTimer = 2;
 constexpr char kServicesKey[] = "portServices";
+constexpr char kAskedKey[] = "scannedPorts";  // the ports the user has been asked about
 
 Scanner* g_scanner = nullptr;
 HWND g_window = nullptr;
@@ -104,6 +106,20 @@ std::wstring PortsText(const std::vector<OpenPort>& ports) {
 
 std::wstring AddressShown(const Found& f) { return f.address ? Utf8ToWide(AddressText(f.address)) : std::wstring(); }
 
+// The open ports in the list that no plugin has a host for, and that the user hasn't been asked about.
+std::vector<NewPort> FindNewPorts() {
+    std::set<std::pair<std::string, int>> saved;
+    const TnHostApi* api = plugin::Host();
+    for (const std::string& id : HostPlugins()) {
+        std::string text(api->GetHosts(api->host, id.c_str(), nullptr, 0), '\0');
+        Json hosts;
+        if (text.empty()) continue;
+        api->GetHosts(api->host, id.c_str(), text.data(), text.size());
+        if (Json::Parse(text.c_str(), hosts)) saved.merge(HostPlaces(id, hosts));
+    }
+    return NewPorts(g_found, g_services, saved, plugin::Setting(kAskedKey));
+}
+
 // What the scan has found and how far it is. Rows are only added, so the selection stays.
 void Refresh() {
     const bool scanning = g_scanner->running();
@@ -141,6 +157,7 @@ void Refresh() {
         SetDlgItemTextW(g_window, kIdScan, L"&Scan");
         FillChoices();
         SetStatus((done < total ? "Stopped: " : "Finished: ") + hosts + " in the list." + g_problem);
+        if (!FindNewPorts().empty()) SetTimer(g_window, kAskTimer, 200, nullptr);
     }
 }
 
@@ -240,6 +257,67 @@ void EditServiceList() {
     ShowServicesChanged();
 }
 
+// Whether to add the new ports as hosts, and for which plugins. "No" and "(don't add)" are remembered; closing the
+// second window isn't an answer, so the next scan asks again.
+void AskAboutNewPorts() {
+    // Wait for a box open over this window, and don't come up under the hands of someone typing in a terminal.
+    DWORD process = 0;
+    const HWND front = GetForegroundWindow();
+    GetWindowThreadProcessId(front, &process);
+    if (g_boxes || g_scanning || IsIconic(g_window) || (process == GetCurrentProcessId() && front != g_window)) return;
+    KillTimer(g_window, kAskTimer);
+    std::vector<NewPort> ports = FindNewPorts();
+    if (ports.empty()) return;
+
+    BoxOpen open;
+    const bool one = ports.size() == 1;
+    std::string text = one ? "A new open port was found:\n" : std::to_string(ports.size()) + " new open ports were found:\n";
+    constexpr size_t kMostShown = 12;
+    for (size_t i = 0; i < ports.size() && i < kMostShown; ++i)
+        text += "\n" + (ports[i].name.empty() ? ports[i].host : ports[i].name) + ": " + PortText(ports[i].port, g_services);
+    if (ports.size() > kMostShown) text += "\nand " + std::to_string(ports.size() - kMostShown) + " more";
+    text += one ? "\n\nMake it available for direct connection?" : "\n\nMake them available for direct connection?";
+    const HelpAt help{"New open ports"};
+    g_help = help;
+    const bool yes = ErrorBox(g_window, Utf8ToWide(text), help, L"Network Scanner", MB_ICONQUESTION | MB_YESNO) == IDYES;
+    if (!g_window) return;
+    if (yes && !ChoosePlugins(g_window, ports, g_services)) {
+        if (g_window) SetStatus("Nothing was added. The next scan asks about the new ports again.");
+        return;
+    }
+    if (!g_window) return;
+
+    const TnHostApi* api = plugin::Host();
+    size_t added = 0;
+    std::string off, failed;
+    std::vector<NewPort> answered;
+    for (const NewPort& p : ports) {
+        if (yes && !p.plugin.empty()) {
+            char name[256] = {}, error[512] = {};
+            const std::string entry = HostEntry({p.plugin, p.port.port, "", p.https}, p.host, p.name).Dump(0);
+            const int result = api->AddHost(api->host, p.plugin.c_str(), entry.c_str(), name, sizeof(name), error, sizeof(error));
+            if (result != TN_HOST_ADDED && result != TN_HOST_ALREADY && result != TN_HOST_PLUGIN_OFF) {
+                LogError("Adding " + p.host + " to " + PluginName(p.plugin), error);
+                if (failed.empty()) failed = " " + p.host + " couldn't be added to " + PluginName(p.plugin) + ". " + error;
+                continue;  // and is asked about again
+            }
+            ++added;
+            if (result == TN_HOST_PLUGIN_OFF && off.empty()) off = " " + PluginName(p.plugin) + " is turned off: turn it on in Settings, under Plugins, to use it.";
+        }
+        answered.push_back(p);
+    }
+    std::string error;
+    if (!answered.empty() && !plugin::SaveSetting(kAskedKey, WithAsked(plugin::Setting(kAskedKey), answered), &error)) {
+        LogError("Saving which ports were asked about", error);
+        failed += " The answer couldn't be saved: " + error;
+    }
+    if (!failed.empty()) g_help = kHelpTrouble;
+    if (!g_window) return;
+    SetStatus((added == 0 ? "No new ports were added." : added == 1 ? "1 port is in its plugin's tab, to connect to." :
+                                                                      std::to_string(added) + " ports are in their plugins' tabs, to connect to.") +
+              off + failed);
+}
+
 void AddSelected() {
     const int row = Selected();
     const LRESULT chosen = SendMessageW(Item(kIdAddAs), CB_GETCURSEL, 0, 0);
@@ -286,7 +364,10 @@ INT_PTR CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                              (mi.rcWork.top + mi.rcWork.bottom - (w.bottom - w.top)) / 2, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
             return TRUE;
         }
-        case WM_TIMER: Refresh(); return TRUE;
+        case WM_TIMER:
+            if (wParam == kAskTimer) AskAboutNewPorts();
+            else Refresh();
+            return TRUE;
         case WM_NOTIFY: {
             const auto* n = reinterpret_cast<const NMHDR*>(lParam);
             if (n->idFrom != kIdHosts) return FALSE;
@@ -312,6 +393,7 @@ INT_PTR CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_CLOSE: DestroyWindow(hwnd); return TRUE;
         case WM_DESTROY:
             KillTimer(hwnd, kTimer);
+            KillTimer(hwnd, kAskTimer);
             g_scanner->Stop();
             return TRUE;
         case WM_NCDESTROY:

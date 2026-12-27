@@ -192,6 +192,15 @@ Json HostsFor(const Json& settings, const std::string& plugin) {
     return List(all);
 }
 
+std::set<std::pair<std::string, int>> HostPlaces(const std::string& plugin, const Json& hosts) {
+    std::set<std::pair<std::string, int>> out;
+    const PluginHosts* p = Find(plugin);
+    if (!p || IsCloud(*p)) return out;
+    for (const Json& host : Items(hosts))
+        if (const std::string address = AddressOf(*p, host); !address.empty()) out.emplace(Lower(address), PortOf(*p, host));
+    return out;
+}
+
 bool HostsSaved(const Json& settings, const std::string& plugin, const Json& hosts, SettingsChanges& changes) {
     const PluginHosts* p = Find(plugin);
     if (!p || !hosts.isArray()) return false;

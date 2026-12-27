@@ -33,16 +33,20 @@ It needs no administrator rights and no other program.
 - RCON on port 27015 is saved as a Source game.
 - A computer looked for by name is saved by that name, otherwise by its address. If your router gives addresses out anew, reserve them there or scan by name.
 
+## New open ports
+
+When a scan ends or is stopped, the open ports in the list are compared with the plugins' hosts (`GetHosts`) and with those asked about before. If any are left, one box asks whether to make them available for direct connection, and *Yes* opens *Open Ports With*, with a plugin for each. They are then added like the others. [The help](../../plugins/scanner/HELP.MD#new-open-ports) says what counts as new. A device's menu on the [Network Map](netmap.md) looks for ports without asking this; *Port Scan...* there asks.
+
 ## Settings
 
-`portServices` in `settings.json` is the list of what each port is for, once you have changed it in *Port Services...*; without it, the built-in one is used. [The help](../../plugins/scanner/HELP.MD#what-each-port-is-for) has its format. Nothing else is saved but the hosts you add. The window starts afresh each time it is opened.
+`portServices` in `settings.json` is the list of what each port is for, once you have changed it in *Port Services...*; without it, the built-in one is used. [The help](../../plugins/scanner/HELP.MD#what-each-port-is-for) has its format. `scannedPorts` has the ports you answered about, under each computer. Nothing else is saved but the hosts you add. The window starts afresh each time it is opened.
 
 ## Files
 
 | File | What it has |
 |---|---|
-| [Scan.cpp](../../plugins/scanner/Scan.cpp), [Scan.h](../../plugins/scanner/Scan.h) | Reading the addresses and ports typed (`ParseTargets`, `ParsePorts`), the scan and its threads (`Scanner`), what each port is for (`BuiltInServices`, `LoadServices`), the request for a web page (`AskForPage`), and a host as each plugin has it (`Choices`, `HostEntry`) |
-| [ServicesDialog.cpp](../../plugins/scanner/ServicesDialog.cpp), [ServicesDialog.h](../../plugins/scanner/ServicesDialog.h) | The *Port Services* window |
+| [Scan.cpp](../../plugins/scanner/Scan.cpp), [Scan.h](../../plugins/scanner/Scan.h) | Reading the addresses and ports typed (`ParseTargets`, `ParsePorts`), the scan and its threads (`Scanner`), what each port is for (`BuiltInServices`, `LoadServices`), the request for a web page (`AskForPage`), a host as each plugin has it (`Choices`, `HostEntry`), and which ports are new (`NewPorts`) |
+| [ServicesDialog.cpp](../../plugins/scanner/ServicesDialog.cpp), [ServicesDialog.h](../../plugins/scanner/ServicesDialog.h) | The *Port Services* and *Open Ports With* windows |
 | [ScannerPlugin.cpp](../../plugins/scanner/ScannerPlugin.cpp) | The window, and the plugin's `TnPlugin` table |
 | [../../src/HostLookup.cpp](../../src/HostLookup.cpp) | The host lookup list, in Termi-nous itself |
 

@@ -9,6 +9,7 @@
 // something else.
 #pragma once
 
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,6 +26,9 @@ const std::vector<std::string>& HostPlugins();
 // A plugin's hosts, in the form of its own list: that list as it is in `settings` (the root of settings.json), then the
 // lookup list's. Null if there are none.
 Json HostsFor(const Json& settings, const std::string& plugin);
+
+// The addresses, in lower case, and ports of a plugin's hosts (HostsFor). None for cloud hosts, which have no address.
+std::set<std::pair<std::string, int>> HostPlaces(const std::string& plugin, const Json& hosts);
 
 // The top-level keys to change, and what to.
 using SettingsChanges = std::vector<std::pair<std::string, Json>>;

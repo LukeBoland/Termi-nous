@@ -36,6 +36,7 @@
     <ClCompile Include="Scan.cpp" />
     <ClCompile Include="ServicesDialog.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
+    <ClCompile Include="..\..\src\HostLookup.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Scan.h" />

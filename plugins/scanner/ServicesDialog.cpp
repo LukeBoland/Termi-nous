@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 
+#include "../PluginKit.h"
 #include "DialogKit.h"
 #include "GuardedProc.h"
 #include "Utf.h"
@@ -13,10 +14,11 @@ namespace {
 
 enum : WORD {
     kIdPort = 140, kIdName, kIdFor,
+    kIdWith = 150,
     kIdList = 300, kIdAdd, kIdEdit, kIdRemove, kIdBuiltIn,
 };
 
-const HelpAt kHelp{"What each port is for"};
+const HelpAt kHelp{"What each port is for"}, kHelpNew{"New open ports"};
 
 // What an entry can be for: nothing, a plugin, or for Web Consoles, http or https.
 struct Use {
@@ -185,7 +187,109 @@ struct ListDialog {
     }
 };
 
+// Which plugin each new port is to be opened with. Several rows can be selected, and are changed together.
+struct PortsDialog {
+    std::vector<NewPort> ports;
+    const std::vector<Service>* services = nullptr;
+    HWND hwnd = nullptr;
+
+    static INT_PTR CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+        if (msg == WM_INITDIALOG) {
+            SetWindowLongPtrW(hwnd, DWLP_USER, lParam);
+            auto* self = reinterpret_cast<PortsDialog*>(lParam);
+            self->hwnd = hwnd;
+            self->OnInit();
+            return TRUE;
+        }
+        auto* self = reinterpret_cast<PortsDialog*>(GetWindowLongPtrW(hwnd, DWLP_USER));
+        if (!self) return FALSE;
+        if (msg == WM_NOTIFY) {
+            const auto* n = reinterpret_cast<const NMHDR*>(lParam);
+            if (n->idFrom != kIdList) return FALSE;
+            if (n->code == LVN_ITEMCHANGED) self->ShowChosen();
+            return TRUE;
+        }
+        if (msg != WM_COMMAND) return FALSE;
+        switch (LOWORD(wParam)) {
+            case kIdWith:
+                if (HIWORD(wParam) == CBN_SELCHANGE) self->Choose();
+                return TRUE;
+            case IDHELP: OpenHelp(kHelpNew); return TRUE;
+            case IDOK:
+                // A plugin's list of hosts open there would be saved over these without them.
+                if (!IsWindowEnabled(plugin::MainWindow())) ErrorBox(hwnd, L"Close the window that is open in Termi-nous first.", kHelpNew, L"Network Scanner");
+                else EndDialog(hwnd, IDOK);
+                return TRUE;
+            case IDCANCEL: EndDialog(hwnd, IDCANCEL); return TRUE;
+        }
+        return FALSE;
+    }
+
+    HWND List() const { return GetDlgItem(hwnd, kIdList); }
+    int Next(int after) const {
+        return static_cast<int>(SendMessageW(List(), LVM_GETNEXTITEM, static_cast<WPARAM>(after), LVNI_SELECTED));
+    }
+    static size_t UseOf(const NewPort& p) {
+        const std::vector<Use> uses = Uses();
+        for (size_t i = 0; i < uses.size(); ++i)
+            if (uses[i].plugin == p.plugin && (p.plugin != "webconsoles" || uses[i].https == p.https)) return i;
+        return 0;
+    }
+    static std::string Label(const Use& use) { return use.plugin.empty() ? "(don't add)" : use.label; }
+
+    void OnInit() {
+        CenterOnOwner(hwnd);
+        SetColumns(List(), {{L"Computer", 40}, {L"Open port", 32}, {L"Open with", 28}});
+        for (const Use& u : Uses())
+            SendDlgItemMessageW(hwnd, kIdWith, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(Label(u)).c_str()));
+        const std::vector<Use> uses = Uses();
+        for (size_t i = 0; i < ports.size(); ++i) {
+            const NewPort& p = ports[i];
+            const std::string computer = p.name.empty() || p.name == p.host ? p.host : p.name + " (" + p.host + ")";
+            SetRow(List(), static_cast<int>(i), {Utf8ToWide(computer), Utf8ToWide(PortText(p.port, *services)), Utf8ToWide(Label(uses[UseOf(p)]))});
+        }
+        SelectRow(List(), 0, static_cast<int>(ports.size()));
+        ShowChosen();
+    }
+    // The box shows what the first row selected has.
+    void ShowChosen() {
+        const int row = Next(-1);
+        EnableWindow(GetDlgItem(hwnd, kIdWith), row >= 0);
+        if (row >= 0) SendDlgItemMessageW(hwnd, kIdWith, CB_SETCURSEL, UseOf(ports[static_cast<size_t>(row)]), 0);
+    }
+    void Choose() {
+        const LRESULT chosen = SendDlgItemMessageW(hwnd, kIdWith, CB_GETCURSEL, 0, 0);
+        if (chosen < 0) return;
+        const Use use = Uses()[static_cast<size_t>(chosen)];
+        const std::wstring label = Utf8ToWide(Label(use));
+        for (int row = Next(-1); row >= 0; row = Next(row)) {
+            ports[static_cast<size_t>(row)].plugin = use.plugin;
+            ports[static_cast<size_t>(row)].https = use.https;
+            ListView_SetItemText(List(), row, 2, const_cast<wchar_t*>(label.c_str()));
+        }
+    }
+};
+
 }  // namespace
+
+bool ChoosePlugins(HWND owner, std::vector<NewPort>& ports, const std::vector<Service>& services) {
+    PortsDialog d;
+    d.ports = ports;
+    d.services = &services;
+    TemplateBuilder t(L"Open Ports With", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 320, 190);
+    t.Add(kStatic, L"Which &plugin should open each port? Select one or more, then choose below.", kNoId, SS_LEFT, 8, 8, 304, 9);
+    t.Add(WC_LISTVIEWW, L"", kIdList, WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 20, 304, 120);
+    t.Add(kStatic, L"Open &with:", kNoId, SS_LEFT, 8, 149, 40, 9);
+    t.Add(kComboBox, L"", kIdWith, WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, 50, 147, 140, 140);
+    t.Add(kButton, L"&Help", IDHELP, WS_TABSTOP | BS_PUSHBUTTON, 8, 169, 54, 15);
+    t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 200, 169, 54, 15);
+    t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 258, 169, 54, 15);
+    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<PortsDialog::Proc>,
+                                reinterpret_cast<LPARAM>(&d)) != IDOK)
+        return false;
+    ports = std::move(d.ports);
+    return true;
+}
 
 bool EditServices(HWND owner, std::vector<Service>& services) {
     ListDialog d;

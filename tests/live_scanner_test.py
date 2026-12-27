@@ -12,11 +12,13 @@
 #     page, over http and https (with a certificate Windows doesn't trust), and goes to Web Consoles with the right
 #     address; one that serves none stays without a name. The list is edited, and is the same after a restart;
 #   - a computer added by hand: refused if it isn't one, listed once, its ports scanned alone, kept by the next scan,
-#     and saved for SSH though nothing by that name answers.
+#     and saved for SSH though nothing by that name answers;
+#   - new open ports: asked about together once a scan ends, but not one that is a host already; Yes asks which plugin
+#     opens each, and they are hosts of it at once; what was answered isn't asked again, and what was cancelled is.
 #
 # Only 127.0.0.x is scanned, and only messages are posted. settings.json is put back by the harness.
 #
-#   python tests\live_scanner_test.py [main] [every_plugin] [ports_and_by_hand]     (all three by default)
+#   python tests\live_scanner_test.py [main] [every_plugin] [ports_and_by_hand] [new_ports]     (all by default)
 import json
 import os
 import socket
@@ -52,6 +54,19 @@ def refused(t, d, says, section, button=SCAN):
         t.check(click_button(box, 'Help'), 'with a Help button')
         helped(t, 'the refusal', TITLE, section)
         dismiss_box(box)
+
+
+def new_ports_box(t, d, wait=2.0):
+    """The box that asks about new ports, and its text; (None, '') if there is none."""
+    boxes = wait_until(lambda: [b for b in message_boxes(t.proc.pid, TITLE) if b[0] != d], wait) or []
+    return boxes[0] if boxes else (None, '')
+
+
+def say_no(t, d):
+    box, text = new_ports_box(t, d)
+    if box:
+        t.check('direct connection' in text and click_button(box, 'No'), 'No to the new ports', text)
+        wait_until(lambda: user32.IsWindowEnabled(d), 4.0)
 
 
 def add(t, d, label, says):
@@ -159,14 +174,16 @@ class Plain:
             pass
 
 
-def scan(t, d, address, ports, button=SCAN):
-    """Scans, and gives the rows of the list once it has finished."""
+def scan(t, d, address, ports, button=SCAN, answer=True):
+    """Scans, and gives the rows of the list once it has finished. Unless `answer` is False, says No to new ports."""
     if address:
         fill(d, RANGE, address)
     fill(d, PORTS, ', '.join(map(str, ports)))
-    click(d, button)
+    user32.PostMessageW(d, WM_COMMAND, button, 0)  # Windows ignores BM_CLICK while the dialog isn't the active window
     wait_until(lambda: status(d).startswith('Scanning:'), 1.0, 0.05)
     t.check(wait_until(lambda: status(d).startswith('Finished:'), 20.0), 'a scan finishes', status(d))
+    if answer:
+        say_no(t, d)
     return listview_rows(user32.GetDlgItem(d, HOSTS), t.proc.pid, 3)
 
 
@@ -297,6 +314,72 @@ def ports_and_by_hand():
     return failures.failures + t.failures
 
 
+def new_ports():
+    saved_one, plain, late, web = Plain(), Plain(), Plain(), Server()
+    ports = [saved_one.port, plain.port, web.port]
+    with Live(tabs=[pane('Command Prompt')], start_wait=5,
+              settings={'telnetHosts': [{'name': 'Mine', 'host': '127.0.0.1', 'port': saved_one.port}], 'webConsoles': [], 'hostLookup': [],
+                        'portServices': None, 'scannedPorts': None, 'disabledPlugins': []}) as t:
+        d = open_scanner(t)
+        labels = lambda w: {r[1]: r[2] for r in listview_rows(user32.GetDlgItem(w, 300), t.proc.pid, 3)}
+
+        def asked_and_yes():
+            box, text = new_ports_box(t, d, 5.0)
+            t.check(bool(box) and '2 new open ports' in text and str(plain.port) in text and '%d web page' % web.port in text and
+                    str(saved_one.port) not in text, 'it asks about the two new ports, not the one that is a host', text)
+            if box:
+                shot_window('scanner-new-ports', box)
+                click_button(box, 'Yes')
+            w = window('Open Ports With')
+            t.check(bool(w), 'Yes asks which plugins')
+            time.sleep(0.5)
+            return w
+
+        scan(t, d, '127.0.0.1', ports, answer=False)
+        w = asked_and_yes()
+        t.check(labels(w) == {str(plain.port): "(don't add)", '%d web page' % web.port: 'Web Consoles, http'}, 'with the likeliest chosen',
+                repr(labels(w)))
+        shot_window('scanner-open-with', w)
+        click(w, IDCANCEL)
+        t.check(closed(w) and wait_until(lambda: 'Nothing was added' in status(d), 4.0), 'Cancel adds nothing', status(d))
+        t.check(not saved(t, 'hostLookup') and saved(t, 'scannedPorts') is None, 'and saves nothing')
+
+        scan(t, d, '127.0.0.1', ports, answer=False)
+        w = asked_and_yes()
+        rows = listview_rows(user32.GetDlgItem(w, 300), t.proc.pid, 3)
+        listview_select(user32.GetDlgItem(w, 300), t.proc.pid, [r[1] for r in rows].index(str(plain.port)))
+        time.sleep(0.3)
+        combo = user32.GetDlgItem(w, 150)
+        user32.SendMessageW(combo, CB_SETCURSEL, combo_items(w, 150).index('Telnet'), 0)
+        user32.SendMessageW(w, WM_COMMAND, (1 << 16) | 150, combo)  # CBN_SELCHANGE
+        t.check(wait_until(lambda: labels(w).get(str(plain.port)) == 'Telnet', 4.0), 'another plugin is chosen', repr(labels(w)))
+        click(w, IDOK)
+        t.check(closed(w) and wait_until(lambda: '2 ports are in' in status(d), 5.0), 'OK adds both', status(d))
+        shared = saved(t, 'hostLookup') or []
+        t.check(len(shared) == 1 and shared[0]['plugins'].get('telnet', {}).get('port') == plain.port and
+                shared[0]['plugins'].get('webconsoles', {}).get('url') == 'http://{host}:%d/' % web.port, 'as hosts of those plugins', json.dumps(shared))
+        t.check(saved(t, 'scannedPorts') == {'127.0.0.1': sorted([plain.port, web.port])}, 'and remembers them', json.dumps(saved(t, 'scannedPorts')))
+        plain.greeted.clear()
+        subprocess.run([os.path.abspath(DEFAULT_EXE), '--profile', 'Telnet: ' + (shared[0]['name'] if shared else '?')], timeout=15, check=False)
+        t.check(wait_until(lambda: plain.greeted, 10.0), 'the new Telnet host connects')
+        t.give_back_foreground()
+
+        scan(t, d, '127.0.0.1', ports, answer=False)
+        t.check(new_ports_box(t, d)[0] is None, 'the next scan has nothing to ask')
+        scan(t, d, '127.0.0.1', ports + [late.port], answer=False)
+        box, text = new_ports_box(t, d, 5.0)
+        t.check(bool(box) and 'A new open port' in text and str(late.port) in text and str(plain.port) not in text, 'one more port is asked about alone', text)
+        if box:
+            click_button(box, 'No')
+        t.check(wait_until(lambda: 'No new ports were added' in status(d), 4.0), 'No adds nothing', status(d))
+        scan(t, d, '127.0.0.1', ports + [late.port], answer=False)
+        t.check(new_ports_box(t, d)[0] is None, 'and is remembered')
+        t.check(json.dumps(saved(t, 'hostLookup')) == json.dumps(shared), 'with the hosts as they were')
+        click(d, IDCANCEL)
+        t.check(closed(d), 'the window closes')
+    return t.failures
+
+
 def main():
     plain = Plain()
     port, greeted = plain.port, plain.greeted
@@ -322,6 +405,7 @@ def main():
             fill(d, PORTS, '1-2, %d-%d' % (port, port))  # ranges
             click(d, SCAN)
             t.check(wait_until(lambda: status(d).startswith('Finished: 1 computer in the list.'), 15.0), 'the scan finishes', status(d))
+            say_no(t, d)
             hosts = user32.GetDlgItem(d, HOSTS)
             rows = listview_rows(hosts, t.proc.pid, 3)
             t.check(len(rows) == 1 and rows[0][0] == '127.0.0.1' and rows[0][2] == str(port), 'this computer, with the port', repr(rows))
@@ -385,6 +469,7 @@ def main():
             click(d, SCAN)
             t.check(wait_until(lambda: status(d).startswith('Stopped:'), 5.0), 'Stop stops it', status(d))
             print('stopped in %.1f s' % (time.time() - start))
+            say_no(t, d)
             click(d, IDCANCEL)
             t.check(closed(d), 'the window closes')
         return t.failures
@@ -393,5 +478,5 @@ def main():
 
 
 if __name__ == '__main__':
-    parts = [main, every_plugin, ports_and_by_hand]
+    parts = [main, every_plugin, ports_and_by_hand, new_ports]
     raise SystemExit(1 if sum(p() for p in parts if not sys.argv[1:] or p.__name__ in sys.argv[1:]) else 0)

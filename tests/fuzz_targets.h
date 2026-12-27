@@ -784,6 +784,8 @@ inline void SettingsMore(const uint8_t* data, size_t size) {
     std::vector<int> ports;
     (void)tn::scan::ParseTargets(Str(data, size), targets, error);
     (void)tn::scan::ParsePorts(Str(data, size), ports, error);
+    (void)tn::scan::WithAsked(j["scannedPorts"], tn::scan::NewPorts({{0x0A000005, "", "a", {{22}, {80}}}}, tn::scan::BuiltInServices(),
+                                                                  tn::HostPlaces("webconsoles", j["webConsoles"]), j["scannedPorts"]));
     (void)tn::scan::ServicesToJson(tn::scan::LoadServices(j["portServices"], nullptr));
     tn::IconPack pack;
     (void)tn::ParseIconPackJson(j, pack, &error);
