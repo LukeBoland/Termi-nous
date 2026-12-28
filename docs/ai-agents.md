@@ -12,13 +12,44 @@ The agent must run on this PC, under your own Windows account, and be able to ru
 
 ### As a skill
 
-The instructions are also a skill, for agents that load skills, such as Claude Code. An agent that has it knows when and how to use Termi-nous without being told each time. It is `SKILL.md`, next to `termi-nous-agent.exe`. To add it to Claude Code, run this in PowerShell, with the folder Termi-nous is in:
+The instructions are also a skill, for agents that load skills. An agent that has it knows when and how to use Termi-nous without being told each time. It is `SKILL.md`, next to `termi-nous-agent.exe`, from version 0.1.28.
+
+Agents look for skills in folders of their own, so copy the file there. Run the command for your agent in PowerShell. If Termi-nous isn't in `C:\Program Files\Termi-nous`, change that part.
+
+**Claude Code:**
 
 ```powershell
-New-Item -ItemType Directory -Force "$HOME\.claude\skills\termi-nous" | Out-Null; Copy-Item 'C:\Program Files\Termi-nous\SKILL.md' "$HOME\.claude\skills\termi-nous"
+Copy-Item 'C:\Program Files\Termi-nous\SKILL.md' (New-Item -ItemType Directory -Force "$HOME\.claude\skills\termi-nous")
 ```
 
-Copy it again after updating Termi-nous. The skill lets nobody in: access still has to be on, and an agent still needs a code.
+**Codex, Gemini CLI, GitHub Copilot CLI, Antigravity, Cursor, OpenCode, Goose, Qwen Code and OpenClaw** all read one shared folder, so one copy does for all of them:
+
+```powershell
+Copy-Item 'C:\Program Files\Termi-nous\SKILL.md' (New-Item -ItemType Directory -Force "$HOME\.agents\skills\termi-nous")
+```
+
+| Agent | Folder for your own skills | What its makers say |
+|---|---|---|
+| Claude Code | `~/.claude/skills` | [Skills](https://code.claude.com/docs/en/skills) |
+| Codex | `~/.agents/skills` | [Build skills](https://learn.chatgpt.com/docs/build-skills) |
+| Gemini CLI | `~/.agents/skills` or `~/.gemini/skills` | [Agent Skills](https://geminicli.com/docs/cli/skills/) |
+| GitHub Copilot CLI | `~/.agents/skills` or `~/.copilot/skills` | [Adding skills](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills) |
+| Antigravity (app, IDE and CLI) | `~/.agents/skills` or `~/.gemini/config/skills` | [Agent skills](https://antigravity.google/docs/skills) |
+| Cursor | `~/.agents/skills` or `~/.cursor/skills` | [Agent Skills](https://cursor.com/docs/skills) |
+| OpenCode | `~/.agents/skills`, `~/.claude/skills` or `~/.config/opencode/skills` | [Agent Skills](https://opencode.ai/docs/skills) |
+| Goose | `~/.agents/skills` or `~/.claude/skills` | [Using skills](https://github.com/block/goose/blob/main/documentation/docs/guides/context-engineering/using-skills.md) |
+| Qwen Code | `~/.agents/skills` or `~/.qwen/skills` | [Agent Skills](https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/skills.md) |
+| OpenClaw | `~/.agents/skills` or `~/.openclaw/skills` | [Skills](https://docs.openclaw.ai/tools/skills) |
+| Hermes | Its own, or `~/.agents/skills` once that is under `external_dirs` in its `config.yaml` | [Skills](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills) |
+
+`~` is your user folder, such as `C:\Users\you`. The file goes in a folder called `termi-nous` inside the one in the table, and keeps the name `SKILL.md`. Copy it to one of an agent's folders, not to each.
+
+- **To check it,** start the agent anew and ask it *Which skills do you have?*, or use its own list: `/skills` in Claude Code and Codex, `gemini skills list`, or `/skills list` in GitHub Copilot CLI.
+- **For another agent,** look for *skills* in its documentation. One that has none can still use Termi-nous: choose *Copy what to tell your agent*, as above.
+- **After updating Termi-nous,** copy the file again.
+- **To remove it,** delete the `termi-nous` folder you copied it to.
+
+The skill lets nobody in: access still has to be on, and an agent still needs a code.
 
 ## Letting an agent in
 

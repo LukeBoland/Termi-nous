@@ -76,6 +76,24 @@ Each can be turned on and off in Settings while Termi-nous runs.
 
 Each page is the plugin's full reference, and links to its shorter help. You can also [write your own](docs/plugin-api.md).
 
+## Letting AI agents use Termi-nous
+
+An AI agent on your PC can open tabs, run commands and read what they print, once you turn access on and give it a code: see [Letting AI agents control Termi-nous](docs/ai-agents.md). Its instructions are a skill, `SKILL.md`, in the folder Termi-nous is installed in (from version 0.1.28). To install the skill, run one of these in PowerShell:
+
+**Claude Code:**
+
+```powershell
+Copy-Item 'C:\Program Files\Termi-nous\SKILL.md' (New-Item -ItemType Directory -Force "$HOME\.claude\skills\termi-nous")
+```
+
+**Codex, Gemini CLI, GitHub Copilot CLI, Antigravity, Cursor, OpenCode, Goose, Qwen Code and OpenClaw:**
+
+```powershell
+Copy-Item 'C:\Program Files\Termi-nous\SKILL.md' (New-Item -ItemType Directory -Force "$HOME\.agents\skills\termi-nous")
+```
+
+[As a skill](docs/ai-agents.md#as-a-skill) has each agent's folders, how to check that it is there, and what to do with other agents.
+
 ## Documentation
 
 | Read this | For |
