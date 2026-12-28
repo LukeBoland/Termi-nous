@@ -608,6 +608,8 @@ void LookForPorts(const Device& device) {
     scan::ParsePorts(scan::UsualPorts(g_services), ports, error);
     for (const DevicePort& p : PortsOf(device))
         if (!p.saved.empty() && std::find(ports.begin(), ports.end(), p.port.port) == ports.end()) ports.push_back(p.port.port);
+    for (const auto& [port, name] : device.portNames)
+        if (std::find(ports.begin(), ports.end(), port) == ports.end()) ports.push_back(port);
     std::set<int> known;
     for (const scan::Service& s : g_services) known.insert(s.port);
     if (!g_scanner) g_scanner = new scan::Scanner;

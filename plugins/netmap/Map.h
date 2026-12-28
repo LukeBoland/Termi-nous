@@ -56,6 +56,7 @@ struct Device {
     std::vector<scan::OpenPort> ports;  // that answered when it was last looked at
     double portsAt = 0;                 // when that was, in seconds since 1970; 0 for never
     std::string portsOf;                // the host then: they aren't those of another
+    std::map<int, std::string> portNames;  // what the user calls them, found or not
     bool operator==(const Device&) const = default;
     std::string Name() const;  // as shown
 };

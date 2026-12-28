@@ -709,6 +709,21 @@ def same_address():
             wanted = ['Open in Web Consoles: port %d' % first.port, 'Open in Web Consoles: port %d' % second.port, 'Open in Telnet: port %d' % telnet.port]
             t.check(all(any(s.startswith(w) for s in shown) for w in wanted), 'its menu has each port, for the plugin that has it', repr(list(shown)))
             t.check(any(s.startswith(wanted[2]) and s.endswith(', shell') for s in shown), 'and what that calls it', repr(list(shown)))
+            # The second page's port gets a name of its own.
+            menu(canvas, ['Name ports...'])
+            d = window('Name Ports')
+            if t.check(bool(d), 'Name ports... opens'):
+                there = sorted(p['port'] if isinstance(p, dict) else p for p in device(t, 'box').get('ports', []))
+                for _ in range(there.index(second.port)):
+                    user32.SendMessageW(user32.GetDlgItem(d, 300), WM_KEYDOWN, VK_DOWN, 0)
+                fill(d, NAME, 'Grafana')
+                shot_window('netmap-name-ports', d)
+                click(d, 1)
+                closed(d)
+            t.check(wait_until(lambda: device(t, 'box').get('portNames') == [{'port': second.port, 'name': 'Grafana'}], 4.0), 'the name is saved', repr(device(t, 'box')))
+            t.check('%d Grafana' % second.port in text_of(canvas), 'and said', text_of(canvas))
+            shown = menu(canvas, [], shot=lambda _: t.shot('netmap-named-port'))
+            t.check(wanted[1] + ' Grafana' in shown and any(s.endswith('port %d, Grafana' % second.port) for s in shown.get('Open with') or []), 'and in the menu', repr(shown))
             menu(canvas, [wanted[2]])
             t.check(wait_until(lambda: telnet.greeted, 8.0), 'one is opened in Telnet')
             t.give_back_foreground()

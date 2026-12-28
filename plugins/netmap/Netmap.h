@@ -70,6 +70,8 @@ bool ShowControllersDialog(HWND owner, std::vector<Controller>& controllers);
 bool ShowSnmpDialog(HWND owner, SnmpSettings& settings);
 bool ShowDeviceDialog(HWND owner, Device& device, bool isNew);
 // `mine` is what is set by hand, from `a` to `b`; `reported` is shown for what isn't.
+// What the ports of a device are called; `found` is what each is without that.
+bool ShowPortNamesDialog(HWND owner, const std::string& device, const std::map<int, std::string>& found, std::map<int, std::string>& names);
 bool ShowConnectionDialog(HWND owner, const std::string& a, const std::string& b, const Link& reported, Link& mine);
 
 // --- The map's window, for a pane.

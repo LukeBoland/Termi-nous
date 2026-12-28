@@ -430,6 +430,12 @@ Map MapFromJson(const Json& saved, std::vector<std::string>* warnings) {
                                                                             : scan::Web::NotAsked});
             }
         }
+        const Json& names = j["portNames"];
+        for (size_t p = 0; names.isArray() && p < names.size() && d.portNames.size() < kMostPorts; ++p) {
+            const double port = names.at(p)["port"].asNumber();
+            const std::string name = CleanText(names.at(p)["name"].asString());
+            if (port >= 1 && port <= 65535 && !name.empty()) d.portNames.emplace(static_cast<int>(port), name);
+        }
         map.devices.push_back(std::move(d));
     }
     const auto pair = [&](const Json& j, int& a, int& b) {
@@ -523,6 +529,16 @@ void MapToJson(const Map& map, Json& out) {
             }
             j.set("ports", std::move(ports));
             j.set("portsAt", d.portsAt);
+        }
+        if (!d.portNames.empty()) {
+            Json names = Json::MakeArray();
+            for (const auto& [port, name] : d.portNames) {
+                Json one = Json::MakeObject();
+                one.set("port", port);
+                one.set("name", name);
+                names.push(std::move(one));
+            }
+            j.set("portNames", std::move(names));
         }
         devices.push(std::move(j));
     }
@@ -669,6 +685,7 @@ void Absorb(Map& map, int kept, int gone) {
         a->portsAt = b->portsAt;
         a->portsOf = b->portsOf;
     }
+    a->portNames.insert(b->portNames.begin(), b->portNames.end());
     if (a->details.empty()) a->details = b->details;
     if (!a->kindByHand && (b->kindByHand || a->kind == Kind::Unknown)) {
         a->kind = b->kind;

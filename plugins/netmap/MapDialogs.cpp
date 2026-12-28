@@ -1,4 +1,4 @@
-// The Network Map's dialogs: the controllers, the SNMP sign-in, one device, and one connection.
+// The Network Map's dialogs: the controllers, the SNMP sign-in, one device, the names of its ports, and one connection.
 #include "../PluginKit.h"
 #include "DialogKit.h"
 #include "GuardedProc.h"
@@ -398,6 +398,73 @@ struct DeviceBox : Dialog {
     }
 };
 
+struct PortNamesBox : Dialog {
+    std::string device;
+    std::vector<std::pair<int, std::string>> ports;  // and what each is found to be
+    std::map<int, std::string> names;
+
+    bool Show(HWND owner) {
+        const std::wstring title = L"&Ports of " + Utf8ToWide(device) + L":";
+        TemplateBuilder t(L"Name Ports", kDialogStyle, 0, 0, 290, 190);
+        t.Add(kStatic, title.c_str(), kNoId, SS_LEFT | SS_ENDELLIPSIS, 10, 8, 270, 9);
+        t.Add(WC_LISTVIEWW, L"", kIdList, WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 10, 19, 270, 108);
+        t.Add(kStatic, L"&Name:", kNoId, SS_LEFT, 10, 136, 40, 9);
+        t.Add(kEditBox, L"", kIdName, WS_TABSTOP | ES_AUTOHSCROLL, 52, 134, 228, 13, WS_EX_CLIENTEDGE);
+        t.Add(kStatic, L"For the port chosen above. Leave it empty for what was found.", kNoId, SS_LEFT, 52, 151, 228, 9);
+        t.Add(kButton, L"Help", IDHELP, WS_TABSTOP | BS_PUSHBUTTON, 10, 168, 50, 15);
+        t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 168, 168, 54, 15);
+        t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 226, 168, 54, 15);
+        return Run(t, owner);
+    }
+    int Selected() const { return static_cast<int>(SendMessageW(Item(kIdList), LVM_GETNEXTITEM, static_cast<WPARAM>(-1), LVNI_SELECTED)); }
+    std::string NameAt(int row) const {
+        const auto it = names.find(ports[static_cast<size_t>(row)].first);
+        return it == names.end() ? "" : it->second;
+    }
+    void Init() override {
+        SendMessageW(Item(kIdName), EM_LIMITTEXT, 100, 0);
+        SetColumns(Item(kIdList), {{L"Port", 15}, {L"Name", 45}, {L"Found", 40}});
+        for (size_t i = 0; i < ports.size(); ++i)
+            SetRow(Item(kIdList), static_cast<int>(i), {std::to_wstring(ports[i].first), Utf8ToWide(NameAt(static_cast<int>(i))), Utf8ToWide(ports[i].second)});
+        SelectRow(Item(kIdList), 0, static_cast<int>(ports.size()));
+    }
+    bool Notify(const NMHDR* n) override {
+        if (n->idFrom != kIdList) return false;
+        const int row = Selected();
+        if (n->code == LVN_ITEMCHANGED) {
+            Enable({kIdName}, row >= 0);
+            if (row >= 0 && CleanText(GetText(hwnd, kIdName)) != NameAt(row)) SetText(hwnd, kIdName, NameAt(row));
+        } else if (n->code == NM_DBLCLK && row >= 0) {
+            SendMessageW(hwnd, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(Item(kIdName)), TRUE);
+        }
+        return true;
+    }
+    bool Command(WORD id, WORD code) override {
+        if (id == kIdName && code == EN_CHANGE) {
+            const int row = Selected();
+            if (row < 0) return true;
+            const std::string name = CleanText(GetText(hwnd, kIdName));
+            if (name == NameAt(row)) return true;
+            const int port = ports[static_cast<size_t>(row)].first;
+            if (name.empty()) names.erase(port);
+            else names[port] = name;
+            std::wstring text = Utf8ToWide(name);
+            LVITEMW item{};
+            item.iSubItem = 1;
+            item.pszText = text.data();
+            SendMessageW(Item(kIdList), LVM_SETITEMTEXTW, static_cast<WPARAM>(row), reinterpret_cast<LPARAM>(&item));
+            return true;
+        }
+        if (id == IDHELP) {
+            OpenHelp(HelpAt{"Names of ports"});
+            return true;
+        }
+        if (id != IDOK) return false;
+        EndDialog(hwnd, IDOK);
+        return true;
+    }
+};
+
 struct ConnectionBox : Dialog {
     std::string a, b;
     Link reported, mine;
@@ -492,6 +559,17 @@ bool ShowDeviceDialog(HWND owner, Device& device, bool isNew) {
     box.device = device;
     if (!box.Show(owner, isNew)) return false;
     device = std::move(box.device);
+    return true;
+}
+
+bool ShowPortNamesDialog(HWND owner, const std::string& device, const std::map<int, std::string>& found, std::map<int, std::string>& names) {
+    InitControls();
+    PortNamesBox box;
+    box.device = device;
+    box.ports.assign(found.begin(), found.end());
+    box.names = names;
+    if (!box.Show(owner)) return false;
+    names = std::move(box.names);
     return true;
 }
 

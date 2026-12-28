@@ -416,16 +416,19 @@ struct MapView::State {
             if (!more.empty()) how += (how.empty() ? "" : ", ") + more;
         return how;
     }
-    static std::string PortsText(const std::vector<DevicePort>& ports) {  // "port 22", "ports 22, 443"
+    static std::string PortsText(const std::vector<DevicePort>& ports, const std::map<int, std::string>& names = {}) {  // "port 22", "ports 22, 3000 Grafana"
         std::string text;
-        for (const DevicePort& p : ports) text += (text.empty() ? ports.size() == 1 ? "port " : "ports " : ", ") + std::to_string(p.port.port);
+        for (const DevicePort& p : ports) {
+            const auto name = names.find(p.port.port);
+            text += (text.empty() ? ports.size() == 1 ? "port " : "ports " : ", ") + std::to_string(p.port.port) + (name == names.end() ? "" : " " + name->second);
+        }
         return text;
     }
     std::string Describe(const Device& d) const {
         std::string text = d.Name() + ", " + KindLabel(d.kind);
         if (!d.host.empty() && d.host != d.Name()) text += ", " + d.host;
         for (const std::string& a : d.aliases) text += ", " + a;
-        if (const std::string ports = PortsText(PortsOf(d)); !ports.empty()) text += ", " + ports;
+        if (const std::string ports = PortsText(PortsOf(d), d.portNames); !ports.empty()) text += ", " + ports;
         std::string joined;
         const Map& map = TheApp().map;
         for (const Link& l : map.Shown()) {
@@ -788,6 +791,24 @@ struct MapView::State {
         if (selected == id) selected = it->id;
         return &*it;
     }
+    void NamePorts(int id) const {
+        const Device* d = TheApp().map.Find(id);
+        if (!d) return;
+        std::map<int, std::string> found, names = d->portNames;
+        for (const auto& [port, name] : names) found[port] = "Not found the last time";
+        for (const DevicePort& p : PortsOf(*d)) {
+            const std::string text = scan::PortText(p.port, Services());
+            const size_t space = text.find(' ');
+            found[p.port.port] = space != std::string::npos ? text.substr(space + 1) : p.saved.empty() ? "" : p.saved.front().choice.label;
+        }
+        const std::string name = d->Name();
+        if (!ShowPortNamesDialog(plugin::MainWindow(), name, found, names)) return;
+        Device* now = TheApp().map.Find(id);
+        if (!now || now->portNames == names) return;
+        now->portNames = std::move(names);
+        TheApp().status = "The names of the ports of " + name + " are saved.";
+        Changed();
+    }
     void EditConnection(int a, int b) const {
         const Map& map = TheApp().map;
         const Device *da = map.Find(a), *db = map.Find(b);
@@ -892,11 +913,13 @@ struct MapView::State {
         const auto* open = KnownPorts(d);
         const std::vector<DevicePort> ports = PortsOf(open ? *map.Find(id) : d);
         for (const DevicePort& p : ports) {
-            const std::string text = "port " + scan::PortText(p.port, Services());
+            const auto named = d.portNames.find(p.port.port);
+            const bool isNamed = named != d.portNames.end();
+            const std::string text = "port " + (isNamed ? std::to_string(p.port.port) + " " + named->second : scan::PortText(p.port, Services()));
             for (const SavedPort& s : p.saved) {
                 // What the plugin calls it, unless that is the device's name or has the port already.
                 const std::string& called = s.choice.label;
-                const bool says = !called.empty() && called != d.Name() && called != s.host && called.find(":" + std::to_string(p.port.port) + ")") == std::string::npos;
+                const bool says = !isNamed && !called.empty() && called != d.Name() && called != s.host && called.find(":" + std::to_string(p.port.port) + ")") == std::string::npos;
                 menu.Add("Open in " + scan::PluginName(s.choice.plugin) + ": " + text + (says ? ", " + called : ""), [id, s] { OpenPort(id, s.choice, s.host); });
             }
             if (!p.saved.empty()) continue;
@@ -910,7 +933,10 @@ struct MapView::State {
         if (open) {
             if (open->empty()) menu.Add("No open ports found", nullptr, MF_GRAYED);
             const HMENU with = menu.Sub("Open with");
-            for (const scan::Choice& c : scan::Choices(*open, Services())) menu.Add(c.label, [id, c] { OpenPort(id, c); }, 0, with);
+            for (const scan::Choice& c : scan::Choices(*open, Services())) {
+                const auto named = d.portNames.find(c.port);
+                menu.Add(c.label + (named == d.portNames.end() ? "" : ", " + named->second), [id, c] { OpenPort(id, c); }, 0, with);
+            }
             menu.Add("Look for open ports again (last " + WhenText(map.Find(id)->portsAt) + ")", [this, id, at] {
                 if (const Device* now = TheApp().map.Find(id)) {
                     LookForPorts(*now);
@@ -921,7 +947,8 @@ struct MapView::State {
                 }
             });
         }
-        if (open || !ports.empty()) menu.Line();
+        if (!ports.empty() || !d.portNames.empty()) menu.Add("Name ports...", [this, id] { NamePorts(id); });
+        if (open || !ports.empty() || !d.portNames.empty()) menu.Line();
         menu.Add(d.host.empty() ? "Copy IP (not known)" : "Copy IP", [id] { CopyAddress(id); }, d.host.empty() ? MF_GRAYED : 0u);
         const TnHostApi* api = plugin::Host();
         if (char why[256]; !d.host.empty() && api->InvokePluginAction(api->host, "scanner", "available", "", why, sizeof(why))) {

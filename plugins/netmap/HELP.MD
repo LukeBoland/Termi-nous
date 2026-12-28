@@ -33,6 +33,7 @@ How to use each part of the Network Map plugin, what to type in its windows, and
 | Ask a device with SNMP | *SNMP...* once, then right-click the device, *Ask with SNMP*, then *Refresh*. See [SNMP](#snmp). |
 | Leave out phones and other clients | Right-click an empty part of the map, turn off *Show clients that aren't in the host list*, then *Refresh*. |
 | Stop a refresh | *Stop*, which is where *Refresh* was. The map stays as it was. |
+| Give a device's ports names | Right-click it, *Name ports...*. See [Names of ports](#names-of-ports). |
 | Look for a device's ports again | Right-click it, *Look for open ports again*. What was found is kept, also after a restart, and the menu says when that was. |
 | Scan all the usual ports of a device | Right-click it, *Port Scan...*. The [Network Scanner](../scanner/HELP.MD) opens and scans that one device. The item is only there while that plugin is on. |
 | Move around | Drag an empty part of the map. The mouse wheel, `+` and `-` zoom. *Fit* or `0` shows all of it. |
@@ -63,6 +64,16 @@ The map is saved by itself, in `networkMap` in `settings.json`, a moment after e
 | *Kind* | *Router*, *Switch*, ... | | *Not known* lets *Refresh* say what it is. |
 
 The name and address of a host of the lookup list are changed in the window of its plugin, such as *SSH Hosts*.
+
+### Names of ports
+
+*Name ports...* in a device's menu has the ports it is known to have. Choose one in the list, then type what it is, such as `Grafana` for 3000. The name is shown in the device's menu, and in the line at the bottom when the device is selected.
+
+| Setting | Correct | Incorrect | Why |
+|---|---|---|---|
+| *Name* | `Grafana`, empty | | Up to 100 characters. Empty shows what was found again. |
+
+A name is for that device alone, as the same port can be something else on another. To name a port for all of them, use the scanner's [*Port Services...*](../scanner/HELP.MD#what-each-port-is-for). A name stays when its port doesn't answer. The port is then marked *Not found the last time* in the window, and is looked for again with the others.
 
 ### Connections
 
@@ -157,6 +168,7 @@ If a device answers only in part, the map uses what it said, and the error log s
 | `byHand`, `nameByHand`, `kindByHand`, `macByHand` | `true` | `"yes"` | You added the device, or set its name, kind or MAC address, so *Refresh* leaves it. |
 | `x`, `y`, `placed` | `0`, `120`, `true` | `"left"` | Where it stands. `placed` means that you put it there. |
 | `ports`, `portsAt` | `[22, { "port": 443, "web": "https" }]`, `1798000000` | `["ssh"]` | The open ports found, and when, in seconds since 1970. Written by the map. |
+| `portNames` | `[{ "port": 3000, "name": "Grafana" }]` | `{ "3000": "Grafana" }` | What you call the device's ports. |
 | `refreshedAt` | `1798000000` | `"today"` | When *Refresh* last got an answer. Written by the map. |
 | `hidden`, `snmp` | `true` | `"yes"` | Taken off the map, and asked with SNMP. |
 | `port`, `farPort` | `port 4` | `4` | Text. `port` is the one of `from`, `farPort` the one of `to`. |

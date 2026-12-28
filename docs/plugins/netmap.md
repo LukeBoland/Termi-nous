@@ -118,6 +118,8 @@ A device's menu first looks for its open ports, with the [Network Scanner](scann
 
 The hosts that your plugins already have at that address are in the menu too, with what the plugin calls each and whether they answered or not. Their ports are looked at with the others.
 
+*Name ports...* gives a device's ports names of your own, such as *Grafana* for 3000. They are shown in the menu instead of what was found, and kept with the map for that device alone. [The help](../../plugins/netmap/HELP.MD#names-of-ports) has more.
+
 Choosing one saves the host for that plugin in the host lookup list, if it isn't there yet, and opens it: SSH, Telnet, Remote Desktop, VNC, RCON and Web Consoles in a tab, FTP in its window. User names and passwords are then set in the plugin's own window, such as *SSH Hosts*.
 
 *Copy IP*, below the ports, puts the device's IP address on the clipboard. The name of a host known by name is looked up then, for at most 2 seconds. It is greyed out for a device without an address.

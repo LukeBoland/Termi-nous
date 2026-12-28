@@ -9634,6 +9634,8 @@ static void TestNetmapSameAddress() {
     map.devices[4].ports = {{22}, {80}};
     map.devices[4].portsAt = 5;
     map.devices[4].portsOf = "192.0.2.7";
+    map.devices[2].portNames = {{80, "Pages"}};
+    map.devices[4].portNames = {{80, "Other"}, {3000, "Grafana"}};
     map.links = {{1, 4, "", "", Medium::Copper}, {4, 2, "port 3", "", Medium::Fibre, 1000}, {5, 4, "", "port 4", Medium::Unknown, 0, SnmpSource(3)}, {1, 2}};
     map.cut = {{3, 4}, {1, 5}};
     CHECK(SyncLookup(map, list) && map.devices.size() == 4);
@@ -9642,6 +9644,14 @@ static void TestNetmapSameAddress() {
     CHECK(box->mac == "02:00:00:00:00:07" && box->seen == (std::vector<std::string>{"controller:Home", SnmpSource(3)}) && box->ports.size() == 2 && box->portsAt == 5);
     CHECK((map.links == std::vector<Link>{{3, 4, "", "port 3", Medium::Copper, 1000}, {3, 4, "", "port 4", Medium::Unknown, 0, SnmpSource(3)}}) && map.cut.empty());
     CHECK(!SyncLookup(map, list));
+    // The names of its ports are those of both, and are saved.
+    CHECK((box->portNames == std::map<int, std::string>{{80, "Pages"}, {3000, "Grafana"}}));
+    Json names = Json::MakeObject();
+    MapToJson(map, names);
+    CHECK(MapFromJson(names).Find(3)->portNames == box->portNames);
+    Json::Parse(R"({"devices": [{"id": 1, "portNames": [{"port": 0, "name": "a"}, {"port": 65536, "name": "b"}, {"port": 7, "name": " "}, {"port": 8}, 9, {"port": 10, "name": "c\n"}]},
+                                {"id": 2, "portNames": {"port": 1, "name": "a"}}]})", names);
+    CHECK((MapFromJson(names).Find(1)->portNames == std::map<int, std::string>{{10, "c"}}) && MapFromJson(names).Find(2)->portNames.empty());
 
     // Gone from the list one at a time: it stays until none is left; and it moves to another address with its name.
     list.erase(list.begin() + 1);
