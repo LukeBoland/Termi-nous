@@ -6,6 +6,7 @@
 //     (WDA_EXCLUDEFROMCAPTURE). If Windows won't, the code isn't shown at all.
 //   - Saying yes takes the real mouse or keyboard: clicks and keys posted by a program, simulated ones (SendInput) and
 //     UI Automation's Invoke are ignored (GetCurrentInputMessageSource). Saying no works in any way.
+//   - So does copying the code: once on the clipboard, any program can read it, the agent too.
 // That is as far as it goes: a program with the user's rights could still change this one's memory or files.
 #pragma once
 
@@ -22,7 +23,7 @@ public:
     struct Contents {
         std::wstring title, text;
         std::wstring detail;                // shown in a box of its own that scrolls, such as what would be typed
-        std::string code;
+        std::string code;                   // with one, the second button copies it, and the window stays
         std::vector<std::wstring> buttons;  // the first says no, and is chosen by Esc, closing it or time running out
         unsigned lifeMs = 60000;
     };
@@ -40,6 +41,7 @@ private:
     static LRESULT CALLBACK ChildProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR self);
     void Paint();
     void Choose(int button);
+    void Answer(int button);
     void Press(HWND child);
     void MoveFocus(HWND from, bool back);
     void TestAnswer();

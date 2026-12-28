@@ -181,9 +181,9 @@ void AppWindow::ApplyAgentAccess() {
                 c.title = L"Termi-nous: connect an AI agent?";
                 c.text = L"An AI agent calling itself \"" + Utf8ToWide(name) +
                          L"\" wants to control Termi-nous: read your sessions, type into them, and change settings.\n\n"
-                         L"If you asked it to, type this code to the agent, where you talk to it. If not, choose Don't Connect.";
+                         L"If you asked it to, type or paste this code to the agent, where you talk to it. If not, choose Don't Connect.";
                 c.code = code;
-                c.buttons = {L"Don't Connect"};
+                c.buttons = {L"Don't Connect", L"Copy Code"};
                 c.lifeMs = static_cast<unsigned>(agent::Access::kCodeMs);
                 raw->codeBox = std::make_unique<AgentBox>(hInstance_, ActiveMonitorForPlugins(), std::move(c),
                                                           [raw, id](int) { raw->access.EndRequest(id, GetTickCount64()); });

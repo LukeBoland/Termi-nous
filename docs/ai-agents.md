@@ -54,9 +54,11 @@ The skill lets nobody in: access still has to be on, and an agent still needs a 
 ## Letting an agent in
 
 1. The agent asks to connect, and Termi-nous shows a window with its name and a code, such as `K7QM-2XRA`.
-2. If you asked for this, type the code to the agent, where you talk to it. If you didn't, choose *Don't Connect*.
+2. If you asked for this, type the code to the agent, where you talk to it, or choose *Copy Code* and paste it there. If you didn't, choose *Don't Connect*.
 
 The code works once, for two minutes. After three wrong tries it stops working.
+
+*Copy Code* keeps the code out of the clipboard's history and off your other devices, but until it is used, **any program on this PC can read it from the clipboard, the agent too**. So choose it only when you want that agent in. Like *Allow*, only your own mouse, keyboard or touch can press it.
 
 **Why you carry the code:** the agent can run programs as you, so a *Yes* button alone would be easier for it to get round. Termi-nous shows the code only to you, and only you can give it to the agent. The window is left out of screenshots and screen sharing, so **on a shared or remote screen it looks black or is missing**: read it on the PC itself. Screen readers can't read the code either.
 

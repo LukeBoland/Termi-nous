@@ -26,6 +26,28 @@ bool FromTheUser() {
     return GetCurrentInputMessageSource(&source) && (source.originId == IMO_HARDWARE || source.originId == IMO_SYSTEM);
 }
 
+// Kept out of the clipboard's history (Win+V) and what is synced to other devices.
+bool CopyPrivately(HWND owner, const std::string& text) {
+    const std::wstring wide = Utf8ToWide(text);
+    const size_t bytes = (wide.size() + 1) * sizeof(wchar_t);
+    if (!OpenClipboard(owner)) return false;
+    bool done = false;
+    if (HGLOBAL mem = EmptyClipboard() ? GlobalAlloc(GMEM_MOVEABLE, bytes) : nullptr) {
+        if (void* p = GlobalLock(mem)) {
+            memcpy(p, wide.c_str(), bytes);
+            GlobalUnlock(mem);
+            // First the mark, so that the code is never there without it.
+            HGLOBAL mark = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DWORD));
+            const bool marked = mark && SetClipboardData(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"), mark);
+            if (mark && !marked) GlobalFree(mark);
+            done = marked && SetClipboardData(CF_UNICODETEXT, mem);
+        }
+        if (!done) GlobalFree(mem);
+    }
+    CloseClipboard();
+    return done;
+}
+
 #ifdef TERMINOUS_TEST_HOOKS
 // For the live test, in builds made for testing only (never one that is released, as it lets a program in without the
 // user): the folder where the code is written, and an answer read.
@@ -164,7 +186,7 @@ void AgentBox::TestAnswer() {
         if (!(in >> button)) return;
     }
     DeleteFileW(file.c_str());
-    Choose(button);
+    Answer(button);
 #endif
 }
 
@@ -178,12 +200,17 @@ void AgentBox::Choose(int button) {
     chosen(button);
 }
 
+void AgentBox::Answer(int button) {
+    if (button == 0 || contents_.code.empty()) return Choose(button);
+    SetWindowTextW(stops_[firstButton_ + static_cast<size_t>(button)], CopyPrivately(hwnd_, contents_.code) ? L"Copied" : L"Try Again");
+}
+
 // A button was pressed by the user, or by a program, which can only say no.
 void AgentBox::Press(HWND child) {
     const auto at = std::find(stops_.begin() + static_cast<std::ptrdiff_t>(firstButton_), stops_.end(), child);
     if (at == stops_.end()) return;
     const int button = static_cast<int>(at - stops_.begin()) - static_cast<int>(firstButton_);
-    if (button == 0 || (FromTheUser() && GetTickCount64() - shownAt_ >= kSettleMs)) Choose(button);
+    if (button == 0 || (FromTheUser() && GetTickCount64() - shownAt_ >= kSettleMs)) Answer(button);
 }
 
 void AgentBox::MoveFocus(HWND from, bool back) {

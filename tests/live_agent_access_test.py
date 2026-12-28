@@ -207,6 +207,26 @@ with Live(tabs=[pane('Command Prompt')], start_wait=6 if HOOKS else 3,
     check(user32.GetForegroundWindow() != window, 'it does not take the keyboard')
     is_error(agent('pair', name='Second'), 'busy', 'one code at a time')
 
+    # --- Copying it: the user's own click only, and the window stays
+    copy = next((c for c in children(window) if text_of(c) == 'Copy Code'), None)
+    before = get_clipboard()
+    try:
+        set_clipboard('as it was')
+        user32.SendMessageW(copy, BM_CLICK, 0, 0)
+        user32.PostMessageW(copy, WM_LBUTTONDOWN, 1, 5 | 5 << 16)
+        user32.PostMessageW(copy, WM_LBUTTONUP, 0, 5 | 5 << 16)
+        user32.PostMessageW(copy, WM_KEYDOWN, 0x0D, 1)
+        time.sleep(0.5)
+        check(copy and get_clipboard() == 'as it was', 'a program can not press "Copy Code"')
+        if HOOKS:
+            answer(1)
+            check(wait_until(lambda: get_clipboard() == code, 5), 'Copy Code copies it')
+            check(user32.IsClipboardFormatAvailable(user32.RegisterClipboardFormatW('ExcludeClipboardContentFromMonitorProcessing')),
+                  "kept out of the clipboard's history")
+            check(box() and text_of(copy) == 'Copied', 'the window stays, and says so')
+    finally:
+        set_clipboard(before)
+
     if not HOOKS:
         user32.PostMessageW(window, 0x0010, 0, 0)
         check(wait_until(lambda: not box(), 5), 'closed')
