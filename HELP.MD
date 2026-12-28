@@ -134,6 +134,16 @@ Recordings, exported text, colour schemes and named workspaces are files you can
 | A file can't be copied or replaced | Close the program that has it open, such as an editor, and try again. The files are as they were, unless the message says otherwise and names the copies. |
 | Passwords that aren't saved on this computer | They are never in the repository. Add each `vault:` and `cred:` name with *Credentials and Secret Vault...*. |
 
+## AI agents
+
+*AI Agent Access...* in the command palette lets AI agents on this PC ask to control Termi-nous, shows those that are connected, and disconnects them.
+
+- **"AI agents can't connect":** another copy of Termi-nous, or another program, has the connection they use. Close it, then turn access off and on again.
+- **An agent says that access is off:** turn it on there. The agent must run on this PC, under the same Windows account.
+- **The code's window is black or missing:** it is kept out of screen sharing and remote control. Read it on the PC itself.
+- **The code doesn't work:** it lasts two minutes and three tries. Ask the agent to start again, after 30 seconds.
+- **The *Allow* buttons do nothing:** only a real mouse, keyboard or touch can allow something, not an on-screen keyboard or a program that clicks for you.
+
 ## Updates
 
 | What you see | What to do |

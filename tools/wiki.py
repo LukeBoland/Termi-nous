@@ -11,7 +11,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = 'https://github.com/LukeBoland/Termi-nous'
-ORDER = ['using', 'keyboard-shortcuts', 'settings', 'remote', 'passwords-and-logs', 'tools', 'plugins', 'plugin-api', 'development', 'features']
+ORDER = ['using', 'keyboard-shortcuts', 'settings', 'remote', 'passwords-and-logs', 'tools', 'ai-agents', 'agent-guide', 'plugins', 'plugin-api', 'development', 'features']
 
 
 def read(path):

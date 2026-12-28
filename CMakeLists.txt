@@ -56,6 +56,8 @@ add_library(terminous_core STATIC
     src/Images.cpp
     src/Folds.cpp
     src/Elevated.cpp
+    src/AgentAccess.cpp
+    src/AgentPipe.cpp
     src/Autostart.cpp
     src/SearchAll.cpp
     src/PaneDiff.cpp
@@ -213,6 +215,8 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         src/DetachedWindow.cpp
         src/KeyHook.cpp
         src/PluginHost.cpp
+        src/AgentHost.cpp
+        src/AgentBox.cpp
         src/AppUpdate.cpp
         src/HostClockWindow.cpp
         src/HelpWindow.cpp
@@ -248,6 +252,17 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     )
     terminous_warnings(Termi-nous)
     target_compile_definitions(Termi-nous PRIVATE TERMINOUS_VERSION="${TERMINOUS_DISPLAY_VERSION}")
+    if(TERMINOUS_SANITIZE)
+        # Lets tests/live_agent_access_test.py read codes and answer questions. Never in a build that is given out: it
+        # lets a program in without the user.
+        target_compile_definitions(Termi-nous PRIVATE TERMINOUS_TEST_HOOKS)
+    endif()
+
+    # What AI agents run to control Termi-nous.
+    add_executable(termi-nous-agent src/AgentClient.cpp)
+    target_link_libraries(termi-nous-agent PRIVATE terminous_core shell32)
+    terminous_warnings(termi-nous-agent)
+    add_dependencies(Termi-nous termi-nous-agent)
 
     # What the Help button on errors opens: help\<name>.md next to the program. Copied again when it changes.
     function(terminous_help name file)
@@ -255,6 +270,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         install(FILES ${CMAKE_BINARY_DIR}/help/${name}.md DESTINATION help)
     endfunction()
     terminous_help(termi-nous HELP.MD)
+    terminous_help(agent-guide docs/agent-guide.md)  # what termi-nous-agent help prints
 
     # Plugins: DLLs in the "plugins" folder next to the program, built with it.
     function(terminous_plugin target output)
@@ -404,7 +420,7 @@ endif()
 
 # Windows MSI packaging through CPack and WiX (.NET tool v4/v5).
 if(TARGET Termi-nous)
-    install(TARGETS Termi-nous RUNTIME DESTINATION .)
+    install(TARGETS Termi-nous termi-nous-agent RUNTIME DESTINATION .)
     install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE DESTINATION .)
     set_property(INSTALL "Termi-nous.exe" PROPERTY CPACK_START_MENU_SHORTCUTS "Termi-nous")
     if(TARGET conpty_files)

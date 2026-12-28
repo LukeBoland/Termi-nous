@@ -18,6 +18,12 @@ namespace tn {
 
 bool IsProcessElevated();
 
+// The current user's security identifier as text ("S-1-5-..."), or empty.
+std::wstring CurrentUserSid();
+// Security for a pipe: full access for the current user alone, or for administrators too (who may be another account,
+// if this user is not one). The caller frees `descriptor` with LocalFree.
+bool MakePipeSecurity(SECURITY_ATTRIBUTES& sa, PSECURITY_DESCRIPTOR& descriptor, bool administrators);
+
 // A session in an elevated helper, or directly in this process if it is already elevated. `owner` is the window the
 // consent prompt belongs to.
 std::unique_ptr<ISession> CreateElevatedSession(ElevatedShell shell, const std::string& target, HWND owner,

@@ -37,7 +37,7 @@ Use `windows-x64-debug` for a debug build. The plugins are written to `plugins` 
 
 Three test programs look for buffer overruns, leaks, use after free and null pointers. All of them run with `ctest`:
 
-- `robustness_tests` covers every parser of outside input. That's 41 targets: the terminal and what is read back from it (copying, searching, folding, comparing), text that goes into a shell or a file's name, settings (restored from a git repository too), saved layouts and the other files and keys of JSON (connection books, icon packs, Windows Terminal's settings), `~/.ssh/config`, Sixel, telnet, FTP, SFTP and its downloads, VNC, TFTP, file transfers, AI streams, Markdown, password-manager output, Everything's replies, SNMP and network controllers' answers and more ([tests/fuzz_targets.h](../tests/fuzz_targets.h)). Each target gets:
+- `robustness_tests` covers every parser of outside input. That's 42 targets: the terminal and what is read back from it (copying, searching, folding, comparing), text that goes into a shell or a file's name, settings (restored from a git repository too), saved layouts and the other files and keys of JSON (AI agents' requests, connection books, icon packs, Windows Terminal's settings), `~/.ssh/config`, Sixel, telnet, FTP, SFTP and its downloads, VNC, TFTP, file transfers, AI streams, Markdown, password-manager output, Everything's replies, SNMP and network controllers' answers and more ([tests/fuzz_targets.h](../tests/fuzz_targets.h)). Each target gets:
   - no input;
   - every single byte;
   - every prefix of its sample inputs, and each byte set to 0x00 and 0xFF;
@@ -103,6 +103,7 @@ cpack --config out/build/windows-x64-release/CPackConfig.cmake -G WIX -B out/pac
 | `src/Images`, `src/KittyKeys`, `src/SyncGate`, `src/Paste` | Inline images, the Kitty keyboard protocol, synchronized output, and what is pasted |
 | `src/LoadingScreen` | The window shown while plugins load |
 | `src/Updater`, `src/AppUpdate.cpp` | Updates from the GitHub releases, and their boxes and banner |
+| `src/AgentAccess`, `src/AgentPipe`, `src/AgentHost.cpp`, `src/AgentBox`, `src/AgentClient.cpp` | [AI agents controlling Termi-nous](ai-agents.md): requests, codes and what needs the user's yes; the pipe; doing what they ask; the windows with codes and questions; and `termi-nous-agent.exe`, the command they run |
 | `src/ShellIntegration`, `src/Autostart` | The command line and *Open in Termi-nous* in Explorer, and starting at sign-in |
 | `src/WtImport` | Importing from Windows Terminal's settings |
 | `src/ErrorLog`, `src/GuardedProc.h`, `src/Secrets` | `errors.log`, window procedures no exception gets out of, and masking secrets |
@@ -175,7 +176,7 @@ python tests\live_folding_test.py
 | Passwords | `askpass_saved`, `keepass`, `keeper`, `manager_passwords`, `password_chooser`, `saved_passwords`, `secret_vault`, `vault` |
 | SSH | `jump`, `ssh_config`, `ssh_flood`, `ssh_keys`, `ssh_manager_password`, `ssh_options`, `ssh_password`, `ssh_sidebar_tunnel` |
 | Other plugins | `cloud`, `containers`, `editors`, `everything`, `everything_fallback`, `everything_upload`, `ftp`, `ftp_unread_site`, `gitbash_shortcut_row`, `host_clock`, `netmap`, `plugins_reload`, `podman`, `python`, `rcon`, `rdp_saved_password`, `scanner`, `transfers`, `web_consoles` |
-| AI | `agents_broken`, `custom_agents`, `foundry`, `local_models`, `ollama`, `omniroute`, and those starting with `assistant_` and `inspector_` |
+| AI | `agent_access`, `agents_broken`, `custom_agents`, `foundry`, `local_models`, `ollama`, `omniroute`, and those starting with `assistant_` and `inspector_` |
 
 Setting `TN_DEBUG_LOG` to a file name makes Termi-nous write to it what it does with windows shown in panes.
 

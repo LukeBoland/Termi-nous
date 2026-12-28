@@ -147,25 +147,6 @@ std::wstring ProcessPath(HANDLE process) {
     return path;
 }
 
-// Full access for the current user and for administrators (who may be another account, if this user is not one).
-bool MakePipeSecurity(SECURITY_ATTRIBUTES& sa, PSECURITY_DESCRIPTOR& descriptor) {
-    HANDLE raw = nullptr;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw)) return false;
-    Handle token(raw);
-    DWORD size = 0;
-    GetTokenInformation(token.h, TokenUser, nullptr, 0, &size);
-    std::string buf(size, '\0');
-    if (!GetTokenInformation(token.h, TokenUser, buf.data(), size, &size)) return false;
-    LPWSTR sid = nullptr;
-    if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buf.data())->User.Sid, &sid)) return false;
-    std::wstring sddl = L"D:P(A;;GA;;;" + std::wstring(sid) + L")(A;;GA;;;BA)";
-    LocalFree(sid);
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr))
-        return false;
-    sa = {sizeof(sa), descriptor, FALSE};
-    return true;
-}
-
 // The state a session shares with its threads, which can outlive it while a consent prompt is up.
 struct Link {
     ElevatedShell shell = ElevatedShell::Cmd;
@@ -270,7 +251,7 @@ int RunLink(const std::shared_ptr<Link>& link) {
     SECURITY_ATTRIBUTES sa{};
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     if (BCryptGenRandom(nullptr, random, sizeof(random), BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0 ||
-        !MakePipeSecurity(sa, descriptor)) {
+        !MakePipeSecurity(sa, descriptor, true)) {
         link->Notice("Could not prepare the elevated session: " + WideToUtf8(LastErrorMessage()));
         return 1;
     }
@@ -479,6 +460,31 @@ HANDLE OpenHostPipe(const std::wstring& path, DWORD access, DWORD parentId) {
 }
 
 }  // namespace
+
+std::wstring CurrentUserSid() {
+    HANDLE raw = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw)) return {};
+    Handle token(raw);
+    DWORD size = 0;
+    GetTokenInformation(token.h, TokenUser, nullptr, 0, &size);
+    std::string buf(size, '\0');
+    if (!GetTokenInformation(token.h, TokenUser, buf.data(), size, &size)) return {};
+    LPWSTR sid = nullptr;
+    if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buf.data())->User.Sid, &sid)) return {};
+    const std::wstring out = sid;
+    LocalFree(sid);
+    return out;
+}
+
+bool MakePipeSecurity(SECURITY_ATTRIBUTES& sa, PSECURITY_DESCRIPTOR& descriptor, bool administrators) {
+    const std::wstring sid = CurrentUserSid();
+    if (sid.empty()) return false;
+    const std::wstring sddl = L"D:P(A;;GA;;;" + sid + (administrators ? L")(A;;GA;;;BA)" : L")");
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr))
+        return false;
+    sa = {sizeof(sa), descriptor, FALSE};
+    return true;
+}
 
 bool IsProcessElevated() {
     static const bool elevated = [] {

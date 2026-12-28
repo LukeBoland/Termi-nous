@@ -61,6 +61,7 @@
 #include "../plugins/ssh/SftpDrag.h"
 #include "../plugins/ssh/SshCommon.h"
 #include "Accessibility.h"
+#include "AgentAccess.h"
 #include "AuditLog.h"
 #include "Config.h"
 #include "ConnectionBook.h"
@@ -859,6 +860,55 @@ inline std::string EverythingSeed() {
 }
 
 // workspace.json and workspaces.json: saved layouts, each split put back as panes (with no program behind them here).
+// What comes through the pipe from an AI agent's side: any bytes, from one let in and one not; and a pane read with any
+// cursor. Nothing may be done for one that isn't let in, and nothing that must be asked about without a yes.
+inline void AgentRequest(const uint8_t* data, size_t size) {
+    using namespace tn::agent;
+    const std::string text = Str(data, size);
+    Access access([](void* p, size_t n) {
+        std::memset(p, 7, n);
+        return true;
+    });
+    std::string code, error, message, token;
+    bool ended = false, in = false;
+    const std::string id = access.Ask("a", 0, code, error, message);
+    token = access.Enter(id, code, 0, ended, error, message);
+    if (token.empty()) std::abort();
+    int looks = 0;
+    Hooks h;
+    h.now = [] { return uint64_t{1}; };
+    h.pause = [&] { return ++looks < 100; };
+    h.ask = [](const Agent&, const Question& q) { return static_cast<int>(q.text.size() % 3); };
+    h.showCode = [](const std::string&, const std::string&, const std::string&, std::string&) { return true; };
+    h.hideCode = [](const std::string&) {};
+    h.agentsChanged = [] {};
+    h.run = [&](const Agent&, const Op& op, const std::string& allowed) {
+        if (!in) std::abort();
+        Outcome out;
+        const std::string all = Spelled(op.args.Dump(2));
+        if (op.name == "type" && allowed != all) out.question = Question{"k", all};
+        else if (op.name == "wait") out.then = Op{"_wait", op.args};
+        out.result = WithoutSecrets(op.args);
+        if (!KeepsProductionMarks(op.args, op.args)) std::abort();
+        (void)ActionRisk(op.args["name"].asString());
+        tn::Terminal t(20, 4, 50);
+        t.Feed("one\r\ntwo\r\n-----BEGIN PRIVATE KEY-----\r\nabc\r\n");
+        const PaneText got = tn::agent::ReadPane(t, op.args["since"].asString(), op.args["max_lines"].asInt());
+        if (got.text.find("abc") != std::string::npos) std::abort();
+        return out;
+    };
+    tn::Json answer;
+    if (!tn::Json::Parse(Serve(text, access, h), answer) || !answer["ok"].isBool()) std::abort();
+    // The same from one let in, if it is a request at all.
+    tn::Json request;
+    if (tn::Json::Parse(text, request) && request.isObject()) {
+        in = true;
+        request.set("token", token);
+        if (!tn::Json::Parse(Serve(request.Dump(-1), access, h), answer) || !answer["ok"].isBool()) std::abort();
+    }
+    (void)access.Enter(text, text, 0, ended, error, message);
+}
+
 inline void Workspaces(const uint8_t* data, size_t size) {
     tn::Json book;
     if (!tn::Json::Parse(Str(data, size), book)) return;
@@ -1367,6 +1417,10 @@ inline const std::vector<Target>& Targets() {
           "\\\\server\\share\\repo", "feature/a.b", "termi-nous/pcs\\laptop", "a/.GIT./b/git~1/con", "C:\\Windows;\"C:\\Program Files\\Git\\cmd\";.;C:\\here\\",
           R"({"address": "https://example.com/x", "branch": "main", "folder": "pc", "files": ["settings.json", "x", 3]})", "say \"hi\" \\\\\" a\\",
           "\x1b[31mremote: https://me:tok@example.com/x\x1b[0m\r\nfatal: password=abcdefgh\n"}},
+        {"agent-requests", AgentRequest,
+         {R"({"token":"tnat_x","keep_going":true,"ops":[{"op":"list"},{"op":"read","pane":3,"since":"12.4.20.0","max_lines":5},{"op":"type","pane":"4","text":"ls\u202e\n","enter":true}]})",
+          R"({"ops":[{"op":"wait","pane":1,"for":"prompt","timeout_ms":500},{"op":"keys","pane":1,"keys":["ctrl+c","enter"]},{"op":"set","key":"profiles","value":[{"password":"x","environment":{"A":"b"},"production":true}]}]})",
+          R"({"ops":[{"op":"pair","name":"Claude"},{"op":"pair_code","request":"0707070707070707","code":"9999-9999"},{"op":"unpair"}]})"}},
         {"workspaces", Workspaces,
          {R"({"activeTab": 0, "monitor": "x", "tabs": [{"title": "a", "broadcast": true, "tree": {"type": "split", "axis": "vertical", "ratio": 0.3,
              "first": {"type": "pane", "profile": "p", "cwd": "C:\\"}, "second": {"type": "split", "axis": "horizontal", "ratio": 7,

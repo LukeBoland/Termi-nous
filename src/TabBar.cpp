@@ -603,7 +603,8 @@ void AppWindow::OnBarMouseDown(float x, float y, bool rightButton) {
         if (!mark.rect.contains(x, y)) continue;
         if (menuOpen) CancelSectionMenu();
         const std::string plugin = mark.pluginId, id = mark.id;  // the marks may change during the call
-        if (plugins_) plugins_->BarMarkClicked(plugin, id);
+        if (plugin.empty()) ShowAgentAccess();
+        else if (plugins_) plugins_->BarMarkClicked(plugin, id);
         return;
     }
     for (const auto& s : renderState_.barSwitches) {

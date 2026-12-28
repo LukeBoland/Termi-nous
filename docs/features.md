@@ -44,6 +44,7 @@
 
 - **[AI agents](plugins/agents.md)** (plugin): Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, Aider, OpenCode, Hermes, OpenClaw, Goose, OpenHands, Crush, Amp, Kimi CLI, Qwen Code, DeepSeek and the OmniRoute router, installed in Windows or in WSL, each started in the folder you choose; and chats with the local models Ollama and llama.cpp have, with llama.cpp's server for the AI Assistant. See [AI agents](tools.md#ai-agents).
 - **[AI Assistant](plugins/assistant.md)** (plugin): a chat with Claude, Gemini or a local model (Ollama, LM Studio, Foundry Local, llama.cpp) beside the terminal, one chat for each terminal, shown the session's output with secrets masked, and commands suggested from a description and typed at the prompt for you to run. See [AI Assistant](tools.md#ai-assistant).
+- **[Letting AI agents control Termi-nous](ai-agents.md)**: an agent that you let in with a code can open tabs, run commands, read their output and change settings, and asks you first in production and administrator sessions. Off unless you turn it on.
 
 ## Text and output
 

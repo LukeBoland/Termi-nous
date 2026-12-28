@@ -396,6 +396,7 @@ void AppWindow::PluginMarksChanged() {
     if (!plugins_) return;
     renderState_.barMarks.clear();
     for (const auto& m : plugins_->marks()) renderState_.barMarks.push_back({m.pluginId, m.id, Utf8ToWide(m.label), m.color, {}});
+    AddAgentMarks();
     InvalidateBar();
     const float before = renderState_.reservedRight;
     renderState_.reservedRight = plugins_->sidePanel().hwnd ? static_cast<float>(plugins_->sidePanel().width) : 0.0f;

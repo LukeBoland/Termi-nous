@@ -55,6 +55,7 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `checkForUpdates` | `true` | Ask GitHub for a newer release once a day, and offer it (see [Updates](using.md#updates)). Also *Check for updates once a day* on the General page of Settings |
 | `lastUpdateCheck` | | When updates were last looked for, in UTC (`"2026-12-12T22:30:00Z"`). Written by Termi-nous; remove it to have the next start look again |
 | `restoreSession` | `true` | Bring back tabs on start |
+| `agentAccess` | `false` | Let AI agents on this PC ask to control Termi-nous ([what that means](ai-agents.md)) |
 | `notifications` | `true` | Tell you when a session ends in the background |
 | `tabBarAutoHide` | `true` | Slide away when not in use |
 | `tabBarMonitor` | `"focused"` | `focused`, `pointer` or `terminal` (stay where it is) |

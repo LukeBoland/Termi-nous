@@ -65,8 +65,9 @@ std::string Megabytes(uint64_t bytes) {
     return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " MB";
 }
 
-// A task dialog with command links; the button pressed, or IDCANCEL.
-int AskWithLinks(HWND owner, const std::wstring& instruction, const std::wstring& content,
+}  // namespace
+
+int AskWithLinks(HWND owner, const wchar_t* title, const std::wstring& instruction, const std::wstring& content,
                  const std::vector<std::pair<int, std::wstring>>& links, DWORD commonButtons) {
     std::vector<TASKDIALOG_BUTTON> buttons;
     for (const auto& [id, text] : links) buttons.push_back({id, text.c_str()});
@@ -75,7 +76,7 @@ int AskWithLinks(HWND owner, const std::wstring& instruction, const std::wstring
     config.hwndParent = owner;
     config.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
     config.dwCommonButtons = commonButtons;
-    config.pszWindowTitle = L"Termi-nous Update";
+    config.pszWindowTitle = title;
     config.pszMainIcon = TD_INFORMATION_ICON;
     config.pszMainInstruction = instruction.c_str();
     config.pszContent = content.c_str();
@@ -85,8 +86,6 @@ int AskWithLinks(HWND owner, const std::wstring& instruction, const std::wstring
     if (FAILED(TaskDialogIndirect(&config, &pressed, nullptr, nullptr))) return IDCANCEL;
     return pressed;
 }
-
-}  // namespace
 
 HWND AppWindow::UpdateDialogOwner() const {
     // Over the Settings dialog when the check was asked for from its About page.
@@ -180,7 +179,7 @@ void AppWindow::OfferUpdate(const update::Release& release) {
                                              Utf8ToWide(Megabytes(release.assetSize)) +
                                              L"), checked against the SHA-256 GitHub gives for it"});
     links.push_back({kButtonPage, L"Open the release's page on GitHub"});
-    const int pressed = AskWithLinks(UpdateDialogOwner(), L"Termi-nous " + Utf8ToWide(release.version) + L" is available",
+    const int pressed = AskWithLinks(UpdateDialogOwner(), L"Termi-nous Update", L"Termi-nous " + Utf8ToWide(release.version) + L" is available",
                                      content, links, TDCBF_CLOSE_BUTTON);
     if (pressed == kButtonPage) {
         const std::string page = release.page.rfind("https://github.com/", 0) == 0
@@ -238,7 +237,7 @@ void AppWindow::OfferInstall(const update::Release& release, const std::wstring&
                    ? L"\n\nThe open tabs are saved and come back; what runs in them now ends."
                    : L"\n\nThe open sessions end, and as \"restoreSession\" is off, they don't come back.";
     const int pressed =
-        AskWithLinks(UpdateDialogOwner(), L"Install Termi-nous " + Utf8ToWide(release.version) + L" now?", content,
+        AskWithLinks(UpdateDialogOwner(), L"Termi-nous Update", L"Install Termi-nous " + Utf8ToWide(release.version) + L" now?", content,
                      {{kButtonInstall, L"Install now"}, {kButtonLater, L"Later\nCheck for Updates... installs it then"}}, 0);
     if (pressed != kButtonInstall) {
         ShowStatusBanner("The update is downloaded. Check for Updates... installs it.", 6000);

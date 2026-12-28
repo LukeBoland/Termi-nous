@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "Accessibility.h"
+#include "AgentAccess.h"
 #include "Config.h"
 #include "DetachedWindow.h"
 #include "Help.h"
@@ -24,6 +25,10 @@
 #include "Workspace.h"
 
 namespace tn {
+
+// A task dialog with command links; the button pressed, or IDCANCEL (AppUpdate.cpp).
+int AskWithLinks(HWND owner, const wchar_t* title, const std::wstring& instruction, const std::wstring& content,
+                 const std::vector<std::pair<int, std::wstring>>& links, DWORD commonButtons);
 
 class AppWindow : public PluginHost {
 public:
@@ -219,6 +224,33 @@ private:
     bool updateBusy_ = false;          // checking or downloading
     std::string updateAnnounced_;      // the version the automatic check last told of
     std::shared_ptr<std::atomic<bool>> updateCancel_;  // the download's
+    // AI agents controlling Termi-nous (AgentHost.cpp; see AgentAccess.h). `agents_` is there while access is on.
+    struct AgentState;
+    std::shared_ptr<AgentState> agents_;
+    void ApplyAgentAccess();  // on or off, as the settings say
+    void StopAgents();
+    void ShowAgentAccess();   // what is connected, turning it on and off, and disconnecting
+    void ShowAgentMarks();    // the marks in the tab bar and the notification area, if who is connected has changed
+    void AddAgentMarks();
+    void RunAgentTasks();
+    agent::Outcome DoForAgent(const agent::Agent& by, const agent::Op& op, const std::string& allowed);
+    agent::Outcome AgentSessions(const agent::Agent& by);
+    agent::Outcome AgentOpen(const agent::Agent& by, const agent::Op& op, const std::string& allowed);
+    agent::Outcome AgentClose(const agent::Agent& by, const agent::Op& op, const std::string& allowed);
+    agent::Outcome AgentType(const agent::Agent& by, const agent::Op& op, const std::string& allowed);
+    agent::Outcome AgentWait(const agent::Agent& by, const agent::Op& op);
+    agent::Outcome AgentAction(const agent::Agent& by, const agent::Op& op, const std::string& allowed);
+    agent::Outcome AgentSettings(const agent::Op& op, const std::string& allowed);
+    agent::Outcome AgentHosts(const agent::Op& op, const std::string& allowed);
+    agent::Outcome AgentPlugins(const agent::Op& op, const std::string& allowed);
+    void WithPaneInFront(uint64_t pane, bool putBack, const std::function<void()>& work);
+    void PutTabInFront(uint64_t tab);
+    struct PaletteAction {
+        const char* label;
+        const char* action;
+    };
+    static const std::vector<PaletteAction>& PaletteActions();
+
     // Plugins (Plugins.cpp does the loading).
     std::vector<SessionSection> PluginSections() const;
     void ApplyPluginContributions();  // profiles, sections and shortcuts from the loaded plugins

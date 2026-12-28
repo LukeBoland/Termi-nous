@@ -83,6 +83,10 @@
     <ClCompile Include="src\Plugins.cpp" />
     <ClCompile Include="src\PluginHost.cpp" />
     <ClCompile Include="src\AppUpdate.cpp" />
+    <ClCompile Include="src\AgentAccess.cpp" />
+    <ClCompile Include="src\AgentBox.cpp" />
+    <ClCompile Include="src\AgentHost.cpp" />
+    <ClCompile Include="src\AgentPipe.cpp" />
     <ClCompile Include="src\LoadingScreen.cpp" />
     <ClCompile Include="src\HelpWindow.cpp" />
     <ClCompile Include="plugins\inspector\Markdown.cpp" />

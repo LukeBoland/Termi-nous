@@ -186,6 +186,7 @@ A shortcut that can't be read is left out, with the message *Invalid key binding
 | *About Termi-nous...* | `about` | none |
 | *Open settings.json in Editor* | `openSettings` | `Ctrl+,` |
 | *Reload settings.json* | `reloadSettings` | none |
+| *AI Agent Access...* | `agentAccess` | none |
 | *Open Error Log* | `openErrorLog` | none |
 | *Help on the Last Error* | `lastErrorHelp` | none |
 | *Import Profiles and Colour Schemes from Windows Terminal* | `importWindowsTerminal` | none |

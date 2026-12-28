@@ -230,6 +230,7 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const La
         ShowStatusBanner(hostsMoved, 8000);
     }
     ApplyHotkeys();
+    ApplyAgentAccess();
 
     RefreshStartAtLogin();
     RefreshExplorerMenu();
@@ -419,6 +420,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                         if (p->HasPendingOutput()) TakeOutput(p);
                 }
             } else if (wParam == kTimerCursorBlink) {
+                ShowAgentMarks();  // one may have been let go for being idle
                 InvalidateBar();  // Also keeps the bar's session counts and activity dots current.
                 // The hosts' clocks when the minute changes.
                 if (!renderer_.hostClocks().empty() && std::time(nullptr) / 60 != renderer_.hostClockMinute())
@@ -455,6 +457,10 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             return 0;
         }
+
+        case WM_APP_AGENT:
+            RunAgentTasks();
+            return 0;
 
         case WM_APP_UPDATE:
             OnUpdateMessage(wParam, lParam);
@@ -683,6 +689,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
 
         case WM_DESTROY:
+            StopAgents();  // first: they use everything below
             accessibility_.Detach();
             keyHook_.Stop();
             settingsDialog_.Close();
@@ -1169,6 +1176,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
         ShowCredentialsDialog(hwnd_, *plugins_, [this] { ExecuteAction("reloadSettings"); });
         return true;
     }
+    if (action == "agentAccess") { ShowAgentAccess(); return true; }
     if (action == "allHosts") { ShowAllHostsDialog(hwnd_, *plugins_); return true; }
     if (action == "uploadSettings") { ShowSettingsUploadDialog(hwnd_); return true; }
     if (action == "restoreSettings") {
@@ -1367,6 +1375,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
             ApplyPluginContributions();
         }
         ApplyWindowBackdrop();
+        ApplyAgentAccess();
         PlacePanel();  // panelWidthPercent and panelHeightPercent as they now are
         ResizeAllPanesToLayout();
         ShowStatusBanner(settings_.warnings.empty() ? "Reloaded settings.json" : settings_.warnings.front(),
@@ -1476,83 +1485,87 @@ void AppWindow::CloseOverlay() {
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+const std::vector<AppWindow::PaletteAction>& AppWindow::PaletteActions() {
+    static const std::vector<PaletteAction> actions = {
+        {"New Session / Tab Launcher...", "newTab"},
+        {"New Default Tab", "newDefaultTab"},
+        {"Split Pane Right (Horizontal)", "splitRight"},
+        {"Split Pane Down (Vertical)", "splitDown"},
+        {"Duplicate Active Pane", "duplicatePane"},
+        {"Toggle Pane Zoom (Maximize)", "zoomPane"},
+        {"Toggle Synchronized Broadcast Input", "toggleBroadcast"},
+        {"Focus Next Pane", "focusNextPane"},
+        {"Rename Tab / Working Context...", "renameTab"},
+        {"Save the Open Sessions as a Workspace...", "saveWorkspace"},
+        {"Find in Scrollback...", "find"},
+        {"Find in All Sessions...", "findAll"},
+        {"Find Files...", "findFiles"},
+        {"Compare This Pane with Another...", "comparePanes"},
+        {"Copy the Selections of All Panes", "copySelections"},
+        {"Compare the Selections of Two Panes", "compareSelections"},
+        {"Fold or Unfold the Last Command's Output", "toggleFold"},
+        {"Run the Last Command Again", "rerunCommand"},
+        {"Copy the Last Command's Output", "copyLastOutput"},
+        {"Copy the Last Command", "copyLastCommand"},
+        {"Fold All Command Output", "foldAll"},
+        {"Unfold All Command Output", "unfoldAll"},
+        {"Clipboard History...", "clipboardHistory"},
+        {"Check for Updates...", "checkForUpdates"},
+        {"Session Command History...", "commandHistory"},
+        {"Export Active Session Output to File...", "exportSession"},
+        {"Export All Sessions Output to File...", "exportAllSessions"},
+        {"Save This Session as Text...", "exportSessionRedacted"},
+        {"Save All Sessions as Text...", "exportAllSessionsRedacted"},
+        {"Toggle Session Recording (Asciicast)", "toggleRecording"},
+        {"Open Session Logs Folder", "openLogsFolder"},
+        {"Credentials and Secret Vault...", "secretVault"},
+        {"All Hosts...", "allHosts"},
+        {"Upload Settings to a Git Repository...", "uploadSettings"},
+        {"Restore Settings from a Git Repository...", "restoreSettings"},
+        {"Export Connection Book to File...", "exportConnectionBook"},
+        {"Import Connection Book from File...", "importConnectionBook"},
+        {"Sync Shared Connection Books", "syncConnectionBooks"},
+        {"Toggle Auto-Hide Tab Bar", "toggleTabBar"},
+        {"Toggle Pin Panel to This Monitor", "togglePinMonitor"},
+        {"Detach Active Tab into New Window", "detachTab"},
+        {"Detach Active Pane into New Window", "detachPane"},
+        {"Merge Detached Window Back into Main Window", "reattachWindow"},
+        {"Merge Detached Window into Active Tab as Split Pane", "reattachAsPane"},
+        {"Merge All Detached Windows Back", "reattachAllWindows"},
+        {"Swap Active Pane with Next Pane", "swapNextPane"},
+        {"Pop Out or Put Back the Window in This Pane", "togglePopOut"},
+        {"Toggle Distraction-Free Focus Mode", "toggleFocusMode"},
+        {"Toggle Privacy / Screen-Share Mode", "togglePrivacyMode"},
+        {"Toggle Fullscreen", "toggleFullscreen"},
+        {"New Command Prompt as Administrator", "newElevatedTab"},
+        {"New Windows PowerShell as Administrator", "newElevatedPowerShellTab"},
+        {"Settings...", "settings"},
+        {"About Termi-nous...", "about"},
+        {"Open settings.json in Editor", "openSettings"},
+        {"Reload settings.json", "reloadSettings"},
+        {"AI Agent Access...", "agentAccess"},
+        {"Open Error Log", "openErrorLog"},
+        {"Help on the Last Error", "lastErrorHelp"},
+        {"Import Profiles and Colour Schemes from Windows Terminal", "importWindowsTerminal"},
+        {"Choose a Background Picture...", "chooseBackgroundImage"},
+        {"Remove the Background Picture", "removeBackgroundImage"},
+        {"Export This Pane's Colour Scheme...", "exportColorScheme"},
+        {"Import Colour Schemes from a File...", "importColorSchemes"},
+        {"Choose Icon Pack...", "chooseIconPack"},
+        {"Import Icon Pack from a File...", "importIconPack"},
+        {"Close Active Pane", "closePane"},
+        {"Show or Hide the Terminal", "togglePanel"},
+        {"Exit Termi-nous", "exit"},
+    };
+    return actions;
+}
+
 void AppWindow::RebuildOverlayItems() {
     renderState_.overlayItems.clear();
     const std::string& q = renderState_.overlayQuery;
 
     if (renderState_.overlay == OverlayMode::CommandPalette) {
-        struct CmdDef { const char* label; const char* action; };
-        static const CmdDef kActions[] = {
-            {"New Session / Tab Launcher...", "newTab"},
-            {"New Default Tab", "newDefaultTab"},
-            {"Split Pane Right (Horizontal)", "splitRight"},
-            {"Split Pane Down (Vertical)", "splitDown"},
-            {"Duplicate Active Pane", "duplicatePane"},
-            {"Toggle Pane Zoom (Maximize)", "zoomPane"},
-            {"Toggle Synchronized Broadcast Input", "toggleBroadcast"},
-            {"Focus Next Pane", "focusNextPane"},
-            {"Rename Tab / Working Context...", "renameTab"},
-            {"Save the Open Sessions as a Workspace...", "saveWorkspace"},
-            {"Find in Scrollback...", "find"},
-            {"Find in All Sessions...", "findAll"},
-            {"Find Files...", "findFiles"},
-            {"Compare This Pane with Another...", "comparePanes"},
-            {"Copy the Selections of All Panes", "copySelections"},
-            {"Compare the Selections of Two Panes", "compareSelections"},
-            {"Fold or Unfold the Last Command's Output", "toggleFold"},
-            {"Run the Last Command Again", "rerunCommand"},
-            {"Copy the Last Command's Output", "copyLastOutput"},
-            {"Copy the Last Command", "copyLastCommand"},
-            {"Fold All Command Output", "foldAll"},
-            {"Unfold All Command Output", "unfoldAll"},
-            {"Clipboard History...", "clipboardHistory"},
-            {"Check for Updates...", "checkForUpdates"},
-            {"Session Command History...", "commandHistory"},
-            {"Export Active Session Output to File...", "exportSession"},
-            {"Export All Sessions Output to File...", "exportAllSessions"},
-            {"Save This Session as Text...", "exportSessionRedacted"},
-            {"Save All Sessions as Text...", "exportAllSessionsRedacted"},
-            {"Toggle Session Recording (Asciicast)", "toggleRecording"},
-            {"Open Session Logs Folder", "openLogsFolder"},
-            {"Credentials and Secret Vault...", "secretVault"},
-            {"All Hosts...", "allHosts"},
-            {"Upload Settings to a Git Repository...", "uploadSettings"},
-            {"Restore Settings from a Git Repository...", "restoreSettings"},
-            {"Export Connection Book to File...", "exportConnectionBook"},
-            {"Import Connection Book from File...", "importConnectionBook"},
-            {"Sync Shared Connection Books", "syncConnectionBooks"},
-            {"Toggle Auto-Hide Tab Bar", "toggleTabBar"},
-            {"Toggle Pin Panel to This Monitor", "togglePinMonitor"},
-            {"Detach Active Tab into New Window", "detachTab"},
-            {"Detach Active Pane into New Window", "detachPane"},
-            {"Merge Detached Window Back into Main Window", "reattachWindow"},
-            {"Merge Detached Window into Active Tab as Split Pane", "reattachAsPane"},
-            {"Merge All Detached Windows Back", "reattachAllWindows"},
-            {"Swap Active Pane with Next Pane", "swapNextPane"},
-            {"Pop Out or Put Back the Window in This Pane", "togglePopOut"},
-            {"Toggle Distraction-Free Focus Mode", "toggleFocusMode"},
-            {"Toggle Privacy / Screen-Share Mode", "togglePrivacyMode"},
-            {"Toggle Fullscreen", "toggleFullscreen"},
-            {"New Command Prompt as Administrator", "newElevatedTab"},
-            {"New Windows PowerShell as Administrator", "newElevatedPowerShellTab"},
-            {"Settings...", "settings"},
-            {"About Termi-nous...", "about"},
-            {"Open settings.json in Editor", "openSettings"},
-            {"Reload settings.json", "reloadSettings"},
-            {"Open Error Log", "openErrorLog"},
-            {"Help on the Last Error", "lastErrorHelp"},
-            {"Import Profiles and Colour Schemes from Windows Terminal", "importWindowsTerminal"},
-            {"Choose a Background Picture...", "chooseBackgroundImage"},
-            {"Remove the Background Picture", "removeBackgroundImage"},
-            {"Export This Pane's Colour Scheme...", "exportColorScheme"},
-            {"Import Colour Schemes from a File...", "importColorSchemes"},
-            {"Choose Icon Pack...", "chooseIconPack"},
-            {"Import Icon Pack from a File...", "importIconPack"},
-            {"Close Active Pane", "closePane"},
-            {"Show or Hide the Terminal", "togglePanel"},
-            {"Exit Termi-nous", "exit"},
-        };
-        for (const auto& a : kActions) {
+        for (const auto& a : PaletteActions()) {
             if (!ContainsCaseInsensitive(a.label, q)) continue;
             OverlayItem item;
             item.label = a.label;
@@ -3386,10 +3399,11 @@ void AppWindow::EnsureTrayIcon() {
 }
 
 void AppWindow::ShowTrayMenu() {
-    enum : UINT_PTR { kShow = 1, kSettings, kAbout, kExit };
+    enum : UINT_PTR { kShow = 1, kSettings, kAgents, kAbout, kExit };
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, kShow, L"Show or hide");
     AppendMenuW(menu, MF_STRING, kSettings, L"Settings...");
+    AppendMenuW(menu, MF_STRING, kAgents, L"AI agent access...");
     AppendMenuW(menu, MF_STRING, kAbout, L"About Termi-nous...");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kExit, L"Exit Termi-nous");
@@ -3404,6 +3418,7 @@ void AppWindow::ShowTrayMenu() {
     if (GetForegroundWindow() == bar_ && IsWindow(returnFocus_)) SetForegroundWindow(returnFocus_);
     if (chosen == kShow) TogglePanelFromTray();
     else if (chosen == kSettings) OpenSettingsDialog();
+    else if (chosen == kAgents) ShowAgentAccess();
     else if (chosen == kAbout) OpenSettingsDialog(SettingsDialog::kAbout);
     else if (chosen == kExit) ExecuteAction("exit");
 }

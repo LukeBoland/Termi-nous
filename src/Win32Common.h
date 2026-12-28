@@ -44,6 +44,8 @@ constexpr WPARAM kDetachedActionMergePane = 3;
 constexpr UINT WM_APP_UPDATE = WM_APP + 6;
 // A plugin's own window, popped out of its pane, was closed: its pane closes too. wParam is the window, gone by then.
 constexpr UINT WM_APP_POPOUT_CLOSED = WM_APP + 7;
+// Something for the window's thread to do for an AI agent (AgentHost.cpp).
+constexpr UINT WM_APP_AGENT = WM_APP + 8;
 // The registered message a second copy of Termi-nous posts to the running one, to show it before it exits.
 inline constexpr const wchar_t* kShowRunningInstance = L"TermiNous.ShowRunningInstance";
 

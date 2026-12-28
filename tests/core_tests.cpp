@@ -1,6 +1,9 @@
 // Portable unit tests for Terminal, Json, Config, PaneSession, and Workspace.
 // Build on any platform:  cmake -B build -DTERMINOUS_TESTS_ONLY=ON && cmake --build build && ctest --test-dir build
+#include <atomic>
 #include <random>
+#include <sstream>
+#include <stdexcept>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -29,6 +32,8 @@
 #include "../plugins/telnet/Telnet.h"
 #include "../plugins/telnet/TelnetHosts.h"
 #include "../src/Accessibility.h"
+#include "../src/AgentAccess.h"
+#include "../src/AgentPipe.h"
 #include "../src/AuditLog.h"
 #include "../src/ConnectionBook.h"
 #include "../src/HostLookup.h"
@@ -8684,6 +8689,406 @@ void TestHelpFiles() {
 }
 
 // Every section that an error's Help button opens is in its help file, and no error is shown in a plain message box.
+// --- AI agents controlling Termi-nous (src/AgentAccess.h, src/AgentPipe.h)
+
+// Random bytes that aren't: each buffer filled with the next number, so that a test knows the code.
+struct AgentRandom {
+    unsigned char next = 0;
+    bool works = true;
+    bool operator()(void* data, size_t size) {
+        std::memset(data, ++next, size);
+        return works;
+    }
+};
+
+void TestAgentRequests() {
+    using namespace agent;
+    Request r;
+    std::string error;
+    CHECK(ParseRequest(R"({"token":"t","keep_going":true,"ops":[{"op":"read","pane":3,"max_lines":"50"},{"op":"type","pane":"4","text":"ls","enter":"true"}]})", r, error));
+    CHECK(r.token == "t" && r.keepGoing && r.ops.size() == 2 && r.ops[0].name == "read" && r.ops[0].args["pane"].asInt() == 3);
+    CHECK(r.ops[0].args["max_lines"].isNumber() && r.ops[0].args["max_lines"].asInt() == 50);  // text from a command line
+    CHECK(r.ops[1].args["pane"].asInt() == 4 && r.ops[1].args["enter"].asBool());
+    CHECK(ParseRequest(R"({"ops":[{"op":"keys","pane":1,"keys":"ctrl+c  enter"}]})", r, error) && r.ops[0].args["keys"].size() == 2);
+    for (const char* bad : {
+             "", "{}", "[]", "nul", R"({"ops":[]})", R"({"ops":{}})", R"({"ops":[3]})", R"({"ops":[{}]})", R"({"ops":[{"op":3}]})",
+             R"({"ops":[{"op":"list"}],"more":1})", R"({"ops":[{"op":"list"}],"token":1})", R"({"ops":[{"op":"list"}],"keep_going":"true"})",
+             R"({"ops":[{"op":"format"}]})", R"({"ops":[{"op":"_run","pane":1}]})", R"({"ops":[{"op":"_wait","pane":1}]})",
+             R"({"ops":[{"op":"list","pane":1}]})", R"({"ops":[{"op":"read"}]})", R"({"ops":[{"op":"read","pane":-1}]})",
+             R"({"ops":[{"op":"read","pane":1.5}]})", R"({"ops":[{"op":"read","pane":"1x"}]})", R"({"ops":[{"op":"read","pane":""}]})",
+             R"({"ops":[{"op":"read","pane":1e300}]})", R"({"ops":[{"op":"read","pane":null}]})", R"({"ops":[{"op":"type","pane":1,"text":5}]})",
+             R"({"ops":[{"op":"type","pane":1,"text":"a","enter":"yes"}]})", R"({"ops":[{"op":"keys","pane":1,"keys":[]}]})",
+             R"({"ops":[{"op":"keys","pane":1,"keys":[1]}]})", R"({"ops":[{"op":"keys","pane":1,"keys":"  "}]})", R"({"ops":[{"op":"save_host","set":[]}]})"}) {
+        error.clear();
+        const bool refused = !ParseRequest(bad, r, error) && !error.empty();
+        if (!refused) std::printf("  taken: %s\n", bad);
+        CHECK(refused);
+    }
+    std::string many = R"({"ops":[)";
+    for (size_t i = 0; i < kMaxOps; ++i) many += R"({"op":"list"},)";
+    CHECK(ParseRequest(many.substr(0, many.size() - 1) + "]}", r, error));
+    CHECK(!ParseRequest(many + R"({"op":"list"}]})", r, error));
+    CHECK(!ParseRequest(R"({"ops":[{"op":"list"}],"token":")" + std::string(kMaxRequest, 'a') + "\"}", r, error));
+    CHECK(!ParseRequest(R"({"ops":)" + std::string(100000, '['), r, error));
+    // What is said about it has nothing odd in it from the request.
+    CHECK(!ParseRequest("{\"ops\":[{\"op\":\"a\\u001b[31m\\u202e\"}]}", r, error) && error.find("<U+001B>[31m<U+202E>") != std::string::npos);
+}
+
+void TestAgentPairing() {
+    using namespace agent;
+    AgentRandom random;
+    Access a(std::ref(random));
+    std::string code, error, message;
+    bool ended = false;
+    CHECK(a.Ask(" \x01 ", 0, code, error, message).empty() || code.size() == 9);
+    a.RemoveAll();
+    CHECK(a.Ask("   ", 0, code, error, message).empty() && error == "bad_request");
+
+    std::string request = a.Ask("Claude", 1000, code, error, message);
+    CHECK(request.size() == 16 && code.size() == 9 && code[4] == '-');
+    CHECK(a.Ask("Other", 1000, code, error, message).empty() && error == "busy" && message.find("Claude") != std::string::npos);
+    // Typed any way; good once.
+    std::string typed;
+    for (char c : code) typed += c == '-' ? ' ' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    CHECK(a.Enter("0000000000000000", typed, 1000, ended, error, message).empty() && error == "code_expired" && !ended);
+    const std::string token = a.Enter(request, typed, 1000, ended, error, message);
+    CHECK(token.size() == 69 && token.rfind("tnat_", 0) == 0 && ended);
+    CHECK(RedactSecrets("x " + token + " y").find(token) == std::string::npos);
+    CHECK(a.Enter(request, typed, 1000, ended, error, message).empty() && error == "code_expired");
+    CHECK(a.Find(token, 2000) && a.Find(token, 2000)->name == "Claude");
+    CHECK(!a.Find("", 2000) && !a.Find(token.substr(1), 2000) && !a.Find(token + "0", 2000));
+
+    // Three wrong tries end it, and then the right one is no use; and another can't be asked for at once.
+    request = a.Ask("B", 3000, code, error, message);
+    CHECK(!request.empty());
+    for (int i = 1; i <= Access::kTries; ++i) {
+        CHECK(a.Enter(request, i == 1 ? "" : "WRONG-CODE", 3000, ended, error, message).empty());
+        CHECK(ended == (i == Access::kTries) && error == (ended ? "code_expired" : "wrong_code"));
+    }
+    CHECK(a.Enter(request, code, 3000, ended, error, message).empty() && error == "code_expired");
+    CHECK(a.Ask("B", 3000 + Access::kPauseMs - 1, code, error, message).empty() && error == "busy");
+    // Closed by the user: the same.
+    uint64_t now = 3000 + Access::kPauseMs;
+    request = a.Ask("B", now, code, error, message);
+    CHECK(!request.empty());
+    a.EndRequest("other", now);
+    a.EndRequest(request, now);
+    CHECK(a.Enter(request, code, now, ended, error, message).empty() && a.Ask("B", now, code, error, message).empty());
+    // Out of date to the millisecond.
+    now += Access::kPauseMs;
+    request = a.Ask("B", now, code, error, message);
+    CHECK(a.Enter(request, code, now + Access::kCodeMs, ended, error, message).empty() && error == "code_expired");
+    now += Access::kCodeMs;
+    request = a.Ask("B", now, code, error, message);
+    const std::string second = a.Enter(request, code, now + Access::kCodeMs - 1, ended, error, message);
+    CHECK(!second.empty() && second != token);
+
+    // No more than there may be; the user can send one away, and what it was allowed goes with it.
+    now += Access::kCodeMs;
+    for (size_t i = 2; i < Access::kMostAgents; ++i) CHECK(!a.Enter(a.Ask("C", now, code, error, message), code, now, ended, error, message).empty());
+    CHECK(a.Agents(now).size() == Access::kMostAgents && a.Ask("D", now, code, error, message).empty() && error == "busy");
+    const uint64_t id = a.Find(token, now)->id;
+    a.Allow(id, "type:3");
+    CHECK(a.IsAllowed(id, "type:3") && !a.IsAllowed(id, "type:4") && !a.IsAllowed(id + 1, "type:3"));
+    a.Remove(id);
+    CHECK(!a.Find(token, now) && !a.IsIn(id, now) && !a.IsAllowed(id, "type:3") && a.Find(second, now));
+    // Let go when not heard from, or after the longest time.
+    CHECK(a.Find(second, now + Access::kIdleMs - 1) && !a.Find(second, now + 2 * Access::kIdleMs));
+    Access b(std::ref(random));
+    const std::string third = b.Enter(b.Ask("E", 0, code, error, message), code, 0, ended, error, message);
+    for (uint64_t t = 0; t < Access::kLongestMs; t += Access::kIdleMs / 2) CHECK(b.Find(third, t));
+    CHECK(!b.Find(third, Access::kLongestMs));
+    // Turned off: the code waiting goes too.
+    request = b.Ask("F", Access::kLongestMs, code, error, message);
+    b.RemoveAll();
+    CHECK(b.Enter(request, code, Access::kLongestMs, ended, error, message).empty());
+    // Without random numbers there is no code.
+    random.works = false;
+    CHECK(b.Ask("G", Access::kLongestMs, code, error, message).empty() && error == "failed");
+}
+
+void TestAgentPermissions() {
+    using namespace agent;
+    for (const char* never : {"secretVault", "agentAccess", "vault.open", "vault.anything"}) CHECK(ActionRisk(never) == Risk::Never);
+    for (const char* ask : {"paste", "closePane", "rerunCommand", "toggleBroadcast", "newElevatedTab", "restoreSettings", "uploadSettings", "some.plugin",
+                            "exportSession", "notKnownYet", ""})
+        CHECK(ActionRisk(ask) == Risk::Ask);
+    CHECK(ActionRisk("nextTab") == Risk::Free && ActionNeedsPane("paste") && ActionNeedsPane("ssh.files") && !ActionNeedsPane("about"));
+    CHECK(SettingRisk("agentAccess") == Risk::Never && SettingRisk("hostLookup") == Risk::Never && SettingRisk("fontSize") == Risk::Free);
+    CHECK(SettingRisk("profiles") == Risk::Ask && SettingRisk("notKnownYet") == Risk::Ask);
+    const Json marked = ParsedJson(R"([{"name":"a","production":true},{"name":"b"}])");
+    CHECK(KeepsProductionMarks(marked, marked) && KeepsProductionMarks(Json(), marked) && !KeepsProductionMarks(marked, Json()));
+    CHECK(KeepsProductionMarks(marked, ParsedJson(R"([{"name":"b","production":true},{"name":"a","production":true,"x":1}])")));
+    CHECK(!KeepsProductionMarks(marked, ParsedJson(R"([{"name":"a"},{"name":"b","production":true}])")));  // moved to another
+    CHECK(!KeepsProductionMarks(ParsedJson(R"({"x":[{"host":"h","production":true}]})"), ParsedJson(R"({"x":[{"host":"h","production":"true"}]})")));
+
+    const Json shown = WithoutSecrets(ParsedJson(
+        R"({"a":{"password":"p1","passwordFrom":"","API_Key":"p2","environment":{"HOME":"p3"},"secretKey":{"x":"p4"}},"b":["ssh -p p5","tnat_)" + std::string(64, 'a') +
+        R"("],"tokens":true,"fontSize":12})"));
+    const std::string text = shown.Dump(-1);
+    for (const char* secret : {"p1", "p2", "p3", "p4", "tnat_"}) CHECK(text.find(secret) == std::string::npos);
+    CHECK(shown["fontSize"].asInt() == 12 && shown["tokens"].asBool() && shown["a"]["environment"].has("HOME") && shown["a"]["passwordFrom"].asString("x").empty());
+
+    CHECK(Spelled("ls \xE2\x80\xAE x\x1b\t") == "ls <U+202E> x<U+001B><U+0009>");
+    CHECK(Spelled("a\nb") == "a\xE2\x8F\x8E\nb" && Spelled("caf\xC3\xA9 \xE7\x95\x8C") == "caf\xC3\xA9 \xE7\x95\x8C");
+}
+
+void TestAgentReading() {
+    using namespace agent;
+    Terminal t(20, 4, 100);
+    t.Feed("one\r\ntwo\r\n$ ");
+    PaneText first = ReadPane(t, "", 200);
+    CHECK(first.text == "one\ntwo\n$ " || first.text == "one\ntwo\n$");
+    CHECK(first.whole && first.omitted == 0 && !first.unchanged);
+    CHECK(ReadPane(t, first.cursor, 200).unchanged && ReadPane(t, first.cursor, 200).text.empty());
+    t.Feed("ls\r\na.txt\r\n$ ");
+    PaneText more = ReadPane(t, first.cursor, 200);
+    CHECK(!more.whole && !more.unchanged && more.text.rfind("$ ls\na.txt\n$", 0) == 0);
+    for (int i = 0; i < 300; ++i) t.Feed("line " + std::to_string(i) + "\r\n");
+    PaneText part = ReadPane(t, more.cursor, 5);
+    CHECK(!part.whole && part.omitted > 0 && part.text.find("line 299") != std::string::npos && part.text.find("line 290") == std::string::npos);
+    CHECK(std::count(part.text.begin(), part.text.end(), '\n') <= 5);
+    // Cursors that aren't, or from a pane of another width: all afresh.
+    for (const char* bad : {"x", "1.2.3", "1.-5.20.0", "99999999999999999999999.1.20.0", "999999.1.20.0", "1.999999999.20.0", "1.1.21.0"}) CHECK(ReadPane(t, bad, 5).whole);
+    CHECK(ReadPane(t, std::string(5000, '1'), 0).whole);
+    // A full-screen program: its screen.
+    t.Feed("\x1b[?1049h\x1b[2J\x1b[Hfull");
+    PaneText full = ReadPane(t, part.cursor, 200);
+    CHECK(full.whole && full.text.rfind("full", 0) == 0 && full.text.find("line") == std::string::npos);
+    // Secrets, also when a line of a key is all that is asked for.
+    Terminal s(80, 10, 100);
+    s.Feed("tnat_" + std::string(64, 'b') + "\r\n-----BEGIN OPENSSH PRIVATE KEY-----\r\n");
+    for (int i = 0; i < 6; ++i) s.Feed("b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\r\n");
+    CHECK(ReadPane(s, "", 200).text.find("tnat_") == std::string::npos);
+    CHECK(ReadPane(s, "", 3).text.find("b3Blbn") == std::string::npos);
+    Terminal narrow(12, 10, 100);  // where the key's first line takes three
+    narrow.Feed("-----BEGIN PRIVATE KEY-----\r\nabcdef\r\nghi\r\n");
+    for (int lines = 1; lines < 8; ++lines) CHECK(ReadPane(narrow, "", lines).text.find("ghi") == std::string::npos);
+}
+
+void TestAgentServing() {
+    using namespace agent;
+    AgentRandom random;
+    Access access(std::ref(random));
+    uint64_t now = 0;
+    std::string code;
+    std::vector<std::string> did, asked;
+    int answer = 0, looks = 0, changes = 0;
+    bool canShow = true, on = true;
+    std::string pane = "prod";  // what the question is about, as it is when the operation is done
+    Hooks h;
+    h.now = [&] { return now; };
+    h.pause = [&] { return on; };
+    h.agentsChanged = [&] { ++changes; };
+    h.hideCode = [&](const std::string&) { code.clear(); };
+    h.showCode = [&](const std::string&, const std::string&, const std::string& c, std::string& why) {
+        code = c;
+        why = "no";
+        return canShow;
+    };
+    h.ask = [&](const Agent& by, const Question& q) {
+        asked.push_back(q.text);
+        if (answer == 9) access.Remove(by.id);
+        if (answer == 8) {
+            pane = "another";
+            answer = 1;
+        }
+        return answer;
+    };
+    h.run = [&](const Agent&, const Op& op, const std::string& allowed) {
+        Outcome out;
+        if (op.name == "type") {
+            const Question q{"type:1", "type into " + pane};
+            if (allowed != q.text) {
+                out.question = q;
+                return out;
+            }
+        }
+        if (op.name == "close") throw std::runtime_error("boom");
+        if (op.name == "focus") return Fail("no_such_pane", "gone");
+        if (op.name == "settings") out.result.set("value", std::string(kMaxAnswer, 'a'));
+        if (op.name == "wait" || (op.name == "_wait" && ++looks < 3)) {
+            out.then = Op{"_wait", op.args};
+            return out;
+        }
+        did.push_back(op.name);
+        return out;
+    };
+    const auto ask = [&](const std::string& ops, const std::string& token, bool keepGoing = false) {
+        return ParsedJson(Serve(R"({"token":")" + token + R"(","keep_going":)" + (keepGoing ? "true" : "false") + R"(,"ops":[)" + ops + "]}", access, h));
+    };
+    const auto errorOf = [](const Json& j, size_t i = 0) { return j["results"].at(i)["error"].asString(); };
+    const std::string type = R"({"op":"type","pane":1,"text":"x"})";
+
+    // Nothing without being let in, and the code is never in an answer.
+    for (const OpSpec& spec : Ops()) {
+        const std::string name = spec.name;
+        if (name == "pair" || name == "pair_code") continue;
+        std::string op = "{\"op\":\"" + name + "\"";
+        for (const Param& p : spec.params)
+            if (p.required) op += std::string(",\"") + p.name + "\":" + (p.type == 'n' ? "1" : p.type == 'o' ? "{}" : "\"a\"");
+        CHECK(errorOf(ask(op + "}", "tnat_x")) == "not_paired");
+    }
+    CHECK(did.empty() && asked.empty());
+    canShow = false;
+    CHECK(errorOf(ask(R"({"op":"pair","name":"A"})", "")) == "failed" && changes == 0);
+    canShow = true;
+    now += Access::kPauseMs;
+    const Json pairing = ask(R"({"op":"pair","name":"A"})", "");
+    CHECK(pairing["ok"].asBool() && pairing.Dump(-1).find(code) == std::string::npos && pairing.Dump(-1).find(code.substr(0, 4) + code.substr(5)) == std::string::npos);
+    const std::string request = pairing["results"].at(0)["request"].asString();
+    const Json in = ask(R"({"op":"pair_code","request":")" + request + R"(","code":")" + code + "\"}", "");
+    const std::string token = in["results"].at(0)["token"].asString();
+    CHECK(!token.empty() && code.empty() && changes == 1);
+
+    // One after another, to the first that fails, or all.
+    CHECK(ask(R"({"op":"list"},{"op":"hosts"})", token)["ok"].asBool() && did == std::vector<std::string>({"list", "hosts"}));
+    Json j = ask(R"({"op":"focus","pane":1},{"op":"list"})", token);
+    CHECK(!j["ok"].asBool() && j["results"].size() == 1 && errorOf(j) == "no_such_pane");
+    j = ask(R"({"op":"focus","pane":1},{"op":"list"})", token, true);
+    CHECK(!j["ok"].asBool() && j["results"].size() == 2 && j["results"].at(1)["ok"].asBool());
+    CHECK(errorOf(ask(R"({"op":"settings"})", token)) == "too_large");
+    CHECK(ParsedJson(Serve(R"({"token":")" + token + R"(","ops":[{"op":"close","pane":1}]})", access, h))["error"].asString() == "failed");
+    CHECK(ask(R"({"op":"wait","pane":1,"for":"quiet"})", token)["ok"].asBool() && looks == 3);
+
+    // Asked: no, once, something else by the time of the yes (asked again), and until it goes.
+    did.clear();
+    CHECK(errorOf(ask(type, token)) == "denied" && did.empty() && asked.size() == 1);
+    answer = 1;
+    CHECK(ask(type, token)["ok"].asBool() && did.size() == 1 && asked.size() == 2);
+    answer = 8;
+    CHECK(ask(type, token)["ok"].asBool() && asked.size() == 4 && asked.back() == "type into another" && did.size() == 2);
+    answer = 2;
+    CHECK(ask(type + "," + type, token)["ok"].asBool() && asked.size() == 5 && did.size() == 4);
+    // Turned off while waiting; sent away while asked; and then it is out.
+    on = false;
+    looks = 0;
+    CHECK(errorOf(ask(R"({"op":"wait","pane":1,"for":"quiet"})", token)) == "not_paired");
+    on = true;
+    h.run = [&](const Agent&, const Op&, const std::string&) {
+        Outcome out;
+        out.question = Question{"other", "?"};
+        return out;
+    };
+    answer = 9;
+    CHECK(errorOf(ask(type, token)) == "not_paired" && errorOf(ask(R"({"op":"list"})", token)) == "not_paired");
+    CHECK(ParsedJson(Serve("junk", access, h))["error"].asString() == "bad_request");
+}
+
+// The guide agents follow has every operation with its parameters, and every error there is.
+void TestAgentGuide() {
+    const auto read = [](const char* file) {
+        std::ifstream in(std::filesystem::path(TN_SOURCE_DIR) / file, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    const std::string guide = read("docs/agent-guide.md");
+    std::istringstream lines(guide);
+    std::map<std::string, std::string> rows;
+    std::string all;
+    for (std::string line; std::getline(lines, line);)
+        if (line.rfind("| `", 0) == 0) rows[line.substr(3, line.find('`', 3) - 3)] += line;
+    for (const agent::OpSpec& spec : agent::Ops()) {
+        const std::string name = spec.name;
+        const bool pairing = name == "pair" || name == "pair_code";
+        if (!pairing && !rows.count(name)) std::printf("  the guide has no row for %s\n", spec.name);
+        CHECK(pairing || rows.count(name));
+        for (const agent::Param& p : spec.params) {
+            const bool there = pairing ? guide.find(std::string(" ") + p.name + "=") != std::string::npos : rows[name].find("`" + std::string(p.name) + "`") != std::string::npos;
+            if (!there) std::printf("  the guide has no %s of %s\n", p.name, spec.name);
+            CHECK(there);
+        }
+    }
+    const std::string source = read("src/AgentHost.cpp") + read("src/AgentAccess.cpp") + read("src/AgentClient.cpp");
+    const std::regex words(R"re((?:Fail\(|Problem\(|error = )"([a-z_]+)")re");
+    int found = 0;
+    for (std::sregex_iterator i(source.begin(), source.end(), words), end; i != end; ++i, ++found) {
+        const bool there = guide.find("`" + (*i)[1].str() + "`") != std::string::npos;
+        if (!there) std::printf("  the guide has no error %s\n", (*i)[1].str().c_str());
+        CHECK(there);
+    }
+    CHECK(found > 40);
+    for (const char* key : {"enter", "tab", "esc", "up", "pageup", "home", "delete", "f5", "ctrl+c", "shift+tab", "alt+b"}) {
+        KeyChord chord;
+        CHECK(ParseKeyChord(key, chord));
+    }
+}
+
+#ifdef _WIN32
+void TestAgentPipe() {
+    using namespace agent;
+    const std::wstring name = L"\\\\.\\pipe\\Termi-nous-agent-test-" + std::to_wstring(GetCurrentProcessId());
+    std::string answer, error;
+    CHECK(PipeName().rfind(L"\\\\.\\pipe\\Termi-nous-agent-", 0) == 0);
+    CHECK(!PipeCall(name, L"", "x", answer, error) && error == "off");
+    std::atomic<int> gone{0};
+    PipeServer* self = nullptr;
+    PipeServer server([&](const std::string& request, const std::function<bool()>& connected) {
+        if (request == "wait") {
+            while (self->Pause(10) && connected()) {}
+            ++gone;
+        }
+        return request + "!";
+    });
+    self = &server;
+    CHECK(server.Start(name, error));
+    CHECK(PipeCall(name, L"", "hello", answer, error) && answer == "hello!");
+    const std::string big(kMaxRequest, 'a');
+    CHECK(PipeCall(name, L"", big, answer, error) && answer.size() == big.size() + 1);
+    CHECK(!PipeCall(name, L"", big + "a", answer, error));
+    // Another program's pipe of that name isn't taken for Termi-nous, nor made beside it.
+    CHECK(!PipeCall(name, L"C:\\Windows\\notepad.exe", "hello", answer, error) && error.find("isn't the Termi-nous") != std::string::npos);
+    PipeServer second([](const std::string&, const std::function<bool()>&) { return std::string(); });
+    CHECK(!second.Start(name, error) && !error.empty());
+
+    // Junk, and clients that hang up: served as before afterwards.
+    const auto open = [&] {
+        HANDLE pipe = INVALID_HANDLE_VALUE;
+        for (int i = 0; i < 100 && pipe == INVALID_HANDLE_VALUE; ++i) {
+            pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+            if (pipe == INVALID_HANDLE_VALUE) Sleep(20);
+        }
+        CHECK(pipe != INVALID_HANDLE_VALUE);
+        return pipe;
+    };
+    for (const std::string& junk : {std::string(), std::string("\x01"), std::string("\xFF\xFF\xFF\xFF", 4), std::string("\x10\0\0\0abc", 7), std::string("\0\0\0\0", 4)})
+        for (int i = 0; i < 6; ++i) {
+            HANDLE pipe = open();
+            DWORD written = 0;
+            if (!junk.empty()) WriteFile(pipe, junk.data(), static_cast<DWORD>(junk.size()), &written, nullptr);
+            CloseHandle(pipe);
+        }
+    HANDLE waiting = open();
+    DWORD written = 0;
+    CHECK(WriteFile(waiting, "\x04\0\0\0wait", 8, &written, nullptr));
+    Sleep(100);
+    CHECK(gone == 0);
+    CloseHandle(waiting);
+    for (int i = 0; i < 200 && gone == 0; ++i) Sleep(10);
+    CHECK(gone == 1);
+    std::vector<std::thread> clients;
+    std::atomic<int> good{0};
+    for (int i = 0; i < 8; ++i)
+        clients.emplace_back([&, i] {
+            std::string got, why;
+            for (int k = 0; k < 20; ++k)
+                if (PipeCall(name, L"", std::to_string(i * 100 + k), got, why) && got == std::to_string(i * 100 + k) + "!") ++good;
+        });
+    for (std::thread& c : clients) c.join();
+    CHECK(good == 160);
+    // Stopped while one waits: cut off soon.
+    std::thread cut([&] {
+        std::string got, why;
+        PipeCall(name, L"", "wait", got, why);
+    });
+    Sleep(200);
+    const ULONGLONG start = GetTickCount64();
+    server.Stop();
+    cut.join();
+    CHECK(GetTickCount64() - start < 3000 && gone == 2);
+    CHECK(!PipeCall(name, L"", "hello", answer, error) && error == "off");
+}
+#endif
+
 void TestHelpButtons() {
     namespace fs = std::filesystem;
     const fs::path root = fs::path(TN_SOURCE_DIR);
@@ -10998,6 +11403,15 @@ int main() {
     TestHelpFiles();
     TestPluginApiReference();
     TestHelpButtons();
+    TestAgentRequests();
+    TestAgentPairing();
+    TestAgentPermissions();
+    TestAgentReading();
+    TestAgentServing();
+    TestAgentGuide();
+#ifdef _WIN32
+    TestAgentPipe();
+#endif
     TestFileTransfer();
     TestFolds();
     TestRdp();

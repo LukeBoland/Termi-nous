@@ -86,6 +86,7 @@ Each page is the plugin's full reference, and links to its shorter help. You can
 | [Remote hosts and files](docs/remote.md) | SSH, tunnels, SFTP, Remote Desktop, VNC, RCON, Web Consoles, FTP, TFTP and serial transfers; production warnings; sharing hosts with a team |
 | [Passwords and logs](docs/passwords-and-logs.md) | Password managers, the Secret Vault, session recording, audit logs, and the error log |
 | [AI, Output Inspector and DOSBox](docs/tools.md) | AI agents, the AI Assistant, reading JSON and tables, and running DOS games |
+| [Letting AI agents control Termi-nous](docs/ai-agents.md) | Turning it on, letting an agent in with a code, what it asks, and stopping it; and the [guide the agents follow](docs/agent-guide.md) |
 | [Plugins](docs/plugins.md) | How plugins load and unload, and each one's help |
 | [Plugin API](docs/plugin-api.md) | Writing a plugin: a first one to try, the rules, and every function |
 | [Building and development](docs/development.md) | Building, packaging, tests, and what is in each source file |

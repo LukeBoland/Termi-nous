@@ -138,6 +138,7 @@ struct Settings {
     bool notifications = true;
     bool clipboardHistory = true;
     bool checkForUpdates = true;  // ask GitHub for a newer release once a day
+    bool agentAccess = false;     // AI agents may ask to control Termi-nous (AgentAccess.h)
     std::string lastUpdateCheck;  // when it last did, in UTC ("2026-12-12T22:30:00Z"), written by Termi-nous
 
     std::string theme = "dark";        // dark, light, highContrast (UI chrome)
