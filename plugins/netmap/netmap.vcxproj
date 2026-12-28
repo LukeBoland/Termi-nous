@@ -39,6 +39,7 @@
     <ClCompile Include="..\..\src\Secrets.cpp" />
     <ClCompile Include="..\..\src\SecretVault.cpp" />
     <ClCompile Include="..\..\src\Json.cpp" />
+    <ClCompile Include="..\..\src\HostLookup.cpp" />
     <ClCompile Include="..\scanner\Scan.cpp" />
     <ClCompile Include="NetmapPlugin.cpp" />
     <ClCompile Include="MapView.cpp" />

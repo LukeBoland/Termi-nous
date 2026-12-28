@@ -394,6 +394,7 @@ bool ReadOmadaClients(const std::string& body, std::vector<Listed>& out, Page& p
         const bool wireless = j["wireless"].asBool(to == "ap");
         if (wireless) d.medium = Medium::Wireless;
         else d.port = PortName(j["portName"].asString().empty() ? j["port"] : j["portName"]);
+        if (const double vlan = j["vid"].asNumber(); vlan >= 1 && vlan <= kMostVlan) d.vlan = static_cast<int>(vlan);
         d.seen.client = true;
         d.seen.name = CleanText(j["name"].asString());
         const std::string hostName = CleanText(j["hostName"].asString());
@@ -564,7 +565,7 @@ bool ReadController(const Controller& controller, const std::string& secret, con
     std::set<std::string> done;
     for (const Listed& d : all) {
         const auto to = d.uplink.empty() ? at.end() : at.find(d.uplink);
-        if (to != at.end() && done.insert(d.key).second) report.links.push_back({to->second, at[d.key], d.port, d.ownPort, d.medium, d.speed});
+        if (to != at.end() && done.insert(d.key).second) report.links.push_back({to->second, at[d.key], d.port, d.ownPort, d.medium, d.speed, d.vlan});
     }
     if (unifi) return true;
     for (const Wire& w : wires) {

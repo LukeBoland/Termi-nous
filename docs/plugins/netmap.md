@@ -18,25 +18,28 @@ None has a shortcut at first. Give them one in `keybindings` in `settings.json`,
 
 ## What is on the map
 
-- **The hosts of the [host lookup list](../remote.md#the-host-lookup-list).** They come and go with the list. A host that is renamed there, or gets another address, keeps its place, kind and connections.
+- **The hosts of the [host lookup list](../remote.md#the-host-lookup-list).** They come and go with the list. A host that is renamed there, or gets another address, keeps its place, kind and connections. Several at one address are one device.
 - **What the sources report:** devices and clients of a controller, and the neighbours of a device asked with SNMP. They are on the map only, and aren't added to the lookup list until you open one in a plugin. Clients can be left out.
 - **Devices you add by hand**, with or without an address.
 
+**One IP address is one device.** That is so for hosts of the lookup list, devices that are reported and those added by hand alike. When two turn out to be at the same address, they become one, with what you set for either, the connections of both and all their ports. A host known by its name is compared by the address that name has, which *Refresh* looks up. Maps saved by version 0.1.23 or before are brought together when they are opened. If the address of a device that is gone is given to a new one, the map takes the new one for it, unless the same source says that the old one is at another address now.
+
 ## What a line says
 
-A connection is drawn as three stripes, and the legend, always in one of the map's corners, has their colours:
+A connection is drawn as five stripes, and the legend, always in one of the map's corners, has their colours:
 
-- **The outer two** are its type: copper, fibre or wireless. Wireless has dashes too.
-- **The inner one** is its speed: below 1 Gbps, 1 Gbps, 2.5 to 5, 10, or 25 Gbps and more.
+- **The two on the outside** are its type: copper, fibre or wireless. Wireless has dashes too.
+- **The two inside those** are its VLAN. The five on the map with the lowest numbers have a colour each, and the others share one. A connection that carries several VLANs, a trunk, is white on a dark background and black on a light one.
+- **The one in the middle** is its speed: below 1 Gbps, 1 Gbps, 2.5 to 5, 10, or 25 Gbps and more.
 - **Grey** is not known.
 
-Lines go across and down only. From a switch, each port has a line of its own; from any other device, connections of the same type and speed are drawn as one line that branches.
+Lines go across and down only, with a gap between those beside each other. From a switch, each port has a line of its own; from any other device, connections of the same type, speed and VLAN are drawn as one line that branches.
 
 A switch is drawn from the front, as wide as its ports need, with those in use in the colour of their speed. How many it has is read from its description ("24-Port ... with 4 SFP+"); if that doesn't say, it is the usual size that has the highest port in use, and 8 at least.
 
 *Arrange* gives each device a strip of the map for all that hangs from it, so that no lines cross, unless connections make a ring. Lines of devices placed by hand can cross.
 
-The port is shown at each end, if it is known. Type, speed and ports can each be [set by hand](../../plugins/netmap/HELP.MD#connections), which goes before what is found.
+The port is shown at each end, if it is known. Type, speed, VLAN and ports can each be [set by hand](../../plugins/netmap/HELP.MD#connections), which goes before what is found.
 
 ## Limits
 
@@ -50,8 +53,8 @@ Each source is known by its name, and what it reported is replaced by what it sa
 |---|---|
 | place a device | never moves it. Devices placed automatically can move. |
 | choose its kind, name or MAC address | doesn't change it |
-| connect two devices | keeps the connection, whether anything reports it or not. It can add its type, speed and ports. |
-| set a connection's type, speed or ports | doesn't change them |
+| connect two devices | keeps the connection, whether anything reports it or not. It can add its type, speed, VLAN and ports. |
+| set a connection's type, speed, VLAN or ports | doesn't change them |
 | take a connection away | doesn't bring it back, until you connect the two yourself |
 | hide a device | leaves it hidden |
 
@@ -78,19 +81,19 @@ Versions 2c and 3. Version 1 isn't supported. Version 3 has user names, with the
 
 One sign-in is used for all the devices asked, on one UDP port (161 unless changed). Version 2c sends its community unprotected.
 
-What is read: the system group (name, description, services), the interfaces' names, types, speeds and MAC addresses, what their Ethernet runs over (from the MAU-MIB or LLDP's 802.3 part), the ARP table, the bridge and VLAN forwarding tables, and the LLDP and CDP neighbours. Neighbours become connections with the port's name, and the neighbour's own port if it says so by name. Copper or fibre is known only where the device names the exact kind, such as 1000BASE-T or 10GBASE-SR. A MAC address that is the only one on a port of a switch becomes a connection too; ports with several lead to another switch, and are left out. Only the VLANs in the standard tables are seen, so some Cisco switches list fewer computers than they have.
+What is read: the system group (name, description, services), the interfaces' names, types, speeds and MAC addresses, what their Ethernet runs over (from the MAU-MIB or LLDP's 802.3 part), the ARP table, the bridge and VLAN forwarding tables, the VLANs of each port, and the LLDP and CDP neighbours. Neighbours become connections with the port's name, and the neighbour's own port if it says so by name. Copper or fibre is known only where the device names the exact kind, such as 1000BASE-T or 10GBASE-SR. A MAC address that is the only one on a port of a switch becomes a connection too; ports with several lead to another switch, and are left out. A port's VLANs are read from the Q-BRIDGE-MIB: one that sends any VLAN on with its tag is a trunk, and another is in the VLAN of what it gets without a tag. If a switch doesn't give those lists, the VLAN stays not known. Only the VLANs in the standard tables are seen, so some Cisco switches list fewer computers than they have.
 
 ### UniFi
 
 UniFi Network's Integration API, which needs UniFi Network 9 or later and an API key, sent in the `X-API-KEY` header. It is asked at `/proxy/network/integration`, where UniFi's own consoles have it. If yours has it elsewhere, type that path after the address.
 
-It gives the devices, what each is connected to, and the clients. It doesn't say which port of a switch something is on. A device's own port and speed are taken from it when only one of its ports is in use, and an RJ45 port is copper. An SFP port takes both, so its type stays not known.
+It gives the devices, what each is connected to, and the clients. It doesn't say which port of a switch something is on, nor its VLAN. A device's own port and speed are taken from it when only one of its ports is in use, and an RJ45 port is copper. An SFP port takes both, so its type stays not known.
 
 ### Omada
 
 The Omada Open API of TP-Link's controllers, from version 5.13, with an application's client ID and secret, or from 6.4 with an API key.
 
-It gives the devices and the clients with their switch port or access point. What a switch or access point is itself connected to is asked for in turn, until it is known:
+It gives the devices and the clients with their switch port or access point, and the VLAN of wired clients where the controller has it (TP-Link documents it from 5.15.24). What a switch or access point is itself connected to is asked for in turn, until it is known:
 
 1. The list of devices. TP-Link documents it there from version 5.15.24, but a real 5.15 controller didn't give it.
 2. `devices/uplink-info`, for all of them at once, from 6.0.
@@ -113,6 +116,8 @@ The community, SNMP passwords, API keys and client secrets are [saved passwords]
 
 A device's menu first looks for its open ports, with the [Network Scanner](scanner.md)'s checks and [its list of port services](../../plugins/scanner/HELP.MD#what-each-port-is-for): those that are for a plugin. What is found is saved with the map, so the menu opens at once the next time; *Look for open ports again* says when that was, and looks afresh.
 
+The hosts that your plugins already have at that address are in the menu too, with what the plugin calls each and whether they answered or not. Their ports are looked at with the others.
+
 Choosing one saves the host for that plugin in the host lookup list, if it isn't there yet, and opens it: SSH, Telnet, Remote Desktop, VNC, RCON and Web Consoles in a tab, FTP in its window. User names and passwords are then set in the plugin's own window, such as *SSH Hosts*.
 
 *Copy IP*, below the ports, puts the device's IP address on the clipboard. The name of a host known by name is looked up then, for at most 2 seconds. It is greyed out for a device without an address.
@@ -125,7 +130,7 @@ Choosing one saves the host for that plugin in the host lookup list, if it isn't
 
 ## Accessibility
 
-Everything can be done from the keyboard. Termi-nous's own shortcuts with `Ctrl` or `Alt`, such as `Ctrl+Shift+P`, work in the map too, except those for the text size. With the map popped out, they bring the panel forward with the map's tab in use, and `Esc` in the command palette goes back to the map. Closing the popped-out map closes its tab too. The map's text for screen readers is the device selected: its name, kind, address and what it is connected to. That says the type, speed and ports of its connections in words too. Colours follow the light or dark theme, and those of the stripes were checked for the common kinds of colour blindness.
+Everything can be done from the keyboard. Termi-nous's own shortcuts with `Ctrl` or `Alt`, such as `Ctrl+Shift+P`, work in the map too, except those for the text size. With the map popped out, they bring the panel forward with the map's tab in use, and `Esc` in the command palette goes back to the map. Closing the popped-out map closes its tab too. The map's text for screen readers is the device selected: its name, kind, address and what it is connected to. That says its ports, and the type, speed, VLAN and ports of its connections in words too. Colours follow the light or dark theme, and those of the stripes were checked for the common kinds of colour blindness.
 
 ## Files
 

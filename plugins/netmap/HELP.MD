@@ -21,9 +21,9 @@ How to use each part of the Network Map plugin, what to type in its windows, and
 | Say what a device is | Right-click it, *Kind*. |
 | Connect two devices | Drop one on the other: it goes back to its place, with a line between them. Or right-click one, *Connect to...*, then click the other. |
 | Take a connection away | Right-click the line, *Disconnect*. Or right-click one of the two, *Disconnect from*. |
-| Set a connection's type, speed or ports | Double-click the line. Or right-click a device, *Edit connection to*. See [Connections](#connections). |
+| Set a connection's type, speed, VLAN or ports | Double-click the line. Or right-click a device, *Edit connection to*. See [Connections](#connections). |
 | Put the legend in another corner | Right-click it, or an empty part of the map, *Legend*. |
-| Open a port of a device | Right-click it. Its open ports are looked for, then listed with the tab each opens in. *Open with* has the others. |
+| Open a port of a device | Right-click it. Its open ports are looked for, then listed with the tab each opens in, together with those that your plugins already have a host for. *Open with* has the others. |
 | Copy a device's IP address | Right-click it, *Copy IP*. For a host known by name, the address that name has now is copied. |
 | Add a device that isn't a host | *Add Device...*, such as for a switch without an address. |
 | Change a device | Double-click it, or press `F2`. |
@@ -43,9 +43,11 @@ With the keyboard alone: the arrow keys go from device to device, `Home` to the 
 
 A switch is drawn with its ports, and those in use have the colour of their speed. If nothing says how many it has, the number is a guess.
 
-A line has three stripes. The outer two say what the connection is: copper, fibre or wireless, which has dashes too. The inner one says how fast it is. Grey is not known. The legend in the corner has the colours. The small text at each end of a line is the port of the device there, shortened: `4` is port 4, `Gi1/0/4` is GigabitEthernet1/0/4. Its full name is read out by screen readers and is in *Edit Connection*.
+**One IP address is one device.** Hosts that you saved more than once for the same address, such as for several web pages on different ports, are one device with all those ports. Its name is that of the first of them in the host lookup list. Below its address are its ports, or how many there are if there are more than four. They are all in its menu.
 
-**What you set stays.** *Refresh* never moves a device that you placed, and never changes a kind, a name or a connection that you set, nor the type, speed and ports you gave one. It fills in the rest. A connection you took away isn't put back, and a device you hid stays hidden.
+A line has five stripes. The two on the outside say what the connection is: copper, fibre or wireless, which has dashes too. The two inside those say which VLAN it is in, and the one in the middle how fast it is. Grey is not known. The legend in the corner has the colours. The small text at each end of a line is the port of the device there, shortened: `4` is port 4, `Gi1/0/4` is GigabitEthernet1/0/4. Its full name is read out by screen readers and is in *Edit Connection*.
+
+**What you set stays.** *Refresh* never moves a device that you placed, and never changes a kind, a name or a connection that you set, nor the type, speed, VLAN and ports you gave one. It fills in the rest. A connection you took away isn't put back, and a device you hid stays hidden.
 
 ## Settings: correct and incorrect values
 
@@ -68,17 +70,18 @@ The name and address of a host of the lookup list are changed in the window of i
 
 | Setting | Correct | Incorrect | Why |
 |---|---|---|---|
-| *Type* | *Copper*, *Fibre*, *Wireless* | | The colour of the outer stripes. |
-| *Speed* | *1 Gbps* | | What the two agreed on, not the most that the cable can do. The colour of the inner stripe. |
+| *Type* | *Copper*, *Fibre*, *Wireless* | | The colour of the outside stripes. |
+| *Speed* | *1 Gbps* | | What the two agreed on, not the most that the cable can do. The colour of the middle stripe. |
+| *VLAN* | `20`, `trunk`, empty | `0`, `4095`, `20, 30` | A number from 1 to 4094, or `trunk` for a connection that carries several. The colour of the stripes between the outside and the middle. |
 | *Port of ...* | `4`, `gi1/0/4`, `eth0` | `4 and 5` | One port, as it is printed on the device or named in it. A number alone is shown as *port 4*. |
 
 What *Refresh* can find out:
 
-| From | Type | Speed | Ports |
-|---|---|---|---|
-| SNMP | if the device says what its ports are | yes | its own, and often the neighbour's |
-| UniFi | wireless clients, and some devices | some devices | some devices: their own port, not the switch's |
-| Omada | wireless clients, and access points on older controllers | between devices | the switch's, and sometimes both |
+| From | Type | Speed | VLAN | Ports |
+|---|---|---|---|---|
+| SNMP | if the device says what its ports are | yes | if the switch says which VLANs its ports are in | its own, and often the neighbour's |
+| UniFi | wireless clients, and some devices | some devices | no | some devices: their own port, not the switch's |
+| Omada | wireless clients, and access points on older controllers | between devices | wired clients, on newer controllers | the switch's, and sometimes both |
 
 ### Controllers
 
@@ -137,7 +140,7 @@ If a device answers only in part, the map uses what it said, and the error log s
     { "id": 1, "lookup": "nas", "host": "192.168.1.20", "kind": "storage", "kindByHand": true, "x": 0, "y": 120, "placed": true },
     { "id": 2, "name": "Switch in the hall", "byHand": true, "kind": "switch", "kindByHand": true, "x": 0, "y": 0, "placed": true }
   ],
-  "links": [ { "from": 2, "to": 1, "port": "port 4", "farPort": "eth0", "type": "copper", "speed": 1000 } ],
+  "links": [ { "from": 2, "to": 1, "port": "port 4", "farPort": "eth0", "type": "copper", "speed": 1000, "vlan": 20 } ],
   "legend": "bottomRight",
   "controllers": [ { "type": "unifi", "name": "Home", "address": "192.168.1.1", "secretFrom": "vault:unifi" } ],
   "snmp": { "version": 3, "user": "reader", "auth": "sha256", "authFrom": "vault:snmp-auth", "privacy": "aes", "privacyFrom": "vault:snmp-privacy" }
@@ -148,6 +151,7 @@ If a device answers only in part, the map uses what it said, and the error log s
 |---|---|---|---|
 | `id`, `from`, `to` | `1` | `"1"`, `0` | Whole numbers from 1, each device's its own. |
 | `lookup` | `nas` | | Its name in the [host lookup list](../scanner/HELP.MD#the-host-lookup-list). Left out for a device that is only on the map, which has a `name`. |
+| `aliases` | `["nas.lan"]` | `"nas.lan"` | What else the host lookup list calls the same address. Written by the map. |
 | `kind` | `router`, `switch`, `accessPoint`, `server`, `storage`, `computer`, `phone`, `printer`, `camera`, `tv`, `other` | `toaster` | One of these. Left out, it isn't known. |
 | `mac` | `00:11:22:33:44:55` | `00:11:22` | Six pairs. |
 | `byHand`, `nameByHand`, `kindByHand`, `macByHand` | `true` | `"yes"` | You added the device, or set its name, kind or MAC address, so *Refresh* leaves it. |
@@ -158,6 +162,7 @@ If a device answers only in part, the map uses what it said, and the error log s
 | `port`, `farPort` | `port 4` | `4` | Text. `port` is the one of `from`, `farPort` the one of `to`. |
 | `type` | `copper`, `fibre`, `wireless` | `cat6` | One of these. Left out, it isn't known. |
 | `speed` | `1000` | `"1 Gbps"` | In Mbps, up to 1000000. |
+| `vlan` | `20`, `"trunk"` | `"20"`, `4095` | A number from 1 to 4094, or `"trunk"` for several. Left out, it isn't known. |
 | `legend` | `topLeft`, `topRight`, `bottomLeft`, `bottomRight` | `off` | The corner. It is always shown. |
 | `showClients` | `true` (the default), `false` | `"no"` | Whether clients that aren't in the host list are put on the map. |
 | `type` of a controller | `unifi`, `omada` | `UniFi Network` | One of these. |
@@ -180,7 +185,7 @@ What can't be used is skipped, with a message.
 | *... didn't answer* with SNMP | SNMP may be off in the device, its firewall may keep it from this computer, or the community is wrong: a device doesn't say so. |
 | The API key or client secret is refused | Make a new one on the controller, and save it under the same name. For Omada, check the Omada ID too. |
 | *... certificate ...* | See [Certificates](#certificates). |
-| A device is there twice | One has no address or MAC address in common with the other. Edit yours and give it the MAC address of the one that was found. |
+| A device is there twice | The two have no IP address or MAC address in common. If one is known by its name, *Refresh* looks up its address. Otherwise edit yours, and give it the MAC address of the one that was found. |
 | A device has no line | Nothing said what it is connected to. Drop it on the one that it is connected to. |
 | A line is grey, or has no port | Nothing said it. Double-click the line and set it. |
 | A computer moved, and has two lines | One of them you made. Take it away with *Disconnect from*. |

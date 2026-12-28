@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -19,6 +20,7 @@
 #include <vector>
 
 #include "../PluginKit.h"
+#include "HostLookup.h"
 #include "Netmap.h"
 #include "SecretVault.h"
 #include "Utf.h"
@@ -48,6 +50,7 @@ struct Running {
     std::unique_ptr<MapView> view;
 };
 std::set<Running*> g_running;
+std::map<std::string, std::vector<SavedPort>> g_savedPorts;  // of the plugins' hosts, by address in lower case
 
 // --- Settings
 
@@ -84,6 +87,25 @@ void ForgetOldSources() {
     ForgetSourcesBut(g_app.map, sources);
 }
 
+void ReadSavedPorts() {
+    g_savedPorts.clear();
+    const TnHostApi* api = plugin::Host();
+    for (const std::string& id : HostPlugins()) {
+        std::string text(api->GetHosts(api->host, id.c_str(), nullptr, 0), '\0');
+        Json hosts;
+        if (text.empty()) continue;
+        api->GetHosts(api->host, id.c_str(), text.data(), text.size());
+        if (!Json::Parse(text.c_str(), hosts)) continue;
+        for (size_t i = 0; hosts.isArray() && i < hosts.size(); ++i) {
+            Json one = Json::MakeArray();
+            one.push(hosts.at(i));
+            const std::string url = hosts.at(i)["url"].asString();
+            for (const auto& [address, port] : HostPlaces(id, one))
+                g_savedPorts[address].push_back({{id, port, hosts.at(i)["name"].asString(), _strnicmp(url.c_str(), "https:", 6) == 0}, address});
+        }
+    }
+}
+
 void Load(bool tell) {
     std::vector<std::string> warnings;
     const Json saved = plugin::Setting(kMapKey);
@@ -101,6 +123,7 @@ void Load(bool tell) {
         warnings.push_back("networkMap: \"legend\" has to be topLeft, topRight, bottomLeft or bottomRight");
     g_services = scan::LoadServices(plugin::Setting("portServices"), nullptr);  // the scanner says what is wrong with it
     g_loaded = true;
+    ReadSavedPorts();
     g_isNew = SyncLookup(g_app.map, LookupHosts(plugin::Setting("hostLookup")));
     Place(g_app.map, Arrange::Missing);
     if (tell) plugin::Warn(warnings);
@@ -340,6 +363,8 @@ void Finish() {
         if (const Device* d = g_app.map.Find(r.self); d && d->snmp) ApplyPorts(g_app.map, r);
     for (const Report& r : results.reports)
         if (!r.note.empty() && StillLoose(g_app.map, r)) results.problems.push_back({r.source.substr(r.source.find(':') + 1), r.note});
+    Unite(g_app.map, results.addresses);
+    SyncLookup(g_app.map, LookupHosts(plugin::Setting("hostLookup")));
     if (!results.reports.empty()) {
         g_app.refreshed = static_cast<double>(std::time(nullptr));
         Place(g_app.map, Arrange::Automatic);
@@ -427,7 +452,9 @@ void Changed() {
 }
 
 void ReadLookupList() {
-    if (!g_loaded || !SyncLookup(g_app.map, LookupHosts(plugin::Setting("hostLookup")))) return;
+    if (!g_loaded) return;
+    ReadSavedPorts();
+    if (!SyncLookup(g_app.map, LookupHosts(plugin::Setting("hostLookup")))) return;
     ForgetOldSources();
     Place(g_app.map, Arrange::Missing);
     Changed();
@@ -441,6 +468,7 @@ void StartRefresh(const std::string& onlyController) {
     const bool all = onlyController.empty();
     for (const Device& d : g_app.map.devices) {
         if (!d.host.empty() && !IsAddress(d.host)) r->names.push_back(d.host);
+        std::copy_if(d.aliases.begin(), d.aliases.end(), std::back_inserter(r->names), [](const std::string& a) { return !IsAddress(a); });
         if (all && d.snmp && !d.host.empty()) r->hosts.push_back({d.id, d.Name(), d.host});
     }
     std::sort(r->names.begin(), r->names.end());
@@ -544,6 +572,26 @@ const std::vector<scan::OpenPort>* KnownPorts(const Device& device) {
     return d && d->portsAt > 0 && d->portsOf == device.host ? &d->ports : nullptr;
 }
 
+std::vector<DevicePort> PortsOf(const Device& device) {
+    std::vector<DevicePort> out;
+    if (device.portsAt > 0 && device.portsOf == device.host)
+        for (const scan::OpenPort& p : device.ports) out.push_back({p, {}});
+    const auto add = [&](std::string host) {
+        for (char& c : host) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const auto it = g_savedPorts.find(host);
+        if (host.empty() || it == g_savedPorts.end()) return;
+        for (const SavedPort& s : it->second) {
+            auto have = std::find_if(out.begin(), out.end(), [&](const DevicePort& p) { return p.port.port == s.choice.port; });
+            if (have == out.end()) have = out.insert(out.end(), DevicePort{{s.choice.port}, {}});
+            have->saved.push_back(s);
+        }
+    };
+    add(device.host);
+    for (const std::string& a : device.aliases) add(a);
+    std::sort(out.begin(), out.end(), [](const DevicePort& a, const DevicePort& b) { return a.port.port < b.port.port; });
+    return out;
+}
+
 bool LookingForPorts() {
     TakePorts();
     return g_scanned != 0;
@@ -558,6 +606,8 @@ void LookForPorts(const Device& device) {
         return;
     }
     scan::ParsePorts(scan::UsualPorts(g_services), ports, error);
+    for (const DevicePort& p : PortsOf(device))
+        if (!p.saved.empty() && std::find(ports.begin(), ports.end(), p.port.port) == ports.end()) ports.push_back(p.port.port);
     std::set<int> known;
     for (const scan::Service& s : g_services) known.insert(s.port);
     if (!g_scanner) g_scanner = new scan::Scanner;
@@ -585,11 +635,11 @@ void CopyAddress(int id) {
                                                     : "The IP address couldn't be copied: another program is using the clipboard. Try again.");
 }
 
-void OpenPort(int id, const scan::Choice& choice) {
+void OpenPort(int id, const scan::Choice& choice, const std::string& at) {
     const Device* d = g_app.map.Find(id);
     if (!d || d->host.empty()) return;
     const TnHostApi* api = plugin::Host();
-    const std::string where = scan::PluginName(choice.plugin), device = d->Name(), host = d->host;
+    const std::string where = scan::PluginName(choice.plugin), device = d->Name(), host = at.empty() ? d->host : at;
     if (!IsWindowEnabled(plugin::MainWindow())) {
         SetStatus("Close the box that is open first, then open " + device + " in " + where + ".");
         return;
@@ -653,6 +703,7 @@ void Unload() {
     g_mailbox.Close();
     g_scanned = 0;
     g_services.clear();
+    g_savedPorts.clear();
     g_app = {};
     g_loaded = g_unsaved = g_isNew = false;
     plugin::Host() = nullptr;

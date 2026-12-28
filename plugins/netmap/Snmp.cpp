@@ -485,6 +485,13 @@ const Oid kArp = {1, 3, 6, 1, 2, 1, 4, 22, 1, 2};
 const Oid kBridgePort = {1, 3, 6, 1, 2, 1, 17, 1, 4, 1, 2};
 const Oid kBridgeTable = {1, 3, 6, 1, 2, 1, 17, 4, 3, 1, 2};
 const Oid kVlanTable = {1, 3, 6, 1, 2, 1, 17, 7, 1, 2, 2, 1, 2};
+// Q-BRIDGE-MIB (RFC 4363). By bridge port, the VLAN of what comes in without a tag; and by VLAN, the ports that send it on,
+// and those of them that do so without a tag: a bit each, the first port's the highest. As it is, and as it is set up.
+const Oid kPortVlan = {1, 3, 6, 1, 2, 1, 17, 7, 1, 4, 5, 1, 1};
+const Oid kVlanPorts = {1, 3, 6, 1, 2, 1, 17, 7, 1, 4, 2, 1, 4};
+const Oid kVlanUntagged = {1, 3, 6, 1, 2, 1, 17, 7, 1, 4, 2, 1, 5};
+const Oid kSetVlanPorts = {1, 3, 6, 1, 2, 1, 17, 7, 1, 4, 3, 1, 2};
+const Oid kSetVlanUntagged = {1, 3, 6, 1, 2, 1, 17, 7, 1, 4, 3, 1, 4};
 const Oid kLldpLocal = {1, 0, 8802, 1, 1, 2, 1, 3};
 const Oid kLldpRemote = {1, 0, 8802, 1, 1, 2, 1, 4, 1, 1};
 const Oid kLldpAddress = {1, 0, 8802, 1, 1, 2, 1, 4, 2, 1};
@@ -537,7 +544,8 @@ Kind KindFromCapabilities(const std::string& bits) {
 const std::vector<Oid>& FactRoots() {
     static const std::vector<Oid> roots = {kSystem,      kInterfaceName, kInterfaceMac, kArp,         kBridgePort, kBridgeTable,
                                            kVlanTable,   kLldpLocal,     kLldpRemote,   kLldpAddress, kCdp,
-                                           kInterfaceType, kInterfaceSpeed, kInterfaceHighSpeed, kMau, kLldpMau};
+                                           kInterfaceType, kInterfaceSpeed, kInterfaceHighSpeed, kMau, kLldpMau,
+                                           kPortVlan,    kVlanPorts,     kVlanUntagged, kSetVlanPorts, kSetVlanUntagged};
     return roots;
 }
 
@@ -571,7 +579,10 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
     struct Interface {
         Medium medium = Medium::Unknown;
         int speed = 0;
+        int vlan = 0;
     };
+    std::map<uint32_t, int> portVlan;                                          // by bridge port
+    std::map<std::pair<bool, uint32_t>, std::pair<std::string, std::string>> vlanPorts;  // as set up or not, by VLAN: all, and without a tag
     std::map<uint32_t, Interface> interfaces;
     std::map<uint32_t, Medium> lldpMedium;
     std::map<std::pair<uint32_t, uint32_t>, int64_t> farPortKind;  // LLDP: 5 a name, 7 the device's own number
@@ -610,6 +621,16 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
             if (!mac.empty() && v.number > 0) seenAt.emplace(mac, static_cast<uint32_t>(v.number));
             // Two are enough to know that it isn't the only one.
             if (auto& macs = learned[static_cast<uint32_t>(v.number)]; !mac.empty() && v.number > 0 && macs.size() < 2) macs.insert(mac);
+        } else if (Under(v.oid, kPortVlan, &at) && at.size() == 1) {
+            if (v.number >= 1 && v.number <= kMostVlan) portVlan[at[0]] = static_cast<int>(v.number);
+        } else if (Under(v.oid, kVlanPorts, &at) && at.size() == 2) {  // time, VLAN
+            vlanPorts[{false, at[1]}].first = v.bytes;
+        } else if (Under(v.oid, kVlanUntagged, &at) && at.size() == 2) {
+            vlanPorts[{false, at[1]}].second = v.bytes;
+        } else if (Under(v.oid, kSetVlanPorts, &at) && at.size() == 1) {
+            vlanPorts[{true, at[0]}].first = v.bytes;
+        } else if (Under(v.oid, kSetVlanUntagged, &at) && at.size() == 1) {
+            vlanPorts[{true, at[0]}].second = v.bytes;
         } else if (Under(v.oid, kLldpLocal, &at)) {
             if (at.size() == 2 && at[0] == 2) facts.mac = MacFromBytes(v.bytes);
             else if (at.size() == 4 && at[0] == 7 && at[2] == 3) lldpPortId[at[3]] = CleanText(v.bytes, 40);
@@ -653,6 +674,17 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
     if (facts.kind == Kind::Unknown && (services & 4)) facts.kind = Kind::Router;
     if (facts.kind == Kind::Unknown && (services & 2)) facts.kind = Kind::Switch;
 
+    // A port that sends a VLAN on with its tag carries several. Without both lists, that can't be told from one that is in
+    // a single VLAN, so neither is said.
+    if (std::any_of(vlanPorts.begin(), vlanPorts.end(), [](const auto& v) { return !v.second.second.empty(); }))
+        for (const auto& [port, vlan] : portVlan) {
+            const size_t byte = (port - 1) / 8;
+            const auto has = [&](const std::string& ports) { return byte < ports.size() && (static_cast<unsigned char>(ports[byte]) & (0x80 >> ((port - 1) % 8))); };
+            const bool tagged = std::any_of(vlanPorts.begin(), vlanPorts.end(), [&](const auto& v) { return has(v.second.first) && !has(v.second.second); });
+            const auto it = bridgePort.find(port);
+            interfaces[it == bridgePort.end() ? port : it->second].vlan = tagged ? kTrunk : vlan;
+        }
+
     const auto nameOf = [&](uint32_t interfaceNumber) {
         const auto it = interfaceName.find(interfaceNumber);
         return it != interfaceName.end() && !it->second.empty() ? it->second : "port " + std::to_string(interfaceNumber);
@@ -669,6 +701,7 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
                 if (have.farPort.empty()) have.farPort = n.farPort;
                 if (have.medium == Medium::Unknown) have.medium = n.medium;
                 if (!have.speed) have.speed = n.speed;
+                if (!have.vlan) have.vlan = n.vlan;
                 return;
             }
         if (const Kind byText = KindFromText(n.description); n.kind == Kind::Unknown || (byText == Kind::Router && n.kind == Kind::Switch))
@@ -696,6 +729,7 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
         if (const Interface* i = interfaceOf(port)) {
             n.medium = i->medium;
             n.speed = i->speed;
+            n.vlan = i->vlan;
         }
         if (const auto medium = lldpMedium.find(port); medium != lldpMedium.end() && n.medium == Medium::Unknown) n.medium = medium->second;
         if (const auto text = lldpPortText.find(port); text != lldpPortText.end() && !text->second.empty()) n.port = text->second;
@@ -711,6 +745,7 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
         if (const auto i = interfaces.find(key.first); i != interfaces.end()) {
             n.medium = i->second.medium;
             n.speed = i->second.speed;
+            n.vlan = i->second.vlan;
         }
         named.insert(n.port);
         add(n);
@@ -721,14 +756,16 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
         const std::string name = nameOf(it == bridgePort.end() ? port : it->second);
         if (named.count(name) || namedNumbers.count(port) || (it != bridgePort.end() && namedNumbers.count(it->second))) continue;
         const auto i = interfaces.find(it == bridgePort.end() ? port : it->second);
-        facts.learned.push_back({name, *macs.begin(), i == interfaces.end() ? Medium::Unknown : i->second.medium, i == interfaces.end() ? 0 : i->second.speed});
+        const Interface on = i == interfaces.end() ? Interface{} : i->second;
+        facts.learned.push_back({name, *macs.begin(), on.medium, on.speed, on.vlan});
     }
     for (const auto& [mac, port] : seenAt) {
         if (own.count(mac)) continue;
         const auto it = bridgePort.find(port);
         const uint32_t number = it == bridgePort.end() ? port : it->second;
         const auto i = interfaces.find(number);
-        facts.ports.push_back({mac, nameOf(number), i == interfaces.end() ? Medium::Unknown : i->second.medium, i == interfaces.end() ? 0 : i->second.speed});
+        const Interface on = i == interfaces.end() ? Interface{} : i->second;
+        facts.ports.push_back({mac, nameOf(number), on.medium, on.speed, on.vlan});
     }
     return facts;
 }
@@ -745,11 +782,11 @@ Report SnmpReport(int device, const Facts& facts, const std::map<std::string, st
     };
     for (const Neighbour& n : facts.neighbours) {
         report.devices.push_back({n.name, n.address.empty() ? addressOf(n.mac) : n.address, n.mac, n.description, n.kind, false});
-        report.links.push_back({0, report.devices.size() - 1, n.port, n.farPort, n.medium, n.speed});
+        report.links.push_back({0, report.devices.size() - 1, n.port, n.farPort, n.medium, n.speed, n.vlan});
     }
     for (const Learned& l : facts.learned) {
         report.devices.push_back({"", addressOf(l.mac), l.mac, "", Kind::Unknown, true});
-        report.links.push_back({0, report.devices.size() - 1, l.port, "", l.medium, l.speed});
+        report.links.push_back({0, report.devices.size() - 1, l.port, "", l.medium, l.speed, l.vlan});
     }
     return report;
 }

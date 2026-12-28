@@ -44,6 +44,7 @@ struct Listed {
     std::string detail;             // the id to ask for its uplink with, if the list doesn't have it
     Medium medium = Medium::Unknown;
     int speed = 0;
+    int vlan = 0;
     bool offline = false;
     Seen seen;
     bool operator==(const Listed& o) const { return key == o.key; }

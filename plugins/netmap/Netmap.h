@@ -46,14 +46,24 @@ std::string WhenText(double secondsSince1970);
 // The ports that answered on a device when it was last looked at, if that was with the address it has now. Saved with the
 // map. Good until the map changes.
 const std::vector<scan::OpenPort>* KnownPorts(const Device& device);
+// A port of a device: one that answered, one that a plugin has a host for, or both.
+struct SavedPort {
+    scan::Choice choice;  // its label is what the plugin calls it
+    std::string host;     // as the plugin has it
+};
+struct DevicePort {
+    scan::OpenPort port;
+    std::vector<SavedPort> saved;
+};
+std::vector<DevicePort> PortsOf(const Device& device);  // in order
 // Looks for them now: KnownPorts has them once `LookingForPorts` is false.
 void LookForPorts(const Device& device);
 bool LookingForPorts();
 const std::vector<scan::Service>& Services();
 // Puts a device's IP address on the clipboard, looking it up first (up to 2 seconds) if only its name is known.
 void CopyAddress(int device);
-// Opens a port of a device in the tab or window of the plugin it is for.
-void OpenPort(int device, const scan::Choice& choice);
+// Opens a port of a device in the tab or window of the plugin it is for. `host`: as the plugin has it, if it has.
+void OpenPort(int device, const scan::Choice& choice, const std::string& host = std::string());
 
 // --- Dialogs. False if cancelled.
 bool ShowControllersDialog(HWND owner, std::vector<Controller>& controllers);

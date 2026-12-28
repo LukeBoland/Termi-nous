@@ -9591,15 +9591,167 @@ static int NetmapTangles(const netmap::Map& map) {
     for (const Piece& h : across)
         for (const Piece& v : down)
             if (h.route != v.route && v.x1 > h.x1 + 0.5 && v.x1 < h.x2 - 0.5 && h.y1 > v.y1 + 0.5 && h.y1 < v.y2 - 0.5) ++tangles;
-    // Those of one kind from the same device are one line that branches.
+    // Those of one kind from the same device are one line that branches. A line is up to 16 wide: there is a gap between two.
     const auto apart = [&](const Piece& a, const Piece& b) { return a.route < b.route && !(routes[a.route].shared && routes[b.route].shared); };
     for (const Piece& a : across)
         for (const Piece& b : across)
-            if (apart(a, b) && std::abs(a.y1 - b.y1) < 7 && a.x1 < b.x2 && b.x1 < a.x2) ++tangles;
+            if (apart(a, b) && std::abs(a.y1 - b.y1) < 17 && a.x1 < b.x2 && b.x1 < a.x2) ++tangles;
     for (const Piece& a : down)
         for (const Piece& b : down)
-            if (apart(a, b) && std::abs(a.x1 - b.x1) < 7 && a.y1 < b.y2 && b.y1 < a.y2) ++tangles;
+            if (apart(a, b) && std::abs(a.x1 - b.x1) < 17 && a.y1 < b.y2 && b.y1 < a.y2) ++tangles;
     return tangles;
+}
+
+// One IP address is one device, however many times it is in the lookup list, found or added.
+static void TestNetmapSameAddress() {
+    using namespace netmap;
+    const auto device = [](int id, const char* lookup, const char* name, const char* host, const char* mac = "") {
+        Device d;
+        d.id = id;
+        d.lookup = lookup;
+        d.name = name;
+        d.host = host;
+        d.mac = mac;
+        return d;
+    };
+    // As the lookup list has a machine with several ports of one plugin.
+    std::vector<LookupHost> list = {{"box (192.0.2.7:8080)", "192.0.2.7"}, {"box", "192.0.2.7"}, {"box (192.0.2.7:9000)", "192.0.2.7"}, {"other", "192.0.2.8"}, {"none", ""}, {"none too", ""}};
+    Map map;
+    CHECK(SyncLookup(map, list) && map.devices.size() == 4 && map.devices[0].Name() == "box" && map.devices[0].aliases.empty());
+    CHECK(!SyncLookup(map, list));
+
+    // A map saved with a device for each: what was set for any of them stays, and what they are connected to.
+    map = {};
+    for (int i = 1; i <= 3; ++i) map.devices.push_back(device(i, list[static_cast<size_t>(i) - 1].name.c_str(), "", "192.0.2.7"));
+    map.devices.push_back(device(4, "other", "", "192.0.2.8"));
+    map.devices.push_back(device(5, "", "seen", "192.0.2.7", "02:00:00:00:00:07"));
+    map.devices[1].kind = Kind::Server;
+    map.devices[1].kindByHand = true;
+    map.devices[2].x = 300;
+    map.devices[2].positioned = map.devices[2].placed = map.devices[2].snmp = true;
+    map.devices[0].hidden = true;
+    map.devices[4].seen = {"controller:Home", SnmpSource(3)};
+    map.devices[4].ports = {{22}, {80}};
+    map.devices[4].portsAt = 5;
+    map.devices[4].portsOf = "192.0.2.7";
+    map.links = {{1, 4, "", "", Medium::Copper}, {4, 2, "port 3", "", Medium::Fibre, 1000}, {5, 4, "", "port 4", Medium::Unknown, 0, SnmpSource(3)}, {1, 2}};
+    map.cut = {{3, 4}, {1, 5}};
+    CHECK(SyncLookup(map, list) && map.devices.size() == 4);
+    const Device* box = map.Find(3);
+    CHECK(box && box->Name() == "box" && box->kind == Kind::Server && box->kindByHand && box->x == 300 && box->placed && !box->hidden && box->snmp);
+    CHECK(box->mac == "02:00:00:00:00:07" && box->seen == (std::vector<std::string>{"controller:Home", SnmpSource(3)}) && box->ports.size() == 2 && box->portsAt == 5);
+    CHECK((map.links == std::vector<Link>{{3, 4, "", "port 3", Medium::Copper, 1000}, {3, 4, "", "port 4", Medium::Unknown, 0, SnmpSource(3)}}) && map.cut.empty());
+    CHECK(!SyncLookup(map, list));
+
+    // Gone from the list one at a time: it stays until none is left; and it moves to another address with its name.
+    list.erase(list.begin() + 1);
+    SyncLookup(map, list);
+    CHECK(map.Find(3) && map.Find(3)->Name() == "box (192.0.2.7:8080)");
+    for (LookupHost& h : list)
+        if (h.host == "192.0.2.7") h.host = "192.0.2.70";
+    SyncLookup(map, list);
+    CHECK(map.devices.size() == 4 && map.Find(3)->host == "192.0.2.70" && map.Find(3)->x == 300);
+
+    // By its name in one entry and by its address in another: one device once a refresh has looked the name up.
+    list = {{"nas", "NAS.example"}, {"nas web", "192.0.2.9"}, {"six", "192.0.2.6"}};
+    map = {};
+    SyncLookup(map, list);
+    CHECK(map.devices.size() == 3);
+    const std::map<std::string, std::string> found = {{"NAS.example", "192.0.2.9"}};
+    Unite(map, found);
+    CHECK(map.devices.size() == 2 && map.devices[0].host == "NAS.example" && map.devices[0].aliases == std::vector<std::string>{"192.0.2.9"});
+    CHECK(!SyncLookup(map, list));
+    Json saved = Json::MakeObject();
+    MapToJson(map, saved);
+    CHECK(MapFromJson(saved) == map);
+    Report home;
+    home.source = "controller:Home";
+    home.devices = {{"a", "192.0.2.9", "02:00:00:00:00:09"}, {"b", "192.0.2.9", "02:00:00:00:00:19"}, {"c", "192.0.2.60", "02:00:00:00:00:60"}};
+    home.links = {{0, 1}, {1, 2}};
+    for (int again = 0; again < 2; ++again) CHECK((Apply(map, home, found, true) == std::vector<int>{1, 1, 4}) && map.devices.size() == 3 && map.Shown().size() == 1);
+    // The name is at another address now: two devices again.
+    Unite(map, {{"NAS.example", "192.0.2.90"}});
+    CHECK(map.devices[0].aliases.empty() && SyncLookup(map, list) && map.devices.size() == 4);
+
+    // Two that a controller has swap addresses: each is still itself. One that takes the address of one that is gone is it.
+    map = {};
+    home.links.clear();
+    home.devices = {{"a", "192.0.2.1", "02:00:00:00:00:01"}, {"b", "192.0.2.2", "02:00:00:00:00:02"}};
+    Apply(map, home, {}, true);
+    Connect(map, 1, 2);
+    std::swap(home.devices[0].address, home.devices[1].address);
+    Apply(map, home, {}, true);
+    CHECK(map.devices.size() == 2 && map.Find(1)->name == "a" && map.Find(1)->host == "192.0.2.2" && map.Find(2)->host == "192.0.2.1");
+    home.devices = {{"a", "192.0.2.1", "02:00:00:00:00:01"}};
+    CHECK(Apply(map, home, {}, true) == std::vector<int>{1} && map.devices.size() == 1 && map.links.empty());
+    // One added by hand turns out to be at the address of another, and one without an address is no other.
+    map.devices.push_back(device(7, "", "mine", "192.0.2.1"));
+    map.devices.back().byHand = map.devices.back().nameByHand = true;
+    map.devices.push_back(device(8, "", "switch", ""));
+    map.devices.push_back(device(9, "", "switch", "0.0.0.0"));
+    map.devices.push_back(device(10, "", "switch", "0.0.0.0"));
+    Unite(map);
+    CHECK(map.devices.size() == 4 && map.Find(1)->Name() == "mine" && map.Find(1)->byHand);
+}
+
+static void TestNetmapVlans() {
+    using namespace netmap;
+    int vlan = 7;
+    CHECK(ParseVlan("", vlan) && vlan == 0 && ParseVlan(" 20 ", vlan) && vlan == 20 && ParseVlan("Trunk", vlan) && vlan == kTrunk && ParseVlan("4094", vlan));
+    for (const char* bad : {"0", "4095", "-1", "1,2", "20a", "99999999999999999999"}) CHECK(!ParseVlan(bad, vlan));
+    CHECK(VlanText(0).empty() && VlanText(20) == "VLAN 20" && VlanText(kTrunk) == "several VLANs");
+    Map map;
+    map.devices.resize(3);
+    for (int i = 0; i < 3; ++i) map.devices[static_cast<size_t>(i)].id = i + 1;
+    Link mine{1, 2};
+    mine.vlan = kTrunk;
+    SetConnection(map, mine);
+    map.links.push_back({2, 1, "", "", Medium::Copper, 0, "snmp:2", 20});
+    map.links.push_back({2, 3, "", "", Medium::Unknown, 0, "snmp:2", 30});
+    CHECK(map.Shown().size() == 2 && map.Shown()[0].vlan == kTrunk && map.Between(1, 2, false).vlan == 20 && map.Shown()[1].vlan == 30);
+    Json saved = Json::MakeObject(), odd;
+    MapToJson(map, saved);
+    CHECK(MapFromJson(saved).links == map.links);
+    Json::Parse(R"({"devices": [{"id": 1}, {"id": 2}], "links": [{"from": 1, "to": 2, "vlan": 4095}, {"from": 1, "to": 2, "vlan": "20"}, {"from": 1, "to": 2, "vlan": -1}]})", odd);
+    for (const Link& l : MapFromJson(odd).links) CHECK(l.vlan == 0);
+
+    // What a switch says: port 1 is in VLAN 20 alone, port 2 has 20 without a tag and 30 with, port 9 nothing but its own.
+    const auto join = [](Oid a, const Oid& b) { a.insert(a.end(), b.begin(), b.end()); return a; };
+    const Oid bridge = {1, 3, 6, 1, 2, 1, 17};
+    const auto mac = [](uint32_t n) { return Oid{2, 0, 0, 0, 0, n}; };
+    std::vector<VarBind> ports;
+    for (const uint32_t n : {1u, 2u, 9u}) {
+        ports.push_back({join(bridge, {1, 4, 1, 2, n}), 2, "", 100 + static_cast<int>(n)});
+        ports.push_back({join(join(bridge, {4, 3, 1, 2}), mac(n)), 2, "", static_cast<int>(n)});
+        ports.push_back({join(bridge, {7, 1, 4, 5, 1, 1, n}), 0x42, "", n == 9 ? 1 : 20});
+    }
+    const auto vlans = [&](bool lists, bool untagged) {
+        std::vector<VarBind> said = ports;
+        for (const Oid& table : {Oid{7, 1, 4, 2, 1, 4, 0}, Oid{7, 1, 4, 3, 1, 2}}) {
+            Oid without = table;
+            without[4] = 1;
+            without[5] = table[3] == 2 ? 5u : 4u;
+            if (!lists) continue;
+            const auto row = [&](const Oid& column, uint32_t number, const std::string& bits) { said.push_back({join(join(bridge, column), {number}), 4, bits, 0}); };
+            row(table, 1, std::string("\x00\x80", 2));
+            row(table, 20, "\xC0");
+            row(table, 30, "\x40");
+            if (!untagged) continue;
+            row(without, 1, std::string("\x00\x80", 2));
+            row(without, 20, "\xC0");
+            row(without, 30, std::string("\x00", 1));
+        }
+        std::vector<int> out;
+        for (const SeenPort& p : ReadFacts(said).ports) out.push_back(p.vlan);
+        return out;
+    };
+    CHECK(vlans(true, true) == (std::vector<int>{20, kTrunk, 1}));
+    CHECK(vlans(false, false) == (std::vector<int>{0, 0, 0}) && vlans(true, false) == (std::vector<int>{0, 0, 0}));  // can't tell a trunk
+    std::vector<Listed> clients;
+    Page page;
+    std::string error;
+    CHECK(ReadOmadaClients(R"({"errorCode":0,"result":{"totalRows":3,"data":[{"mac":"02-00-00-00-00-01","vid":20},{"mac":"02-00-00-00-00-02","vid":0},{"mac":"02-00-00-00-00-03","vid":9999}]}})",
+                           clients, page, error) && clients.size() == 3 && clients[0].vlan == 20 && !clients[1].vlan && !clients[2].vlan);
 }
 
 static void TestNetmapLines() {
@@ -9643,6 +9795,7 @@ static void TestNetmapLines() {
             if (upTo(2)) l.port = "port " + std::to_string(1 + upTo(30));
             l.medium = static_cast<Medium>(upTo(4));
             l.speed = upTo(3) * 1000;
+            l.vlan = upTo(4) * 10;
             map.links.push_back(l);
         }
         Place(map, Arrange::All);
@@ -9666,6 +9819,17 @@ static void TestNetmapLines() {
     CHECK(NetmapTangles(beside) == 0 && Routes(beside)[0].points.size() == 4);
     beside.links = {{2, 1}};
     CHECK(NetmapTangles(beside) == 0 && Routes(beside)[0].points.size() == 2);
+    // Two devices with a line each down into a third: a gap between those too.
+    beside = {};
+    beside.devices.resize(3);
+    for (int i = 0; i < 3; ++i) {
+        Device& d = beside.devices[static_cast<size_t>(i)];
+        d.id = i + 1;
+        d.x = i * 300 - 300;
+        d.y = i == 1 ? 300 : 0;
+    }
+    beside.links = {{1, 2}, {3, 2, "", "", Medium::Copper}};
+    CHECK(NetmapTangles(beside) == 0 && std::abs(Routes(beside)[0].points.back().x - Routes(beside)[1].points.back().x) >= 17);
     // Wherever they are put by hand, a line goes from the one to the other.
     for (int run = 0; run < 200; ++run) {
         Map map;
@@ -10036,6 +10200,8 @@ static void TestNetmapSnmp() {
     TestNetmapSnmpAgent();
     TestNetmapPorts();
     TestNetmapUplinks();
+    TestNetmapSameAddress();
+    TestNetmapVlans();
     TestNetmapLines();
 }
 

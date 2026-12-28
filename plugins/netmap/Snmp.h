@@ -91,12 +91,14 @@ struct Neighbour {  // that names itself (LLDP or CDP)
     std::string farPort;  // its own, at the other end
     Medium medium = Medium::Unknown;
     int speed = 0;
+    int vlan = 0;
     bool operator==(const Neighbour&) const = default;
 };
 struct Learned {  // the only address a switch has seen on a port
     std::string port, mac;
     Medium medium = Medium::Unknown;
     int speed = 0;
+    int vlan = 0;
     bool operator==(const Learned&) const = default;
 };
 struct Facts {

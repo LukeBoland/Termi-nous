@@ -41,6 +41,7 @@ struct Device {
     std::string lookup;  // its name in the host lookup list; empty for one that is only on the map
     std::string name;    // for those
     std::string host;    // its address or name; may be empty
+    std::vector<std::string> aliases;  // what else the lookup list calls that address, such as its name
     std::string mac;
     std::string details;  // the model or description reported
     Kind kind = Kind::Unknown;
@@ -74,12 +75,20 @@ std::string ShortPort(const std::string& port);
 // Its number on the front of the switch: 4 of "port 4" and of "GigabitEthernet1/0/4"; 0 if that isn't known.
 int PortNumber(const std::string& port);
 
+// The VLAN of a connection: its number, 0 if not known, or kTrunk if it carries several.
+inline constexpr int kTrunk = -1;
+inline constexpr int kMostVlan = 4094;
+std::string VlanText(int vlan);  // "VLAN 20"; empty if not known
+// "20", "trunk", or nothing for not known, as typed. False if it is something else.
+bool ParseVlan(const std::string& text, int& vlan);
+
 struct Link {
     int from = 0, to = 0;
     std::string port, farPort;  // of `from`, and of `to`
     Medium medium = Medium::Unknown;
     int speed = 0;
     std::string by;  // the source that reports it; empty for one made by hand
+    int vlan = 0;
     bool operator==(const Link&) const = default;
     const std::string& PortOf(int id) const { return id == from ? port : farPort; }
     bool Joins(int a, int b) const { return (from == a && to == b) || (from == b && to == a); }
@@ -110,8 +119,8 @@ struct LookupHost {
     std::string name, host;
 };
 std::vector<LookupHost> LookupHosts(const Json& hostLookup);
-// Puts the hosts of the lookup list on the map, and takes off those no longer there that nothing else keeps on it.
-// True if that changed anything.
+// Puts the hosts of the lookup list on the map, those at one address as one device, and takes off those no longer there
+// that nothing else keeps on it. True if that changed anything.
 bool SyncLookup(Map& map, const std::vector<LookupHost>& hosts);
 
 // What a source calls itself when it is a device asked with SNMP.
@@ -128,11 +137,13 @@ struct SeenLink {
     std::string port, farPort;
     Medium medium = Medium::Unknown;
     int speed = 0;
+    int vlan = 0;
 };
 struct SeenPort {  // a MAC address that a switch sees on a port, straight there or further on
     std::string mac, port;
     Medium medium = Medium::Unknown;
     int speed = 0;
+    int vlan = 0;
     bool operator==(const SeenPort&) const = default;
 };
 struct Report {
@@ -169,12 +180,15 @@ void ForgetSourcesBut(Map& map, const std::vector<std::string>& sources);
 // Changes by hand.
 void Connect(Map& map, int a, int b);
 void Disconnect(Map& map, int a, int b);
-// Sets the ports, kind and speed of a connection by hand. What is empty or not known in `link` is left to the sources.
+// Sets the ports, kind, speed and VLAN of a connection by hand. What is empty or not known in `link` is left to the sources.
 void SetConnection(Map& map, const Link& link);
 // Takes a device off the map; one that a source or the lookup list would bring back is hidden instead.
 void Remove(Map& map, int id);
 // Makes `gone` part of `kept`: they turned out to be the same device.
 void Absorb(Map& map, int kept, int gone);
+// Makes one device of those at the same IP address. `addresses` is that of hosts known by name: an alias that turns out to
+// be at another one is dropped, and SyncLookup then gives it a device of its own.
+void Unite(Map& map, const std::map<std::string, std::string>& addresses = {});
 
 // What a device takes up on the map, around its place. A switch is as wide as its ports need; the rest are square.
 inline constexpr int kMostSockets = 64;
@@ -182,7 +196,7 @@ inline constexpr double kPortPitch = 24, kPlateHeader = 32;  // of a switch: fro
 struct Box {
     double x = 0, y = 0;
     double halfWidth = 23, up = 23, down = 23;
-    double under = 52;       // to below its name, where its lines part
+    double under = 66;       // to below its name, address and ports, where its lines part
     int ports = 0, rows = 0;  // of a switch
 };
 std::map<int, Box> Boxes(const Map& map, const std::vector<Link>& shown);

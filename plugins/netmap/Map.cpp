@@ -15,11 +15,16 @@ namespace {
 constexpr double kFarthest = 100000;  // from the middle, in either direction
 constexpr size_t kMostPorts = 1000;   // of one device
 constexpr size_t kWidestRow = 4;      // of devices with nothing beyond them; more are in columns
-constexpr double kSlotPitch = 16;     // between the lines out of a device
-constexpr double kLanePitch = 12;     // and where they go across
-constexpr double kBeforeLanes = 20;   // to the first of those
-constexpr double kBeside = 8;         // nearer than this, two lines down would touch
-constexpr double kGutter = 56, kGutterPitch = 11;  // from a device to the lines down beside its column, past its name
+// A line is up to 16 wide, and lines beside each other have a gap between them.
+constexpr double kSlotPitch = 20;     // between the lines out of a device
+constexpr double kLanePitch = 20;     // and where they go across
+constexpr double kBeforeLanes = 24;   // to the first of those
+// From the middle of a device to the first of them: below what is written under one beside it too.
+double FirstLane(double under) {
+    return std::max(under + kBeforeLanes, Box().under + 9);
+}
+constexpr double kBeside = 19;        // nearer than this, two lines down would touch
+constexpr double kGutter = 60, kGutterPitch = 20;  // from a device to the lines down beside its column, past its name
 
 std::string Lower(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -74,6 +79,13 @@ void Fill(Link& have, const Link& more) {
     if (have.farPort.empty()) have.farPort = same.farPort;
     if (have.medium == Medium::Unknown) have.medium = same.medium;
     if (!have.speed) have.speed = same.speed;
+    if (!have.vlan) have.vlan = same.vlan;
+}
+
+// The IP address of a host, if it is known; otherwise what it is called.
+std::string AddressOf(const std::map<std::string, std::string>& addresses, const std::string& host) {
+    const auto it = addresses.find(host);
+    return Lower(it == addresses.end() ? host : it->second);
 }
 
 // What one port is called alike by a controller ("port 6") and by the switch ("Port6", "ten-gigabitEthernet 1/0/6").
@@ -241,6 +253,23 @@ std::string SpeedText(int mbps) {
     return std::to_string(mbps / 1000) + (tenths ? "." + std::to_string(tenths) : "") + " Gbps";
 }
 
+std::string VlanText(int vlan) { return !vlan ? "" : vlan == kTrunk ? "several VLANs" : "VLAN " + std::to_string(vlan); }
+
+bool ParseVlan(const std::string& text, int& vlan) {
+    const std::string typed = Lower(CleanText(text, 40));
+    vlan = 0;
+    if (typed.empty()) return true;
+    if (typed == "trunk") {
+        vlan = kTrunk;
+        return true;
+    }
+    if (typed.size() > 4 || typed.find_first_not_of("0123456789") != std::string::npos) return false;
+    const int number = std::stoi(typed);
+    if (number < 1 || number > kMostVlan) return false;
+    vlan = number;
+    return true;
+}
+
 std::string CleanPort(const std::string& text) {
     const std::string port = CleanText(text, 40);
     const bool digits = !port.empty() && std::all_of(port.begin(), port.end(), [](unsigned char c) { return std::isdigit(c); });
@@ -359,6 +388,10 @@ Map MapFromJson(const Json& saved, std::vector<std::string>* warnings) {
         d.lookup = j["lookup"].asString();
         d.name = CleanText(j["name"].asString());
         d.host = CleanText(j["host"].asString(), 253);
+        const Json& aliases = j["aliases"];
+        for (size_t a = 0; aliases.isArray() && a < aliases.size() && a < 100; ++a)
+            if (const std::string alias = CleanText(aliases.at(a).asString(), 253); !alias.empty() && !Contains(d.aliases, alias))
+                d.aliases.push_back(alias);
         d.mac = CleanMac(j["mac"].asString());
         d.details = CleanText(j["details"].asString(), 200);
         const std::string kind = j["kind"].asString();
@@ -422,6 +455,8 @@ Map MapFromJson(const Json& saved, std::vector<std::string>* warnings) {
             if (type == m.id) l.medium = m.medium;
         if (!type.empty() && l.medium == Medium::Unknown) warn("\"" + CleanText(type, 40) + "\" isn't a type of connection");
         if (const double speed = j["speed"].asNumber(); speed >= 1 && speed <= kFastest) l.speed = static_cast<int>(speed);
+        if (const Json& vlan = j["vlan"]; vlan.isString() ? vlan.asString() == "trunk" : vlan.asNumber() >= 1 && vlan.asNumber() <= kMostVlan)
+            l.vlan = vlan.isString() ? kTrunk : static_cast<int>(vlan.asNumber());
         l.by = links.at(i)["by"].asString();
         map.links.push_back(std::move(l));
     }
@@ -448,6 +483,11 @@ void MapToJson(const Map& map, Json& out) {
         text("lookup", d.lookup);
         text("name", d.name);
         text("host", d.host);
+        if (!d.aliases.empty()) {
+            Json aliases = Json::MakeArray();
+            for (const std::string& a : d.aliases) aliases.push(a);
+            j.set("aliases", std::move(aliases));
+        }
         text("mac", d.mac);
         text("details", d.details);
         if (d.kind != Kind::Unknown || d.kindByHand)
@@ -496,6 +536,7 @@ void MapToJson(const Map& map, Json& out) {
         for (const MediumName& m : kMedia)
             if (m.medium == l.medium) j.set("type", m.id);
         if (l.speed) j.set("speed", l.speed);
+        if (l.vlan) j.set("vlan", l.vlan == kTrunk ? Json("trunk") : Json(l.vlan));
         if (!l.by.empty()) j.set("by", l.by);
         links.push(std::move(j));
     }
@@ -526,37 +567,57 @@ std::vector<LookupHost> LookupHosts(const Json& hostLookup) {
 
 bool SyncLookup(Map& map, const std::vector<LookupHost>& hosts) {
     const Map before = map;
-    std::set<std::string> names;
-    for (const LookupHost& h : hosts) names.insert(h.name);
-    std::set<int> used;
-    std::vector<const LookupHost*> left;
+    Unite(map);  // as saved by a version that had a device for each entry
+    // The entries at one address are one machine, whatever each is called.
+    using Machine = std::vector<const LookupHost*>;
+    std::vector<std::pair<std::string, Machine>> machines;
+    std::map<std::string, size_t> at;
     for (const LookupHost& h : hosts) {
-        const auto it = std::find_if(map.devices.begin(), map.devices.end(),
-                                     [&](const Device& d) { return d.lookup == h.name && !used.count(d.id); });
-        if (it == map.devices.end()) {
-            left.push_back(&h);
-            continue;
-        }
-        it->host = h.host;
-        used.insert(it->id);
+        const std::string host = Lower(h.host);
+        const auto [it, added] = at.emplace(host.empty() ? "\n" + h.name : host, machines.size());
+        if (added) machines.push_back({host, {}});
+        machines[it->second].second.push_back(&h);
     }
-    for (const LookupHost* h : left) {
-        // Renamed in the list, or on the map already as a device that was found or added.
-        const auto it = std::find_if(map.devices.begin(), map.devices.end(), [&](const Device& d) {
-            return !used.count(d.id) && !h->host.empty() && Lower(d.host) == Lower(h->host) &&
-                   (d.lookup.empty() || !names.count(d.lookup));
-        });
-        if (it != map.devices.end()) {
-            it->lookup = h->name;
-            used.insert(it->id);
-        } else if (map.devices.size() < kMostDevices) {
-            Device d;
-            d.id = map.NewId();
-            d.lookup = h->name;
-            d.host = h->host;
-            used.insert(d.id);
-            map.devices.push_back(std::move(d));
+    // Which device each is: by its address; or by its name, at another address since; or found or added before.
+    std::map<int, Machine> used;
+    std::set<size_t> known;
+    const auto match = [&](const auto& same) {
+        for (size_t i = 0; i < machines.size(); ++i) {
+            if (known.count(i)) continue;
+            const auto it = std::find_if(map.devices.begin(), map.devices.end(), [&](const Device& d) { return same(d, machines[i].first, machines[i].second); });
+            if (it == map.devices.end()) continue;
+            Machine& all = used[it->id];
+            all.insert(all.end(), machines[i].second.begin(), machines[i].second.end());
+            known.insert(i);
         }
+    };
+    const auto atHost = [](const Device& d, const std::string& host) {
+        return !host.empty() && (Lower(d.host) == host || std::any_of(d.aliases.begin(), d.aliases.end(), [&](const std::string& a) { return Lower(a) == host; }));
+    };
+    match([&](const Device& d, const std::string& host, const Machine&) { return !d.lookup.empty() && atHost(d, host); });
+    match([&](const Device& d, const std::string&, const Machine& entries) {
+        return !used.count(d.id) && std::any_of(entries.begin(), entries.end(), [&](const LookupHost* h) { return h->name == d.lookup; });
+    });
+    match([&](const Device& d, const std::string& host, const Machine&) { return d.lookup.empty() && atHost(d, host); });
+    for (size_t i = 0; i < machines.size() && map.devices.size() < kMostDevices; ++i) {
+        if (known.count(i)) continue;
+        Device d;
+        d.id = map.NewId();
+        used[d.id] = machines[i].second;
+        map.devices.push_back(std::move(d));
+    }
+    for (auto& [id, entries] : used) {
+        Device& d = *map.Find(id);
+        std::sort(entries.begin(), entries.end());  // in the order of the list
+        // Another port of a machine is added as "nas (192.168.1.20:8080)": not what to call the machine, if it can be helped.
+        const auto added = [](const LookupHost* h) { return h->name.find(" (" + h->host + ":") != std::string::npos; };
+        const auto named = std::find_if_not(entries.begin(), entries.end(), added);
+        d.lookup = (named == entries.end() ? entries.front() : *named)->name;
+        const auto same = std::find_if(entries.begin(), entries.end(), [&](const LookupHost* h) { return Lower(h->host) == Lower(d.host); });
+        d.host = (same == entries.end() ? entries.front() : *same)->host;
+        d.aliases.clear();
+        for (const LookupHost* h : entries)
+            if (Lower(h->host) != Lower(d.host) && !Contains(d.aliases, h->host)) d.aliases.push_back(h->host);
     }
     std::set<int> gone;
     for (Device& d : map.devices) {
@@ -566,6 +627,7 @@ bool SyncLookup(Map& map, const std::vector<LookupHost>& hosts) {
         if (d.byHand || std::any_of(d.seen.begin(), d.seen.end(), [&](const std::string& s) { return s != itself; })) {
             if (d.name.empty()) d.name = d.lookup;
             d.lookup.clear();
+            d.aliases.clear();
         } else {
             gone.insert(d.id);
         }
@@ -573,6 +635,7 @@ bool SyncLookup(Map& map, const std::vector<LookupHost>& hosts) {
     std::erase_if(map.devices, [&](const Device& d) { return gone.count(d.id) != 0; });
     std::erase_if(map.links, [&](const Link& l) { return gone.count(l.from) || gone.count(l.to); });
     std::erase_if(map.cut, [&](const auto& c) { return gone.count(c.first) || gone.count(c.second); });
+    Unite(map);  // one that has moved to the address of a device that was found
     return !(map == before);
 }
 
@@ -582,7 +645,24 @@ void Absorb(Map& map, int kept, int gone) {
     Device* a = map.Find(kept);
     Device* b = map.Find(gone);
     if (!a || !b || a == b) return;
-    if (a->mac.empty()) a->mac = b->mac;
+    if (!b->lookup.empty()) {
+        if (a->lookup.empty()) {
+            a->lookup = b->lookup;
+            a->host = b->host;
+        } else if (Lower(a->host) != Lower(b->host) && !Contains(a->aliases, b->host)) {
+            a->aliases.push_back(b->host);
+        }
+        for (const std::string& alias : b->aliases)
+            if (Lower(alias) != Lower(a->host) && !Contains(a->aliases, alias)) a->aliases.push_back(alias);
+    }
+    if (a->name.empty() || (b->nameByHand && !a->nameByHand)) {
+        a->name = b->name;
+        a->nameByHand = b->nameByHand;
+    }
+    if (a->mac.empty() || (b->macByHand && !a->macByHand)) {
+        a->mac = b->mac;
+        a->macByHand = b->macByHand;
+    }
     if (a->host.empty()) a->host = b->host;
     if (b->portsAt > a->portsAt && b->portsOf == a->host) {
         a->ports = b->ports;
@@ -594,42 +674,90 @@ void Absorb(Map& map, int kept, int gone) {
         a->kind = b->kind;
         a->kindByHand = b->kindByHand;
     }
-    if (!a->placed && b->placed) {
+    if (!a->placed && b->positioned && (b->placed || !a->positioned)) {
         a->x = b->x;
         a->y = b->y;
-        a->positioned = a->placed = true;
+        a->positioned = true;
+        a->placed = b->placed;
     }
+    a->byHand = a->byHand || b->byHand;
+    a->hidden = a->hidden && b->hidden;
     a->snmp = a->snmp || b->snmp;
     for (const std::string& s : b->seen)
         if (!Contains(a->seen, s)) a->seen.push_back(s);
-    for (Link& l : map.links) {
-        if (l.from == gone) l.from = kept;
-        if (l.to == gone) l.to = kept;
-    }
+    // One taken away by hand from the one of them, but not from the other, is there.
+    const Map was = map;
+    std::erase_if(map.cut, [&](const auto& c) {
+        for (const int mine : {kept, gone}) {
+            const int other = mine == kept ? gone : kept;
+            const int far = c.first == mine ? c.second : c.second == mine ? c.first : 0;
+            if (far && !was.IsCut(other, far) && std::any_of(was.links.begin(), was.links.end(), [&](const Link& l) { return l.Joins(other, far); }))
+                return true;
+        }
+        return false;
+    });
     for (auto& c : map.cut) {
         if (c.first == gone) c.first = kept;
         if (c.second == gone) c.second = kept;
     }
-    std::erase_if(map.links, [](const Link& l) { return l.from == l.to; });
+    // What was asked of the one was asked of the other.
+    const std::string before = SnmpSource(gone), now = SnmpSource(kept);
+    for (Device& d : map.devices)
+        if (std::erase(d.seen, before) && !Contains(d.seen, now)) d.seen.push_back(now);
+    map.links.clear();
+    std::map<std::pair<std::string, int>, size_t> have;  // those of `kept`, by source and the other end
+    for (Link l : was.links) {
+        if (l.by == before) l.by = now;
+        if (l.from == gone) l.from = kept;
+        if (l.to == gone) l.to = kept;
+        if (l.from == l.to) continue;
+        if (l.from == kept || l.to == kept)
+            if (const auto [it, added] = have.emplace(std::pair(l.by, l.from == kept ? l.to : l.from), map.links.size()); !added) {
+                Fill(map.links[it->second], l);
+                continue;
+            }
+        map.links.push_back(std::move(l));
+    }
     std::erase_if(map.cut, [](const auto& c) { return c.first == c.second; });
     std::erase_if(map.devices, [&](const Device& d) { return d.id == gone; });
 }
 
-std::vector<int> Apply(Map& map, const Report& report, const std::map<std::string, std::string>& addresses, bool addClients) {
-    std::set<int> before;  // what this source reported last time
+void Unite(Map& map, const std::map<std::string, std::string>& addresses) {
+    const auto known = [&](const std::string& host) { return addresses.count(host) || host.find_first_not_of("0123456789.") == std::string::npos; };
     for (Device& d : map.devices)
-        if (std::erase(d.seen, report.source)) before.insert(d.id);
+        if (!d.aliases.empty() && known(d.host))
+            std::erase_if(d.aliases, [&](const std::string& a) { return known(a) && AddressOf(addresses, a) != AddressOf(addresses, d.host); });
+    // What stays of several: the one of the lookup list, that is shown, that was placed, the oldest.
+    std::vector<const Device*> order;
+    for (const Device& d : map.devices) order.push_back(&d);
+    const auto rank = [](const Device* d) { return std::tuple(d->lookup.empty(), d->hidden, !d->placed, d->id); };
+    std::sort(order.begin(), order.end(), [&](const Device* a, const Device* b) { return rank(a) < rank(b); });
+    std::map<std::string, int> at;
+    std::vector<std::pair<int, int>> same;
+    for (const Device* d : order) {
+        const std::string address = AddressOf(addresses, d->host);
+        if (address.empty() || address == "0.0.0.0") continue;
+        if (const auto [it, added] = at.emplace(address, d->id); !added) same.emplace_back(it->second, d->id);
+    }
+    for (const auto& [kept, gone] : same) {
+        Device &a = *map.Find(kept), &b = *map.Find(gone);
+        if (b.portsOf == b.host) b.portsOf = a.host;
+        Absorb(map, kept, gone);
+    }
+}
+
+std::vector<int> Apply(Map& map, const Report& report, const std::map<std::string, std::string>& addresses, bool addClients) {
+    for (Device& d : map.devices) std::erase(d.seen, report.source);
     std::erase_if(map.links, [&](const Link& l) { return l.by == report.source; });
 
-    const auto addressOf = [&](const Device& d) {
-        const auto it = addresses.find(d.host);
-        return Lower(it == addresses.end() ? d.host : it->second);
-    };
+    std::map<std::string, std::string> reported;  // where each MAC address is now
+    for (const Seen& s : report.devices)
+        if (!s.mac.empty() && !s.address.empty()) reported.emplace(s.mac, Lower(s.address));
     std::map<std::string, int> byMac, byAddress;
     for (const Device& d : map.devices) {
         if (!d.mac.empty()) byMac.emplace(d.mac, d.id);
-        const std::string address = addressOf(d);
-        if (address.empty()) continue;
+        const std::string address = AddressOf(addresses, d.host);
+        if (address.empty() || address == "0.0.0.0") continue;
         const auto [it, added] = byAddress.emplace(address, d.id);
         // Of two at an address, the one from the lookup list.
         if (!added && !d.lookup.empty() && map.Find(it->second)->lookup.empty()) it->second = d.id;
@@ -640,7 +768,6 @@ std::vector<int> Apply(Map& map, const Report& report, const std::map<std::strin
             if (const auto [it, added] = byName.emplace(Lower(d.Name()), d.id); !added) it->second = 0;
 
     std::vector<int> ids(report.devices.size(), 0);
-    std::set<int> used;
     int next = map.NewId();
     for (size_t i = 0; i < report.devices.size(); ++i) {
         const Seen& s = report.devices[i];
@@ -649,28 +776,33 @@ std::vector<int> Apply(Map& map, const Report& report, const std::map<std::strin
             const auto it = key.empty() ? in.end() : in.find(key);
             return it == in.end() || !map.Find(it->second) ? 0 : it->second;
         };
-        const int macId = find(byMac, s.mac);
-        int addressId = find(byAddress, address);
+        int macId = find(byMac, s.mac), addressId = find(byAddress, address);
+        // Another has that MAC address since, or had only that address and is at another one now: it has passed on.
+        if (macId && map.Find(macId)->mac != s.mac) macId = 0;
         if (addressId && addressId != macId) {
             const Device& d = *map.Find(addressId);
-            // The address has passed to another device, if this source knew it under another MAC address.
-            if (used.count(addressId) ||
-                (!s.mac.empty() && !d.mac.empty() && d.mac != s.mac && d.lookup.empty() && before.count(addressId)))
-                addressId = 0;
+            const auto now = d.mac.empty() || d.mac == s.mac || !d.lookup.empty() || d.byHand ? reported.end() : reported.find(d.mac);
+            if (now != reported.end() && now->second != address) addressId = 0;
         }
-        int id = i == 0 && report.self && map.Find(report.self) ? report.self : macId ? macId : addressId;
+        const int self = i == 0 && report.self && map.Find(report.self) ? report.self : 0;
+        int id = self ? self : macId ? macId : addressId;
         // Some neighbours say their name and nothing else to know them by.
         const bool nameOnly = !id && s.mac.empty() && address.empty();
         if (nameOnly) id = find(byName, Lower(s.name));
         const bool byNameOnly = nameOnly && id;
-        // Known by its MAC address so far, and now seen to be the device asked, or a host of the list.
-        const int really = report.self && id == report.self ? id : addressId && !map.Find(addressId)->lookup.empty() ? addressId : 0;
-        if (macId && really && macId != really && map.Find(macId)->lookup.empty() && !used.count(macId)) {
-            Absorb(map, really, macId);
+        // With this MAC address and at this address: one device. The one asked stays, or else that of the lookup list.
+        for (const int other : {macId, addressId}) {
+            if (!other || other == id || !map.Find(other)) continue;
+            const bool listed = !map.Find(other)->lookup.empty();
+            if (listed && (self || !map.Find(id)->lookup.empty())) continue;
+            const int kept = listed || (!self && other == report.self) ? other : id, gone = kept == id ? other : id;
+            Absorb(map, kept, gone);
             for (auto* known : {&byMac, &byAddress})
                 for (auto& [key, at] : *known)
-                    if (at == macId) at = really;
-            id = really;
+                    if (at == gone) at = kept;
+            for (int& done : ids)
+                if (done == gone) done = kept;
+            id = kept;
         }
         if (!id) {
             if ((s.client && !addClients) || map.devices.size() >= kMostDevices) continue;
@@ -680,7 +812,6 @@ std::vector<int> Apply(Map& map, const Report& report, const std::map<std::strin
         }
         Device& d = *map.Find(id);
         ids[i] = id;
-        used.insert(id);
         if (!Contains(d.seen, report.source)) d.seen.push_back(report.source);
         if (!d.nameByHand && d.lookup.empty() && !s.name.empty()) d.name = s.name;
         if (d.lookup.empty() && !d.byHand && !s.address.empty()) d.host = s.address;
@@ -688,15 +819,15 @@ std::vector<int> Apply(Map& map, const Report& report, const std::map<std::strin
         // What a neighbour says of one known by its name alone is less than what is known already.
         if (!s.details.empty() && (!byNameOnly || d.details.empty())) d.details = s.details;
         if (!d.kindByHand && s.kind != Kind::Unknown && (!byNameOnly || d.kind == Kind::Unknown)) d.kind = s.kind;
-        if (!d.mac.empty()) byMac.emplace(d.mac, id);
-        if (!address.empty()) byAddress.emplace(address, id);
+        if (!d.mac.empty()) byMac.insert_or_assign(d.mac, id);
+        if (!address.empty() && address != "0.0.0.0") byAddress.insert_or_assign(address, id);
     }
     std::set<std::pair<int, int>> joined;
     for (const SeenLink& l : report.links) {
         if (l.from >= ids.size() || l.to >= ids.size() || map.links.size() >= kMostLinks) continue;
         const int from = ids[l.from], to = ids[l.to];
         if (!from || !to || from == to || !joined.insert(std::minmax(from, to)).second) continue;
-        map.links.push_back({from, to, l.port, l.farPort, l.medium, l.speed, report.source});
+        map.links.push_back({from, to, l.port, l.farPort, l.medium, l.speed, report.source, l.vlan});
     }
     DropLoose(map);
     return ids;
@@ -747,7 +878,7 @@ void FollowUplinks(Map& map, const std::vector<Applied>& reports) {
                 const auto seen = seenAt[at].find(client->mac);
                 port = client->mac.empty() || seen == seenAt[at].end() ? "" : seen->second;
             }
-            if (at != l.from) l = {at, l.to, port, "", Medium::Unknown, 0, l.by};
+            if (at != l.from) l = {at, l.to, port, "", Medium::Unknown, 0, l.by, l.vlan};
         }
     }
 }
@@ -778,7 +909,7 @@ void ApplyPorts(Map& map, const Report& report) {
         const auto it = said || !d || d->mac.empty() ? at.end() : at.find(d->mac);
         if (it == at.end() || map.links.size() >= kMostLinks) continue;
         const SeenPort& p = *it->second;
-        map.links.push_back({report.self, id, p.port, "", p.medium, p.speed, report.source});
+        map.links.push_back({report.self, id, p.port, "", p.medium, p.speed, report.source, p.vlan});
     }
 }
 
@@ -816,7 +947,7 @@ void Disconnect(Map& map, int a, int b) {
 void SetConnection(Map& map, const Link& link) {
     if (link.from == link.to || !map.Find(link.from) || !map.Find(link.to)) return;
     const auto it = std::find_if(map.links.begin(), map.links.end(), [&](const Link& l) { return l.by.empty() && l.Joins(link.from, link.to); });
-    const bool any = !link.port.empty() || !link.farPort.empty() || link.medium != Medium::Unknown || link.speed;
+    const bool any = !link.port.empty() || !link.farPort.empty() || link.medium != Medium::Unknown || link.speed || link.vlan;
     Link mine = link;
     mine.by.clear();
     if (it != map.links.end()) *it = mine;
@@ -868,11 +999,11 @@ std::map<int, Box> Boxes(const Map& map, const std::vector<Link>& shown) {
         if (d.kind == Kind::Switch) b.ports = PortsIn(d.details);
     }
     std::map<int, int> joined, highest;
-    std::map<int, std::set<std::pair<int, int>>> kinds;  // of lines, as they look
+    std::map<int, std::set<std::tuple<int, int, int>>> kinds;  // of lines, as they look
     for (const Link& l : shown)
         for (const int id : {l.from, l.to}) {
             ++joined[id];
-            kinds[id].emplace(static_cast<int>(l.medium), SpeedClass(l.speed));
+            kinds[id].emplace(static_cast<int>(l.medium), SpeedClass(l.speed), l.vlan);
             highest[id] = std::max(highest[id], PortNumber(l.PortOf(id)));
         }
     for (const Device& d : map.devices) {
@@ -937,12 +1068,23 @@ std::vector<Route> RouteLinks(const std::map<int, Box>& boxes, const std::vector
             r.portAt = r.farPortAt = {(a.x + b.x) / 2, (a.y + b.y) / 2};
         }
     }
+    // Lines from several devices down into one go in beside each other, in the order of where they come from.
+    std::map<int, std::vector<std::pair<double, size_t>>> into;
+    std::vector<double> beside(shown.size());
+    for (const auto& [id, lines] : fans)
+        for (const size_t i : lines) into[shown[i].from == id ? shown[i].to : shown[i].from].emplace_back(boxes.at(id).x, i);
+    for (auto& [id, lines] : into) {
+        std::sort(lines.begin(), lines.end());
+        const double n = static_cast<double>(lines.size()) - 1, pitch = n > 0 ? std::min(kSlotPitch, (boxes.at(id).halfWidth - 10) * 2 / n) : 0;
+        for (size_t i = 0; i < lines.size(); ++i) beside[lines[i].second] = (static_cast<double>(i) - n / 2) * pitch;
+    }
+    using Key = std::tuple<int, int, int, size_t>;  // the same for lines that are drawn as one
     struct Way {  // to one below
         size_t route = 0;
         int id = 0;
         double x = 0;       // where it goes down
         bool side = false;  // and into the side of it, past those above
-        std::tuple<int, int, size_t> key;
+        Key key;
     };
     for (const auto& [id, lines] : fans) {
         const Box& top = boxes.at(id);
@@ -951,9 +1093,9 @@ std::vector<Route> RouteLinks(const std::map<int, Box>& boxes, const std::vector
             const Link& l = shown[i];
             const int to = l.from == id ? l.to : l.from;
             // Each port of a switch has a line of its own. Of other devices, those that look the same are one that branches.
-            ways.push_back({i, to, boxes.at(to).x, false,
-                            top.ports ? std::tuple(0, 0, i + 1)
-                                      : std::tuple(static_cast<int>(l.medium) * 2 + (joined[to] > 1 || boxes.at(to).ports ? 1 : 0), SpeedClass(l.speed), size_t{0})});
+            ways.push_back({i, to, boxes.at(to).x + beside[i], false,
+                            top.ports ? Key(0, 0, 0, i + 1)
+                                      : Key(static_cast<int>(l.medium) * 2 + (joined[to] > 1 || boxes.at(to).ports ? 1 : 0), SpeedClass(l.speed), l.vlan, 0)});
         }
         std::sort(ways.begin(), ways.end(), [&](const Way& a, const Way& b) { return std::tuple(a.x, boxes.at(a.id).y, a.id) < std::tuple(b.x, boxes.at(b.id).y, b.id); });
         // One with another right above it is gone to along the left of their column: the lowest furthest out.
@@ -969,7 +1111,7 @@ std::vector<Route> RouteLinks(const std::map<int, Box>& boxes, const std::vector
             down[i] = ways[i].x;
             if (above.empty()) continue;
             std::sort(above.begin(), above.end());
-            std::vector<std::tuple<int, int, size_t>> keys;
+            std::vector<Key> keys;
             for (size_t j = 1; j < above.size(); ++j)
                 if (const auto& key = ways[above[j].second].key; std::find(keys.begin(), keys.end(), key) == keys.end()) keys.push_back(key);
             const auto own = std::find(keys.begin(), keys.end(), ways[i].key) - keys.begin();
@@ -981,7 +1123,7 @@ std::vector<Route> RouteLinks(const std::map<int, Box>& boxes, const std::vector
             int lane = 0;
             std::vector<size_t> ways;
         };
-        std::map<std::tuple<int, int, size_t>, Group> byKey;
+        std::map<Key, Group> byKey;
         for (size_t i = 0; i < ways.size(); ++i) {
             ways[i].x = down[i];
             Group& g = byKey[ways[i].key];
@@ -1014,7 +1156,7 @@ std::vector<Route> RouteLinks(const std::map<int, Box>& boxes, const std::vector
         for (const Group& g : groups) lanes = std::max(lanes, g.lane + 1);
         for (const Way& w : ways) room = std::min(room, boxes.at(w.id).y - boxes.at(w.id).up - top.y - top.under);
         if (lanesOf) (*lanesOf)[id] = lanes;
-        const double first = std::min(kBeforeLanes, room / 3), between = std::min(kLanePitch, (room - first) / (lanes + 1));
+        const double first = std::min(FirstLane(top.under) - top.under, room / 3), between = std::min(kLanePitch, (room - first) / (lanes + 1));
         for (const Group& g : groups) {
             const double across = top.y + top.under + first + g.lane * between;
             for (const size_t i : g.ways) {
@@ -1049,13 +1191,13 @@ std::vector<Route> Routes(const Map& map) {
 void Place(Map& map, Arrange which) {
     struct Next {
         int id = 0, port = 0;  // the port here
-        std::pair<int, int> looks;
+        std::tuple<int, int, int> looks;
     };
     const std::vector<Link> shown = map.Shown();
     std::map<int, Box> boxes = Boxes(map, shown);
     std::map<int, std::vector<Next>> next;
     for (const Link& l : shown) {
-        const std::pair<int, int> looks{static_cast<int>(l.medium), SpeedClass(l.speed)};
+        const std::tuple<int, int, int> looks{static_cast<int>(l.medium), SpeedClass(l.speed), l.vlan};
         next[l.from].push_back({l.to, PortNumber(l.port), looks});
         next[l.to].push_back({l.from, PortNumber(l.farPort), looks});
     }
@@ -1157,7 +1299,7 @@ void Place(Map& map, Arrange which) {
     for (const auto& [id, n] : lanesOf) lanes[tree[id].level] = std::max(lanes[tree[id].level], n);
     std::vector<double> level(up.size());
     for (size_t i = 1; i < level.size(); ++i)
-        level[i] = level[i - 1] + std::max(kCellHeight, under[i - 1] + kBeforeLanes + lanes[i - 1] * kLanePitch + 14 + up[i]);
+        level[i] = level[i - 1] + std::max(kCellHeight, FirstLane(under[i - 1]) + (lanes[i - 1] + 1) * kLanePitch + up[i]);
     double deepest = -kCellHeight * 1.5;
     for (const auto& [id, b] : tree) {
         boxes[id].y = level[b.level] + static_cast<double>(row[id]) * kCellHeight;

@@ -37,7 +37,7 @@ constexpr wchar_t kCanvasClass[] = L"TermiNousNetworkMapCanvas";
 constexpr UINT_PTR kPortsTimer = 1;
 constexpr double kLeastZoom = 0.15, kMostZoom = 3.0;
 constexpr float kTile = 23;                                      // half of a device's square
-constexpr double kReachX = 40, kReachUp = 47, kReachDown = 50;  // what of a device can be clicked, with its name
+constexpr double kReachX = 40, kReachUp = 47, kReachDown = 64;  // what of a device can be clicked, with its name and ports
 constexpr double kStep = 10;                                     // moved by Ctrl and an arrow key
 
 enum : int { kIdRefresh = 200, kIdAdd, kIdArrange, kIdFit, kIdControllers, kIdSnmp, kIdStatus };
@@ -64,15 +64,54 @@ struct Colours {
     bool dark, contrast;
 };
 
-// The stripes of a connection: the outer two by its type, the inner one by its speed. Grey is not known. Told apart with
-// the usual kinds of colour blindness too; a faster one stands out more from the background.
+// The stripes of a connection: the outer two by its type, the two inside those by its VLAN, the middle one by its speed.
+// Grey is not known. Those of a kind are told apart with the usual kinds of colour blindness too; a faster one stands out
+// more from the background.
+constexpr size_t kVlanColours = 5;  // for the VLANs with the lowest numbers; the others share one
 struct Stripes {
     uint32_t medium[4];  // by Medium
     uint32_t speed[kSpeedClasses];
+    uint32_t vlan[kVlanColours], otherVlan, trunk;
 };
-constexpr Stripes kOnDark = {{0x6B7588, 0xD9772B, 0x12A98A, 0x338CED}, {0x6B7588, 0x8A4DFF, 0xF04FD8, 0xFFB0E0, 0xFFE23B, 0xFFFFFF}};
-constexpr Stripes kOnLight = {{0x8791A0, 0xC2620E, 0x00866A, 0x1D5FD6}, {0x8791A0, 0xE0C000, 0xF27AD0, 0xB81FA8, 0x5A1FB5, 0x0A0818}};
-constexpr float kLegendWidth = 262, kLegendHeight = 126, kLegendGap = 10;
+constexpr Stripes kOnDark = {{0x6B7588, 0xD9772B, 0x12A98A, 0x338CED}, {0x6B7588, 0x8A4DFF, 0xF04FD8, 0xFFB0E0, 0xFFE23B, 0xFFFFFF},
+                             {0x55DDDD, 0xDD9955, 0xDD77FF, 0x33FF00, 0x9900FF}, 0xDD0000, 0xFFFFFF};
+constexpr Stripes kOnLight = {{0x8791A0, 0xC2620E, 0x00866A, 0x1D5FD6}, {0x8791A0, 0xE0C000, 0xF27AD0, 0xB81FA8, 0x5A1FB5, 0x0A0818},
+                              {0x003377, 0x55BB00, 0xFF55FF, 0x770000, 0x7700FF}, 0x007700, 0x0A0818};
+constexpr float kLegendWidth = 394, kLegendRow = 17, kLegendGap = 10;
+
+// The VLANs of connections, in order, and what each is drawn in.
+struct Vlans {
+    std::vector<int> numbers;
+    bool trunk = false;
+    explicit Vlans(const std::vector<Link>& links) {
+        std::set<int> all;
+        for (const Link& l : links) {
+            if (l.vlan > 0) all.insert(l.vlan);
+            trunk = trunk || l.vlan == kTrunk;
+        }
+        numbers.assign(all.begin(), all.end());
+    }
+    uint32_t Colour(int vlan, const Stripes& stripes) const {
+        if (!vlan) return stripes.speed[0];
+        if (vlan == kTrunk) return stripes.trunk;
+        const auto at = static_cast<size_t>(std::find(numbers.begin(), numbers.end(), vlan) - numbers.begin());
+        return at < kVlanColours ? stripes.vlan[at] : stripes.otherVlan;
+    }
+    // Those of the legend, from the top.
+    std::vector<std::pair<uint32_t, std::string>> Rows(const Stripes& stripes) const {
+        std::vector<std::pair<uint32_t, std::string>> rows;
+        for (size_t i = 0; i < std::min(numbers.size(), kVlanColours); ++i) rows.emplace_back(stripes.vlan[i], VlanText(numbers[i]));
+        if (numbers.size() > kVlanColours) rows.emplace_back(stripes.otherVlan, "Other VLANs");
+        if (trunk) rows.emplace_back(stripes.trunk, "Several (trunk)");
+        rows.emplace_back(stripes.speed[0], "Not known");
+        return rows;
+    }
+};
+// How one connection is drawn.
+struct Look {
+    uint32_t type, vlan, speed;
+    bool dashed, chosen;
+};
 
 uint32_t System(int index) {
     const COLORREF c = GetSysColor(index);
@@ -323,9 +362,11 @@ struct MapView::State {
     }
     D2D1_RECT_F LegendAt() const {
         const D2D1_SIZE_F size = Size();
+        const size_t rows = std::max<size_t>(kSpeedClasses, Vlans(TheApp().map.Shown()).Rows(kOnDark).size());
+        const float height = 28 + kLegendRow * static_cast<float>(rows);
         const float x = TheApp().legend & 1 ? size.width - kLegendWidth - kLegendGap : kLegendGap,
-                    y = TheApp().legend & 2 ? size.height - kLegendHeight - kLegendGap : kLegendGap;
-        return {x, y, x + kLegendWidth, y + kLegendHeight};
+                    y = TheApp().legend & 2 ? size.height - height - kLegendGap : kLegendGap;
+        return {x, y, x + kLegendWidth, y + height};
     }
     bool OnLegend(POINT at) const {
         const D2D1_RECT_F r = LegendAt();
@@ -369,13 +410,22 @@ struct MapView::State {
 
     // --- What it says
 
-    static std::string HowConnected(const Link& l) {  // "Fibre, 10 Gbps"
-        const std::string type = l.medium == Medium::Unknown ? "" : MediumLabel(l.medium), speed = SpeedText(l.speed);
-        return type + (type.empty() || speed.empty() ? "" : ", ") + speed;
+    static std::string HowConnected(const Link& l) {  // "Fibre, 10 Gbps, VLAN 20"
+        std::string how = l.medium == Medium::Unknown ? "" : MediumLabel(l.medium);
+        for (const std::string& more : {SpeedText(l.speed), VlanText(l.vlan)})
+            if (!more.empty()) how += (how.empty() ? "" : ", ") + more;
+        return how;
+    }
+    static std::string PortsText(const std::vector<DevicePort>& ports) {  // "port 22", "ports 22, 443"
+        std::string text;
+        for (const DevicePort& p : ports) text += (text.empty() ? ports.size() == 1 ? "port " : "ports " : ", ") + std::to_string(p.port.port);
+        return text;
     }
     std::string Describe(const Device& d) const {
         std::string text = d.Name() + ", " + KindLabel(d.kind);
         if (!d.host.empty() && d.host != d.Name()) text += ", " + d.host;
+        for (const std::string& a : d.aliases) text += ", " + a;
+        if (const std::string ports = PortsText(PortsOf(d)); !ports.empty()) text += ", " + ports;
         std::string joined;
         const Map& map = TheApp().map;
         for (const Link& l : map.Shown()) {
@@ -449,7 +499,7 @@ struct MapView::State {
             if (!format(L"Segoe UI", 12, nameFormat) || !format(L"Segoe UI", 10, smallFormat) || !format(L"Segoe MDL2 Assets", 24, glyphFormat)) return false;
             if (!format(L"Segoe UI", 11, legendFormat)) return false;
             legendFormat->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-            const float pattern[] = {1.6f, 0.8f};  // times the width of the line
+            const float pattern[] = {0.9f, 0.45f};  // times the width of the line
             d2d->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_LINE_JOIN_MITER, 10,
                                                                D2D1_DASH_STYLE_CUSTOM),
                                    pattern, 2, dashes.GetAddressOf());
@@ -504,26 +554,31 @@ struct MapView::State {
         EndPaint(canvas, &ps);
     }
 
-    void DrawStripes(D2D1_POINT_2F from, D2D1_POINT_2F to, uint32_t outer, uint32_t inner, bool dashed, bool chosen, float width) const {
-        Stripe(outer, inner, dashed, chosen, width, [&](float wide, ID2D1StrokeStyle* style) { target->DrawLine(from, to, brush.Get(), wide, style); });
+    void DrawStripes(D2D1_POINT_2F from, D2D1_POINT_2F to, const Look& look, float width) const {
+        Stripe(look, width, [&](float wide, ID2D1StrokeStyle* style) { target->DrawLine(from, to, brush.Get(), wide, style); });
     }
-    void Stripe(uint32_t outer, uint32_t inner, bool dashed, bool chosen, float width, const std::function<void(float, ID2D1StrokeStyle*)>& draw) const {
-        const float gap = width * 0.4f, whole = width * 3 + gap * 2;
-        if (chosen) {
+    // From the outside in, each over the one before, with a gap between them.
+    void Stripe(const Look& look, float width, const std::function<void(float, ID2D1StrokeStyle*)>& draw) const {
+        const float gap = width * 0.35f, whole = width * 5 + gap * 4;
+        if (look.chosen) {
             brush->SetColor(Colour(colours.select));
             brush->SetOpacity(0.45f);
-            draw(whole + width * 4, nullptr);
+            draw(whole + width * 3, nullptr);
             brush->SetOpacity(1);
         }
-        brush->SetColor(Colour(outer));
-        draw(whole, dashed ? dashes.Get() : nullptr);
+        brush->SetColor(Colour(look.type));
+        draw(whole, look.dashed ? dashes.Get() : nullptr);
+        brush->SetColor(Colour(colours.background));
+        draw(whole - width * 2, nullptr);
+        brush->SetColor(Colour(look.vlan));
+        draw(width * 3 + gap * 2, nullptr);
         brush->SetColor(Colour(colours.background));
         draw(width + gap * 2, nullptr);
-        brush->SetColor(Colour(inner));
+        brush->SetColor(Colour(look.speed));
         draw(width, nullptr);
     }
 
-    void DrawRoute(const Route& r, uint32_t outer, uint32_t inner, bool dashed, bool chosen, float width) const {
+    void DrawRoute(const Route& r, const Look& look, float width) const {
         ComPtr<ID2D1PathGeometry> path;
         ComPtr<ID2D1GeometrySink> sink;
         if (r.points.size() < 2 || FAILED(d2d->CreatePathGeometry(path.GetAddressOf())) || FAILED(path->Open(sink.GetAddressOf()))) return;
@@ -537,7 +592,7 @@ struct MapView::State {
         for (size_t i = 1; i < r.points.size(); ++i) sink->AddLine(at(i));
         sink->EndFigure(D2D1_FIGURE_END_OPEN);
         if (FAILED(sink->Close())) return;
-        Stripe(outer, inner, dashed, chosen, width, [&](float wide, ID2D1StrokeStyle* style) { target->DrawGeometry(path.Get(), brush.Get(), wide, style); });
+        Stripe(look, width, [&](float wide, ID2D1StrokeStyle* style) { target->DrawGeometry(path.Get(), brush.Get(), wide, style); });
     }
 
     // A switch as it is from the front: its name, and its ports from the left, in two rows the odd ones above. Those in
@@ -578,24 +633,26 @@ struct MapView::State {
         target->FillRoundedRectangle(box, brush.Get());
         brush->SetColor(Colour(colours.border));
         target->DrawRoundedRectangle(box, brush.Get());
-        const auto column = [&](float x, float width, const char* title, int count, const std::function<void(int, D2D1_POINT_2F, D2D1_POINT_2F)>& sample,
-                                const std::function<const char*(int)>& label) {
+        const auto column = [&](float x, float width, const char* title, size_t count, const std::function<Look(size_t)>& look,
+                                const std::function<std::string(size_t)>& label) {
             Text(title, legendFormat.Get(), {x, at.top + 5, x + width, at.top + 20}, colours.text);
-            for (int i = 0; i < count; ++i) {
-                const float y = at.top + 21 + 16 * static_cast<float>(i), middle = y + 8;
-                const int which = (i + 1) % count;  // "Not known" is the last
-                sample(which, D2D1::Point2F(x, middle), D2D1::Point2F(x + 26, middle));
-                Text(label(which), legendFormat.Get(), {x + 32, y, x + width, y + 16}, colours.dim);
+            for (size_t i = 0; i < count; ++i) {
+                const float y = at.top + 22 + kLegendRow * static_cast<float>(i), middle = y + kLegendRow / 2;
+                DrawStripes(D2D1::Point2F(x, middle), D2D1::Point2F(x + 26, middle), look(i), 2);
+                Text(label(i), legendFormat.Get(), {x + 32, y, x + width, y + kLegendRow}, colours.dim);
             }
         };
-        column(at.left + 10, 106, "Outer: type", 4,
-               [&](int i, D2D1_POINT_2F from, D2D1_POINT_2F to) {
-                   DrawStripes(from, to, stripes.medium[i], stripes.speed[0], static_cast<Medium>(i) == Medium::Wireless, false, 2);
-               },
-               [](int i) { return MediumLabel(static_cast<Medium>(i)); });
-        column(at.left + 124, 132, "Inner: speed", kSpeedClasses,
-               [&](int i, D2D1_POINT_2F from, D2D1_POINT_2F to) { DrawStripes(from, to, stripes.medium[0], stripes.speed[i], false, false, 2); },
-               [](int i) { return SpeedClassLabel(i); });
+        const uint32_t grey = stripes.speed[0];
+        const auto rows = Vlans(TheApp().map.Shown()).Rows(stripes);
+        // "Not known", the first of each, is the last here.
+        column(at.left + 10, 106, "Outside: type", 4,
+               [&](size_t i) { return Look{stripes.medium[(i + 1) % 4], grey, grey, static_cast<Medium>((i + 1) % 4) == Medium::Wireless, false}; },
+               [](size_t i) { return std::string(MediumLabel(static_cast<Medium>((i + 1) % 4))); });
+        column(at.left + 124, 124, "Between: VLAN", rows.size(), [&](size_t i) { return Look{grey, rows[i].first, grey, false, false}; },
+               [&](size_t i) { return rows[i].second; });
+        column(at.left + 256, 132, "Middle: speed", kSpeedClasses,
+               [&](size_t i) { return Look{grey, grey, stripes.speed[(i + 1) % kSpeedClasses], false, false}; },
+               [](size_t i) { return std::string(SpeedClassLabel(static_cast<int>(i + 1) % kSpeedClasses)); });
     }
 
     void DrawMap() {
@@ -617,7 +674,8 @@ struct MapView::State {
         std::vector<std::pair<std::string, D2D1_RECT_F>> ports;
         std::map<int, std::map<int, uint32_t>> used;  // the ports of each switch, with the colour of their speed
         const Stripes& stripes = StripesOn(colours.background);
-        const float width = std::max(2.0f, static_cast<float>(1 / zoom));  // at least a pixel each, however small the map
+        const Vlans vlans(shown);
+        const float width = std::clamp(static_cast<float>(1 / zoom), 2.0f, 2.4f);  // a pixel each on a smaller map, but never up to the next line
         for (const Route& r : routes) {
             const Link& l = r.link;
             const uint32_t speed = stripes.speed[SpeedClass(l.speed)];
@@ -626,7 +684,7 @@ struct MapView::State {
             const auto [x1, x2] = std::minmax_element(r.points.begin(), r.points.end(), [](const Spot& a, const Spot& b) { return a.x < b.x; });
             const auto [y1, y2] = std::minmax_element(r.points.begin(), r.points.end(), [](const Spot& a, const Spot& b) { return a.y < b.y; });
             if (x2->x < middleX - halfWidth || x1->x > middleX + halfWidth || y2->y < middleY - halfHeight || y1->y > middleY + halfHeight) continue;
-            DrawRoute(r, stripes.medium[static_cast<size_t>(l.medium)], speed, l.medium == Medium::Wireless, of(r), width);
+            DrawRoute(r, {stripes.medium[static_cast<size_t>(l.medium)], vlans.Colour(l.vlan, stripes), speed, l.medium == Medium::Wireless, of(r)}, width);
             if (!readable) continue;
             // Each port next to its device. A switch's is its number, as there are many side by side.
             const auto label = [&](int id, const Spot& at) {
@@ -666,6 +724,10 @@ struct MapView::State {
             TextOverLines(name, nameFormat.Get(), D2D1::RectF(x - half, y + kTile + 2, x + half, y + kTile + 17), colours.text);
             if (!d.host.empty() && d.host != name)
                 TextOverLines(d.host, smallFormat.Get(), D2D1::RectF(x - half, y + kTile + 16, x + half, y + kTile + 29), colours.dim);
+            const std::vector<DevicePort> open = PortsOf(d);
+            if (open.empty()) continue;
+            const float under = y + kTile + (!d.host.empty() && d.host != name ? 28.0f : 16.0f);
+            TextOverLines(open.size() > 4 ? std::to_string(open.size()) + " ports" : PortsText(open), smallFormat.Get(), D2D1::RectF(x - half, under, x + half, under + 13), colours.dim);
         }
         target->SetTransform(D2D1::Matrix3x2F::Identity());
         DrawLegend();
@@ -714,7 +776,17 @@ struct MapView::State {
                     Absorb(map, id, o.id);
                     break;
                 }
+        UniteAt(id, edited.host);
         Changed();
+    }
+    // A device may have been given the address of another, and is that one then. The one that is there now.
+    const Device* UniteAt(int id, const std::string& host) {
+        Map& map = TheApp().map;
+        Unite(map);
+        const auto it = std::find_if(map.devices.begin(), map.devices.end(), [&](const Device& d) { return d.id == id || (!map.Find(id) && !host.empty() && _stricmp(d.host.c_str(), host.c_str()) == 0); });
+        if (it == map.devices.end()) return nullptr;
+        if (selected == id) selected = it->id;
+        return &*it;
     }
     void EditConnection(int a, int b) const {
         const Map& map = TheApp().map;
@@ -745,9 +817,13 @@ struct MapView::State {
             d.positioned = d.placed = true;
         }
         map.devices.push_back(d);
+        const size_t count = map.devices.size();
+        const Device* now = UniteAt(d.id, d.host);
+        const int id = now ? now->id : d.id;
+        TheApp().status = map.devices.size() == count ? d.Name() + " is added. Drop it on another device to connect them."
+                                                      : "The device at " + d.host + " was on the map already: it has what you typed now.";
         Place(map, Arrange::Missing);
-        TheApp().status = d.Name() + " is added. Drop it on another device to connect them.";
-        if (IsWindow(me)) selected = d.id;
+        if (IsWindow(me)) selected = id;
         Changed();
     }
     void ArrangeAll() const {
@@ -813,16 +889,25 @@ struct MapView::State {
         if (!found) return;
         const Device d = *found;
         Menu menu;
-        if (const auto* open = KnownPorts(d)) {
-            for (const scan::OpenPort& p : *open) {
-                const scan::Service* s = scan::FindService(Services(), p.port);
-                scan::Choice choice;
-                if (s && !s->plugin.empty()) choice = {s->plugin, p.port, "", s->https};
-                else if (p.web == scan::Web::Http || p.web == scan::Web::Https) choice = {"webconsoles", p.port, "", p.web == scan::Web::Https};
-                const std::string text = "port " + scan::PortText(p, Services());
-                if (choice.plugin.empty()) menu.Add(text, nullptr, MF_GRAYED);
-                else menu.Add("Open in " + scan::PluginName(choice.plugin) + ": " + text, [id, choice] { OpenPort(id, choice); });
+        const auto* open = KnownPorts(d);
+        const std::vector<DevicePort> ports = PortsOf(open ? *map.Find(id) : d);
+        for (const DevicePort& p : ports) {
+            const std::string text = "port " + scan::PortText(p.port, Services());
+            for (const SavedPort& s : p.saved) {
+                // What the plugin calls it, unless that is the device's name or has the port already.
+                const std::string& called = s.choice.label;
+                const bool says = !called.empty() && called != d.Name() && called != s.host && called.find(":" + std::to_string(p.port.port) + ")") == std::string::npos;
+                menu.Add("Open in " + scan::PluginName(s.choice.plugin) + ": " + text + (says ? ", " + called : ""), [id, s] { OpenPort(id, s.choice, s.host); });
             }
+            if (!p.saved.empty()) continue;
+            const scan::Service* s = scan::FindService(Services(), p.port.port);
+            scan::Choice choice;
+            if (s && !s->plugin.empty()) choice = {s->plugin, p.port.port, "", s->https};
+            else if (p.port.web == scan::Web::Http || p.port.web == scan::Web::Https) choice = {"webconsoles", p.port.port, "", p.port.web == scan::Web::Https};
+            if (choice.plugin.empty()) menu.Add(text, nullptr, MF_GRAYED);
+            else menu.Add("Open in " + scan::PluginName(choice.plugin) + ": " + text, [id, choice] { OpenPort(id, choice); });
+        }
+        if (open) {
             if (open->empty()) menu.Add("No open ports found", nullptr, MF_GRAYED);
             const HMENU with = menu.Sub("Open with");
             for (const scan::Choice& c : scan::Choices(*open, Services())) menu.Add(c.label, [id, c] { OpenPort(id, c); }, 0, with);
@@ -835,8 +920,8 @@ struct MapView::State {
                     Update();
                 }
             });
-            menu.Line();
         }
+        if (open || !ports.empty()) menu.Line();
         menu.Add(d.host.empty() ? "Copy IP (not known)" : "Copy IP", [id] { CopyAddress(id); }, d.host.empty() ? MF_GRAYED : 0u);
         const TnHostApi* api = plugin::Host();
         if (char why[256]; !d.host.empty() && api->InvokePluginAction(api->host, "scanner", "available", "", why, sizeof(why))) {
