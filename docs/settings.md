@@ -70,7 +70,7 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `settingsRepository` | | The [git repository](#settings-in-a-git-repository) the settings are uploaded to and restored from: `address`, `branch`, `folder`, and `files`, a list of names. A restore keeps this computer's own |
 | `cloud` | `{}` | Settings for the [Cloud & VMs](plugins/cloud.md) plugin (`hyperv`, `awsSsm`, `azure`, `gcp`, `hypervMode`, `awsProfile`, `awsRegion`, `azureBastion`, `azureBastionResourceGroup`, `azureAuthType`, `azureUser`, `gcpProject`, `gcpZone`, `scopes`, `hosts`) |
 | [`hosts`](plugins/ssh.md), [`tunnels`](plugins/ssh.md), [`telnetHosts`](plugins/telnet.md), [`serialPorts`](plugins/serial.md), [`rdpHosts`](plugins/rdp.md), [`vncHosts`](plugins/vnc.md), [`ftpSites`](plugins/ftp.md), [`rconServers`](plugins/rcon.md), [`webConsoles`](plugins/webconsoles.md), [`tftp`](plugins/tftp.md) | | Written by the plugins' windows |
-| `hostLookup` | `[]` | [Computers the plugins share](remote.md#the-host-lookup-list), added by the Network Scanner |
+| `hostLookup` | `[]` | [Your hosts](remote.md#the-host-lookup-list), with what each plugin has for them |
 | `portServices` | | What each port is probably for, [edited in the Network Scanner](../plugins/scanner/HELP.MD#what-each-port-is-for); without it, the built-in list |
 | `scannedPorts` | | The open ports the Network Scanner [has asked you about](../plugins/scanner/HELP.MD#new-open-ports), under each computer |
 | `networkMap` | | The [Network Map](plugins/netmap.md): its devices, connections, controllers and SNMP sign-in ([format](../plugins/netmap/HELP.MD#the-settings-file)) |

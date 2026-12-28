@@ -118,11 +118,16 @@ void MapToJson(const Map& map, Json& out);
 
 struct LookupHost {
     std::string name, host;
+    std::string type, mac;  // set by hand, as the port names are
+    std::map<int, std::string> portNames;
 };
 std::vector<LookupHost> LookupHosts(const Json& hostLookup);
 // Puts the hosts of the lookup list on the map, those at one address as one device, and takes off those no longer there
 // that nothing else keeps on it. True if that changed anything.
 bool SyncLookup(Map& map, const std::vector<LookupHost>& hosts);
+// Gives the hosts' devices the types, MAC addresses and port names of their records, which is where those set by hand are
+// kept (HostLookup.h); in the map only for a device that has none. True if that changed anything.
+bool UseDetails(Map& map, const std::vector<LookupHost>& hosts);
 
 // What a source calls itself when it is a device asked with SNMP.
 std::string SnmpSource(int id);

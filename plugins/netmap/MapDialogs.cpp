@@ -346,7 +346,7 @@ struct DeviceBox : Dialog {
         t.Add(kEditBox, L"", kIdMac, WS_TABSTOP | ES_AUTOHSCROLL, 74, 64, 166, 13, WS_EX_CLIENTEDGE);
         t.Add(kStatic,
               device.lookup.empty() ? L"The address and MAC address can be left empty, such as for a switch that has none."
-                                    : L"The name and address are those of the host lookup list, and are changed there.",
+                                    : L"The name and address are changed in All Hosts, in the command palette.",
               kNoId, SS_LEFT, 74, 81, 166, 20);
         t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 128, 110, 54, 15);
         t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 186, 110, 54, 15);

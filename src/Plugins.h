@@ -12,6 +12,7 @@
 
 #include "../include/TermiNousPlugin.h"
 #include "Config.h"
+#include "HostLookup.h"
 #include "Session.h"
 #include "Win32Common.h"
 
@@ -151,6 +152,9 @@ public:
     bool RunSettingsAction(const std::string& pluginId, const std::string& actionId, HWND owner);
     void BarMarkClicked(const std::string& pluginId, const std::string& markId);
     void SettingsChanged();
+    bool IsLoaded(const std::string& id) const { return LoadedModule(id) != nullptr; }
+    // SaveHost (HostLookup.h), written to settings.json, with the plugins that see a difference told.
+    bool SaveHostRecord(const HostRecord* before, const HostRecord* after, std::string& error);
     // The host lookup list (API 13): writes `changes`, then has the plugins whose hosts they change read them again, but
     // for `except`, which knows.
     bool SaveHostChanges(const Json& before, const std::vector<std::pair<std::string, Json>>& changes,

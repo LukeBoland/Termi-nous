@@ -4,6 +4,7 @@
 #include "AuditLog.h"
 #include "ConnectionBook.h"
 #include "SecretVaultDialog.h"
+#include "AllHostsDialog.h"
 #include "SettingsRepositoryDialog.h"
 #include "KittyKeys.h"
 
@@ -112,6 +113,7 @@ AppWindow::~AppWindow() {
 
 bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const LaunchRequest& request) {
     hInstance_ = hInstance;
+    const std::string hostsMoved = MoveHostsToOnePlace();
     settings_ = LoadSettings();
     if (!settings_.connectionBooks.empty()) {
         ConnectionBookSummary synced;
@@ -120,6 +122,7 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const La
         if (synced.changed()) settings_ = LoadSettings();
         for (const std::string& w : bookWarnings) settings_.warnings.push_back(w);
     }
+    if (!hostsMoved.empty()) settings_.warnings.push_back(hostsMoved);
     renderState_.settings = &settings_;
     renderState_.tabs = &tabs_;
     taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
@@ -1160,6 +1163,7 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "toggleRecording") { ToggleSessionRecording(); return true; }
     if (action == "openLogsFolder") { OpenLogsFolder(); return true; }
     if (action == "secretVault") { ShowSecretVaultDialog(hwnd_); return true; }
+    if (action == "allHosts") { ShowAllHostsDialog(hwnd_, *plugins_); return true; }
     if (action == "uploadSettings") { ShowSettingsUploadDialog(hwnd_); return true; }
     if (action == "restoreSettings") {
         ShowSettingsRestoreDialog(hwnd_, [this](const std::vector<std::string>& files) {
@@ -1505,6 +1509,7 @@ void AppWindow::RebuildOverlayItems() {
             {"Toggle Session Recording (Asciicast)", "toggleRecording"},
             {"Open Session Logs Folder", "openLogsFolder"},
             {"Secret Vault...", "secretVault"},
+            {"All Hosts...", "allHosts"},
             {"Upload Settings to a Git Repository...", "uploadSettings"},
             {"Restore Settings from a Git Repository...", "restoreSettings"},
             {"Export Connection Book to File...", "exportConnectionBook"},

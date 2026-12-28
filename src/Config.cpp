@@ -1,4 +1,5 @@
 #include "Config.h"
+#include "HostLookup.h"
 #include "Timezone.h"
 
 #include <regex>
@@ -74,6 +75,7 @@ const ShortcutInfo kShortcuts[] = {
     {"toggleRecording", "none", "Toggle session recording (asciicast)"},
     {"openLogsFolder", "none", "Open session logs folder"},
     {"secretVault", "none", "Secret Vault"},
+    {"allHosts", "none", "All hosts"},
     {"uploadSettings", "none", "Upload settings to a git repository"},
     {"restoreSettings", "none", "Restore settings from a git repository"},
     {"exportConnectionBook", "none", "Export connection book to a file"},
@@ -746,6 +748,25 @@ Json ReadSettingsRoot() {
     if (text.empty()) return Json::MakeObject();
     if (!Json::Parse(text, root) || !root.isObject()) return {};
     return root;
+}
+
+std::string MoveHostsToOnePlace() {
+    const Json root = ReadSettingsRoot();
+    if (!root.isObject()) return {};
+    const SettingsChanges changes = HostsInOnePlace(root);
+    if (changes.empty()) return {};
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    wchar_t name[80];
+    swprintf_s(name, L"settings.before-one-host-list-%04d-%02d-%02d-%02d%02d%02d.json", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    if (!CopyFileW(SettingsPath().c_str(), (SettingsDirectory() + L"\\" + name).c_str(), TRUE)) {
+        const std::string why = WideToUtf8(LastErrorMessage());
+        LogError("Copying settings.json before moving the hosts to one list", why);
+        return "The hosts weren't moved to one list, as settings.json couldn't be copied first: " + why;
+    }
+    std::string error;
+    if (!UpdateSettingsFile(changes, &error)) return "The hosts couldn't be moved to one list: " + error;
+    return "Your hosts are in one list now: All Hosts in the command palette. The settings as they were are in " + WideToUtf8(name);
 }
 
 Json ReadSettingsValue(const std::string& key) { return ReadSettingsRoot()[key]; }

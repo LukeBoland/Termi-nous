@@ -35,7 +35,7 @@ import time
 from live_dialogs import (IDCANCEL, IDOK, WM_COMMAND, class_of, click_button, dismiss_box, listview_rows, listview_select, message_boxes,
                           shot_window, text_of, wait_until)
 from live_editors_test import CB_GETCOUNT, click, closed, combo_items, fill, palette, saved, window
-from live_harness import DEFAULT_EXE, Live, pane, to_front, user32
+from live_harness import hosts_of, DEFAULT_EXE, Live, pane, to_front, user32
 from live_help_test import helped
 from live_web_consoles_test import Server, make_certificate
 
@@ -137,10 +137,9 @@ def every_plugin():
             click(d, IDOK)
             closed(d)
             del parts[plugin]
-            left = lambda: sorted((saved(t, 'hostLookup') or [{}])[0].get('plugins', {}))
+            left = lambda: sorted(next((r for r in saved(t, 'hostLookup') or [] if r['name'] == 'Shared box'), {}).get('plugins', {}))
             t.check(wait_until(lambda: left() == sorted(parts), 5.0), 'removed there, the others keep it', repr(left()))
-            mine = saved(t, key)
-            mine = mine['hosts'] if plugin == 'cloud' else mine
+            mine = hosts_of(saved(t, None), plugin)
             t.check([h.get('name') for h in mine] == ['Own'], 'and its own host is still there', json.dumps(mine))
     return t.failures
 
@@ -526,7 +525,7 @@ def main():
                     shared[0].get('plugins', {}).get('telnet', {}).get('port') == port, 'it is in the host lookup list',
                     json.dumps(shared))
             name = shared[0]['name'] if shared else '?'
-            t.check(saved(t, 'telnetHosts') == [OWN], "and Telnet's own list is as it was", json.dumps(saved(t, 'telnetHosts')))
+            t.check([h['name'] for h in hosts_of(saved(t, None), 'telnet')] == ['Own host', name], 'and Telnet has both', json.dumps(shared))
             add(t, d, 'Telnet, port %d' % port, 'Telnet has it already')
             add(t, d, 'Web Consoles, port %d' % port, 'is added to Web Consoles')
             add(t, d, 'VNC, port %d' % port, 'turned off')
@@ -558,8 +557,8 @@ def main():
                 t.check(gone and 'webconsoles' in saved(t, 'hostLookup')[0]['plugins'], 'removed from Telnet, it stays for the others',
                         json.dumps(saved(t, 'hostLookup')))
                 # Telnet's window writes what it knows of its own hosts, as it always has: the odd value goes.
-                t.check([h.get('name') for h in saved(t, 'telnetHosts')] == ['Own host'], "and Telnet's own host is still there",
-                        json.dumps(saved(t, 'telnetHosts')))
+                t.check([h['name'] for h in hosts_of(saved(t, None), 'telnet')] == ['Own host'], "and Telnet's own host is still there",
+                        json.dumps(saved(t, 'hostLookup')))
 
             fill(d, RANGE, '127.0.0.0/24')
             fill(d, PORTS, '1-3000')

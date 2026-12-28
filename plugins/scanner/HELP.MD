@@ -136,12 +136,14 @@ What is added is there at once in the plugin's tab and in its window of hosts, w
 
 ### The host lookup list
 
-The host lookup list is one list of computers, like a phone book, in which the other plugins look up their hosts next to those in their own lists. It is a part of `settings.json` called `hostLookup`, not a folder. Computers added here go into it. A computer added to several plugins is there once: its address, *Production* mark and timezone are shared, so changing them in one plugin's window changes them for all. The user name, port, saved password and everything else belong to each plugin. Removing it in one plugin's window leaves it in the others.
+The host lookup list is one list of computers, like a phone book, in which the other plugins look up their hosts. It is a part of `settings.json` called `hostLookup`, not a folder. Computers added here go into it. A computer added to several plugins is there once: its address, *Production* mark and timezone are shared, so changing them in one plugin's window changes them for all. The user name, port, saved password and everything else belong to each plugin. Removing it in one plugin's window leaves it in the others. *All Hosts...* in the command palette shows and edits the whole list in one window.
 
 ```json
 "hostLookup": [
-  { "name": "nas", "host": "192.168.1.20", "timezone": "Europe/London",
-    "plugins": { "ssh": { "port": 22, "user": "me" }, "webconsoles": { "url": "https://{host}:5001/" } } }
+  { "name": "nas", "host": "192.168.1.20", "timezone": "Europe/London", "type": "storage",
+    "portNames": [ { "port": 3000, "name": "Grafana" } ], "hiddenFrom": [ "vnc" ],
+    "plugins": { "ssh": { "port": 22, "user": "me" },
+                 "webconsoles": [ { "url": "https://{host}:5001/" }, { "name": "Grafana", "url": "http://{host}:3000/" } ] } }
 ]
 ```
 
@@ -149,9 +151,14 @@ The host lookup list is one list of computers, like a phone book, in which the o
 |---|---|---|---|
 | `host` | `192.168.1.20`, `nas.lan` | `https://nas.lan` | The address alone, used by all of its plugins. |
 | `plugins` | `"ssh": { "port": 22 }`, `"rdp": {}` | `"ssh": true`, `["ssh"]` | Under each plugin's id (`ssh`, `telnet`, `rdp`, `vnc`, `ftp`, `rcon`, `webconsoles`, `cloud`), what that plugin's own list would have, but for the address. |
+| More than one entry | `"ssh": [ {}, { "name": "nas 2", "port": 2222 } ]` | two computers with the same `host` | Such as for two ports. Each needs a `name` of its own in that plugin; without one it has the computer's. |
+| `production`, `timezone` | `true`, `UTC` | `"yes"` | The computer's. An entry of a plugin can have its own, which then goes before it. |
+| `type` | `storage`, `server`, `switch` | `nas` | One of the [kinds of the Network Map](../netmap/HELP.MD#devices). |
+| `portNames` | `[ { "port": 3000, "name": "Grafana" } ]` | `{ "3000": "Grafana" }` | What you call its ports. |
+| `hiddenFrom` | `[ "vnc", "netmap" ]` | `"vnc"` | The plugins that don't see it. What they have for it is kept. `netmap` is the Network Map. |
 | `url` of `webconsoles` | `https://{host}:5001/` | `{host}` | `{host}` stands for the address. |
 
-Hosts you saved before stay in the plugins' own lists, and so do those you add in a plugin's window.
+Up to version 0.1.23 each plugin had a list of its own (`hosts`, `telnetHosts`, `rdpHosts` and so on). When a later version starts, it moves those hosts here, after keeping a copy of the settings as `settings.before-one-host-list-` with the date and time, next to `settings.json`. Computers that were in several lists with the same address become one. Version 0.1.23 and earlier can't read a list of entries, so don't add hosts there afterwards.
 
 ## If something goes wrong
 

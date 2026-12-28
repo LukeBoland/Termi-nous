@@ -779,8 +779,8 @@ struct MapView::State {
                     Absorb(map, id, o.id);
                     break;
                 }
-        UniteAt(id, edited.host);
-        Changed();
+        const Device* united = UniteAt(id, edited.host);
+        SaveDetails(united ? united->id : id);
     }
     // A device may have been given the address of another, and is that one then. The one that is there now.
     const Device* UniteAt(int id, const std::string& host) {
@@ -807,7 +807,7 @@ struct MapView::State {
         if (!now || now->portNames == names) return;
         now->portNames = std::move(names);
         TheApp().status = "The names of the ports of " + name + " are saved.";
-        Changed();
+        SaveDetails(id);
     }
     void EditConnection(int a, int b) const {
         const Map& map = TheApp().map;
@@ -845,7 +845,7 @@ struct MapView::State {
                                                       : "The device at " + d.host + " was on the map already: it has what you typed now.";
         Place(map, Arrange::Missing);
         if (IsWindow(me)) selected = id;
-        Changed();
+        SaveDetails(id);
     }
     void ArrangeAll() const {
         Map& map = TheApp().map;
@@ -967,7 +967,7 @@ struct MapView::State {
                 if (Device* now = TheApp().map.Find(id)) {
                     now->kind = kind;
                     now->kindByHand = kind != Kind::Unknown;
-                    Changed();
+                    SaveDetails(id);
                 }
             }, k.kind == d.kind ? MF_CHECKED : 0u, kinds);
         menu.Add("Connect to...", [this, id] {

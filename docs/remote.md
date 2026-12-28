@@ -2,6 +2,7 @@
 
 - [Production warnings and remote timezones](#production-warnings-and-remote-timezones)
 - [The host lookup list](#the-host-lookup-list)
+- [All your hosts in one window](#all-your-hosts-in-one-window)
 - [Shared connection books](#shared-connection-books)
 - [Remote files (SFTP)](#remote-files-sftp)
 - [SSH tunnels](#ssh-tunnels)
@@ -24,7 +25,32 @@ Serial port presets intentionally omit production warnings and remote timezones.
 
 ## The host lookup list
 
-This is a lookup directory, like a phone book: one list of computers in which the plugins look up their hosts. It is `hostLookup` in `settings.json`, not a folder. A computer used by several plugins is there once, with what each plugin needs to know about it. SSH, Telnet, Remote Desktop, VNC, FTP, RCON, Web Consoles and Cloud & VMs show these computers next to the hosts in their own lists (`hosts`, `telnetHosts` and so on), which stay as they were. The [Network Scanner](plugins/scanner.md) adds to it, and so does the [Network Map](plugins/netmap.md), which shows them as a map; each plugin's own window edits and removes them, and a change of address, *Production* mark or timezone reaches every plugin that has the computer. Hosts added in a plugin's window go to its own list. [The format](../plugins/scanner/HELP.MD#the-host-lookup-list) is in the Network Scanner's help.
+This is a lookup directory, like a phone book: one list of computers in which the plugins look up their hosts. It is `hostLookup` in `settings.json`, not a folder. Everything about a computer is there in one record: its name, address, *Production* mark, timezone, kind, MAC address and names of ports, and what each plugin needs to know about it. SSH, Telnet, Remote Desktop, VNC, FTP, RCON, Web Consoles and Cloud & VMs all read their hosts from it. The [Network Scanner](plugins/scanner.md) adds to it, and so does the [Network Map](plugins/netmap.md), which shows them as a map; each plugin's own window edits and removes them, and a change of address, *Production* mark or timezone reaches every plugin that has the computer. Hosts added in a plugin's window go to the record of their address. Up to version 0.1.23 each plugin had a list of its own: those are moved here when Termi-nous starts, after a copy of the settings is kept next to `settings.json`. [The format](../plugins/scanner/HELP.MD#the-host-lookup-list) is in the Network Scanner's help.
+
+## All your hosts in one window
+
+*All Hosts...* in the command palette lists every computer with its address, *Production* mark, timezone, the plugins that see it and its ports. Type in *Find* to see only those with that text, also in what a plugin calls them. Double-click one to edit it.
+
+| To | Do this |
+|---|---|
+| Change a name, address, timezone, kind or MAC address | *Edit...*. It changes for every plugin. SSH tunnels through the host go on finding it. |
+| Mark a computer as production | *Edit...*, *Production (PROD)*. A filled box means that only some of its entries are marked: tick or clear it for all of them, or leave it. |
+| Name its ports | *Edit...*, choose the port in the list or type another, type what it is called, then *Set*. An empty name takes the name away. |
+| Choose which plugins see it | *Edit...*, tick or clear them under *Plugins that can see this host*. |
+| Change a user name, port or saved password | *Plugin settings...*, then the plugin. |
+| Add or remove a computer | *Add...*, *Remove...*. Removing it takes it out of every plugin, after a question. |
+
+Clearing a plugin hides the computer there and keeps its settings, so ticking it again brings it back as it was. Ticking a plugin that has nothing for the computer adds it there with the usual port. Adding the computer again in a plugin that it is hidden from, or opening it there from the Network Map, shows it there again. The plugins only keep their own windows and menus to it: a host hidden from one isn't blocked on the network.
+
+| Setting | Correct | Incorrect | Why |
+|---|---|---|---|
+| *Name* | `nas` | empty, or another computer's name | Up to 100 characters. |
+| *Address* | `192.168.1.20`, `nas.lan`, `fd00::5` | `https://nas.lan`, `nas.lan:22` | The address alone. Each address is one computer. |
+| *Timezone* | `Europe/London`, `UTC+9`, empty | `London time` | An IANA name or an offset. |
+| *MAC address* | `00:11:22:33:44:55`, empty | `00:11:22` | Six pairs. |
+| *Port* | `3000` | `0`, `70000` | 1 to 65535. |
+
+SSH has to see a host that a tunnel goes through, so change or remove the tunnel first. Cloud hosts are added in the Cloud & VMs window, which asks where they run.
 
 ## Shared connection books
 

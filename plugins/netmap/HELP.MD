@@ -63,7 +63,7 @@ The map is saved by itself, in `networkMap` in `settings.json`, a moment after e
 | *MAC address* | `00:11:22:33:44:55`, `00-11-22-33-44-55`, empty | `00:11:22` | Six pairs. With it, a controller's device is known to be this one. |
 | *Kind* | *Router*, *Switch*, ... | | *Not known* lets *Refresh* say what it is. |
 
-The name and address of a host of the lookup list are changed in the window of its plugin, such as *SSH Hosts*.
+The name and address of a host of the lookup list are changed in *All Hosts...*, in the command palette. What you set here for a device with an address, its kind, MAC address and names of ports, is saved in its host's record, so it is the same there. A device that has none yet gets one. To take a host off the map and keep it in the other plugins, clear *Network Map* there.
 
 ### Names of ports
 
@@ -148,7 +148,7 @@ If a device answers only in part, the map uses what it said, and the error log s
 ```json
 "networkMap": {
   "devices": [
-    { "id": 1, "lookup": "nas", "host": "192.168.1.20", "kind": "storage", "kindByHand": true, "x": 0, "y": 120, "placed": true },
+    { "id": 1, "lookup": "nas", "host": "192.168.1.20", "kind": "storage", "x": 0, "y": 120, "placed": true },
     { "id": 2, "name": "Switch in the hall", "byHand": true, "kind": "switch", "kindByHand": true, "x": 0, "y": 0, "placed": true }
   ],
   "links": [ { "from": 2, "to": 1, "port": "port 4", "farPort": "eth0", "type": "copper", "speed": 1000, "vlan": 20 } ],
@@ -165,10 +165,10 @@ If a device answers only in part, the map uses what it said, and the error log s
 | `aliases` | `["nas.lan"]` | `"nas.lan"` | What else the host lookup list calls the same address. Written by the map. |
 | `kind` | `router`, `switch`, `accessPoint`, `server`, `storage`, `computer`, `phone`, `printer`, `camera`, `tv`, `other` | `toaster` | One of these. Left out, it isn't known. |
 | `mac` | `00:11:22:33:44:55` | `00:11:22` | Six pairs. |
-| `byHand`, `nameByHand`, `kindByHand`, `macByHand` | `true` | `"yes"` | You added the device, or set its name, kind or MAC address, so *Refresh* leaves it. |
+| `byHand`, `nameByHand`, `kindByHand`, `macByHand` | `true` | `"yes"` | You added the device, or set its name, kind or MAC address, so *Refresh* leaves it. For a host of the lookup list, its record there has the kind and MAC address you set. |
 | `x`, `y`, `placed` | `0`, `120`, `true` | `"left"` | Where it stands. `placed` means that you put it there. |
 | `ports`, `portsAt` | `[22, { "port": 443, "web": "https" }]`, `1798000000` | `["ssh"]` | The open ports found, and when, in seconds since 1970. Written by the map. |
-| `portNames` | `[{ "port": 3000, "name": "Grafana" }]` | `{ "3000": "Grafana" }` | What you call the device's ports. |
+| `portNames` | `[{ "port": 3000, "name": "Grafana" }]` | `{ "3000": "Grafana" }` | What you call its ports, for a device without an address. For others they are in the [host lookup list](../scanner/HELP.MD#the-host-lookup-list). |
 | `refreshedAt` | `1798000000` | `"today"` | When *Refresh* last got an answer. Written by the map. |
 | `hidden`, `snmp` | `true` | `"yes"` | Taken off the map, and asked with SNMP. |
 | `port`, `farPort` | `port 4` | `4` | Text. `port` is the one of `from`, `farPort` the one of `to`. |

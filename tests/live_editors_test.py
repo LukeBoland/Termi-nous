@@ -24,7 +24,7 @@ from ctypes import wintypes
 
 from live_dialogs import (BM_CLICK, IDCANCEL, IDOK, children, class_of, dismiss_box, listview_rows, listview_select,
                           message_boxes, shot_window, wait_until)
-from live_harness import CTRL, DEFAULT_EXE, SHIFT, VK_RETURN, Live, pane, user32
+from live_harness import hosts_of, CTRL, DEFAULT_EXE, SHIFT, VK_RETURN, Live, pane, user32
 
 VK_P = 0x50
 WM_SETTEXT, WM_CLOSE, BM_SETCHECK, BM_GETCHECK = 0x000C, 0x0010, 0x00F1, 0x00F0
@@ -89,8 +89,10 @@ def refused(t, dialog, title, what, says):
 
 
 def saved(t, key):
+    """What settings.json has for a key; all of it for None."""
     try:
-        return json.load(open(t.settings_path, encoding='utf-8')).get(key)
+        settings = json.load(open(t.settings_path, encoding='utf-8'))
+        return settings if key is None else settings.get(key)
     except (OSError, ValueError):
         return None
 
@@ -146,8 +148,8 @@ def web_consoles(t, page):
     closed(dialog)
     want = [{'name': 'Renamed ' + TAG, 'url': 'https://192.0.2.1:8443/', 'acceptUntrustedCertificate': True,
              'production': True, 'timezone': 'Australia/Darwin'}]
-    t.check(wait_until(lambda: saved(t, 'webConsoles') == want, 6.0), 'settings.json has it as entered',
-            json.dumps(saved(t, 'webConsoles')))
+    t.check(wait_until(lambda: hosts_of(saved(t, None), 'webconsoles') == want, 6.0), 'settings.json has it as entered',
+            json.dumps(hosts_of(saved(t, None), 'webconsoles')))
     s = json.load(open(t.settings_path, encoding='utf-8'))
     t.check(any(k.lower().startswith('webconsoles') and v is (not before) for k, v in s.items()),
             'and the local network certificates box', repr({k: v for k, v in s.items() if 'onsole' in k and v != want}))
@@ -196,7 +198,7 @@ def password_from(t, kind, dialog, editor_title, name_id, host_id, from_id, box_
     if kind == 'Remote Desktop':
         click(dialog, IDOK)
         closed(dialog)
-    entry = wait_until(lambda: next((h for h in saved(t, key) or [] if h.get('name') == kind + ' ' + TAG), None), 6.0)
+    entry = wait_until(lambda: next((h for h in hosts_of(saved(t, None) or {}, {'rdpHosts': 'rdp', 'ftpSites': 'ftp'}[key]) if h.get('name') == kind + ' ' + TAG), None), 6.0)
     t.check(bool(entry) and entry.get('passwordFrom') == ref, kind + ': saved with it', json.dumps(entry))
 
 

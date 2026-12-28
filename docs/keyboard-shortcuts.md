@@ -162,6 +162,7 @@ A shortcut that can't be read is left out, with the message *Invalid key binding
 | *Toggle Session Recording (Asciicast)* | `toggleRecording` | none |
 | *Open Session Logs Folder* | `openLogsFolder` | none |
 | *Secret Vault...* | `secretVault` | none |
+| *All Hosts...* | `allHosts` | none |
 | *Upload Settings to a Git Repository...* | `uploadSettings` | none |
 | *Restore Settings from a Git Repository...* | `restoreSettings` | none |
 | *Export Connection Book to File...* | `exportConnectionBook` | none |

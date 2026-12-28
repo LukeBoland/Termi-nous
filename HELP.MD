@@ -86,6 +86,19 @@ Recordings, exported text, colour schemes and named workspaces are files you can
 - **Windows Terminal's settings** must be valid JSON to be imported. Open them in Windows Terminal and correct what it complains of.
 - **A background picture** must be a file Windows can show, such as PNG or JPEG.
 
+## All your hosts in one window
+
+*All Hosts...* in the command palette shows and edits every host. See [how it works](docs/remote.md#all-your-hosts-in-one-window).
+
+| What you see | What to do |
+|---|---|
+| The name or address is taken | Each computer is there once. Edit that one instead, or clear *Find* to see it. |
+| The address is refused | Give the address alone, such as `192.168.1.20` or `nas.lan`, without `https://`, a port or spaces. |
+| The port is refused | Use a number from 1 to 65535. |
+| An SSH tunnel uses the host | Change or remove the tunnel first, in *SSH Hosts and Tunnels...*. |
+| A host is missing in a plugin | *Edit...* it, and tick that plugin under *Plugins that can see this host*. |
+| Hosts are gone after going back to version 0.1.23 or earlier | It can't read the one list. Update again, or put back `settings.before-one-host-list-...json`, which is next to `settings.json`. |
+
 ## Secret Vault and saved passwords
 
 | What you see | What to do |

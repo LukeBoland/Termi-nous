@@ -221,6 +221,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         src/FindFiles.cpp
         src/SecretVaultDialog.cpp
         src/SettingsRepositoryDialog.cpp
+        src/AllHostsDialog.cpp
         src/SettingsDialog.cpp
         src/TabBar.cpp
         src/Renderer.cpp

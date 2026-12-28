@@ -1,11 +1,14 @@
 #include "Map.h"
 
+#include "HostLookup.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <set>
 #include <tuple>
 
+#include "HostLookup.h"
 #include "Utf.h"
 
 namespace tn::netmap {
@@ -113,14 +116,11 @@ int Rank(Kind kind) {
 }  // namespace
 
 const std::vector<KindName>& Kinds() {
-    static const std::vector<KindName> kinds = {
-        {Kind::Unknown, "unknown", "Not known"},   {Kind::Router, "router", "Router"},
-        {Kind::Switch, "switch", "Switch"},        {Kind::AccessPoint, "accessPoint", "Access point"},
-        {Kind::Server, "server", "Server"},        {Kind::Storage, "storage", "Storage (NAS)"},
-        {Kind::Computer, "computer", "Computer"},  {Kind::Phone, "phone", "Phone or tablet"},
-        {Kind::Printer, "printer", "Printer"},     {Kind::Camera, "camera", "Camera"},
-        {Kind::Tv, "tv", "TV or media player"},    {Kind::Other, "other", "Other device"},
-    };
+    static const std::vector<KindName> kinds = [] {
+        std::vector<KindName> out;  // Kind is in the order of the hosts' types
+        for (const HostType& t : HostTypes()) out.push_back({static_cast<Kind>(out.size()), t.id, t.label});
+        return out;
+    }();
     return kinds;
 }
 
@@ -501,8 +501,8 @@ void MapToJson(const Map& map, Json& out) {
                 if (k.kind == d.kind) j.set("kind", k.id);
         flag("byHand", d.byHand);
         flag("nameByHand", d.nameByHand);
-        flag("macByHand", d.macByHand);
-        flag("kindByHand", d.kindByHand);
+        flag("macByHand", d.macByHand && d.lookup.empty());  // otherwise its record has them
+        flag("kindByHand", d.kindByHand && d.lookup.empty());
         if (d.positioned) {
             j.set("x", std::round(d.x));
             j.set("y", std::round(d.y));
@@ -530,7 +530,7 @@ void MapToJson(const Map& map, Json& out) {
             j.set("ports", std::move(ports));
             j.set("portsAt", d.portsAt);
         }
-        if (!d.portNames.empty()) {
+        if (!d.portNames.empty() && d.lookup.empty()) {
             Json names = Json::MakeArray();
             for (const auto& [port, name] : d.portNames) {
                 Json one = Json::MakeObject();
@@ -572,11 +572,17 @@ void MapToJson(const Map& map, Json& out) {
 
 std::vector<LookupHost> LookupHosts(const Json& hostLookup) {
     std::vector<LookupHost> out;
-    for (size_t i = 0; hostLookup.isArray() && i < hostLookup.size() && out.size() < kMostDevices; ++i) {
-        LookupHost h{hostLookup.at(i)["name"].asString(), hostLookup.at(i)["host"].asString()};
-        if (h.name.empty()) h.name = h.host;
-        const bool taken = std::any_of(out.begin(), out.end(), [&](const LookupHost& o) { return o.name == h.name; });
-        if (!h.name.empty() && !taken) out.push_back(std::move(h));
+    Json settings = Json::MakeObject();
+    settings.set(kHostLookupKey, hostLookup);
+    std::set<std::string> names;
+    for (const HostRecord& r : AllHosts(settings)) {
+        if (out.size() >= kMostDevices) break;
+        if (!r.seenBy.count(kMapPlugin)) continue;
+        LookupHost h{r.name.empty() ? r.host : r.name, r.host, r.type, CleanMac(r.mac), {}};
+        for (const auto& [port, name] : r.portNames)
+            if (const std::string clean = CleanText(name); !clean.empty() && h.portNames.size() < kMostPorts) h.portNames.emplace(port, clean);
+        if (!h.host.empty() && names.count(h.name)) h.name += " (" + h.host + ")";
+        if (!h.name.empty() && names.insert(h.name).second) out.push_back(std::move(h));
     }
     return out;
 }
@@ -644,6 +650,8 @@ bool SyncLookup(Map& map, const std::vector<LookupHost>& hosts) {
             if (d.name.empty()) d.name = d.lookup;
             d.lookup.clear();
             d.aliases.clear();
+            d.portNames.clear();  // they went with its record
+            d.kindByHand = d.macByHand = false;
         } else {
             gone.insert(d.id);
         }
@@ -653,6 +661,41 @@ bool SyncLookup(Map& map, const std::vector<LookupHost>& hosts) {
     std::erase_if(map.cut, [&](const auto& c) { return gone.count(c.first) || gone.count(c.second); });
     Unite(map);  // one that has moved to the address of a device that was found
     return !(map == before);
+}
+
+bool UseDetails(Map& map, const std::vector<LookupHost>& hosts) {
+    std::map<std::string, const LookupHost*> byHost, byName;
+    for (const LookupHost& h : hosts) {
+        if (!h.host.empty()) byHost.emplace(Lower(h.host), &h);
+        byName.emplace(h.name, &h);
+    }
+    bool changed = false;
+    for (Device& d : map.devices) {
+        if (d.lookup.empty()) continue;
+        std::vector<const LookupHost*> records;
+        const auto add = [&](const std::map<std::string, const LookupHost*>& in, const std::string& key) {
+            if (const auto it = in.find(key); it != in.end() && std::find(records.begin(), records.end(), it->second) == records.end()) records.push_back(it->second);
+        };
+        if (d.host.empty()) add(byName, d.lookup);
+        else add(byHost, Lower(d.host));
+        for (const std::string& alias : d.aliases) add(byHost, Lower(alias));
+        const Device before = d;
+        std::string type, mac;
+        d.portNames.clear();
+        for (const LookupHost* h : records) {
+            if (type.empty()) type = h->type;
+            if (mac.empty()) mac = h->mac;
+            d.portNames.insert(h->portNames.begin(), h->portNames.end());
+        }
+        const Kind kind = KindFromId(type);
+        // No longer set by hand: what it is, is for the sources to say again.
+        if (kind != Kind::Unknown || d.kindByHand) d.kind = kind;
+        d.kindByHand = kind != Kind::Unknown;
+        if (!mac.empty() || d.macByHand) d.mac = mac;
+        d.macByHand = !mac.empty();
+        changed = changed || !(d == before);
+    }
+    return changed;
 }
 
 // --- What the sources report

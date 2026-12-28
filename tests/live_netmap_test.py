@@ -720,7 +720,7 @@ def same_address():
                 shot_window('netmap-name-ports', d)
                 click(d, 1)
                 closed(d)
-            t.check(wait_until(lambda: device(t, 'box').get('portNames') == [{'port': second.port, 'name': 'Grafana'}], 4.0), 'the name is saved', repr(device(t, 'box')))
+            t.check(wait_until(lambda: [r['portNames'] for r in saved(t, 'hostLookup') if 'portNames' in r] == [[{'port': second.port, 'name': 'Grafana'}]], 4.0), 'the name is saved, in its record', repr(saved(t, 'hostLookup')))
             t.check('%d Grafana' % second.port in text_of(canvas), 'and said', text_of(canvas))
             shown = menu(canvas, [], shot=lambda _: t.shot('netmap-named-port'))
             t.check(wanted[1] + ' Grafana' in shown and any(s.endswith('port %d, Grafana' % second.port) for s in shown.get('Open with') or []), 'and in the menu', repr(shown))

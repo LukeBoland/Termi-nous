@@ -13,7 +13,7 @@ import tempfile
 import time
 
 from live_dialogs import click_button, message_boxes, wait_until
-from live_harness import Live, VK_CONTROL, VK_RETURN, VK_SHIFT, pane
+from live_harness import Live, hosts_of, VK_CONTROL, VK_RETURN, VK_SHIFT, pane
 
 VK_P = 0x50
 SETTINGS_PATH = os.path.join(os.environ['APPDATA'], 'Termi-nous', 'settings.json')
@@ -53,8 +53,8 @@ def main():
                   settings={'connectionBooks': [{'path': book_path, 'overwrite': True}]}) as t:
             # 1. Startup automatically synced all 4 sections into settings.json.
             s1 = read_settings()
-            ssh_names = [h.get('name') for h in s1.get('hosts', [])]
-            rdp_names = [h.get('name') for h in s1.get('rdpHosts', [])]
+            ssh_names = [h.get('name') for h in hosts_of(s1, 'ssh')]
+            rdp_names = [h.get('name') for h in hosts_of(s1, 'rdp')]
             ser_names = [h.get('name') for h in s1.get('serialPorts', [])]
             cmd_names = [c.get('name') for c in s1.get('commands', [])]
             t.check('Team Shared Web' in ssh_names, 'startup synced SSH host from connection book', str(ssh_names))
@@ -104,7 +104,7 @@ def main():
             t.press(VK_RETURN, wait=1.5)
 
             s2 = read_settings()
-            by_name = {h.get('name'): h for h in s2.get('hosts', [])}
+            by_name = {h.get('name'): h for h in hosts_of(s2, 'ssh')}
             t.check('Team Shared DB' in by_name, 'on-demand sync added new SSH host', str(list(by_name.keys())))
             t.check(by_name.get('Team Shared Web', {}).get('port') == 2222,
                     'on-demand overwrite sync updated existing host port to 2222',

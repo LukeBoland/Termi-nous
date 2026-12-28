@@ -1146,8 +1146,21 @@ bool PluginManager::SaveHostChanges(const Json& before, const std::vector<std::p
         if (!m || !m->plugin->SettingsChanged || HostsFor(before, id).Dump(0) == HostsFor(after, id).Dump(0)) continue;
         CallPlugin(id, "reading its hosts again", [&] { m->plugin->SettingsChanged(); });
     }
+    if (Module* m = except == kMapPlugin ? nullptr : LoadedModule(kMapPlugin);
+        m && m->plugin->SettingsChanged && before[kHostLookupKey].Dump(0) != after[kHostLookupKey].Dump(0))
+        CallPlugin(kMapPlugin, "reading the hosts again", [&] { m->plugin->SettingsChanged(); });
     host_.PluginContributionsChanged();
     return true;
+}
+
+bool PluginManager::SaveHostRecord(const HostRecord* before, const HostRecord* after, std::string& error) {
+    const Json settings = ReadSettingsRoot();
+    if (!settings.isObject()) {
+        error = kUnreadable;
+        return false;
+    }
+    SettingsChanges changes;
+    return SaveHost(settings, before, after, changes, error) && SaveHostChanges(settings, changes, "", error);
 }
 
 std::unique_ptr<ISession> PluginManager::CreateSession(const Profile& profile,

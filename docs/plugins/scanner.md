@@ -26,7 +26,7 @@ It needs no administrator rights and no other program.
 
 ## Adding hosts
 
-*Add* gives the host to Termi-nous (`AddHost`, plugin API 13), which keeps it in the host lookup list: `hostLookup` in `settings.json`. The plugins read it next to their own lists. [The host lookup list](../../plugins/scanner/HELP.MD#the-host-lookup-list) in the help describes it.
+*Add* gives the host to Termi-nous (`AddHost`, plugin API 13), which keeps it in the host lookup list: `hostLookup` in `settings.json`. The plugins read their hosts from it. [The host lookup list](../../plugins/scanner/HELP.MD#the-host-lookup-list) in the help describes it.
 
 - FTP on port 990 is saved with TLS from the start; on other ports, with TLS required, as a new site is.
 - Web pages on 443, 8006 and 8443 are saved with `https://`, on other ports with `http://`.

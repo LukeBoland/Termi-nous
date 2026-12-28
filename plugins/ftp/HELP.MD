@@ -48,7 +48,7 @@ If the server offers SSH, the SSH plugin's files sidebar does the same over SFTP
 ]
 ```
 
-**From the host lookup list:** computers added by the *Network Scanner* are among your sites too. Edit or remove them here like the others; their address, *Production* mark and timezone are shared with the other plugins that have them. Its help says [how they are kept](../scanner/HELP.MD#the-host-lookup-list).
+**Shared with the other plugins:** each computer is saved once, in the host lookup list, with its sites here and what the other plugins have for it. Its address, *Production* mark and timezone are the same for all of them. *All Hosts...* in the command palette shows every computer in one window, and can hide one from this plugin. The *Network Scanner*'s help says [how they are kept](../scanner/HELP.MD#the-host-lookup-list).
 
 ## If something goes wrong
 

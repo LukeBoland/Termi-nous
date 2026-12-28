@@ -331,10 +331,10 @@ int    (*AddHost)(void* host, const char* pluginId, const char* json, char* name
                   size_t errorSize);
 ```
 
-From API 13. Termi-nous keeps a [host lookup list](remote.md#the-host-lookup-list) that plugins share, next to each one's own list. `pluginId` is one that has hosts: `ssh`, `telnet`, `rdp`, `vnc`, `ftp`, `rcon`, `webconsoles` or `cloud`. Hosts are JSON, in the form of that plugin's own list.
+From API 13. Termi-nous keeps a [host lookup list](remote.md#the-host-lookup-list) that plugins share. `pluginId` is one that has hosts: `ssh`, `telnet`, `rdp`, `vnc`, `ftp`, `rcon`, `webconsoles` or `cloud`. Hosts are JSON, in the form of that plugin's own list.
 
-- **`GetHosts`** gives a plugin's hosts: its own, then the lookup list's. It returns sizes as `GetSetting` does, and 0 if there are none.
-- **`SaveHosts`** saves what `GetHosts` gave, edited. Each host goes back to where it came from, and new ones to the plugin's own list. Other plugins whose hosts that changes get `SettingsChanged`.
+- **`GetHosts`** gives a plugin's hosts, but for those the user has hidden from it. It returns sizes as `GetSetting` does, and 0 if there are none.
+- **`SaveHosts`** saves what `GetHosts` gave, edited. Each host goes back to its record, and new ones to the record of their address. Other plugins whose hosts that changes get `SettingsChanged`.
 - **`AddHost`** adds one host to the lookup list for a plugin, which gets `SettingsChanged`. It returns a [`TN_HOST_*`](#what-addhost-did), with what the host is called there in `name`, or 0 with why. The [Network Scanner](plugins/scanner.md) uses it.
 
 ### Tabs, marks and panels
@@ -610,7 +610,7 @@ Put a Markdown file named `<id>.md` in the `help` folder next to `Termi-nous.exe
 | `ErrorBanner(text, ms, help)` | The same, and writes it to the [error log](passwords-and-logs.md#error-log). |
 | `Warn(warnings)` | Shows the first of several things wrong with the settings, and logs them all. |
 | `Setting(key)`, `SaveSetting(key, value)` | A top-level key of settings.json as a `Json`. |
-| `Hosts()`, `SaveHosts(hosts)` | The plugin's hosts, with the lookup list's. |
+| `Hosts()`, `SaveHosts(hosts)` | The plugin's hosts. |
 | `ReadSavedPassword(...)`, `ChooseSavedPassword(...)` | As in `TnHostApi`, with `std::string`. |
 | `CopyOut(text, buffer, size)` | Fills an `error` or `why` buffer safely. |
 | `RunAndRead(...)` | Runs a program without a window and collects what it prints, with a time limit. For your own threads. |

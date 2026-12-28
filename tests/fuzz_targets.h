@@ -780,6 +780,18 @@ inline void SettingsMore(const uint8_t* data, size_t size) {
         (void)tn::HostsSaved(j, plugin, hosts, changes);
         if (hosts.isArray() && hosts.size() > 0) (void)tn::AddHost(j, plugin, hosts.at(hosts.size() - 1), changes, name, error);
     }
+    const tn::Json one = tn::WithChanges(j, tn::HostsInOnePlace(j));
+    if (!tn::HostsInOnePlace(one).empty()) abort();  // done once, it is done
+    for (const tn::HostRecord& h : tn::AllHosts(j)) {
+        tn::SettingsChanges changes;
+        tn::HostRecord changed = h;
+        changed.seenBy.clear();
+        changed.name += "x";
+        (void)tn::SaveHost(j, &h, &changed, changes, error);
+        (void)tn::SaveHost(j, &h, nullptr, changes, error);
+        (void)tn::HostDetailsSaved(j, {h.host}, changed);
+        if (changes.size() > 50) break;
+    }
     std::vector<tn::scan::Target> targets;
     std::vector<int> ports;
     (void)tn::scan::ParseTargets(Str(data, size), targets, error);

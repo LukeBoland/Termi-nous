@@ -35,6 +35,8 @@ void SetStatus(const std::string& text);
 void Changed();
 // Takes over what has changed in the host lookup list, which other plugins add to.
 void ReadLookupList();
+// Puts what was set by hand for a device (its kind, MAC address and names of ports) in its host's record, and saves the map.
+void SaveDetails(int device);
 
 void StartRefresh(const std::string& onlyController = std::string());
 void StopRefresh();

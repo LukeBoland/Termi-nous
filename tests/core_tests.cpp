@@ -2860,9 +2860,9 @@ static void TestConnectionBook() {
         const Json book = BuildConnectionBook(settings, "Platform");
         CHECK(book["format"].asString() == "termi-nous-connection-book" && book["version"].asInt() == 1 &&
               book["name"].asString() == "Platform");
-        CHECK(book["hosts"].size() == 1 && !book["hosts"].at(0).has("password") &&
-              book["hosts"].at(0)["host"].asString() == "web.example.com");
-        CHECK(book["rdpHosts"].size() == 1 && !book.has("serialPorts"));
+        CHECK(book["hostLookup"].size() == 2 && !book.has("hosts") && !book.has("rdpHosts") && !book.has("serialPorts"));
+        CHECK(HostsFor(book, "ssh").size() == 1 && HostsFor(book, "ssh").at(0)["host"].asString() == "web.example.com" &&
+              HostsFor(book, "rdp").at(0)["name"].asString() == "Jump" && book.Dump().find("leak") == std::string::npos);
         CHECK(book["commands"].size() == 1 && !book["commands"].at(0).has("token"));
         std::string err;
         CHECK(ValidateConnectionBook(book, err));
@@ -2901,21 +2901,19 @@ static void TestConnectionBook() {
 
         ConnectionBookSummary s1;
         const auto c1 = MergeConnectionBook(current, book, false, s1);
-        CHECK(s1.added == 2 && s1.updated == 0 && s1.skipped == 2 && c1.size() == 2);
+        CHECK(s1.added == 2 && s1.updated == 0 && s1.skipped == 2 && c1.size() == 3);
         // Existing "Prod Web" kept its local host; "Staging DB" was appended; "serialPorts" added; unchanged "commands" omitted.
-        CHECK(c1[0].first == "hosts" && c1[0].second.size() == 2 &&
-              c1[0].second.at(0)["host"].asString() == "custom.local" &&
-              c1[0].second.at(1)["name"].asString() == "Staging DB");
-        CHECK(c1[1].first == "serialPorts" && c1[1].second.size() == 1);
+        Json after = WithChanges(current, c1);
+        const Json ssh = HostsFor(after, "ssh");
+        CHECK(ssh.size() == 2 && ssh.at(0)["host"].asString() == "custom.local" && ssh.at(1)["name"].asString() == "Staging DB");
+        CHECK(after["hostLookup"].size() == 2 && after["hosts"].size() == 0 && after["serialPorts"].size() == 1);
 
         // Apply changes and merge again with overwrite=true: updates "Prod Web" in place (stripping password).
-        Json after = current;
-        for (const auto& [k, v] : c1) after.set(k, v);
         ConnectionBookSummary s2;
         const auto c2 = MergeConnectionBook(after, book, true, s2);
-        CHECK(s2.added == 0 && s2.updated == 1 && s2.skipped == 3 && c2.size() == 1 && c2[0].first == "hosts");
-        CHECK(c2[0].second.at(0)["host"].asString() == "web.team.internal" &&
-              c2[0].second.at(0)["port"].asInt() == 2222 && !c2[0].second.at(0).has("password"));
+        CHECK(s2.added == 0 && s2.updated == 1 && s2.skipped == 3 && c2.size() == 1 && c2[0].first == "hostLookup");
+        const Json web = HostsFor(WithChanges(after, c2), "ssh").at(0);
+        CHECK(web["host"].asString() == "web.team.internal" && web["port"].asInt() == 2222 && !web.has("password"));
 
         // Second overwrite merge is completely idempotent (zero changes).
         for (const auto& [k, v] : c2) after.set(k, v);
@@ -7957,7 +7955,7 @@ static void TestProductionAndRemoteTimezones() {
         Json book = BuildConnectionBook(settings, "Ops");
         ConnectionBookSummary summary;
         auto changes = MergeConnectionBook(Json::MakeObject(), book, false, summary);
-        CHECK(summary.added == 1 && changes.size() == 1);
+        CHECK(summary.added == 1 && changes.size() == 1 && changes[0].first == "hostLookup");
         CHECK(changes[0].second.at(0)["production"].asBool(false) &&
               changes[0].second.at(0)["timezone"].asString() == "UTC");
     }
@@ -9163,8 +9161,8 @@ static void TestHostLookup() {
     };
     const auto same = [](const Json& a, const Json& b) { return a.Dump(0) == b.Dump(0); };
 
-    // Settings from before the lookup list: each list is read as it is, odd entries and values too, and saving what was
-    // read changes nothing.
+    // Settings with a list for each plugin: each is read as it is, odd entries and values too, and saving what was read
+    // changes nothing.
     const Json old = json(R"({"theme": "dark",
         "hosts": [{"name": "Web", "host": "web", "timezone": "Mars/Base", "mine": 1}, {"name": "Sw", "protocol": "telnet", "host": "s"}, 7],
         "telnetHosts": [{"host": "10.0.0.2"}], "rdpHosts": [{"name": "PC", "host": "pc", "port": 70000}],
@@ -9190,13 +9188,11 @@ static void TestHostLookup() {
         SettingsChanges changes;
         const HostAdded result = AddHost(settings, plugin, json(host), changes, name, error);
         CHECK((result == HostAdded::Yes) == !changes.empty());
-        for (const auto& c : changes) CHECK(c.first == "hostLookup");
         settings = change(settings, changes);
         return result;
     };
     Json s = old;
     CHECK(add(s, "ssh", R"({"name": "nas", "host": "192.168.1.20", "port": 22})") == HostAdded::Yes && name == "nas");
-    CHECK(same(s["hosts"], old["hosts"]));
     SshSettings ssh = LoadSshSettings(HostsFor(s, "ssh"), Json(), nullptr);
     CHECK(ssh.hosts.size() == 2 && ssh.hosts[1].name == "nas" && ssh.hosts[1].host == "192.168.1.20" && ssh.hosts[1].port == 22);
     CHECK(LoadVncHosts(HostsFor(s, "vnc"), nullptr).empty());
@@ -9205,14 +9201,15 @@ static void TestHostLookup() {
     CHECK(add(s, "rcon", R"({"name": "x", "host": "MC", "port": 25575})") == HostAdded::Already && name == "mc");
     CHECK(add(s, "webconsoles", R"({"name": "x", "url": "https://NAS:5001/login"})") == HostAdded::Already && name == "nas");
     // The same machine for other plugins: one entry.
-    CHECK(add(s, "vnc", R"({"name": "x", "host": "192.168.1.20", "port": 5901})") == HostAdded::Yes && name == "nas");
-    CHECK(add(s, "rdp", R"({"name": "x", "host": "192.168.1.20"})") == HostAdded::Yes && s["hostLookup"].size() == 1);
+    CHECK(add(s, "vnc", R"({"name": "x", "host": "192.168.1.20", "port": 5901})") == HostAdded::Yes && name == "x");
+    const size_t computers = s["hostLookup"].size();
+    CHECK(add(s, "rdp", R"({"name": "x", "host": "192.168.1.20"})") == HostAdded::Yes && s["hostLookup"].size() == computers);
     CHECK(LoadVncHosts(HostsFor(s, "vnc"), nullptr).at(0).port == 5901 && LoadRdpHosts(HostsFor(s, "rdp"), nullptr).at(0).host == "192.168.1.20");
-    // Its name is taken in Web Consoles' own list, and another port is another entry.
+    // Its name is taken by another in Web Consoles; and another port is another entry of the same computer.
     CHECK(add(s, "webconsoles", R"({"name": "nas", "url": "http://192.168.1.20/"})") == HostAdded::Yes && name == "nas (192.168.1.20:80)");
-    CHECK(add(s, "ssh", R"({"name": "nas", "host": "192.168.1.20", "port": 2222})") == HostAdded::Yes && name == "nas (192.168.1.20:80)");
+    CHECK(add(s, "ssh", R"({"name": "nas", "host": "192.168.1.20", "port": 2222})") == HostAdded::Yes && name == "nas (192.168.1.20:2222)");
     CHECK(add(s, "ssh", R"({"name": "nas", "host": "192.168.1.20", "port": 2223})") == HostAdded::Yes && name == "nas (192.168.1.20:2223)");
-    CHECK(s["hostLookup"].size() == 3);
+    CHECK(s["hostLookup"].size() == computers && HostsFor(s, "ssh").size() == 5);
     for (const char* bad : {R"({"name": "x", "host": ""})", R"({"name": "x", "host": "a b"})", R"({"name": "x", "host": "-a"})",
                             R"({"name": "x", "host": "a", "port": 0})", R"({"name": "x", "host": "a", "port": 70000})",
                             R"({"name": "a\u0007", "host": "a"})", R"({"name": "", "host": "a"})", R"([])"}) {
@@ -9236,6 +9233,9 @@ static void TestHostLookup() {
         return list;
     };
     SettingsChanges none;
+    CHECK(HostsSaved(s, "rdp", HostsFor(s, "rdp"), none) && none.empty());
+    s = change(s, HostsInOnePlace(s));  // PC, nas, pi
+    CHECK(s["hostLookup"].size() == 3 && s["rdpHosts"].size() == 0 && HostsInOnePlace(s).empty());
     CHECK(HostsSaved(s, "rdp", rdpJson(), none) && none.empty());
     rdp[1].host = "10.0.0.7";
     rdp[1].production = true;
@@ -9244,8 +9244,9 @@ static void TestHostLookup() {
     rdp.push_back(rdp[0]);
     rdp.back().name = "New";
     Json t = save(s, "rdp", rdpJson());
-    CHECK(t["rdpHosts"].size() == 2 && t["rdpHosts"].at(1)["name"].asString() == "New" && t["hostLookup"].size() == 2);
-    CHECK(t["hostLookup"].at(0)["note"].asString() == "kept" && LoadRdpHosts(HostsFor(t, "rdp"), nullptr).size() == 4);
+    // The new one, at the address of PC, is another entry of it.
+    CHECK(t["hostLookup"].size() == 3 && t["hostLookup"].at(0)["plugins"]["rdp"].at(1)["name"].asString() == "New");
+    CHECK(t["hostLookup"].at(1)["note"].asString() == "kept" && LoadRdpHosts(HostsFor(t, "rdp"), nullptr).size() == 4);
     const Host nas = LoadSshSettings(HostsFor(t, "ssh"), Json(), nullptr).hosts.at(0);
     CHECK(nas.host == "10.0.0.7" && nas.production && nas.timezone == "Europe/London" && nas.user == "me");
     const wc::WebConsole page = wc::LoadWebConsoles(HostsFor(t, "webconsoles")).at(0);
@@ -9254,7 +9255,7 @@ static void TestHostLookup() {
     cloudSettings.set("hosts", HostsFor(t, "cloud"));
     CHECK(cloud::ParseCloudSettings(cloudSettings).hosts.at(0).production);
     t = save(t, "cloud", HostsFor(t, "cloud"));
-    CHECK(!t.has("cloud"));  // nothing of its own
+    CHECK(!t.has("cloud"));
 
     // Renamed: for one plugin of several that alone, so that SSH's tunnels still find it; for the only one, the machine.
     rdp = LoadRdpHosts(HostsFor(s, "rdp"), nullptr);
@@ -9262,20 +9263,20 @@ static void TestHostLookup() {
     rdp[2].name = "raspberry";
     t = save(s, "rdp", rdpJson());
     CHECK(LoadSshSettings(HostsFor(t, "ssh"), Json(), nullptr).hosts.at(0).name == "nas");
-    CHECK(LoadRdpHosts(HostsFor(t, "rdp"), nullptr).at(1).name == "desk" && t["hostLookup"].at(1)["name"].asString() == "raspberry");
-    CHECK(t["rdpHosts"].size() == 1);
+    CHECK(LoadRdpHosts(HostsFor(t, "rdp"), nullptr).at(1).name == "desk" && t["hostLookup"].at(2)["name"].asString() == "raspberry");
 
     // Removed: only from that plugin, and from the lookup list with its last.
     rdp.resize(1);
     t = save(s, "rdp", rdpJson());
-    CHECK(t["hostLookup"].size() == 1 && HostsFor(t, "rdp").size() == 1 && HostsFor(t, "ssh").size() == 1);
+    CHECK(t["hostLookup"].size() == 2 && HostsFor(t, "rdp").size() == 1 && HostsFor(t, "ssh").size() == 1);
 
     // One that a plugin doesn't show, as its own list has the name, isn't taken for removed.
     s = json(R"({"rdpHosts": [{"name": "nas", "host": "a"}], "hostLookup": [{"name": "nas", "host": "b", "plugins": {"rdp": {}}}, 5]})");
     std::vector<std::string> warnings;
     rdp = LoadRdpHosts(HostsFor(s, "rdp"), &warnings);
     CHECK(rdp.size() == 1 && rdp[0].host == "a" && warnings.size() == 1);
-    CHECK(same(save(s, "rdp", rdpJson())["hostLookup"], s["hostLookup"]));
+    t = save(s, "rdp", rdpJson());
+    CHECK(HostsFor(t, "rdp").size() == 2 && HostsFor(t, "rdp").at(1)["name"].asString() == "nas (b:3389)" && t["hostLookup"].at(2).asInt() == 5);
 
     // An IPv6 address, written as each plugin writes it.
     s = json(R"({"hostLookup": [{"name": "six", "host": "fd00::5", "plugins": {"ssh": {}, "vnc": {}, "webconsoles": {"url": "http://{host}/"}}}]})");
@@ -9289,6 +9290,159 @@ static void TestHostLookup() {
     s = json(R"({"hostLookup": [{"name": "a", "host": "b", "plugins": {"ssh": {"password": "leak", "user": "u"}}}]})");
     const Json book = BuildConnectionBook(s);
     CHECK(book["hostLookup"].at(0)["plugins"]["ssh"]["user"].asString() == "u" && book.Dump().find("leak") == std::string::npos);
+}
+
+// Every host in one record: moved there from the plugins' own lists without losing any, and changed as a whole.
+static void TestHostRecords() {
+    const auto json = [](const char* text) {
+        Json j;
+        CHECK(Json::Parse(text, j));
+        return j;
+    };
+    const auto names = [](const Json& hosts) {
+        std::string out;
+        for (size_t i = 0; i < hosts.size(); ++i) out += (i ? "|" : "") + hosts.at(i)["name"].asString();
+        return out;
+    };
+    Json s = json(R"j({"theme": "dark",
+        "hosts": [{"name": "Web", "host": "10.0.0.1", "user": "me", "timezone": "UTC", "mine": 1}, {"name": "Sw", "protocol": "telnet", "host": "sw"}, 7,
+                  {"name": "Web 2", "host": "10.0.0.1", "port": 2222}],
+        "telnetHosts": [{"host": "sw", "name": "Switch"}, {"name": "no address"}],
+        "rdpHosts": [{"name": "PC", "host": "[fd00::1]", "production": true}, {"name": "PC", "host": "pc2", "port": 70000}],
+        "vncHosts": "odd",
+        "webConsoles": [{"name": "Web", "url": "https://10.0.0.1:5001/x"}, {"name": "Prod page", "url": "http://10.0.0.1/", "production": true}, {"name": "bad", "url": "nothing"}],
+        "cloud": {"hyperv": false, "hosts": [{"name": "vm", "provider": "hyperv", "target": "vm"}]},
+        "tunnels": [{"name": "t", "host": "Web", "type": "dynamic"}],
+        "hostLookup": [{"name": "Box (10.0.0.1:80)", "host": "10.0.0.1", "plugins": {"webconsoles": {"url": "http://{host}:81/"}}},
+                       {"name": "six", "host": "fd00::1", "note": "kept", "plugins": {"ssh": {}, "later": {"a": 1}}}]})j");
+    const Json before = s;
+    s = WithChanges(s, HostsInOnePlace(s));
+    CHECK(HostsInOnePlace(s).empty() && s["theme"].asString() == "dark");
+    CHECK(s["hosts"].Dump(0) == "[7]" && s["telnetHosts"].size() == 1 && s["rdpHosts"].size() == 0 && s["vncHosts"].asString() == "odd" && s["webConsoles"].size() == 1);
+    CHECK(!s["cloud"].has("hosts") && s["cloud"].has("hyperv"));
+    // Every plugin has what it had, one more where two had the same name.
+    CHECK(names(HostsFor(s, "ssh")) == "|Web|Web 2|six" && names(HostsFor(s, "telnet")) == "no address|Switch|Sw");
+    CHECK(names(HostsFor(s, "rdp")) == "PC|PC (pc2:70000)" && HostsFor(s, "rdp").at(0)["host"].asString() == "[fd00::1]");
+    CHECK(names(HostsFor(s, "webconsoles")) == "bad|Web|Prod page|Box (10.0.0.1:80)" && names(HostsFor(s, "cloud")) == "vm");
+    CHECK(HostsFor(s, "ssh").at(1)["user"].asString() == "me" && HostsFor(s, "ssh").at(1)["mine"].asInt() == 1);
+    CHECK(HostsFor(s, "webconsoles").at(1)["url"].asString() == "https://10.0.0.1:5001/x");
+    // The page was the only one marked: the computer is now, and the others say they aren't.
+    CHECK(HostsFor(s, "webconsoles").at(2)["production"].asBool() && !HostsFor(s, "webconsoles").at(1)["production"].asBool() && !HostsFor(s, "ssh").at(1)["production"].asBool());
+    CHECK(HostsFor(s, "ssh").at(1)["timezone"].asString() == "UTC" && HostsFor(s, "ssh").at(2)["timezone"].asString().empty());
+
+    const auto find = [&](const Json& settings, const char* host) {
+        for (const HostRecord& h : AllHosts(settings))
+            if (h.host == host) return h;
+        return HostRecord{};
+    };
+    CHECK(AllHosts(before) == AllHosts(s) && AllHosts(s).size() == 5);
+    const HostRecord web = find(s, "10.0.0.1");
+    CHECK(web.name == "Web" && web.uses.size() == 5 && web.production && web.productionDiffers && web.seenBy == (std::set<std::string>{"netmap", "ssh", "webconsoles"}));
+    CHECK(find(s, "fd00::1").uses.size() == 2);
+
+    // Changed as a whole. The tunnel still finds its host.
+    std::string error;
+    const auto save = [&](const HostRecord* from, const HostRecord* to) {
+        SettingsChanges changes;
+        error.clear();
+        const bool ok = SaveHost(s, from, to, changes, error);
+        CHECK(ok == error.empty() && (ok || changes.empty()));
+        s = WithChanges(s, changes);
+        return ok;
+    };
+    HostRecord to = web;
+    CHECK(save(&web, &to) && find(s, "10.0.0.1") == web);
+    to.name = "Main";
+    to.host = "10.0.0.9";
+    to.productionDiffers = false;
+    to.timezone = "Europe/London";
+    to.type = "server";
+    to.mac = "00:11:22:33:44:55";
+    to.portNames = {{3000, "Grafana"}, {5001, "Pages"}};
+    to.seenBy = {"ssh", "vnc"};
+    CHECK(save(&web, &to));
+    HostRecord now = find(s, "10.0.0.9");
+    CHECK(now.name == "Main" && now.production && !now.productionDiffers && now.timezone == "Europe/London" && now.type == "server" && now.mac == to.mac && now.portNames == to.portNames);
+    CHECK(now.seenBy == to.seenBy && now.uses.size() == 6);
+    CHECK(names(HostsFor(s, "ssh")) == "|Main|Web 2|six" && s["tunnels"].at(0)["host"].asString() == "Main");
+    CHECK(HostsFor(s, "ssh").at(1)["production"].asBool() && HostsFor(s, "ssh").at(2)["timezone"].asString() == "Europe/London");
+    CHECK(HostsFor(s, "vnc").size() == 1 && HostsFor(s, "vnc").at(0)["host"].asString() == "10.0.0.9");
+
+    // Hidden from Web Consoles: its entries are kept, also when that plugin saves the hosts it does see, or adds one.
+    CHECK(names(HostsFor(s, "webconsoles")) == "bad" && HostsFor(s, "webconsoles", true).size() == 4 && s["hostLookup"].Dump().find("5001/x") != std::string::npos);
+    SettingsChanges changes;
+    CHECK(HostsSaved(s, "webconsoles", json(R"([{"name": "New", "url": "http://new/"}])"), changes));
+    s = WithChanges(s, changes);
+    CHECK(names(HostsFor(s, "webconsoles")) == "New" && HostsFor(s, "webconsoles", true).size() == 4);
+    std::string name;
+    changes.clear();
+    CHECK(AddHost(s, "webconsoles", json(R"({"name": "x", "url": "https://10.0.0.9:5001/"})"), changes, name, error) == HostAdded::Yes && name == "Main");
+    CHECK(HostsFor(WithChanges(s, changes), "webconsoles").size() == 4);  // there again, and not twice
+    // A book that has it doesn't show it there either.
+    ConnectionBookSummary sum;
+    CHECK(MergeConnectionBook(s, json(R"({"webConsoles": [{"name": "prod page", "url": "http://10.0.0.9/"}]})"), true, sum).empty() && sum.skipped == 1);
+    now = find(s, "10.0.0.9");
+    to = now;
+    to.seenBy.insert("webconsoles");
+    CHECK(save(&now, &to) && HostsFor(s, "webconsoles").size() == 4);
+
+    // What can't be.
+    now = to = find(s, "10.0.0.9");
+    CHECK(!save(&now, nullptr) && error.find("tunnel") != std::string::npos);
+    to.seenBy.erase("ssh");
+    CHECK(!save(&now, &to) && error.find("tunnel") != std::string::npos);
+    for (const auto& [n, h] : std::vector<std::pair<const char*, const char*>>{{"", "a"}, {"a", ""}, {"a", "b c"}, {"a", "-b"}, {"Switch", "a"}, {"a", "FD00::1"}}) {
+        to = now;
+        to.name = n;
+        to.host = h;
+        CHECK(!save(&now, &to));
+    }
+    to = now;
+    to.seenBy.insert("cloud");
+    CHECK(!save(&now, &to));
+    to = now;
+    to.host = "gone";
+    CHECK(!save(&to, &now));
+    CHECK(find(s, "10.0.0.9") == now);
+
+    // Added, with the usual port of each plugin; and removed.
+    HostRecord added;
+    added.name = "Web 2";  // SSH has one of that name
+    added.host = "[fd00::2]";
+    added.seenBy = {"ssh", "rdp", "webconsoles", "netmap"};
+    CHECK(save(nullptr, &added) && HostsFor(s, "rdp").at(2)["host"].asString() == "[fd00::2]");
+    CHECK(names(HostsFor(s, "ssh")).find("Web 2 (fd00::2:22)") != std::string::npos);
+    now = find(s, "fd00::2");
+    CHECK(now.uses.size() == 3 && now.uses[0].port == 22 && now.uses[2].port == 443 && save(&now, nullptr) && find(s, "fd00::2").name.empty());
+
+    // A list of entries: one of them at another address leaves the others where they are.
+    s = json(R"({"hostLookup": [{"name": "a", "host": "h", "plugins": {"ssh": [{}, {"name": "b", "port": 23}]}}]})");
+    changes.clear();
+    CHECK(HostsSaved(s, "ssh", json(R"([{"name": "a", "host": "h"}, {"name": "b", "host": "h2", "port": 23}])"), changes));
+    s = WithChanges(s, changes);
+    CHECK(s["hostLookup"].size() == 2 && s["hostLookup"].at(1)["host"].asString() == "h2" && HostsFor(s, "ssh").at(1)["port"].asInt() == 23);
+
+    // What the map sets by hand.
+    HostRecord known;
+    known.name = "a";
+    known.portNames = {{8080, "Pages"}};
+    s = WithChanges(s, HostDetailsSaved(s, {"H", "h2"}, known));
+    CHECK(find(s, "h").portNames == known.portNames && find(s, "h2").portNames.empty() && HostDetailsSaved(s, {"h"}, known).empty());
+    s = WithChanges(s, HostDetailsSaved(s, {"10.9.9.9"}, known));
+    CHECK(find(s, "10.9.9.9").name == "a (10.9.9.9)" && find(s, "10.9.9.9").uses.empty() && HostDetailsSaved(s, {"10.8.8.8"}, HostRecord{}).empty());
+    // And a book brings them, without taking what is here.
+    sum = {};
+    Json other = json(R"({"hostLookup": [{"name": "z", "host": "10.9.9.9", "portNames": [{"port": 8080, "name": "Theirs"}, {"port": 1, "name": "One"}, {"port": 0, "name": "x"}]}]})");
+    s = WithChanges(s, MergeConnectionBook(s, BuildConnectionBook(other), false, sum));
+    CHECK((find(s, "10.9.9.9").portNames == std::map<int, std::string>{{1, "One"}, {8080, "Pages"}}) && sum.updated == 1);
+    CHECK(MergeConnectionBook(s, BuildConnectionBook(other), false, sum).empty());
+
+    // Passwords in a list of entries stay out of a book.
+    s = json(R"({"hostLookup": [{"name": "a", "host": "h", "plugins": {"ssh": [{"password": "leak"}, {"name": "b", "port": 1, "password": "leak"}]}}]})");
+    CHECK(BuildConnectionBook(s).Dump().find("leak") == std::string::npos);
+    // Not a list: nothing is written over it.
+    s = json(R"({"hostLookup": {"a": 1}, "rdpHosts": [{"name": "a", "host": "b"}]})");
+    CHECK(HostsInOnePlace(s).empty() && !SaveHost(s, nullptr, &added, changes, error) && MergeHosts(s, before, true, *std::make_unique<HostsMerged>()).empty());
 }
 
 static void TestScannerInput() {
@@ -9510,7 +9664,10 @@ static void TestNetmapMap() {
     Json saved = Json::MakeObject(), read;
     MapToJson(map, saved);
     std::vector<std::string> warnings;
-    CHECK(Json::Parse(saved.Dump(), read) && MapFromJson(read, &warnings) == map && warnings.empty());
+    Map without = map;  // what was set by hand for a host is in its record
+    for (Device& d : without.devices)
+        if (!d.lookup.empty()) d.kindByHand = d.macByHand = false;
+    CHECK(Json::Parse(saved.Dump(), read) && MapFromJson(read, &warnings) == without && warnings.empty());
 
     CHECK(MapFromJson(read).Find(pc)->ports.size() == 4 && MapFromJson(read).Find(pc)->portsAt == 1798000000);
     {
@@ -9644,11 +9801,22 @@ static void TestNetmapSameAddress() {
     CHECK(box->mac == "02:00:00:00:00:07" && box->seen == (std::vector<std::string>{"controller:Home", SnmpSource(3)}) && box->ports.size() == 2 && box->portsAt == 5);
     CHECK((map.links == std::vector<Link>{{3, 4, "", "port 3", Medium::Copper, 1000}, {3, 4, "", "port 4", Medium::Unknown, 0, SnmpSource(3)}}) && map.cut.empty());
     CHECK(!SyncLookup(map, list));
-    // The names of its ports are those of both, and are saved.
+    // The names of its ports are those of both, and are saved in its record, not with the map.
     CHECK((box->portNames == std::map<int, std::string>{{80, "Pages"}, {3000, "Grafana"}}));
     Json names = Json::MakeObject();
     MapToJson(map, names);
-    CHECK(MapFromJson(names).Find(3)->portNames == box->portNames);
+    CHECK(MapFromJson(names).Find(3)->portNames.empty() && !MapFromJson(names).Find(3)->kindByHand);
+    Json records;
+    CHECK(Json::Parse(R"([{"name": "box", "host": "192.0.2.7", "type": "storage", "mac": "00-11-22-33-44-55", "portNames": [{"port": 9000, "name": "Files"}], "plugins": {}},
+                          {"name": "box", "host": "192.0.2.8"}, {"name": "secret", "host": "192.0.2.9", "hiddenFrom": ["netmap"]}])", records));
+    std::vector<LookupHost> known = LookupHosts(records);
+    CHECK(known.size() == 2 && known[1].name == "box (192.0.2.8)");
+    Map detailed = map;
+    CHECK(UseDetails(detailed, known) && !UseDetails(detailed, known));
+    CHECK(detailed.Find(3)->kind == Kind::Storage && detailed.Find(3)->mac == "00:11:22:33:44:55" && detailed.Find(3)->portNames.at(9000) == "Files" && detailed.Find(3)->portNames.size() == 1);
+    known[0] = {"box", "192.0.2.7"};  // no longer set
+    CHECK(UseDetails(detailed, known) && detailed.Find(3)->kind == Kind::Unknown && !detailed.Find(3)->macByHand && detailed.Find(3)->portNames.empty());
+    for (const HostType& t : HostTypes()) CHECK(KindLabel(KindFromId(t.id)) == std::string(t.label));
     Json::Parse(R"({"devices": [{"id": 1, "portNames": [{"port": 0, "name": "a"}, {"port": 65536, "name": "b"}, {"port": 7, "name": " "}, {"port": 8}, 9, {"port": 10, "name": "c\n"}]},
                                 {"id": 2, "portNames": {"port": 1, "name": "a"}}]})", names);
     CHECK((MapFromJson(names).Find(1)->portNames == std::map<int, std::string>{{10, "c"}}) && MapFromJson(names).Find(2)->portNames.empty());
@@ -10598,6 +10766,7 @@ int main() {
     TestTunnelLaunch();
     TestConnectionBook();
     TestHostLookup();
+    TestHostRecords();
     TestSettingsRepositoryChecks();
     TestSettingsRepositorySecrets();
     TestSettingsRepositoryRestored();

@@ -44,7 +44,7 @@ How to use each part of the RCON plugin, what to type in its settings, and what 
 ]
 ```
 
-**From the host lookup list:** computers added by the *Network Scanner* are among your servers too. Edit or remove them here like the others; their address, *Production* mark and timezone are shared with the other plugins that have them. Its help says [how they are kept](../scanner/HELP.MD#the-host-lookup-list).
+**Shared with the other plugins:** each computer is saved once, in the host lookup list, with its servers here and what the other plugins have for it. Its address, *Production* mark and timezone are the same for all of them. *All Hosts...* in the command palette shows every computer in one window, and can hide one from this plugin. The *Network Scanner*'s help says [how they are kept](../scanner/HELP.MD#the-host-lookup-list).
 
 ## If something goes wrong
 

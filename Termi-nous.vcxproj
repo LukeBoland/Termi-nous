@@ -116,6 +116,7 @@
     <ClCompile Include="src\SecretVaultDialog.cpp" />
     <ClCompile Include="src\SettingsRepository.cpp" />
     <ClCompile Include="src\SettingsRepositoryDialog.cpp" />
+    <ClCompile Include="src\AllHostsDialog.cpp" />
     <ClCompile Include="src\AuditLog.cpp" />
     <ClCompile Include="src\ConnectionBook.cpp" />
     <ClCompile Include="src\HostLookup.cpp" />
@@ -150,6 +151,7 @@
     <ClInclude Include="src\SecretVaultDialog.h" />
     <ClInclude Include="src\SettingsRepository.h" />
     <ClInclude Include="src\SettingsRepositoryDialog.h" />
+    <ClInclude Include="src\AllHostsDialog.h" />
     <ClInclude Include="src\AuditLog.h" />
     <ClInclude Include="src\Updater.h" />
     <ClInclude Include="src\LoadingScreen.h" />

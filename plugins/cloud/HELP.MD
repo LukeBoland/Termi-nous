@@ -78,7 +78,7 @@ Everything is under `cloud` in `settings.json`. A scope or host that breaks a ru
 }
 ```
 
-**From the host lookup list:** computers in `hostLookup` in `settings.json` that have a `cloud` part are among your saved hosts too. The *Network Scanner*'s help says [how they are kept](../scanner/HELP.MD#the-host-lookup-list); it doesn't add cloud hosts itself.
+**From the host lookup list:** your saved hosts are in `hostLookup` in `settings.json`, those with a `cloud` part. *All Hosts...* in the command palette shows them with those of the other plugins. The *Network Scanner*'s help says [how they are kept](../scanner/HELP.MD#the-host-lookup-list); it doesn't add cloud hosts itself.
 
 ## If something goes wrong
 

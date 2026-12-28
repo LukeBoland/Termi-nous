@@ -15,6 +15,7 @@
 #   - keyboard=True types with the real keyboard instead (SendInput), checking before each key that Termi-nous is in
 #     front and stopping if not.
 import ctypes
+import glob
 import json
 import os
 import shutil
@@ -202,6 +203,23 @@ def save_png(path, w, h, bgra):
                 chunk(b'IDAT', zlib.compress(bytes(raw), 6)) + chunk(b'IEND', b''))
 
 
+def hosts_of(settings, plugin):
+    """A plugin's hosts, from the records in "hostLookup", as its own list would have them; not those hidden from it."""
+    out = []
+    for r in settings.get('hostLookup') or []:
+        parts = r.get('plugins', {}).get(plugin, [])
+        if plugin in r.get('hiddenFrom', []):
+            continue
+        for part in parts if isinstance(parts, list) else [parts]:
+            host = {'name': r['name'], 'host': r.get('host')}
+            host.update({k: r[k] for k in ('production', 'timezone') if k in r})
+            host.update(part)
+            if 'url' in host:
+                host['url'] = host['url'].replace('{host}', host.pop('host'))
+            out.append(host)
+    return out
+
+
 class Live:
     """Termi-nous running on one monitor, for a test to drive:
 
@@ -300,6 +318,7 @@ class Live:
         with open(self.UNFINISHED, 'w', encoding='utf-8') as f:
             json.dump(copies, f)
         self.saved = saved
+        self.host_copies = set(glob.glob(self._host_copies()))
         settings = json.loads(self.saved[self.settings_path] or b'{}')
         settings['tabBarMonitor'] = 'terminal'
         settings['tabBarAutoHide'] = False
@@ -375,7 +394,13 @@ class Live:
         if self.saved:  # as they were, byte for byte (Termi-nous saves both as it closes)
             self._copy('after', {p: open(p, 'rb').read() if os.path.exists(p) else None for p in self.saved})
             self._put_back(self.saved)
+            # Copies of a test's settings, from before its hosts were moved to one list.
+            for path in set(glob.glob(self._host_copies())) - self.host_copies:
+                os.remove(path)
             os.remove(self.UNFINISHED)
+
+    def _host_copies(self):
+        return os.path.join(glob.escape(os.path.dirname(self.settings_path)), 'settings.before-one-host-list-*.json')
 
     @staticmethod
     def monitor_of(window):

@@ -106,6 +106,49 @@ void ReadSavedPorts() {
     }
 }
 
+// Puts what was set by hand for a device in its host's record. False, having said why, if that couldn't be saved.
+bool PutDetails(const Device& d) {
+    Json settings = Json::MakeObject();
+    settings.set(kHostLookupKey, plugin::Setting(kHostLookupKey));
+    HostRecord known;
+    known.name = d.Name();
+    if (d.kindByHand)
+        for (const KindName& k : Kinds())
+            if (k.kind == d.kind) known.type = k.id;
+    if (d.macByHand) known.mac = d.mac;
+    known.portNames = d.portNames;
+    std::vector<std::string> addresses = {d.host};
+    addresses.insert(addresses.end(), d.aliases.begin(), d.aliases.end());
+    for (const auto& [key, value] : HostDetailsSaved(settings, addresses, known)) {
+        std::string error;
+        if (plugin::SaveSetting(key.c_str(), value, &error)) continue;
+        plugin::ErrorBanner("What you set for " + d.Name() + " couldn't be saved: " + error, 6000, kHelpSettingsFile);
+        return false;
+    }
+    return true;
+}
+
+// Up to version 0.1.23 the map had what was set by hand for a host, which is in its record now.
+void MoveDetails() {
+    for (Device d : g_app.map.devices) {
+        if (d.host.empty() || (!d.kindByHand && !d.macByHand && d.portNames.empty())) continue;
+        // What the record has already is newer.
+        for (const LookupHost& h : LookupHosts(plugin::Setting(kHostLookupKey))) {
+            if (_stricmp(h.host.c_str(), d.host.c_str()) != 0) continue;
+            if (KindFromId(h.type) != Kind::Unknown) {
+                d.kind = KindFromId(h.type);
+                d.kindByHand = true;
+            }
+            if (!h.mac.empty()) {
+                d.mac = h.mac;
+                d.macByHand = true;
+            }
+            for (const auto& [port, name] : h.portNames) d.portNames[port] = name;
+        }
+        if (!PutDetails(d)) return;
+    }
+}
+
 void Load(bool tell) {
     std::vector<std::string> warnings;
     const Json saved = plugin::Setting(kMapKey);
@@ -124,7 +167,10 @@ void Load(bool tell) {
     g_services = scan::LoadServices(plugin::Setting("portServices"), nullptr);  // the scanner says what is wrong with it
     g_loaded = true;
     ReadSavedPorts();
-    g_isNew = SyncLookup(g_app.map, LookupHosts(plugin::Setting("hostLookup")));
+    MoveDetails();
+    const std::vector<LookupHost> hosts = LookupHosts(plugin::Setting(kHostLookupKey));
+    g_isNew = SyncLookup(g_app.map, hosts);
+    if (UseDetails(g_app.map, hosts)) g_isNew = true;
     Place(g_app.map, Arrange::Missing);
     if (tell) plugin::Warn(warnings);
 }
@@ -454,7 +500,9 @@ void Changed() {
 void ReadLookupList() {
     if (!g_loaded) return;
     ReadSavedPorts();
-    if (!SyncLookup(g_app.map, LookupHosts(plugin::Setting("hostLookup")))) return;
+    const std::vector<LookupHost> hosts = LookupHosts(plugin::Setting(kHostLookupKey));
+    const bool synced = SyncLookup(g_app.map, hosts);
+    if (!UseDetails(g_app.map, hosts) && !synced) return;
     ForgetOldSources();
     Place(g_app.map, Arrange::Missing);
     Changed();
@@ -635,6 +683,11 @@ void CopyAddress(int id) {
     }
     SetStatus(SetClipboardText(Utf8ToWide(address)) ? "Copied " + address + ", the IP address of " + device + "."
                                                     : "The IP address couldn't be copied: another program is using the clipboard. Try again.");
+}
+
+void SaveDetails(int id) {
+    if (const Device* d = g_app.map.Find(id); d && !d->host.empty() && PutDetails(*d)) ReadLookupList();
+    Changed();
 }
 
 void OpenPort(int id, const scan::Choice& choice, const std::string& at) {

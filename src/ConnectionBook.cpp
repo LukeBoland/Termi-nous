@@ -7,6 +7,7 @@
 #include <sstream>
 
 #include "Config.h"
+#include "HostLookup.h"
 #include "Utf.h"
 
 #ifdef _WIN32
@@ -30,6 +31,11 @@ std::string LowerAscii(std::string s) {
 
 // Defensive copy of a host/command object with any secret-like keys removed so books never leak credentials.
 Json SanitizeBookEntry(const Json& entry) {
+    if (entry.isArray()) {  // a host's entries for a plugin
+        Json out = Json::MakeArray();
+        for (size_t i = 0; i < entry.size(); ++i) out.push(SanitizeBookEntry(entry.at(i)));
+        return out;
+    }
     if (!entry.isObject()) return entry;
     Json out = Json::MakeObject();
     for (size_t i = 0; i < entry.objectSize(); ++i) {
@@ -39,6 +45,9 @@ Json SanitizeBookEntry(const Json& entry) {
     }
     return out;
 }
+
+// The lists of hosts: "hostLookup", and those that the plugins had before it.
+bool IsHostList(const std::string& key) { return key != "tunnels" && key != "serialPorts" && key != "commands"; }
 
 std::string EntryIdentity(const std::string& sectionKey, const Json& entry) {
     if (!entry.isObject()) return {};
@@ -94,7 +103,8 @@ std::vector<ConnectionBookRef> ParseConnectionBookRefs(const Json& value) {
     return out;
 }
 
-Json BuildConnectionBook(const Json& settingsRoot, const std::string& bookName) {
+Json BuildConnectionBook(const Json& settings, const std::string& bookName) {
+    const Json settingsRoot = WithChanges(settings, HostsInOnePlace(settings));
     Json book = Json::MakeObject();
     book.set("format", "termi-nous-connection-book");
     book.set("version", 1);
@@ -150,8 +160,17 @@ std::vector<std::pair<std::string, Json>> MergeConnectionBook(const Json& curren
     std::vector<std::pair<std::string, Json>> changes;
     if (!book.isObject()) return changes;
 
+    Json hosts = Json::MakeObject();
+    for (const std::string& key : ConnectionBookKeys())
+        if (IsHostList(key) && book[key].isArray()) hosts.set(key, SanitizeBookEntry(book[key]));
+    HostsMerged counts;
+    changes = MergeHosts(currentSettings, hosts, overwrite, counts);
+    summary.added += counts.added;
+    summary.updated += counts.updated;
+    summary.skipped += counts.skipped;
+
     for (const std::string& key : ConnectionBookKeys()) {
-        if (!book.has(key) || !book[key].isArray()) continue;
+        if (IsHostList(key) || !book.has(key) || !book[key].isArray()) continue;
         const Json& incoming = book[key];
         Json merged = Json::MakeArray();
         const Json& existing = currentSettings[key];
