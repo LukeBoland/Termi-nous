@@ -92,7 +92,7 @@ What *Refresh* can find out:
 |---|---|---|---|---|
 | SNMP | if the device says what its ports are | yes | if the switch says which VLANs its ports are in | its own, and often the neighbour's |
 | UniFi | wireless clients, and some devices | some devices | no | some devices: their own port, not the switch's |
-| Omada | wireless clients, and access points on older controllers | between devices | wired clients, on newer controllers | the switch's, and sometimes both |
+| Omada | wireless clients, and access points on older controllers | between devices | yes, if the API key may read the site's networks, switch ports and Wi-Fi | the switch's, and sometimes both |
 
 ### Controllers
 
@@ -197,9 +197,10 @@ What can't be used is skipped, with a message.
 | *... didn't answer* with SNMP | SNMP may be off in the device, its firewall may keep it from this computer, or the community is wrong: a device doesn't say so. |
 | The API key or client secret is refused | Make a new one on the controller, and save it under the same name. For Omada, check the Omada ID too. |
 | *... certificate ...* | See [Certificates](#certificates). |
-| A device is there twice | The two have no IP address or MAC address in common. If one is known by its name, *Refresh* looks up its address. Otherwise edit yours, and give it the MAC address of the one that was found. |
+| A device is there twice | The two have no IP address or MAC address in common. If one is known by its name, that name wasn't found, or is at another address: *Copy IP* in its menu says which. Otherwise edit yours, and give it the MAC address of the one that was found. |
 | A device has no line | Nothing said what it is connected to. Drop it on the one that it is connected to. |
 | A line is grey, or has no port | Nothing said it. Double-click the line and set it. |
+| VLANs from Omada or a switch are missing | *Open Error Log* in the command palette says what couldn't be read. The API key may not be allowed to read the site's settings. Easy Managed switches have no SNMP. |
 | A computer moved, and has two lines | One of them you made. Take it away with *Disconnect from*. |
 | *No open ports found* | Only the ports for plugins are looked for. Add others in the scanner's [*Port Services...*](../scanner/HELP.MD#what-each-port-is-for), or use *Open with*. |
 | It is saved for a plugin that is turned off | Tick the plugin in *Settings > Plugins*, then try again. |

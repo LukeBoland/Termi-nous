@@ -806,6 +806,35 @@ void Unite(Map& map, const std::map<std::string, std::string>& addresses) {
     }
 }
 
+std::map<std::string, std::string> ChooseAddresses(const Map& map, const std::vector<Report>& reports, const std::vector<std::string>& names,
+                                                   const std::map<std::string, std::vector<std::string>>& found) {
+    std::set<std::string> known;
+    std::map<std::string, std::set<std::string>> called;  // the addresses of those called so
+    for (const Device& d : map.devices)
+        if (!d.host.empty()) known.insert(Lower(d.host));
+    const auto label = [](const std::string& name) { return Lower(name.substr(0, name.find('.'))); };
+    for (const Report& r : reports)
+        for (const Seen& s : r.devices) {
+            if (s.address.empty() || s.address == "0.0.0.0") continue;
+            known.insert(Lower(s.address));
+            for (const std::string& name : {s.name, s.called})
+                if (!name.empty()) called[label(name)].insert(Lower(s.address));
+        }
+    std::map<std::string, std::string> out;
+    for (const std::string& name : names) {
+        if (const auto it = found.find(name); it != found.end() && !it->second.empty()) {
+            const auto best = std::find_if(it->second.begin(), it->second.end(), [&](const std::string& a) { return known.count(Lower(a)) != 0; });
+            out[name] = best == it->second.end() ? it->second.front() : *best;
+            continue;
+        }
+        const size_t dot = name.find('.');
+        const std::string domain = dot == std::string::npos ? "" : Lower(name.substr(dot));
+        if (!domain.empty() && domain != ".local" && domain != ".lan" && domain != ".home" && domain != ".internal" && domain != ".home.arpa") continue;
+        if (const auto it = called.find(label(name)); it != called.end() && it->second.size() == 1) out[name] = *it->second.begin();
+    }
+    return out;
+}
+
 std::vector<int> Apply(Map& map, const Report& report, const std::map<std::string, std::string>& addresses, bool addClients) {
     for (Device& d : map.devices) std::erase(d.seen, report.source);
     std::erase_if(map.links, [&](const Link& l) { return l.by == report.source; });

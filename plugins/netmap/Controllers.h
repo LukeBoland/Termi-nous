@@ -45,6 +45,7 @@ struct Listed {
     Medium medium = Medium::Unknown;
     int speed = 0;
     int vlan = 0;
+    std::string network;  // that its VLAN can be known by: of a wireless client the name of its Wi-Fi, of others that of the LAN
     bool offline = false;
     Seen seen;
     bool operator==(const Listed& o) const { return key == o.key; }
@@ -69,6 +70,7 @@ void ReadOmadaApUplink(const Json& result, Listed& device);
 // `mac` is on `port` of the switch `key`.
 struct Wire {
     std::string key, mac, port;
+    int vlan = 0;
 };
 // What one switch is connected to, and what is on its ports: from its statistics, or its LLDP neighbours.
 void ReadOmadaSwitch(const Json& result, Listed& device, std::vector<Wire>& wires);

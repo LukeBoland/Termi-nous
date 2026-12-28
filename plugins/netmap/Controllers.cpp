@@ -300,6 +300,13 @@ bool ReadOmadaToken(const std::string& body, std::string& token, std::string& er
     return false;
 }
 
+namespace {
+std::string DashedMac(std::string mac) {  // as Omada writes them
+    for (char& c : mac) c = c == ':' ? '-' : static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return mac;
+}
+}  // namespace
+
 bool ReadOmadaSites(const std::string& body, Sites& out, Page& page, std::string& error) {
     Json root;
     if (!OmadaPage(body, root, page, error)) return false;
@@ -379,6 +386,105 @@ void ReadOmadaSwitch(const Json& result, Listed& device, std::vector<Wire>& wire
     for (size_t i = 0; neighbours.isArray() && i < neighbours.size(); ++i) add(neighbours.at(i)["deviceId"], neighbours.at(i)["portId"]);
 }
 
+namespace {
+
+int OmadaVlan(const Json& j) {
+    int vlan = j.isNumber() && j.asNumber() >= 1 && j.asNumber() <= kMostVlan ? static_cast<int>(j.asNumber()) : 0;
+    if (j.isString() && (!ParseVlan(j.asString(), vlan) || vlan == kTrunk)) vlan = 0;
+    return vlan;
+}
+
+// What the ports of Omada's switches carry, and its networks: for the connections whose VLAN its lists don't say.
+// `rows` gives each row of a list, or false.
+using Rows = std::function<bool(const std::string& path, const std::function<void(const Json&)>& each)>;
+void FillOmadaVlans(const Rows& rows, std::vector<Listed>& devices, std::vector<Listed>& clients, std::vector<Wire>& wires) {
+    const auto lacks = [](const Listed& d) { return !d.vlan && !d.uplink.empty(); };
+    if (std::none_of(devices.begin(), devices.end(), lacks) && std::none_of(clients.begin(), clients.end(), lacks) && wires.empty()) return;
+    std::map<std::string, int> byId, byName, bySsid;
+    if (!rows("/lan-networks", [&](const Json& j) {
+            const int vlan = OmadaVlan(j["vlan"]);
+            byId[j["id"].asString()] = vlan;
+            if (const auto [it, added] = byName.emplace(j["name"].asString(), vlan); !added && it->second != vlan) it->second = 0;
+        }))
+        return;
+    struct Carried {
+        int native = 0;
+        bool several = false;
+        int Vlan() const { return several ? kTrunk : native; }
+    };
+    const auto idOf = [&](const Json& network) {
+        const auto it = byId.find(network.asString());
+        return it == byId.end() ? 0 : it->second;
+    };
+    std::map<std::pair<std::string, std::string>, Carried> ports;  // by switch and port, by number and by name
+    const auto put = [&](const std::string& mac, const Json& j, const Carried& c) {
+        for (const char* key : {"port", "portName", "name"})
+            if (const std::string port = PortName(j[key]); !port.empty()) ports.emplace(std::pair(mac, port), c);
+    };
+    std::set<std::string> said;
+    const auto overview = [&](const Json& j) {  // from 6.0
+        const std::string mac = CleanMac(j["switchMac"].asString());
+        if (mac.empty() || j["nativeNetworkId"].asString().empty()) return;
+        Carried c;
+        c.native = OmadaVlan(j["nativeBridgeVlan"]);
+        if (!c.native) c.native = idOf(j["nativeNetworkId"]);
+        const bool access = j["networkMode"].isNumber() && j["networkMode"].asInt() == 1, blocked = j["networkTagsSetting"].isNumber() && j["networkTagsSetting"].asInt() == 1;
+        c.several = byId.size() > 1 && !access && !blocked;
+        said.insert(mac);
+        put(mac, j, c);
+    };
+    rows("/switches/ports/overview", overview);
+    // Before that, a port has a profile, and that has the networks.
+    std::map<std::string, Carried> profiles;
+    bool asked = false;
+    for (const Listed& d : devices) {
+        if (d.seen.kind != Kind::Switch || d.offline || said.count(d.key)) continue;
+        if (!asked && !rows("/lan-profiles", [&](const Json& j) { profiles[j["id"].asString()] = {idOf(j["nativeNetworkId"]), j["tagNetworkIds"].isArray() && j["tagNetworkIds"].size() > 0}; })) break;
+        asked = true;
+        rows("/switches/" + DashedMac(d.key), [&](const Json& j) {
+            if (const auto it = profiles.find(j["profileId"].asString()); it != profiles.end()) put(d.key, j, it->second);
+        });
+    }
+    const auto at = [&](const std::string& mac, const std::string& port) {
+        const auto it = port.empty() ? ports.end() : ports.find({mac, port});
+        return it == ports.end() ? Carried{} : it->second;
+    };
+    for (Listed& d : devices)
+        if (lacks(d) && d.medium != Medium::Wireless) d.vlan = at(d.uplink, d.port).Vlan();
+    for (Wire& w : wires) w.vlan = at(w.key, w.port).Vlan();
+    const auto wireless = [&](const Listed& d) { return lacks(d) && d.medium == Medium::Wireless && !d.network.empty(); };
+    if (std::any_of(clients.begin(), clients.end(), wireless)) {
+        std::vector<std::string> groups;
+        rows("/wireless-network/wlans", [&](const Json& j) {
+            if (const std::string id = j["wlanId"].asString(); SafeId(id) && groups.size() < 64) groups.push_back(id);
+        });
+        for (const std::string& id : groups)
+            rows("/wireless-network/wlans/" + id + "/ssids", [&](const Json& j) {
+                const int vlan = !j["vlanEnable"].asBool(false) ? 0 : j["vlanId"].isNull() || !j["vlanPoolIds"].asString().empty() ? -2 : OmadaVlan(j["vlanId"]);
+                // The same Wi-Fi can be in another VLAN elsewhere: which one a client is in isn't known then.
+                if (const auto [it, added] = bySsid.emplace(j["name"].asString(), vlan); !added && it->second != vlan) it->second = -2;
+            });
+    }
+    for (Listed& d : clients) {
+        if (!lacks(d)) continue;
+        if (d.medium == Medium::Wireless) {
+            const auto it = bySsid.find(d.network);
+            if (it == bySsid.end() || it->second < 0) continue;
+            d.vlan = it->second;
+            if (d.vlan) continue;
+            // A Wi-Fi without a VLAN of its own is in that of the access point's port.
+            const auto ap = std::find_if(devices.begin(), devices.end(), [&](const Listed& o) { return o.key == d.uplink; });
+            if (ap != devices.end() && ap->medium != Medium::Wireless) d.vlan = at(ap->uplink, ap->port).native;
+        } else if (const auto it = byName.find(d.network); it != byName.end() && it->second) {
+            d.vlan = it->second;
+        } else {
+            d.vlan = at(d.uplink, d.port).Vlan();
+        }
+    }
+}
+
+}  // namespace
+
 bool ReadOmadaClients(const std::string& body, std::vector<Listed>& out, Page& page, std::string& error) {
     Json root;
     if (!OmadaPage(body, root, page, error)) return false;
@@ -394,12 +500,14 @@ bool ReadOmadaClients(const std::string& body, std::vector<Listed>& out, Page& p
         const bool wireless = j["wireless"].asBool(to == "ap");
         if (wireless) d.medium = Medium::Wireless;
         else d.port = PortName(j["portName"].asString().empty() ? j["port"] : j["portName"]);
-        if (const double vlan = j["vid"].asNumber(); vlan >= 1 && vlan <= kMostVlan) d.vlan = static_cast<int>(vlan);
+        d.vlan = OmadaVlan(j["vid"]);
+        d.network = j[wireless ? "ssid" : "networkName"].asString();
         d.seen.client = true;
         d.seen.name = CleanText(j["name"].asString());
         const std::string hostName = CleanText(j["hostName"].asString());
         // Without a name of its own, a client's name is its MAC address.
         if (d.seen.name.empty() || !CleanMac(d.seen.name).empty()) d.seen.name = hostName == "--" ? std::string() : hostName;
+        if (hostName != "--") d.seen.called = hostName;
         d.seen.address = CleanText(j["ip"].asString(), 60);
         d.seen.kind = KindFromText(j["deviceCategory"].asString() + " " + j["deviceType"].asString() + " " + d.seen.name);
         out.push_back(std::move(d));
@@ -516,10 +624,6 @@ bool ReadController(const Controller& controller, const std::string& secret, con
         // Omada's list may have it. From 6.0 it says it of them all at once, and what is still missing is
         // asked of each: access points say it in all versions, switches from 6.0. A controller that can't is left at that.
         if (!unifi && !devices.empty()) {
-            const auto dashed = [](std::string mac) {
-                for (char& c : mac) c = c == ':' ? '-' : static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-                return mac;
-            };
             bool lost = false;
             const auto more = [&](const char* method, const std::string& what, const std::string& body, std::string& answer, Json& root) {
                 if (lost) return false;
@@ -534,13 +638,13 @@ bool ReadController(const Controller& controller, const std::string& secret, con
                 return ok;
             };
             Json macs = Json::MakeArray(), question = Json::MakeObject(), root;
-            for (const Listed& d : devices) macs.push(dashed(d.key));
+            for (const Listed& d : devices) macs.push(DashedMac(d.key));
             question.set("deviceMacs", std::move(macs));
             std::string answer;
             if (more("POST", "/devices/uplink-info", question.Dump(0), answer, root)) ReadOmadaUplinks(answer, devices);
             for (Listed& d : devices) {
                 if (!d.uplink.empty() || d.offline) continue;
-                const std::string mac = dashed(d.key);
+                const std::string mac = DashedMac(d.key);
                 if (d.seen.kind == Kind::AccessPoint) {
                     if (more("GET", "/aps/" + mac + "/wired-uplink", "", answer, root)) ReadOmadaApUplink(root["result"], d);
                     if (d.uplink.empty() && more("GET", "/aps/" + mac, "", answer, root)) ReadOmadaApUplink(root["result"], d);
@@ -554,6 +658,33 @@ bool ReadController(const Controller& controller, const std::string& secret, con
                         ReadOmadaSwitch(root["result"], d, wires);
                 }
             }
+        }
+        if (!unifi) {
+            const Rows rows = [&](const std::string& what, const std::function<void(const Json&)>& each) {
+                size_t have = 0;
+                for (size_t number = 0; number < kMostPages; ++number) {
+                    std::string answer, why;
+                    int status = 0;
+                    Json root;
+                    bool ok = ask("GET", path + what + "?page=" + std::to_string(number + 1) + "&pageSize=100", headers, "", status, answer, why);
+                    if (ok && status != 200) why = "HTTP error " + std::to_string(status);
+                    ok = ok && status == 200 && OmadaResult(answer, root, why);
+                    if (!ok) {
+                        report.unsaid.push_back(what.substr(0, what.find('/', 1)) + ": " + why);
+                        return false;
+                    }
+                    const Json& result = root["result"];
+                    const Json& data = result.isArray() ? result : result["ports"].isArray() ? result["ports"]
+                                       : result["gridWlanGroup"]["data"].isArray() ? result["gridWlanGroup"]["data"] : result["data"];
+                    for (size_t i = 0; data.isArray() && i < data.size(); ++i) each(data.at(i));
+                    have += data.isArray() ? data.size() : 0;
+                    if (!result["totalRows"].isNumber() || !data.isArray() || data.size() == 0 || static_cast<double>(have) >= result["totalRows"].asNumber()) break;
+                }
+                return true;
+            };
+            FillOmadaVlans(rows, devices, clients, wires);
+            const auto known = [](const Listed& d) { return d.vlan || d.uplink.empty(); };
+            if (std::all_of(devices.begin(), devices.end(), known) && std::all_of(clients.begin(), clients.end(), known)) report.unsaid.clear();
         }
         all.insert(all.end(), devices.begin(), devices.end());
         all.insert(all.end(), clients.begin(), clients.end());
@@ -575,10 +706,11 @@ bool ReadController(const Controller& controller, const std::string& secret, con
             return (l.from == a->second && l.to == b->second) || (l.from == b->second && l.to == a->second);
         });
         if (have == report.links.end()) {
-            report.links.push_back({a->second, b->second, w.port, "", Medium::Unknown, 0});
+            report.links.push_back({a->second, b->second, w.port, "", Medium::Unknown, 0, w.vlan});
         } else {
             std::string& port = have->from == a->second ? have->port : have->farPort;
             if (port.empty()) port = w.port;
+            if (!have->vlan) have->vlan = w.vlan;
         }
     }
     // Said when devices are left with no connection to another and there was something it couldn't answer.

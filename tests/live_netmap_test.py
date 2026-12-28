@@ -13,12 +13,13 @@
 #               hosts; a port opened in FTP's window
 #   copy_ip     Copy IP in the menu of a host known by address, by name, by a name that isn't found, and of a device without
 #               an address; the clipboard is put back
-#   version_2c  the same agent by community, one it doesn't know, and nobody there
+#   names       a host known by name becomes one with the device at its address, also after a restart
+#   version_2c  the same agent by community, one that has its VLANs in TP-Link's own tables, one it doesn't know, and nobody there
 #
 # Mouse and keys are posted to the map, not typed. The saved passwords it needs are made-up entries of Credential
 # Manager, for this sign-in only and deleted afterwards.
 #
-#   python tests\live_netmap_test.py [by_hand|copy_ip|same_address|refreshing|windows|version_2c]
+#   python tests\live_netmap_test.py [by_hand|copy_ip|names|same_address|refreshing|windows|version_2c]
 import ctypes
 import hashlib
 import hmac
@@ -338,8 +339,15 @@ def omada(certificate):
         base + '/s1/devices/uplink-info': {'errorCode': 0, 'result': [{'deviceMac': '02-00-00-00-00-21', 'uplinkDeviceMac': '02-00-00-00-00-20',
                                                                        'uplinkDevicePort': 3, 'linkSpeed': 3}]},
         base + '/s1/clients?page=1&pageSize=100': listed(
+            {'mac': '02-00-00-00-00-24', 'name': 'scale', 'ip': '192.0.2.24', 'connectDevType': 'switch', 'switchMac': '02-00-00-00-00-20', 'port': 8, 'networkName': 'Tills'},
             {'mac': '02-00-00-00-00-22', 'name': 'till', 'ip': '192.0.2.22', 'connectDevType': 'switch', 'switchMac': '02-00-00-00-00-20', 'port': 7, 'vid': 30}),
     }
+
+    # VLANs that the lists don't say: from the networks and what the ports carry.
+    pages[base + '/s1/lan-networks?page=1&pageSize=100'] = listed({'id': 'n1', 'name': 'LAN', 'vlan': 1}, {'id': 'n2', 'name': 'Tills', 'vlan': 30})
+    pages[base + '/s1/switches/ports/overview?page=1&pageSize=100'] = listed(
+        {'switchMac': '02-00-00-00-00-20', 'port': 3, 'nativeNetworkId': 'n1', 'networkMode': 0, 'networkTagsSetting': 0},
+        {'switchMac': '02-00-00-00-00-20', 'port': 4, 'nativeNetworkId': 'n1', 'networkMode': 1})
 
     def allowed(path, headers, body):
         if path == token:
@@ -663,7 +671,7 @@ def copy_ip():
     if before is None and user32.CountClipboardFormats():
         print('NOT CHECKED: the clipboard has something other than text, which could not be put back')
         return 0
-    hosts = [{'name': 'nas', 'host': '127.0.0.1'}, {'name': 'by name', 'host': 'localhost'}, {'name': 'lost', 'host': 'nowhere.invalid'},
+    hosts = [{'name': 'nas', 'host': '127.0.0.4'}, {'name': 'by name', 'host': 'localhost'}, {'name': 'lost', 'host': 'nowhere.invalid'},
              {'name': 'six', 'host': '::1'}]
     network = {'devices': [{'id': 1, 'name': 'bare', 'x': 0, 'y': 0, 'byHand': True}]}
     try:
@@ -671,7 +679,7 @@ def copy_ip():
             canvas = canvas_of(t)
             if not t.check(bool(canvas), 'the map is there'):
                 return t.failures
-            for name, copied, says in (('nas', '127.0.0.1', 'Copied 127.0.0.1'), ('by name', '127.0.0.1', 'Copied 127.0.0.1'), ('six', '::1', 'Copied ::1'),
+            for name, copied, says in (('nas', '127.0.0.4', 'Copied 127.0.0.4'), ('by name', '127.0.0.1', 'Copied 127.0.0.1'), ('six', '::1', 'Copied ::1'),
                                        ('lost', 'untouched', 'No IP address was found for nowhere.invalid')):
                 set_clipboard('untouched')
                 t.check(select(canvas, name), name + ' is selected', text_of(canvas))
@@ -685,6 +693,35 @@ def copy_ip():
         return t.failures
     finally:
         print('clipboard put back: %s' % set_clipboard(before))
+
+
+def names():
+    """A host known by name is one device with what is at its address, with no refresh, and again after a restart."""
+    network = {'devices': [{'id': 1, 'name': 'found', 'host': '127.0.0.1', 'mac': '02:00:00:00:00:09', 'x': 0, 'y': 0, 'byHand': True},
+                           {'id': 2, 'name': 'core', 'host': '127.0.0.8', 'kind': 'switch', 'x': 0, 'y': -200, 'byHand': True}],
+               'links': [{'from': 2, 'to': 1, 'port': 'port 5'}]}
+    settings = {'hostLookup': [{'name': 'tower', 'host': 'localhost'}, {'name': 'lost', 'host': 'nowhere.invalid'}], 'networkMap': network, 'disabledPlugins': []}
+    failures = 0
+    for again in (False, True):
+        with Live(tabs=[pane('Network Map')], start_wait=5, settings=settings) as t:
+            canvas = canvas_of(t)
+            t.check(wait_until(lambda: text_of(canvas).startswith('Network map, 3 devices'), 10.0), 'the host known by name and the device at its address are one' + (' after a restart' if again else ''), text_of(canvas))
+            t.check(select(canvas, 'tower') and 'connected to core' in text_of(canvas), 'with its connection', text_of(canvas))
+            t.check(wait_until(lambda: len(the_map(t).get('devices', [])) == 3 and ('core', 'tower') in links(t), 4.0), 'and saved so', repr(the_map(t)))
+            t.check(device(t, 'tower').get('mac') == '02:00:00:00:00:09', 'and its MAC address', repr(device(t, 'tower')))
+            settings = {**settings, 'networkMap': the_map(t), 'hostLookup': saved(t, 'hostLookup')}
+            if again:
+                button(canvas, ADD)
+                d = window('Add Device')
+                if t.check(bool(d), 'Add Device opens'):
+                    fill(d, NAME, 'Mine')
+                    fill(d, ADDRESS, 'LOCALHOST.')
+                    click(d, 1)
+                    closed(d)
+                t.check(wait_until(lambda: len(the_map(t).get('devices', [])) == 4, 4.0) is not None and
+                        wait_until(lambda: len(the_map(t).get('devices', [])) == 3, 10.0), 'one added by another name for it is that one too', repr(the_map(t).get('devices')))
+        failures += t.failures
+    return failures
 
 
 def same_address():
@@ -804,7 +841,7 @@ def refreshing():
             t.check({('fibre', 10000, 'gi1', 'eth0'), (None, 100, 'gi2', None), ('copper', 2500, None, 'port 8'), (None, 1000, 'port 3', None)} <= how,
                     'with their types, speeds and the ports at both ends', repr(how))
             vlans = {(l.get('port'), l.get('vlan')) for l in the_map(t)['links'] if l.get('by')}
-            t.check({('gi1', 'trunk'), ('gi2', 20), ('port 7', 30)} <= vlans, 'and the VLANs that the switch and Omada say', repr(vlans))
+            t.check({('gi1', 'trunk'), ('gi2', 20), ('port 7', 30), ('port 8', 30), ('port 3', 'trunk'), ('port 4', 1)} <= vlans, 'and the VLANs that the switch and Omada say', repr(vlans))
             kinds = {n: device(t, n).get('kind') for n in ('Gateway', 'rack', 'ap-hall', 'iPhone', 'Shop EAP')}
             t.check(kinds == {'Gateway': 'router', 'rack': 'switch', 'ap-hall': 'accessPoint', 'iPhone': 'phone', 'Shop EAP': 'accessPoint'}, 'with what they are', repr(kinds))
             nas = device(t, 'nas')
@@ -1096,6 +1133,20 @@ def version_2c():
         refresh(t, canvas)
         t.check(wait_until(lambda: ('ap-hall', 'rack') in links(t), 8.0) and status(canvas).startswith('Asked 1 device'), 'the switch answers version 2c', status(canvas))
     failures = t.failures
+    # The same as a TP-Link switch without the standard VLAN tables.
+    standard, own, text = agent.tree, (1, 3, 6, 1, 4, 1, 11863, 6, 14, 1), lambda s: tlv(4, s.encode())
+    tree = {o: v for o, v in standard if o[:10] != (1, 3, 6, 1, 2, 1, 17, 7, 1, 4)}
+    tree.update({(1, 3, 6, 1, 2, 1, 1, 2, 0): oid((1, 3, 6, 1, 4, 1, 11863, 5, 33)),
+                 own + (1, 1, 1, 1, 101): text('1/0/1'), own + (1, 1, 1, 1, 102): text('1/0/2'), own + (1, 1, 1, 3, 101): number(1), own + (1, 1, 1, 3, 102): number(1),
+                 own + (2, 1, 1, 3, 1): text(''), own + (2, 1, 1, 3, 40): text('1/0/1'), own + (2, 1, 1, 4, 1): text('1/0/1,LAG1'), own + (2, 1, 1, 4, 40): text('1/0/2')})
+    agent.tree = sorted(tree.items())
+    with Live(tabs=[pane('Network Map')], start_wait=5, settings={'hostLookup': HOSTS, 'networkMap': network('community'), 'disabledPlugins': []}) as t:
+        canvas = canvas_of(t)
+        refresh(t, canvas)
+        vlans = lambda: {(l.get('port'), l.get('vlan')) for l in the_map(t).get('links', []) if l.get('by')}
+        t.check(wait_until(lambda: {('gi1', 'trunk'), ('gi2', 40)} <= vlans(), 8.0), "VLANs in TP-Link's own tables", repr((vlans(), status(canvas))))
+    failures += t.failures
+    agent.tree = standard
     with Live(tabs=[pane('Network Map')], start_wait=5, settings={'hostLookup': HOSTS, 'networkMap': network('wrong'), 'disabledPlugins': []}) as t:
         canvas = canvas_of(t)
         t.check(bool(canvas), 'the map is there')
@@ -1161,7 +1212,7 @@ def main():
             raise SystemExit('CredWrite failed (%d)' % ctypes.get_last_error())
     try:
         failures = 0
-        for part in (by_hand, copy_ip, same_address, closing, stripes, refreshing, windows, version_2c):
+        for part in (by_hand, copy_ip, names, same_address, closing, stripes, refreshing, windows, version_2c):
             if len(sys.argv) < 2 or part.__name__ in sys.argv[1:]:
                 print('--- ' + part.__name__, flush=True)
                 failures += part()

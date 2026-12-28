@@ -10013,6 +10013,61 @@ static void TestNetmapVlans() {
     std::string error;
     CHECK(ReadOmadaClients(R"({"errorCode":0,"result":{"totalRows":3,"data":[{"mac":"02-00-00-00-00-01","vid":20},{"mac":"02-00-00-00-00-02","vid":0},{"mac":"02-00-00-00-00-03","vid":9999}]}})",
                            clients, page, error) && clients.size() == 3 && clients[0].vlan == 20 && !clients[1].vlan && !clients[2].vlan);
+
+    // TP-Link's own tables, as a T1600G-28TS gives them: the ports by name, and every port's own VLAN left at 1.
+    const Oid tpPorts = {1, 3, 6, 1, 4, 1, 11863, 6, 14, 1, 1, 1, 1}, tpVlans = {1, 3, 6, 1, 4, 1, 11863, 6, 14, 1, 2, 1, 1};
+    const auto put = [](std::vector<VarBind>& to, Oid at, std::initializer_list<uint32_t> more, const std::string& text, int64_t n = 0) {
+        at.insert(at.end(), more);
+        to.push_back({at, static_cast<uint8_t>(text.empty() ? 2 : 4), text, n});
+    };
+    std::vector<VarBind> tp;
+    for (uint32_t port = 1; port <= 8; ++port) {
+        put(tp, tpPorts, {1, 49152 + port}, "1/0/" + std::to_string(port));
+        put(tp, tpPorts, {3, 49152 + port}, "", port == 8 ? 40 : 1);
+        put(tp, {1, 3, 6, 1, 2, 1, 17, 1, 4, 1, 2}, {port}, "", 49152 + port);
+        put(tp, {1, 3, 6, 1, 2, 1, 17, 4, 3, 1, 2}, {2, 0, 0, 0, 0, port}, "", port);
+    }
+    put(tp, tpVlans, {3, 2}, "1/0/5-6,1/0/25,LAG1,LAG3-4");
+    put(tp, tpVlans, {3, 254}, "1/0/25, 1/0/4 - 1/0/5,-,,1/0/x-9,1/0/9999999999-3");
+    put(tp, tpVlans, {4, 1}, "1/0/3-7,LAG1-4");
+    put(tp, tpVlans, {4, 2}, "1/0/1-2");
+    std::vector<int> onPorts;
+    for (const SeenPort& p : ReadFacts(tp).ports) onPorts.push_back(p.vlan);
+    CHECK(onPorts == (std::vector<int>{2, 2, 1, kTrunk, kTrunk, kTrunk, 1, 40}));
+    CHECK(VendorRoots({{{1, 3, 6, 1, 2, 1, 1, 2, 0}, 6, "1.3.6.1.4.1.11863.5.33", 0}}).size() == 4);
+    CHECK(VendorRoots({{{1, 3, 6, 1, 2, 1, 1, 2, 0}, 6, "1.3.6.1.4.1.118630.1", 0}}).empty() && VendorRoots({}).empty());
+}
+
+static void TestNetmapNames() {
+    using namespace netmap;
+    Map map;
+    const auto device = [&](int id, const char* lookup, const char* host) {
+        Device d;
+        d.id = id;
+        d.lookup = lookup;
+        d.host = host;
+        d.positioned = true;
+        map.devices.push_back(d);
+    };
+    device(1, "nas", "nas.local");
+    device(2, "", "192.0.2.9");
+    Report r;
+    r.devices = {{"Tower", "192.0.2.7", "", "", Kind::Unknown, true, "nas"}, {"shop.example.com", "192.0.2.8"}, {"twin", "192.0.2.5"}, {"", "192.0.2.6", "", "", Kind::Unknown, true, "TWIN"}};
+    using Names = std::map<std::string, std::string>;
+    // Of several addresses, the one that is on the map or reported; otherwise the first.
+    CHECK(ChooseAddresses(map, {}, {"nas.local"}, {{"nas.local", {"10.0.0.1", "192.0.2.9"}}}) == (Names{{"nas.local", "192.0.2.9"}}));
+    CHECK(ChooseAddresses(map, {r}, {"a"}, {{"a", {"10.0.0.1", "192.0.2.7"}}}) == (Names{{"a", "192.0.2.7"}}));
+    CHECK(ChooseAddresses(map, {}, {"a"}, {{"a", {"10.0.0.1", "10.0.0.2"}}}) == (Names{{"a", "10.0.0.1"}}));
+    // One that isn't found is what calls itself so, if only one does and it is a name of the local network.
+    CHECK(ChooseAddresses(map, {r}, {"NAS.local", "nas", "twin.lan", "shop.example.com", "none"}, {}) == (Names{{"NAS.local", "192.0.2.7"}, {"nas", "192.0.2.7"}}));
+    // They become one, which keeps its connections, also when the list is read again without looking up.
+    device(3, "", "192.0.2.1");
+    map.links = {{3, 2, "gi1"}};
+    const std::vector<LookupHost> hosts = {{"nas", "nas.local"}, {"nas web", "192.0.2.9"}};
+    Unite(map, {{"nas.local", "192.0.2.9"}});
+    CHECK(map.devices.size() == 2 && map.links.size() == 1 && map.links[0].Joins(1, 3));
+    SyncLookup(map, {hosts[0]});
+    CHECK(map.devices.size() == 2 && map.links.size() == 1);
 }
 
 static void TestNetmapLines() {
@@ -10463,6 +10518,7 @@ static void TestNetmapSnmp() {
     TestNetmapUplinks();
     TestNetmapSameAddress();
     TestNetmapVlans();
+    TestNetmapNames();
     TestNetmapLines();
 }
 
@@ -10568,7 +10624,7 @@ static void TestNetmapControllers() {
     CHECK(Json::Parse(sentBody.substr(sentBody.rfind('\n') + 1), body) && body["deviceMacs"].size() == 2 && body["deviceMacs"].at(1).asString() == "02-00-00-00-00-02");
     pages.erase(o + "/site1/devices/uplink-info");
     asked.clear();
-    CHECK(ReadController(c, "AK-1", ask, r, error) && asked.size() == 6 && r.note.empty() && sentHeaders.find("Authorization: Bearer AK-1\r\n") != std::string::npos);
+    CHECK(ReadController(c, "AK-1", ask, r, error) && asked.size() == 7 && r.note.empty() && r.unsaid.size() == 1 && sentHeaders.find("Authorization: Bearer AK-1\r\n") != std::string::npos);
     // What neither says is asked of each: two switches and three access points, one of them in a mesh.
     const std::string none = R"({"errorCode":-1600,"msg":"Unsupported request path."})", devices = o + "/site1/devices?page=1&pageSize=100";
     const auto device = [](const std::string& n, const char* type, const char* status) {
@@ -10619,6 +10675,38 @@ static void TestNetmapControllers() {
         R"({"errorCode":0,"result":{"data":[{"portId":1,"deviceId":"02:00:00:00:00:01"},{"portId":2,"deviceId":"phone"},{"portId":4,"deviceId":"02-00-00-00-00-05"}]}})";
     CHECK(ReadController(c, "AK-1", ask, r, error) && r.links.size() == 4 && r.note.empty());
     CHECK(linked(0, 2) && linked(0, 2)->port == "port 8" && linked(0, 2)->farPort == "port 1" && linked(2, 4) && linked(2, 4)->port == "port 4");
+    // VLANs that the lists don't have: from the networks and what each port carries, and of a Wi-Fi from its settings.
+    const std::string page1 = "?page=1&pageSize=100", s1 = o + "/site1";
+    const auto listOf = [](const std::string& rows) { return R"({"errorCode":0,"result":{"currentPage":1,"data":[)" + rows + "]}}"; };
+    pages[devices] = R"({"errorCode":0,"result":{"totalRows":3,"data":[)" + device("1", "switch", "1") + R"(,{"mac":"02-00-00-00-00-02","type":"ap","uplinkDeviceMac":"02-00-00-00-00-01","uplinkDevicePort":3},
+        {"mac":"02-00-00-00-00-03","type":"switch","uplinkDeviceMac":"02-00-00-00-00-01","uplinkDevicePort":4}]}})";
+    const auto client = [](const char* n, const std::string& more) { return R"({"mac":"02-00-00-00-01-0)" + std::string(n) + R"(",)" + more + "}"; };
+    const std::string wired = R"("connectDevType":"switch","switchMac":"02-00-00-00-00-01",)", air = R"("connectDevType":"ap","apMac":"02-00-00-00-00-02","wireless":true,)";
+    pages[s1 + "/clients" + page1] = R"({"errorCode":0,"result":{"totalRows":8,"data":[)" + client("1", wired + R"("port":5,"vid":"20")") + "," + client("2", wired + R"("port":5,"networkName":"Cameras")") + "," +
+        client("3", wired + R"("port":6)") + "," + client("4", wired + R"("port":4)") + "," + client("5", air + R"("ssid":"Guest")") + "," + client("6", air + R"("ssid":"Home")") + "," +
+        client("7", air + R"("ssid":"Both")") + "," + client("8", wired + R"("portName":"Desk")") + "]}}";
+    pages[s1 + "/lan-networks" + page1] = listOf(R"({"id":"n1","name":"Default","vlan":1},{"id":"n2","name":"Cameras","vlan":30},{"id":"n3","name":"Odd","vlan":9999},7)");
+    pages[s1 + "/wireless-network/wlans" + page1] = R"({"errorCode":0,"result":[{"wlanId":"w1"},{"wlanId":"../w2"},{"wlanId":"w3"}]})";
+    pages[s1 + "/wireless-network/wlans/w1/ssids" + page1] = listOf(R"({"name":"Guest","vlanEnable":true,"vlanId":50},{"name":"Home","vlanEnable":false},{"name":"Both","vlanEnable":true,"vlanId":60})");
+    pages[s1 + "/wireless-network/wlans/w3/ssids" + page1] = listOf(R"({"name":"Both","vlanEnable":true,"vlanId":61})");
+    pages[s1 + "/lan-profiles" + page1] = listOf(R"({"id":"all","nativeNetworkId":"n1","tagNetworkIds":["n2"]},{"id":"cams","nativeNetworkId":"n2","tagNetworkIds":[]})");
+    const std::string switchPage = s1 + "/switches/02-00-00-00-00-01" + page1, overviewPage = s1 + "/switches/ports/overview" + page1;
+    pages[switchPage] = R"({"errorCode":0,"result":{"ports":[{"port":3,"profileId":"all"},{"port":4,"profileId":"all"},{"port":6,"profileId":"cams"},{"port":8,"name":"Desk","profileId":"cams"},{"port":9,"profileId":"gone"}]}})";
+    const auto vlans = [&] {
+        std::vector<int> out;
+        for (const SeenLink& l : r.links) out.push_back(l.vlan);
+        return out;
+    };
+    const std::vector<int> all = {kTrunk, kTrunk, 20, 30, 30, kTrunk, 50, 1, 0, 30};
+    CHECK(ReadController(c, "AK-1", ask, r, error) && vlans() == all && !r.unsaid.empty());
+    // From 6.0 the ports are asked for all at once.
+    pages.erase(switchPage);
+    pages[overviewPage] = listOf(R"({"switchMac":"02-00-00-00-00-01","port":3,"nativeNetworkId":"n1","networkMode":0,"networkTagsSetting":0},{"switchMac":"02-00-00-00-00-01","port":4,"nativeNetworkId":"n1","networkMode":0,"networkTagsSetting":2},
+        {"switchMac":"02-00-00-00-00-01","port":6,"nativeNetworkId":"n2","networkMode":1},{"switchMac":"02-00-00-00-00-01","port":8,"portName":"Desk","nativeNetworkId":"n2","networkMode":0,"networkTagsSetting":1},{"port":1},"x")");
+    CHECK(ReadController(c, "AK-1", ask, r, error) && vlans() == all);
+    // An API key that may not read the networks: what the client list says is still there, and why the rest isn't.
+    pages[s1 + "/lan-networks" + page1] = R"({"errorCode":-1005,"msg":"no permission"})";
+    CHECK(ReadController(c, "AK-1", ask, r, error) && vlans() == (std::vector<int>{0, 0, 20, 0, 0, 0, 0, 0, 0, 0}) && r.unsaid.size() == 1 && r.unsaid[0].find("may not read that") != std::string::npos);
     pages[o + "?page=1&pageSize=100"] = R"({"errorCode":-44211,"msg":"The API Key is Invalid."})";
     CHECK(!ReadController(c, "AK-1", ask, r, error) && error.find("refused the API key") != std::string::npos);
     pages[o + "?page=1&pageSize=100"] = R"({"errorCode":-9,"msg":"odd\r\nthing"})";

@@ -137,6 +137,7 @@ struct Seen {
     std::string name, address, mac, details;
     Kind kind = Kind::Unknown;
     bool client = false;  // not one of the network's own devices: only shown if wanted
+    std::string called;   // what it calls itself, if `name` is one that was given to it
 };
 struct SeenLink {
     size_t from = 0, to = 0;  // places in `devices`
@@ -159,8 +160,13 @@ struct Report {
     std::vector<SeenLink> links;
     std::vector<SeenPort> ports;
     std::string note;  // what it couldn't say, and why
+    std::vector<std::string> unsaid;  // of less weight: only for the error log
     std::vector<size_t> loose;  // the devices that is about, places in `devices`
 };
+// The address of each host known by name, of those that `found` has for it: one that is on the map or is reported, so that
+// they become one device. For a name of the local network that wasn't found, that of the only device reported to be called so.
+std::map<std::string, std::string> ChooseAddresses(const Map& map, const std::vector<Report>& reports, const std::vector<std::string>& names,
+                                                   const std::map<std::string, std::vector<std::string>>& found);
 // Replaces what the source reported before. `addresses` gives the addresses of hosts known by name. Clients that aren't
 // on the map already are only added if `addClients`. Returns which device each of `report.devices` is, 0 for none.
 std::vector<int> Apply(Map& map, const Report& report, const std::map<std::string, std::string>& addresses, bool addClients);

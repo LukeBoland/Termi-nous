@@ -111,6 +111,8 @@ struct Facts {
 };
 // The parts of the tree to ask for, and what was got from them.
 const std::vector<Oid>& FactRoots();
+// More of them for a TP-Link switch, by the sysObjectID it gives: its VLANs, which it may not have in the standard tables.
+const std::vector<Oid>& VendorRoots(const std::vector<VarBind>& system);
 Facts ReadFacts(const std::vector<VarBind>& values);
 // What a kind of Ethernet runs over, by its number in IANA's list (IANA-MAU-MIB, dot3MauType); Unknown for those that
 // say it of neither, such as 1000BASE-X.

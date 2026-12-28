@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <sstream>
 
 #include "SecretVault.h"
 
@@ -492,6 +493,13 @@ const Oid kVlanPorts = {1, 3, 6, 1, 2, 1, 17, 7, 1, 4, 2, 1, 4};
 const Oid kVlanUntagged = {1, 3, 6, 1, 2, 1, 17, 7, 1, 4, 2, 1, 5};
 const Oid kSetVlanPorts = {1, 3, 6, 1, 2, 1, 17, 7, 1, 4, 3, 1, 2};
 const Oid kSetVlanUntagged = {1, 3, 6, 1, 2, 1, 17, 7, 1, 4, 3, 1, 4};
+// TP-Link's own (TPLINK-DOT1Q-VLAN-MIB). By interface, what the port is called in the lists and the VLAN of what comes in
+// without a tag; and by VLAN, the ports that send it on with a tag, and without: "1/0/5-6,1/0/25,LAG1".
+const Oid kTpLink = {1, 3, 6, 1, 4, 1, 11863};
+const Oid kTpPortName = {1, 3, 6, 1, 4, 1, 11863, 6, 14, 1, 1, 1, 1, 1};
+const Oid kTpPortVlan = {1, 3, 6, 1, 4, 1, 11863, 6, 14, 1, 1, 1, 1, 3};
+const Oid kTpTagged = {1, 3, 6, 1, 4, 1, 11863, 6, 14, 1, 2, 1, 1, 3};
+const Oid kTpUntagged = {1, 3, 6, 1, 4, 1, 11863, 6, 14, 1, 2, 1, 1, 4};
 const Oid kLldpLocal = {1, 0, 8802, 1, 1, 2, 1, 3};
 const Oid kLldpRemote = {1, 0, 8802, 1, 1, 2, 1, 4, 1, 1};
 const Oid kLldpAddress = {1, 0, 8802, 1, 1, 2, 1, 4, 2, 1};
@@ -529,6 +537,32 @@ std::string AddressFromBytes(const std::string& b) {
     return out;
 }
 
+std::string Lower(std::string s) {
+    for (char& c : s) c = c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
+    return s;
+}
+
+// The ports of a list like "1/0/5-6, LAG1" or "1/0/5-1/0/6".
+std::set<std::string> PortList(const std::string& text) {
+    std::set<std::string> out;
+    std::stringstream parts(Lower(text));
+    for (std::string part; std::getline(parts, part, ',') && out.size() < 1024;) {
+        std::erase_if(part, [](unsigned char c) { return c <= ' '; });
+        const size_t dash = part.find('-');
+        const std::string first = part.substr(0, dash);
+        const size_t digits = first.find_last_not_of("0123456789") + 1;  // 0 if it is a number alone
+        if (dash == std::string::npos || digits >= first.size() || first.size() - digits > 5) {
+            if (!first.empty()) out.insert(first);
+            continue;
+        }
+        const std::string last = part.substr(part.find_last_not_of("0123456789") + 1);
+        const int from = std::atoi(first.c_str() + digits), to = last.empty() || last.size() > 5 ? from : std::atoi(last.c_str());
+        for (int n = from; n <= std::min(to, from + 1023); ++n) out.insert(first.substr(0, digits) + std::to_string(n));
+        out.insert(first);
+    }
+    return out;
+}
+
 Kind KindFromCapabilities(const std::string& bits) {
     const unsigned char b = bits.empty() ? 0 : static_cast<unsigned char>(bits[0]);
     if (b & 0x10) return Kind::AccessPoint;
@@ -547,6 +581,14 @@ const std::vector<Oid>& FactRoots() {
                                            kInterfaceType, kInterfaceSpeed, kInterfaceHighSpeed, kMau, kLldpMau,
                                            kPortVlan,    kVlanPorts,     kVlanUntagged, kSetVlanPorts, kSetVlanUntagged};
     return roots;
+}
+
+const std::vector<Oid>& VendorRoots(const std::vector<VarBind>& system) {
+    static const std::vector<Oid> none, tpLink = {kTpPortName, kTpPortVlan, kTpTagged, kTpUntagged};
+    Oid at;
+    for (const VarBind& v : system)
+        if (Under(v.oid, kSystem, &at) && !at.empty() && at[0] == 2) return (v.bytes + ".").rfind(OidText(kTpLink) + ".", 0) == 0 ? tpLink : none;
+    return none;
 }
 
 Medium MediumOfMau(int64_t type) {
@@ -583,6 +625,9 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
     };
     std::map<uint32_t, int> portVlan;                                          // by bridge port
     std::map<std::pair<bool, uint32_t>, std::pair<std::string, std::string>> vlanPorts;  // as set up or not, by VLAN: all, and without a tag
+    std::map<uint32_t, std::string> tpName;  // TP-Link's, by interface
+    std::map<uint32_t, int> tpVlan;
+    std::map<uint32_t, std::set<std::string>> tpTagged, tpUntagged;  // by VLAN
     std::map<uint32_t, Interface> interfaces;
     std::map<uint32_t, Medium> lldpMedium;
     std::map<std::pair<uint32_t, uint32_t>, int64_t> farPortKind;  // LLDP: 5 a name, 7 the device's own number
@@ -631,6 +676,14 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
             vlanPorts[{true, at[0]}].first = v.bytes;
         } else if (Under(v.oid, kSetVlanUntagged, &at) && at.size() == 1) {
             vlanPorts[{true, at[0]}].second = v.bytes;
+        } else if (Under(v.oid, kTpPortName, &at) && at.size() == 1) {
+            tpName[at[0]] = Lower(CleanText(v.bytes, 40));
+        } else if (Under(v.oid, kTpPortVlan, &at) && at.size() == 1) {
+            if (v.number >= 1 && v.number <= kMostVlan) tpVlan[at[0]] = static_cast<int>(v.number);
+        } else if (Under(v.oid, kTpTagged, &at) && at.size() == 1) {
+            tpTagged[at[0]] = PortList(v.bytes);
+        } else if (Under(v.oid, kTpUntagged, &at) && at.size() == 1) {
+            tpUntagged[at[0]] = PortList(v.bytes);
         } else if (Under(v.oid, kLldpLocal, &at)) {
             if (at.size() == 2 && at[0] == 2) facts.mac = MacFromBytes(v.bytes);
             else if (at.size() == 4 && at[0] == 7 && at[2] == 3) lldpPortId[at[3]] = CleanText(v.bytes, 40);
@@ -683,6 +736,17 @@ Facts ReadFacts(const std::vector<VarBind>& values) {
             const bool tagged = std::any_of(vlanPorts.begin(), vlanPorts.end(), [&](const auto& v) { return has(v.second.first) && !has(v.second.second); });
             const auto it = bridgePort.find(port);
             interfaces[it == bridgePort.end() ? port : it->second].vlan = tagged ? kTrunk : vlan;
+        }
+
+    // TP-Link's. The one VLAN that a port is in without a tag goes before the port's own, which some leave at 1.
+    if (!tpUntagged.empty())
+        for (const auto& [number, name] : tpName) {
+            if (interfaces[number].vlan) continue;
+            const auto in = [&](const auto& v) { return v.second.count(name) != 0; };
+            const auto pvid = tpVlan.find(number);
+            if (std::any_of(tpTagged.begin(), tpTagged.end(), in)) interfaces[number].vlan = kTrunk;
+            else if (std::count_if(tpUntagged.begin(), tpUntagged.end(), in) != 1) interfaces[number].vlan = pvid == tpVlan.end() ? 0 : pvid->second;
+            else if (const uint32_t vlan = std::find_if(tpUntagged.begin(), tpUntagged.end(), in)->first; vlan <= kMostVlan) interfaces[number].vlan = static_cast<int>(vlan);
         }
 
     const auto nameOf = [&](uint32_t interfaceNumber) {
@@ -987,8 +1051,23 @@ bool AskSnmp(const std::string& host, int port, const SnmpLogin& login, const st
     std::vector<VarBind> values;
     std::string why, missing;
     int failed = 0;
+    bool vlans = false;
     for (const Oid& root : FactRoots()) {
-        if (asker.Walk(root, values, why)) continue;
+        if (vlans && Under(root, {1, 3, 6, 1, 2, 1, 17, 7, 1, 4})) continue;
+        if (asker.Walk(root, values, why)) {
+            if (root != kSystem) continue;
+            // The maker's own, before the standard ones for the same, which aren't needed then. Not every model has them.
+            for (const Oid& own : VendorRoots(std::vector<VarBind>(values))) {
+                const size_t before = values.size();
+                if (!asker.Walk(own, values, why)) break;
+                vlans = own == kTpUntagged && values.size() > before;
+            }
+            if (stop) {
+                error = why;
+                return false;
+            }
+            continue;
+        }
         if (stop || values.empty()) {
             error = why;
             return false;

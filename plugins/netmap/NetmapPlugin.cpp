@@ -185,15 +185,16 @@ struct Untrusted {
 };
 struct Results {
     std::vector<Report> reports;
-    std::map<std::string, std::string> addresses;  // of hosts known by name
+    std::vector<std::string> names;  // of hosts, that were looked up
+    std::map<std::string, std::vector<std::string>> found;  // and their addresses
     std::vector<Problem> problems;
     std::vector<Untrusted> untrusted;
     size_t asked = 0;
 };
 
-// The IPv4 address of a name, or nothing. With a time limit, in tenths of a second, and an end when stopped: a name server
+// The IPv4 addresses of a name. With a time limit, in tenths of a second, and an end when stopped: a name server
 // that doesn't answer takes long.
-std::string LookUpAddress(const std::string& name, int tenths, const std::atomic<bool>& stop) {
+std::vector<std::string> LookUpAddresses(const std::string& name, int tenths, const std::atomic<bool>& stop) {
     ADDRINFOEXW hints{}, *found = nullptr;
     hints.ai_family = AF_INET;
     OVERLAPPED overlapped{};
@@ -208,13 +209,13 @@ std::string LookUpAddress(const std::string& name, int tenths, const std::atomic
         result = GetAddrInfoExOverlappedResult(&overlapped);
     }
     CloseHandle(overlapped.hEvent);
-    std::string address;
+    std::vector<std::string> addresses;
     wchar_t text[INET_ADDRSTRLEN] = {};
-    if (result == NO_ERROR && found && found->ai_addr && found->ai_family == AF_INET &&
-        InetNtopW(AF_INET, &reinterpret_cast<const sockaddr_in*>(found->ai_addr)->sin_addr, text, INET_ADDRSTRLEN))
-        address = WideToUtf8(text);
+    for (const ADDRINFOEXW* a = result == NO_ERROR ? found : nullptr; a && addresses.size() < 32; a = a->ai_next)
+        if (a->ai_addr && a->ai_family == AF_INET && InetNtopW(AF_INET, &reinterpret_cast<const sockaddr_in*>(a->ai_addr)->sin_addr, text, INET_ADDRSTRLEN))
+            addresses.push_back(WideToUtf8(text));
     if (found) FreeAddrInfoExW(found);
-    return address;
+    return addresses;
 }
 
 struct Refresh {
@@ -274,17 +275,17 @@ struct Refresh {
     }
 
     void LookUp(const std::string& name) {
-        std::string address = LookUpAddress(name, 40, stop);
-        if (address.empty()) return;
+        std::vector<std::string> found = LookUpAddresses(name, 40, stop);
+        if (found.empty()) return;
         std::lock_guard<std::mutex> hold(lock);
-        results.addresses[name] = std::move(address);
+        results.found[name] = std::move(found);
     }
 
     void AskHost(const Host& h) {
         std::string address = h.host, error;
         {
             std::lock_guard<std::mutex> hold(lock);
-            if (const auto it = results.addresses.find(h.host); it != results.addresses.end()) address = it->second;
+            if (const auto it = results.found.find(h.host); it != results.found.end()) address = it->second.front();
         }
         Facts got;
         const bool ok = AskSnmp(address, port, login, stop, got, error);
@@ -345,6 +346,7 @@ struct Refresh {
         std::vector<std::function<void()>> jobs;
         for (const std::string& n : names) jobs.push_back([this, n] { if (!stop) LookUp(n); });
         All(jobs);
+        results.names = names;
         jobs.clear();
         for (const Source& s : controllers) jobs.push_back([this, &s] { if (!stop) AskController(s); });
         for (const Host& h : hosts) jobs.push_back([this, &h] { if (!stop) AskHost(h); });
@@ -358,10 +360,58 @@ struct Refresh {
     }
 };
 std::unique_ptr<Refresh> g_refresh;
+std::unique_ptr<Refresh> g_lookup;  // of names alone, while the map is open: nothing is asked of a device
+std::set<std::string> g_lookedUp;   // since the last refresh or opening
+std::map<std::string, std::vector<std::string>> g_found;  // and what was found: a new name can be another one for the same host
 
 bool IsAddress(const std::string& text) {
     in_addr address{};
     return InetPtonW(AF_INET, Utf8ToWide(text).c_str(), &address) == 1;
+}
+
+std::vector<std::string> HostNames() {
+    std::vector<std::string> names;
+    const auto add = [&](const std::string& host) {
+        in6_addr six{};
+        if (!host.empty() && !IsAddress(host) && InetPtonW(AF_INET6, Utf8ToWide(host).c_str(), &six) != 1) names.push_back(host);
+    };
+    for (const Device& d : g_app.map.devices) {
+        add(d.host);
+        for (const std::string& a : d.aliases) add(a);
+    }
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    return names;
+}
+
+// Looks up the names that are new, so that a host known by name is one device with what is at its address.
+void LookUpNames() {
+    if (g_lookup || g_refresh) return;  // looked at again when that is done
+    std::vector<std::string> names = HostNames();
+    std::erase_if(names, [](const std::string& n) { return !g_lookedUp.insert(n).second; });
+    if (names.empty()) return;
+    auto r = std::make_unique<Refresh>();
+    r->names = std::move(names);
+    Refresh* const lookup = r.get();
+    lookup->thread = std::thread([lookup] {
+        Guarded("Looking up the names of hosts", [&] { lookup->Run(); });
+        lookup->done = true;
+        g_mailbox.Post();
+    });
+    g_lookup = std::move(r);
+}
+
+void FinishNames() {
+    if (!g_lookup || !g_lookup->done) return;
+    if (g_lookup->thread.joinable()) g_lookup->thread.join();
+    for (auto& [name, addresses] : g_lookup->results.found) g_found[name] = std::move(addresses);
+    g_lookup.reset();
+    const Map before = g_app.map;
+    Unite(g_app.map, ChooseAddresses(g_app.map, {}, HostNames(), g_found));
+    SyncLookup(g_app.map, LookupHosts(plugin::Setting(kHostLookupKey)));
+    if (g_app.map == before) return LookUpNames();
+    Place(g_app.map, Arrange::Missing);
+    Changed();
 }
 
 bool SetClipboardText(const std::wstring& text) {
@@ -395,21 +445,24 @@ void Finish() {
         SetStatus("Stopped. The map is as it was.");
         return;
     }
+    g_found = results.found;
+    const std::map<std::string, std::string> addresses = ChooseAddresses(g_app.map, results.reports, results.names, results.found);
     std::vector<Applied> applied;
     for (const Report& r : results.reports) {
+        for (const std::string& why : r.unsaid) LogError("Reading the VLANs of " + r.source.substr(r.source.find(':') + 1) + " for the network map", why);
         // One taken away while it was being asked.
         if (r.self && (!g_app.map.Find(r.self) || !g_app.map.Find(r.self)->snmp)) continue;
         if (!r.self && std::none_of(g_app.controllers.begin(), g_app.controllers.end(),
                                     [&](const Controller& c) { return "controller:" + c.name == r.source; }))
             continue;
-        applied.push_back({&r, Apply(g_app.map, r, results.addresses, g_app.showClients)});
+        applied.push_back({&r, Apply(g_app.map, r, addresses, g_app.showClients)});
     }
     FollowUplinks(g_app.map, applied);
     for (const Report& r : results.reports)
         if (const Device* d = g_app.map.Find(r.self); d && d->snmp) ApplyPorts(g_app.map, r);
     for (const Report& r : results.reports)
         if (!r.note.empty() && StillLoose(g_app.map, r)) results.problems.push_back({r.source.substr(r.source.find(':') + 1), r.note});
-    Unite(g_app.map, results.addresses);
+    Unite(g_app.map, addresses);
     SyncLookup(g_app.map, LookupHosts(plugin::Setting("hostLookup")));
     if (!results.reports.empty()) {
         g_app.refreshed = static_cast<double>(std::time(nullptr));
@@ -494,6 +547,7 @@ void SetStatus(const std::string& text) {
 void Changed() {
     g_unsaved = true;
     if (g_mailbox.hwnd()) SetTimer(g_mailbox.hwnd(), kSaveTimer, kSaveMs, OnSaveTimer);
+    if (!g_running.empty()) LookUpNames();
     MapView::RedrawAll();
 }
 
@@ -515,12 +569,10 @@ void StartRefresh(const std::string& onlyController) {
     std::vector<Problem> problems;
     const bool all = onlyController.empty();
     for (const Device& d : g_app.map.devices) {
-        if (!d.host.empty() && !IsAddress(d.host)) r->names.push_back(d.host);
-        std::copy_if(d.aliases.begin(), d.aliases.end(), std::back_inserter(r->names), [](const std::string& a) { return !IsAddress(a); });
         if (all && d.snmp && !d.host.empty()) r->hosts.push_back({d.id, d.Name(), d.host});
     }
-    std::sort(r->names.begin(), r->names.end());
-    r->names.erase(std::unique(r->names.begin(), r->names.end()), r->names.end());
+    r->names = HostNames();
+    g_lookedUp = {r->names.begin(), r->names.end()};
     if (!r->hosts.empty()) {
         const SnmpSettings s = g_app.snmp;  // a copy, as the controllers below: a password box runs messages, and the settings can be read again
         r->port = s.port;
@@ -676,7 +728,8 @@ void CopyAddress(int id) {
         const HCURSOR before = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
         WSADATA data{};
         const bool sockets = WSAStartup(MAKEWORD(2, 2), &data) == 0;
-        address = LookUpAddress(address, 20, false);
+        const std::vector<std::string> found = LookUpAddresses(address, 20, false);
+        address = found.empty() ? "" : found.front();
         if (sockets) WSACleanup();
         SetCursor(before);
         if (address.empty()) return SetStatus("No IP address was found for " + d->host + ", so nothing was copied.");
@@ -734,7 +787,10 @@ namespace {
 
 int LoadPlugin(const TnHostApi* host, char* error, size_t errorSize) {
     plugin::Host() = host;
-    if (!g_mailbox.Open(L"TermiNousNetmapPlugin", [](WPARAM, LPARAM) { Finish(); })) {
+    if (!g_mailbox.Open(L"TermiNousNetmapPlugin", [](WPARAM, LPARAM) {
+            FinishNames();
+            Finish();
+        })) {
         plugin::CopyOut("Its window couldn't be made.", error, errorSize);
         plugin::Host() = nullptr;
         return 0;
@@ -746,6 +802,9 @@ int LoadPlugin(const TnHostApi* host, char* error, size_t errorSize) {
 void Unload() {
     SaveNow();
     g_refresh.reset();  // stops it and waits for it
+    g_lookup.reset();
+    g_lookedUp.clear();
+    g_found.clear();
     const std::vector<Running*> open(g_running.begin(), g_running.end());
     g_running.clear();
     for (Running* r : open) delete r;
@@ -830,7 +889,12 @@ int OpenSession(const char* profileId, const char*, int, int, const TnSessionIo*
         SaveNow();
         delete closing;
     };
+    if (g_running.empty()) {
+        g_lookedUp.clear();
+        g_found.clear();
+    }
     g_running.insert(r.release());
+    LookUpNames();
     return 1;
 }
 
@@ -846,6 +910,7 @@ void ShowSettings(void* owner) { EditControllers(owner ? static_cast<HWND>(owner
 void SettingsChanged() {
     if (g_unsaved) ReadLookupList();  // what was changed on the map a moment ago is newer than the file
     else Load(true);
+    if (!g_running.empty()) LookUpNames();
     MapView::RedrawAll();
 }
 

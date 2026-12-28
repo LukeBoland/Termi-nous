@@ -22,7 +22,7 @@ None has a shortcut at first. Give them one in `keybindings` in `settings.json`,
 - **What the sources report:** devices and clients of a controller, and the neighbours of a device asked with SNMP. They are on the map only, and aren't added to the lookup list until you open one in a plugin. Clients can be left out.
 - **Devices you add by hand**, with or without an address.
 
-**One IP address is one device.** That is so for hosts of the lookup list, devices that are reported and those added by hand alike. When two turn out to be at the same address, they become one, with what you set for either, the connections of both and all their ports. A host known by its name is compared by the address that name has, which *Refresh* looks up. Maps saved by version 0.1.23 or before are brought together when they are opened. If the address of a device that is gone is given to a new one, the map takes the new one for it, unless the same source says that the old one is at another address now.
+**One IP address is one device.** That is so for hosts of the lookup list, devices that are reported and those added by hand alike. When two turn out to be at the same address, they become one, with what you set for either, the connections of both and all their ports. A host known by its name is compared by the address that name has. It is looked up when the map is opened, when such a host is added, and by *Refresh*. If the name has several addresses, the one that is on the map counts. If a name of the local network isn't found (`nas`, or `nas.local`, `.lan`, `.home`, `.internal` and `.home.arpa`), *Refresh* takes the only device that a controller or switch says is called so. Maps saved by version 0.1.23 or before are brought together when they are opened. If the address of a device that is gone is given to a new one, the map takes the new one for it, unless the same source says that the old one is at another address now.
 
 ## What a line says
 
@@ -81,7 +81,7 @@ Versions 2c and 3. Version 1 isn't supported. Version 3 has user names, with the
 
 One sign-in is used for all the devices asked, on one UDP port (161 unless changed). Version 2c sends its community unprotected.
 
-What is read: the system group (name, description, services), the interfaces' names, types, speeds and MAC addresses, what their Ethernet runs over (from the MAU-MIB or LLDP's 802.3 part), the ARP table, the bridge and VLAN forwarding tables, the VLANs of each port, and the LLDP and CDP neighbours. Neighbours become connections with the port's name, and the neighbour's own port if it says so by name. Copper or fibre is known only where the device names the exact kind, such as 1000BASE-T or 10GBASE-SR. A MAC address that is the only one on a port of a switch becomes a connection too; ports with several lead to another switch, and are left out. A port's VLANs are read from the Q-BRIDGE-MIB: one that sends any VLAN on with its tag is a trunk, and another is in the VLAN of what it gets without a tag. If a switch doesn't give those lists, the VLAN stays not known. Only the VLANs in the standard tables are seen, so some Cisco switches list fewer computers than they have.
+What is read: the system group (name, description, services), the interfaces' names, types, speeds and MAC addresses, what their Ethernet runs over (from the MAU-MIB or LLDP's 802.3 part), the ARP table, the bridge and VLAN forwarding tables, the VLANs of each port, and the LLDP and CDP neighbours. Neighbours become connections with the port's name, and the neighbour's own port if it says so by name. Copper or fibre is known only where the device names the exact kind, such as 1000BASE-T or 10GBASE-SR. A MAC address that is the only one on a port of a switch becomes a connection too; ports with several lead to another switch, and are left out. A port's VLANs are read from the Q-BRIDGE-MIB: one that sends any VLAN on with its tag is a trunk, and another is in the VLAN of what it gets without a tag. TP-Link switches are asked for TP-Link's own VLAN tables (TPLINK-DOT1Q-VLAN-MIB) first, as they may not have the standard ones. If a switch gives neither, the VLAN stays not known. Only the VLANs in the standard tables are seen, so some Cisco switches list fewer computers than they have.
 
 ### UniFi
 
@@ -93,7 +93,7 @@ It gives the devices, what each is connected to, and the clients. It doesn't say
 
 The Omada Open API of TP-Link's controllers, from version 5.13, with an application's client ID and secret, or from 6.4 with an API key.
 
-It gives the devices and the clients with their switch port or access point, and the VLAN of wired clients where the controller has it (TP-Link documents it from 5.15.24). What a switch or access point is itself connected to is asked for in turn, until it is known:
+It gives the devices and the clients with their switch port or access point. What a switch or access point is itself connected to is asked for in turn, until it is known:
 
 1. The list of devices. TP-Link documents it there from version 5.15.24, but a real 5.15 controller didn't give it.
 2. `devices/uplink-info`, for all of them at once, from 6.0.
@@ -101,6 +101,14 @@ It gives the devices and the clients with their switch port or access point, and
 4. For each switch still without one, `stat/switches/<mac>` (from 6.0), and then `switches/<mac>/lldp-neighbors` (from 6.1). These also give the ports.
 
 When devices are left without a connection and one of these failed, *Refresh* says so with the reason, and it is in the error log. Connect those by hand, or ask the switches with SNMP. Between devices, the speed is given, but only for access points asked one at a time whether it is copper.
+
+The VLAN of a wired client is in the list of clients on some controllers (TP-Link documents it from 5.15.24). What that doesn't say is worked out from the site's settings, so the API key has to be allowed to read them:
+
+- **The networks** (`lan-networks`) give the VLAN of a client whose network is named.
+- **The ports** (`switches/ports/overview` from 6.0, and before that `switches/<mac>` with `lan-profiles`) give the VLAN of the other connections, between switches and access points too. A port that carries several is a trunk.
+- **The Wi-Fi networks** (`wireless-network/wlans`) give that of a wireless client. A Wi-Fi without a VLAN of its own is in that of its access point's port.
+
+If one of these can't be read and a VLAN is missing, the reason is in the error log.
 
 ### Certificates
 
