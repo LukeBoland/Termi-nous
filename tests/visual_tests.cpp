@@ -694,6 +694,7 @@ struct ConPtyPane {
     RectF bounds{0, 0, 900, 600};
     CellMetrics cell = CellFor(kBaseFont);
     RectF content;
+    bool failed = false;
 
     explicit ConPtyPane(const std::string& commandLine) : pane(1, Prof(commandLine), 80, 24, 2000, std::vector<Trigger>{}, "") {
         content = FitPane(pane, bounds, 4.0f, cell);
@@ -706,20 +707,24 @@ struct ConPtyPane {
         p.commandLine = commandLine;
         return p;
     }
-    // Output until it has been quiet for a while (the pseudoconsole repaints a little after a resize), or `done`.
-    void Settle(const std::function<bool()>& done = nullptr, int quietMs = 300) {
+    // What is drawn must be right, as `problem` says by returning nothing, once the output has been quiet for a while (the
+    // pseudoconsole repaints a little after a resize). A busy computer takes its time, and pauses in the middle, so what
+    // isn't right yet is waited for, but not long again once something stayed wrong.
+    void Check(const std::string& where, const std::function<std::string()>& problem, int quietMs = 300, int seconds = 30) {
         auto quietSince = std::chrono::steady_clock::now();
-        const auto deadline = quietSince + std::chrono::seconds(10);
+        const auto deadline = quietSince + std::chrono::seconds(failed ? 2 : seconds);
         while (std::chrono::steady_clock::now() < deadline) {
             if (pane.DrainOutput(true)) quietSince = std::chrono::steady_clock::now();
-            else if ((!done || done()) && std::chrono::steady_clock::now() - quietSince > std::chrono::milliseconds(quietMs)) break;
+            else if (std::chrono::steady_clock::now() - quietSince > std::chrono::milliseconds(quietMs) && problem().empty()) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
+        const std::string wrong = problem();
+        failed = failed || !wrong.empty();
+        CHECK_AT(wrong.empty(), At(where) + ": " + wrong);
     }
     void Zoom(int z) {
         cell = CellFor(kBaseFont + z);
         content = FitPane(pane, bounds, 4.0f, cell);
-        Settle();
     }
     std::vector<ViewRow> View() const { return DrawnView(pane, content, cell.height); }
     std::string At(const std::string& where) const {
@@ -727,14 +732,14 @@ struct ConPtyPane {
         return where + " (" + std::to_string(t.cols()) + "x" + std::to_string(t.rows()) + ", cell " +
                std::to_string(static_cast<int>(cell.height)) + " high)";
     }
-    // The row the cursor is drawn on, or -1, with the checks every view must pass.
-    int CursorRow(const std::string& at) const {
+    // The row the cursor is drawn on. Otherwise -1, and what is wrong: this much must be right in every view.
+    int CursorRow(std::string& wrong) const {
         const auto view = View();
-        CHECK_AT(pane.scrollOffset() == 0, at);
-        CHECK_AT(static_cast<int>(view.size()) == pane.terminal().rows(), at + ": rows given but not drawn");
         const int row = DrawnRowOf(view, CursorLine(pane.terminal()));
-        CHECK_AT(row >= 0, at + ": the cursor isn't on a row drawn");
-        return row;
+        if (pane.scrollOffset() != 0) wrong = "it is scrolled back";
+        else if (static_cast<int>(view.size()) != pane.terminal().rows()) wrong = "rows given but not drawn";
+        else if (row < 0) wrong = "the cursor isn't on a row drawn";
+        return wrong.empty() ? row : -1;
     }
 };
 
@@ -743,24 +748,30 @@ static constexpr int kConPtyZooms[] = {2, 4, 8, 12, 16, 20, 24, 10, 0, -3, -6, 0
 // Command Prompt: its prompt, with what is being typed at it, stays drawn through the text sizes.
 static void TestConPtyPromptThroughTextSizes() {
     ConPtyPane c("cmd.exe /d /k prompt TNPROMPT$G");
-    auto check = [&](const std::string& where, const std::string& typed) {
-        const std::string at = c.At(where);
-        const int row = c.CursorRow(at);
-        if (row < 0) return;
-        const std::string line = Text(c.pane.terminal(), c.View()[static_cast<size_t>(row)].line);
-        CHECK_AT(line == "TNPROMPT>" + typed, at + ": the cursor's row is \"" + line + "\"");
-        CHECK_AT(c.pane.terminal().cursorX() == 9 + static_cast<int>(typed.size()), at);
+    auto check = [&](const std::string& where, const std::string& typed, const std::string& above = "") {
+        c.Check(where, [&] {
+            std::string wrong;
+            const int row = c.CursorRow(wrong);
+            if (row < 0) return wrong;
+            const Terminal& t = c.pane.terminal();
+            const auto view = c.View();
+            const std::string line = Text(t, view[static_cast<size_t>(row)].line);
+            if (line != "TNPROMPT>" + typed) return "the cursor's row is \"" + line + "\"";
+            if (t.cursorX() != 9 + static_cast<int>(typed.size())) return "the cursor is in column " + std::to_string(t.cursorX());
+            if (!above.empty() && std::none_of(view.begin(), view.end(), [&](const ViewRow& r) { return Text(t, r.line) == above; }))
+                return "\"" + above + "\" isn't there";
+            return std::string();
+        });
     };
-    c.Settle();
+    check("Command Prompt started", "");
     c.pane.SendInput("for /l %i in (1,1,150) do @echo line %i\r");
-    c.Settle();
-    check("after a screen and a half of output", "");
+    check("after a screen and a half of output", "", "line 150");
     for (int z : kConPtyZooms) {
         c.Zoom(z);
         check("Command Prompt, zoomed to " + std::to_string(z), "");
     }
     c.pane.SendInput("echo typed");
-    c.Settle();
+    check("Command Prompt, half-typed", "echo typed");
     for (int z : {6, 24, 0}) {
         c.Zoom(z);
         check("Command Prompt, half-typed, zoomed to " + std::to_string(z), "echo typed");
@@ -773,39 +784,35 @@ static void TestConPtyAgentThroughTextSizes() {
     ConPtyPane c("powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File \"" TN_SOURCE_DIR "/tests/fake_agent.ps1\"");
     const Color magenta = RgbColor(255, 0, 255), cyan = RgbColor(0, 255, 255);
     auto background = [&](int64_t line) { return c.pane.terminal().GetLine(line).cells.at(0).bg; };
-    auto boxDrawn = [&] {
-        const Terminal& t = c.pane.terminal();
-        return t.cursorX() > 0 && background(CursorLine(t)) == magenta;
+    auto check = [&](const std::string& where, const std::string& typed, int quietMs = 300, int seconds = 30) {
+        c.Check(where, [&] {
+            std::string wrong;
+            const int row = c.CursorRow(wrong);
+            if (row < 0) return wrong;
+            const Terminal& t = c.pane.terminal();
+            const auto view = c.View();
+            const int64_t line = view[static_cast<size_t>(row)].line;
+            if (background(line) != magenta) return std::string("the cursor isn't on the box's line");
+            std::string want = " > " + typed;  // as the line's text is read: without the spaces at its end
+            while (!want.empty() && want.back() == ' ') want.pop_back();
+            if (Text(t, line) != want) return "the box's line is \"" + Text(t, line) + "\"";
+            if (t.cursorX() == 0) return std::string("the cursor is at the start of the box's line");
+            if (t.rows() >= 2 && (row < 1 || background(view[static_cast<size_t>(row - 1)].line) != cyan)) return std::string("no top border");
+            if (t.rows() >= 3 && (row + 1 >= static_cast<int>(view.size()) || background(view[static_cast<size_t>(row + 1)].line) != cyan))
+                return std::string("no bottom border");
+            // Nothing of an earlier box left on the screen: the pseudoconsole re-wraps one, on the next resize, into bars
+            // across the screen (its full-width rows are marked wrapped), as an agent that cleared only below its box saw.
+            int coloured = 0;
+            for (const ViewRow& r : view)
+                for (const Cell& cell : t.GetLine(r.line).cells)
+                    if (cell.bg == magenta || cell.bg == cyan) { ++coloured; break; }
+            return coloured == std::min(3, t.rows()) ? std::string() : std::to_string(coloured) + " rows with the box's colours";
+        }, quietMs, seconds);
     };
-    auto check = [&](const std::string& where, const std::string& typed) {
-        const std::string at = c.At(where);
-        const int row = c.CursorRow(at);
-        if (row < 0) return;
-        const Terminal& t = c.pane.terminal();
-        const auto view = c.View();
-        const int64_t line = view[static_cast<size_t>(row)].line;
-        CHECK_AT(background(line) == magenta, at + ": the cursor isn't on the box's line");
-        std::string want = " > " + typed;  // as the line's text is read: without the spaces at its end
-        while (!want.empty() && want.back() == ' ') want.pop_back();
-        CHECK_AT(Text(t, line) == want, at + ": the box's line is \"" + Text(t, line) + "\"");
-        if (t.rows() >= 2) CHECK_AT(row >= 1 && background(view[static_cast<size_t>(row - 1)].line) == cyan, at + ": no top border");
-        if (t.rows() >= 3)
-            CHECK_AT(row + 1 < static_cast<int>(view.size()) && background(view[static_cast<size_t>(row + 1)].line) == cyan,
-                     at + ": no bottom border");
-        // Nothing of an earlier box left on the screen: the pseudoconsole re-wraps one, on the next resize, into bars
-        // across the screen (its full-width rows are marked wrapped), as an agent that cleared only below its box saw.
-        int coloured = 0;
-        for (const ViewRow& r : view)
-            for (const Cell& cell : t.GetLine(r.line).cells)
-                if (cell.bg == magenta || cell.bg == cyan) { ++coloured; break; }
-        CHECK_AT(coloured == std::min(3, t.rows()), at + ": " + std::to_string(coloured) + " rows with the box's colours");
-    };
-    c.Settle(boxDrawn, 500);
-    CHECK_AT(boxDrawn(), "the stand-in agent didn't draw its box (is PowerShell there?)");
-    if (!boxDrawn()) return;
-    check("the stand-in agent started", "");
+    check("the stand-in agent started (is PowerShell there?)", "", 500, 120);  // it compiles a little first
+    if (c.failed) return;
     c.pane.SendInput("hello");
-    c.Settle();
+    check("the stand-in agent, typed at", "hello");
     for (int z : kConPtyZooms) {
         c.Zoom(z);
         check("the stand-in agent, zoomed to " + std::to_string(z), "hello");
