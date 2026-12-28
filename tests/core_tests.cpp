@@ -24,6 +24,9 @@
 #include "ErrorLog.h"
 #include "../src/Config.h"
 #include "../src/MoreSettings.h"
+#ifdef _WIN32
+#include "../src/AgentBox.h"
+#endif
 #include "../src/Json.h"
 #include "../src/Session.h"
 #include "../plugins/ssh/Sftp.h"
@@ -101,6 +104,7 @@
 #include <wincred.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
+#include <crtdbg.h>
 #pragma comment(lib, "ws2_32.lib")
 #endif
 
@@ -8710,6 +8714,7 @@ void TestAgentRequests() {
     CHECK(r.token == "t" && r.keepGoing && r.ops.size() == 2 && r.ops[0].name == "read" && r.ops[0].args["pane"].asInt() == 3);
     CHECK(r.ops[0].args["max_lines"].isNumber() && r.ops[0].args["max_lines"].asInt() == 50);  // text from a command line
     CHECK(r.ops[1].args["pane"].asInt() == 4 && r.ops[1].args["enter"].asBool());
+    CHECK(Json(9e15).asInt() == 2147483647 && Json(-1e300).asInt() == -2147483647 - 1 && Json(2147483647.0).asInt() == 2147483647 && Json(-3.9).asInt() == -3);
     CHECK(ParseRequest(R"({"ops":[{"op":"keys","pane":1,"keys":"ctrl+c  enter"}]})", r, error) && r.ops[0].args["keys"].size() == 2);
     for (const char* bad : {
              "", "{}", "[]", "nul", R"({"ops":[]})", R"({"ops":{}})", R"({"ops":[3]})", R"({"ops":[{}]})", R"({"ops":[{"op":3}]})",
@@ -8806,6 +8811,86 @@ void TestAgentPairing() {
     // Without random numbers there is no code.
     random.works = false;
     CHECK(b.Ask("G", Access::kLongestMs, code, error, message).empty() && error == "failed");
+}
+
+// Every code but the right one is turned away: each letter wrong in its place, two swapped, cut short, too long, a megabyte,
+// with odd bytes; the last code, another request's, and one from another program that asks at the same time.
+void TestAgentWrongCodes() {
+    using namespace agent;
+    unsigned char next = 0;
+    Access a([&](void* data, size_t size) {
+        for (size_t i = 0; i < size; ++i) static_cast<unsigned char*>(data)[i] = static_cast<unsigned char>(next + i * 5);
+        next += 3;
+        return true;
+    });
+    std::string code, error, message;
+    bool ended = false;
+    uint64_t now = 0;
+    const std::string letters = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    std::string request = a.Ask("A", now, code, error, message);
+    const std::string first = code, firstRequest = request;
+    // Each wrong one against a code that is being shown, which is then used, so that it was the code that was wrong.
+    const auto refused = [&](const std::function<std::string(const std::string&)>& change) {
+        const std::string wrong = change(code);
+        const bool out = a.Enter(request, wrong, now, ended, error, message).empty() && error == "wrong_code" && !ended && a.Agents(now).empty() &&
+                         message.find(code) == std::string::npos;
+        const std::string token = a.Enter(request, code, now, ended, error, message);
+        const bool good = !token.empty() && ended;
+        a.RemoveAll();
+        request = a.Ask("A", now, code, error, message);
+        return out && good && !request.empty();
+    };
+    for (size_t at = 0; at < 9; ++at) {
+        if (at == 4) continue;
+        for (char c : letters + std::string("01IO \0\xFF", 7))
+            CHECK(refused([&](std::string s) {
+                s[at] = s[at] == c ? '!' : c;
+                return s;
+            }));
+        CHECK(refused([&](const std::string& s) { return s.substr(0, at); }));
+        CHECK(refused([&](std::string s) { return s.insert(at, 1, 'A'); }));
+        CHECK(refused([&](std::string s) { return s.insert(at, 1, '\0'); }));
+    }
+    CHECK(refused([](std::string s) {
+        std::swap(s[0], s[1]);
+        return s;
+    }));
+    CHECK(refused([](const std::string& s) { return s + s; }));
+    CHECK(refused([](const std::string& s) { return s + std::string(1, '\0'); }));
+    CHECK(refused([](const std::string& s) { return s + std::string(1 << 20, 'A'); }));
+    CHECK(refused([](const std::string&) { return std::string(1 << 20, '-'); }));
+    CHECK(refused([](const std::string&) { return std::string("\xEF\xBC\xA1\xEF\xBC\xA2", 6); }));  // letters that look the same
+    CHECK(refused([&](const std::string&) { return first; }));                                     // the last one
+    CHECK(refused([&](const std::string&) { return request; }));
+    // The right code for another request: not even a try.
+    for (const std::string& other : {std::string(), firstRequest, request + "0", request.substr(1), std::string(1 << 20, '0')}) {
+        CHECK(a.Enter(other, code, now, ended, error, message).empty() && error == "code_expired" && !ended);
+    }
+    // No code is shown: nothing is right, an empty one least of all.
+    a.RemoveAll();
+    for (const std::string& none : {std::string(), std::string("-"), code}) CHECK(a.Enter("", none, now, ended, error, message).empty() && a.Enter(request, none, now, ended, error, message).empty());
+    CHECK(a.Agents(now).empty() && !a.Find("", now));
+
+    // Many at once: three tries between them all, and one token at most.
+    for (int round = 0; round < 50; ++round) {
+        now += Access::kPauseMs;
+        request = a.Ask("A", now, code, error, message);
+        CHECK(!request.empty());
+        std::atomic<int> tokens{0}, tries{0};
+        std::vector<std::thread> threads;
+        for (int i = 0; i < 6; ++i)
+            threads.emplace_back([&, i] {
+                std::string why, what;
+                bool over = false;
+                if (!a.Enter(request, i < 3 && round % 2 == 0 ? code : "WRONG-ONE", now, over, why, what).empty()) ++tokens;
+                else if (why == "wrong_code" || over) ++tries;
+                (void)a.Agents(now);
+                (void)a.Find("tnat_", now);
+            });
+        for (std::thread& t : threads) t.join();
+        CHECK(tokens == static_cast<int>(a.Agents(now).size()) && tokens <= 1 && tries <= Access::kTries && (round % 2 == 0 || tokens == 0));
+        a.RemoveAll();
+    }
 }
 
 void TestAgentPermissions() {
@@ -9097,6 +9182,228 @@ void TestAgentPipe() {
     cut.join();
     CHECK(GetTickCount64() - start < 3000 && gone == 2);
     CHECK(!PipeCall(name, L"", "hello", answer, error) && error == "off");
+}
+
+// The pipe's two ends against one that doesn't keep to the rules: lengths that don't fit, pieces, hanging up at any point.
+// Built with AddressSanitizer, a byte written past a buffer stops the program; and no handle may be left.
+void TestAgentPipeAbuse() {
+    using namespace agent;
+    const std::wstring name = L"\\\\.\\pipe\\Termi-nous-agent-abuse-" + std::to_wstring(GetCurrentProcessId());
+    std::string answer, error;
+    const auto frame = [](uint32_t size, const std::string& body) { return std::string(reinterpret_cast<const char*>(&size), 4) + body; };
+    const auto open = [&] {
+        HANDLE pipe = INVALID_HANDLE_VALUE;
+        for (int i = 0; i < 200 && pipe == INVALID_HANDLE_VALUE; ++i) {
+            pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+            if (pipe == INVALID_HANDLE_VALUE) Sleep(10);
+        }
+        return pipe;
+    };
+    DWORD before = 0;
+    for (int round = 0; round < 12; ++round) {
+        std::atomic<int> wrong{0};
+        PipeServer server([&](const std::string& request, const std::function<bool()>&) {
+            if (request != "good" && request != std::string(1000, 'p') && !request.empty()) ++wrong;
+            return request;
+        });
+        CHECK(server.Start(name, error));
+        const auto send = [&](const std::string& bytes, size_t piece) {
+            HANDLE pipe = open();
+            CHECK(pipe != INVALID_HANDLE_VALUE);
+            for (size_t at = 0; at < bytes.size(); at += piece) {
+                DWORD written = 0;
+                if (!WriteFile(pipe, bytes.data() + at, static_cast<DWORD>(std::min(piece, bytes.size() - at)), &written, nullptr)) break;
+            }
+            CloseHandle(pipe);
+        };
+        for (uint32_t size : {static_cast<uint32_t>(kMaxRequest), static_cast<uint32_t>(kMaxRequest) + 1, 0x7FFFFFFFu, 0x80000000u, 0xFFFFFFFCu, 0xFFFFFFFFu})
+            for (size_t body : {size_t{0}, size_t{1}, size_t{70000}}) send(frame(size, std::string(body, 'x')), 1 << 20);  // more, or less, than is there
+        for (size_t cut = 0; cut < 8; ++cut) send(frame(4, "good").substr(0, cut), 1);
+        send(frame(4, "good") + std::string(100000, 'x'), 1 << 20);  // and more after it
+        send(frame(1000, std::string(1000, 'p')), 1);                // a byte at a time
+        CHECK(PipeCall(name, L"", "good", answer, error) && answer == "good" && wrong == 0);
+        CHECK(PipeCall(name, L"", "", answer, error) && answer.empty());
+        // Stopped with a request half sent, and one whose answer isn't read.
+        HANDLE half = open(), unread = open();
+        DWORD written = 0;
+        WriteFile(half, frame(4, "go").data(), 6, &written, nullptr);
+        WriteFile(unread, frame(4, "good").data(), 8, &written, nullptr);
+        const ULONGLONG start = GetTickCount64();
+        server.Stop();
+        server.Stop();  // twice is once
+        CHECK(GetTickCount64() - start < 3000);
+        CloseHandle(half);
+        CloseHandle(unread);
+        if (round == 1) before = HandlesOfThisProcess();
+    }
+    CHECK(HandlesOfThisProcess() <= before + 4);
+
+    // A program that answers wrongly: the client gives up, with why, and takes nothing it didn't get whole.
+    for (const std::string& reply : {std::string(), std::string("\x01"), frame(5, "good"), frame(0xFFFFFFFFu, "good"), frame(0x80000000u, ""),
+                                     frame(static_cast<uint32_t>(kMaxAnswer) + 64 * 1024 + 1, std::string(1000, 'x')), frame(4, "good")}) {
+        HANDLE pipe = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT, 1, 65536, 65536, 0, nullptr);
+        CHECK(pipe != INVALID_HANDLE_VALUE);
+        std::thread liar([&] {
+            ConnectNamedPipe(pipe, nullptr);
+            char got[64];
+            DWORD n = 0, all = 0;
+            while (all < 9 && ReadFile(pipe, got, sizeof(got), &n, nullptr) && n > 0) all += n;
+            if (!reply.empty()) WriteFile(pipe, reply.data(), static_cast<DWORD>(reply.size()), &n, nullptr);
+            if (reply == frame(4, "good")) FlushFileBuffers(pipe);
+            else Sleep(20);
+            CloseHandle(pipe);
+        });
+        error.clear();
+        const bool taken = PipeCall(name, L"", "hello", answer, error);
+        liar.join();
+        CHECK(taken == (reply == frame(4, "good")) && (taken ? answer == "good" : !error.empty()));
+    }
+}
+
+// termi-nous-agent.exe, given what no one should give it: it says what is wrong, and nothing is sent.
+void TestAgentCommand() {
+    namespace fs = std::filesystem;
+    std::wstring self(32768, L'\0');
+    self.resize(GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size())));
+    const fs::path program = fs::path(self).parent_path() / L"termi-nous-agent.exe";
+    if (!fs::exists(program)) {
+        std::printf("termi-nous-agent.exe isn't built: not tested\n");
+        return;
+    }
+    const fs::path folder = fs::temp_directory_path() / ("tn-agent-command-" + std::to_string(GetCurrentProcessId()));
+    fs::create_directories(folder);
+    const auto run = [&](const std::wstring& words, const std::string& input, std::string& output) {
+        std::ofstream(folder / "in", std::ios::binary) << input;
+        SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = CreateFileW((folder / "in").c_str(), GENERIC_READ, FILE_SHARE_READ, &inherit, OPEN_EXISTING, 0, nullptr);
+        si.hStdOutput = CreateFileW((folder / "out").c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS, 0, nullptr);
+        si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        PROCESS_INFORMATION pi{};
+        std::wstring line = L"\"" + program.wstring() + L"\" " + words;
+        DWORD code = 999;
+        if (CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            if (WaitForSingleObject(pi.hProcess, 60000) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &code);
+            else TerminateProcess(pi.hProcess, 998);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+        CloseHandle(si.hStdInput);
+        CloseHandle(si.hStdOutput);
+        std::ifstream in(folder / "out", std::ios::binary);
+        output.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        return code;
+    };
+    std::string out;
+    const auto refused = [&](const std::wstring& words, const std::string& input) {
+        const DWORD code = run(words, input, out);
+        const bool good = code == 2 && ParsedJson(out)["error"].isString();
+        if (!good) std::printf("  termi-nous-agent %ls: %lu, %s\n", words.substr(0, 60).c_str(), code, out.substr(0, 200).c_str());
+        return good;
+    };
+    for (const std::string& input : {std::string(), std::string("nul"), std::string("3"), std::string(1, '\0'), std::string("\xFF\xFE{\0", 4), std::string(100000, '['),
+                                     std::string((1 << 20) + 70000, 'a'), "{\"ops\":\"" + std::string(2 << 20, 'a') + "\"}"})
+        CHECK(refused(L"-", input));
+    CHECK(refused(L"- more", "[]"));
+    for (const std::wstring& words : {std::wstring(L"read pane"), std::wstring(L"read =3"), std::wstring(L"read \"\""), L"type " + std::wstring(32000, L'a')}) CHECK(refused(words, ""));
+    // As far as the pipe: the Termi-nous next to it isn't running, and another isn't taken for it.
+    for (const std::wstring& words : {std::wstring(L"\"\""), L"type text=" + std::wstring(32000, L'\x754C'), std::wstring(L"set value={ set=[ x="), std::wstring(L"type text=\xD800")})
+        CHECK(refused(words, ""));
+    for (const size_t length : {size_t{1}, size_t{254}, size_t{255}, size_t{256}, size_t{257}, size_t{30000}}) {
+        SetEnvironmentVariableW(L"TERMINOUS_AGENT_TOKEN", std::wstring(length, L't').c_str());
+        CHECK(refused(L"list", ""));
+    }
+    SetEnvironmentVariableW(L"TERMINOUS_AGENT_TOKEN", nullptr);
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+}
+
+// The window that shows a code, and the one that asks: opened, clicked by a program, closed and destroyed over and over,
+// with nothing left behind. The clipboard isn't touched, as only a real click can copy the code.
+void TestAgentWindows() {
+    const HMONITOR monitor = MonitorFromPoint(POINT{}, MONITOR_DEFAULTTOPRIMARY);
+    const auto pump = [] {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+    };
+    const auto window = [] {
+        HWND found = nullptr;
+        for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, L"TermiNousAgentBox", nullptr)) != nullptr;) {
+            DWORD process = 0;
+            GetWindowThreadProcessId(h, &process);
+            if (process == GetCurrentProcessId()) found = h;
+        }
+        return found;
+    };
+    const auto label = [](HWND h) {
+        std::wstring s(4096, L'\0');
+        s.resize(static_cast<size_t>(GetWindowTextW(h, s.data(), static_cast<int>(s.size()))));
+        return s;
+    };
+    DWORD gdi = 0, user = 0, handles = 0;
+    int notShown = 0;
+    for (int round = 0; round < 24; ++round) {
+        std::vector<int> chosen;
+        AgentBox::Contents contents;
+        contents.title = L"Test";
+        contents.text = std::wstring(round % 4 == 3 ? 5000 : 20, L'w');
+        contents.buttons = {L"No", L"Yes", L"Always"};
+        const bool code = round % 2 == 0;
+        if (code) contents.code = "ABCD-EFGH";
+        else contents.detail = std::wstring(round % 4 == 1 ? 300000 : 0, L'\n') + L"x";
+        contents.lifeMs = round % 6 == 5 ? 10 : 60000;
+        {
+            AgentBox box(GetModuleHandleW(nullptr), monitor, contents, [&](int button) { chosen.push_back(button); });
+            if (!box.shown()) {  // where Windows can't keep it out of screenshots
+                CHECK(code && !box.problem().empty());
+                ++notShown;
+                continue;
+            }
+            pump();
+            const HWND hwnd = window();
+            CHECK(hwnd != nullptr);
+            const HWND yes = GetDlgItem(hwnd, 101), always = GetDlgItem(hwnd, 102), no = GetDlgItem(hwnd, 100);
+            for (HWND button : {yes, always}) {  // a program can't say yes, nor copy the code
+                SendMessageW(button, BM_CLICK, 0, 0);
+                for (WPARAM key : {VK_RETURN, VK_SPACE}) PostMessageW(button, WM_KEYDOWN, key, 0);
+                PostMessageW(button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(5, 5));
+                PostMessageW(button, WM_LBUTTONUP, 0, MAKELPARAM(5, 5));
+                PostMessageW(hwnd, WM_COMMAND, GetDlgCtrlID(button), reinterpret_cast<LPARAM>(button));
+            }
+            PostMessageW(no, WM_KEYDOWN, VK_TAB, 0);
+            pump();
+            CHECK((contents.lifeMs == 10 || chosen.empty()) && label(yes) == L"Yes" && label(always) == L"Always");
+            if (code)  // nor read it from the window
+                for (HWND h = nullptr; (h = FindWindowExW(hwnd, h, nullptr, nullptr)) != nullptr;) CHECK(label(h).find(L"ABCD") == std::wstring::npos);
+            if (contents.lifeMs == 10) {
+                Sleep(60);
+                pump();
+            } else if (round % 3 == 0) {
+                SendMessageW(no, BM_CLICK, 0, 0);
+            } else if (round % 3 == 1) {
+                SendMessageW(hwnd, WM_CLOSE, 0, 0);
+            }
+            const bool ended = contents.lifeMs == 10 || round % 3 != 2;
+            for (int again = 0; ended && again < 2; ++again) {
+                SendMessageW(hwnd, WM_CLOSE, 0, 0);
+                SendMessageW(no, BM_CLICK, 0, 0);
+            }
+            CHECK(chosen == (ended ? std::vector<int>{0} : std::vector<int>{}));  // once, however often it is said
+            if (!ended) PostMessageW(hwnd, WM_CLOSE, 0, 0);                       // on its way when the window goes
+        }
+        pump();
+        CHECK(!window() && chosen.size() <= 1);
+        if (round == 7) {
+            gdi = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
+            user = GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS);
+            handles = HandlesOfThisProcess();
+        }
+    }
+    CHECK(GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) <= gdi + 2 && GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS) <= user + 2);
+    CHECK(HandlesOfThisProcess() <= handles + 4);
+    if (notShown) std::printf("The window with the code couldn't be shown here: %d times not tested\n", notShown);
 }
 #endif
 
@@ -11459,12 +11766,30 @@ int main() {
     TestHelpButtons();
     TestAgentRequests();
     TestAgentPairing();
+    TestAgentWrongCodes();
     TestAgentPermissions();
     TestAgentReading();
     TestAgentServing();
     TestAgentGuide();
 #ifdef _WIN32
     TestAgentPipe();
+    TestAgentPipeAbuse();
+    TestAgentCommand();
+    TestAgentWindows();
+#if defined(_DEBUG) && !defined(__SANITIZE_ADDRESS__)
+    // Again, now that what is kept for good is made: the debug heap must be whole, and nothing more allocated afterwards.
+    const std::pair<const char*, void (*)()> again[] = {{"wrong codes", TestAgentWrongCodes}, {"pairing", TestAgentPairing}, {"serving", TestAgentServing},
+                                                        {"pipe", TestAgentPipe}, {"pipe abuse", TestAgentPipeAbuse}, {"windows", TestAgentWindows}};
+    for (const auto& [name, test] : again) {
+        _CrtMemState before{}, after{}, diff{};
+        _CrtMemCheckpoint(&before);
+        test();
+        _CrtMemCheckpoint(&after);
+        const bool leaked = _CrtMemDifference(&diff, &before, &after) && static_cast<intptr_t>(diff.lCounts[_NORMAL_BLOCK]) > 0;
+        if (leaked) std::printf("  %s: %zu blocks left\n", name, diff.lCounts[_NORMAL_BLOCK]);
+        CHECK(!leaked && _CrtCheckMemory());
+    }
+#endif
 #endif
     TestFileTransfer();
     TestFolds();

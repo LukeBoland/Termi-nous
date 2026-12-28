@@ -71,6 +71,7 @@
 #include "IconPack.h"
 #include "Images.h"
 #include "Json.h"
+#include "MoreSettings.h"
 #include "PaneDiff.h"
 #include "PaneGrid.h"
 #include "Paste.h"
@@ -859,7 +860,6 @@ inline std::string EverythingSeed() {
     return s;
 }
 
-// workspace.json and workspaces.json: saved layouts, each split put back as panes (with no program behind them here).
 // What comes through the pipe from an AI agent's side: any bytes, from one let in and one not; and a pane read with any
 // cursor. Nothing may be done for one that isn't let in, and nothing that must be asked about without a yes.
 inline void AgentRequest(const uint8_t* data, size_t size) {
@@ -906,9 +906,85 @@ inline void AgentRequest(const uint8_t* data, size_t size) {
         request.set("token", token);
         if (!tn::Json::Parse(Serve(request.Dump(-1), access, h), answer) || !answer["ok"].isBool()) std::abort();
     }
-    (void)access.Enter(text, text, 0, ended, error, message);
 }
 
+// What is typed as an agent's code, given as its request or used as its token: only the very same lets it in, with the
+// dash, spaces and small letters the one freedom, and only in the code. Three wrong ones, and the right one is no use.
+inline void AgentCode(const uint8_t* data, size_t size) {
+    using namespace tn::agent;
+    const std::string text = Str(data, size);
+    Access access([](void* p, size_t n) {
+        for (size_t i = 0; i < n; ++i) static_cast<uint8_t*>(p)[i] = static_cast<uint8_t>(i + 8);
+        return true;
+    });
+    std::string code, error, message, plain;
+    for (char c : text)
+        if (c != '-' && c != ' ') plain += c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c;
+    bool ended = false;
+    std::string request = access.Ask("a", 0, code, error, message);
+    if (code != "ABCD-EFGH" || request != "1011121314151617") std::abort();
+
+    // As the request, with the right code.
+    std::string token = access.Enter(text, code, 0, ended, error, message);
+    if (token.empty() != (text != request)) std::abort();
+    if (token.empty()) {
+        // As the code, until the tries run out.
+        const bool right = plain == "ABCDEFGH";
+        for (int i = 1; i <= Access::kTries && token.empty(); ++i) {
+            token = access.Enter(request, text, 0, ended, error, message);
+            if (token.empty() == right || ended != (right || i == Access::kTries)) std::abort();
+        }
+        if (!access.Enter(request, code, 0, ended, error, message).empty()) std::abort();
+        if (access.Agents(0).size() != (right ? 1u : 0u)) std::abort();
+        if (!right) {
+            request = access.Ask("a", Access::kPauseMs, code, error, message);
+            token = access.Enter(request, code, Access::kPauseMs, ended, error, message);
+        }
+    }
+    // As the token.
+    if (token.empty() || access.Find(text, Access::kPauseMs).has_value() != (text == token)) std::abort();
+    if (!access.Find(token, Access::kPauseMs)) std::abort();
+    // As the name to show: one short line.
+    access.RemoveAll();
+    if (!access.Ask(text, 2 * Access::kPauseMs, code, error, message).empty()) {
+        const std::string name = access.Enter("", "", 2 * Access::kPauseMs, ended, error, message);
+        if (!name.empty() || !access.Ask("b", 2 * Access::kPauseMs, code, error, message).empty()) std::abort();
+        if (message.size() > 800 || message.find('\0') != std::string::npos) std::abort();
+    }
+}
+
+// The More Settings page: anything typed for any setting, and any settings.json. What is taken must be of the setting's
+// kind and in its range.
+inline void MoreSettingsPage(const uint8_t* data, size_t size) {
+    using Kind = tn::MoreSetting::Kind;
+    const std::string text = Str(data, size);
+    static const std::vector<tn::MoreSetting> all = tn::MoreSettings(tn::Json::MakeObject(), tn::Settings{});
+    const auto check = [](const tn::MoreSetting& s, const std::string& typed) {
+        tn::Json value;
+        std::string error;
+        (void)tn::MoreSettingSummary(s, typed);
+        if (!tn::ParseMoreSetting(s, typed, value, error)) {
+            if (error.empty()) std::abort();
+            return;
+        }
+        const bool number = s.kind == Kind::Number || s.kind == Kind::WholeNumber;
+        if (number && !(value.asNumber(-1) >= s.least && value.asNumber(-1) <= s.most)) std::abort();
+        if ((s.kind == Kind::List && !value.isArray()) || (s.kind == Kind::Object && !value.isObject())) std::abort();
+    };
+    // One of each kind: the others of a kind differ only in their limits.
+    static const std::vector<const tn::MoreSetting*> kinds = [] {
+        std::vector<const tn::MoreSetting*> out;
+        for (const tn::MoreSetting& s : all)
+            if (std::none_of(out.begin(), out.end(), [&](const tn::MoreSetting* o) { return o->kind == s.kind; })) out.push_back(&s);
+        return out;
+    }();
+    for (const tn::MoreSetting* s : kinds) check(*s, text);
+    tn::Json root;
+    if (!tn::Json::Parse(text, root)) return;
+    for (const tn::MoreSetting& s : tn::MoreSettings(root, tn::Settings{})) check(s, tn::MoreSettingText(s));
+}
+
+// workspace.json and workspaces.json: saved layouts, each split put back as panes (with no program behind them here).
 inline void Workspaces(const uint8_t* data, size_t size) {
     tn::Json book;
     if (!tn::Json::Parse(Str(data, size), book)) return;
@@ -1421,6 +1497,12 @@ inline const std::vector<Target>& Targets() {
          {R"({"token":"tnat_x","keep_going":true,"ops":[{"op":"list"},{"op":"read","pane":3,"since":"12.4.20.0","max_lines":5},{"op":"type","pane":"4","text":"ls\u202e\n","enter":true}]})",
           R"({"ops":[{"op":"wait","pane":1,"for":"prompt","timeout_ms":500},{"op":"keys","pane":1,"keys":["ctrl+c","enter"]},{"op":"set","key":"profiles","value":[{"password":"x","environment":{"A":"b"},"production":true}]}]})",
           R"({"ops":[{"op":"pair","name":"Claude"},{"op":"pair_code","request":"0707070707070707","code":"9999-9999"},{"op":"unpair"}]})"}},
+        {"agent-codes", AgentCode,
+         {"ABCD-EFGH", "abcdefgh", " a-b c-d e-f g-h ", "ABCD-EFGJ", "ABCD-EFGHH", std::string("ABCD-EFGH\0", 10), "1011121314151617",
+          "tnat_08090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324252627", "Claude \xE2\x80\xAE\x1b[31m\r\nCode"}},
+        {"more-settings", MoreSettingsPage,
+         {"12.5", "On", "[]", "{}", "1e999", "-0", R"([{"name": "x", "pattern": "("}])",
+          R"({"fontSize": 1e300, "scrollback": "many", "theme": 3, "profiles": {}, "triggers": null, "defaultProfile": "gone", "networkMap": {"a": [1]}, "other": 5, "": 1, "$note": "x"})"}},
         {"workspaces", Workspaces,
          {R"({"activeTab": 0, "monitor": "x", "tabs": [{"title": "a", "broadcast": true, "tree": {"type": "split", "axis": "vertical", "ratio": 0.3,
              "first": {"type": "pane", "profile": "p", "cwd": "C:\\"}, "second": {"type": "split", "axis": "horizontal", "ratio": 7,

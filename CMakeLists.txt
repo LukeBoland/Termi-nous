@@ -375,6 +375,12 @@ if(WIN32)
     # The assistant's HTTP, against a stand-in for a local model's server on loopback.
     target_sources(core_tests PRIVATE plugins/assistant/AiHttp.cpp)
     target_link_libraries(core_tests PRIVATE winhttp)
+    # The window that shows AI agents' codes, opened and closed over and over; and the command they run.
+    target_sources(core_tests PRIVATE src/AgentBox.cpp)
+    target_link_libraries(core_tests PRIVATE comctl32 user32 gdi32)
+endif()
+if(TARGET termi-nous-agent)
+    add_dependencies(core_tests termi-nous-agent)
 endif()
 terminous_warnings(core_tests)
 add_test(NAME core_tests COMMAND core_tests)

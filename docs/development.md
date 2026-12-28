@@ -37,7 +37,7 @@ Use `windows-x64-debug` for a debug build. The plugins are written to `plugins` 
 
 Three test programs look for buffer overruns, leaks, use after free and null pointers. All of them run with `ctest`:
 
-- `robustness_tests` covers every parser of outside input. That's 42 targets: the terminal and what is read back from it (copying, searching, folding, comparing), text that goes into a shell or a file's name, settings (restored from a git repository too), saved layouts and the other files and keys of JSON (AI agents' requests, connection books, icon packs, Windows Terminal's settings), `~/.ssh/config`, Sixel, telnet, FTP, SFTP and its downloads, VNC, TFTP, file transfers, AI streams, Markdown, password-manager output, Everything's replies, SNMP and network controllers' answers and more ([tests/fuzz_targets.h](../tests/fuzz_targets.h)). Each target gets:
+- `robustness_tests` covers every parser of outside input. That's 44 targets: the terminal and what is read back from it (copying, searching, folding, comparing), text that goes into a shell or a file's name, settings (restored from a git repository too), saved layouts and the other files and keys of JSON (AI agents' requests and the codes given for them, the *More Settings* page, connection books, icon packs, Windows Terminal's settings), `~/.ssh/config`, Sixel, telnet, FTP, SFTP and its downloads, VNC, TFTP, file transfers, AI streams, Markdown, password-manager output, Everything's replies, SNMP and network controllers' answers and more ([tests/fuzz_targets.h](../tests/fuzz_targets.h)). Each target gets:
   - no input;
   - every single byte;
   - every prefix of its sample inputs, and each byte set to 0x00 and 0xFF;
@@ -50,6 +50,7 @@ Three test programs look for buffer overruns, leaks, use after free and null poi
   - error buffers of 0 to 7 bytes, with guard bytes after them.
 
   It checks for crashes, writes past the buffer, a missing NUL, heap leaks, and windows whose procedure is in the unloaded DLL. It also checks for threads left running, and for growth in handles, GDI objects and USER objects. Telnet sessions are opened against a local server that floods them with output. They are closed while connecting and while output is arriving, and some are left open for Unload to close. No callback may arrive after a session is closed. Termi-nous's own side of the API is called the same way, through a probe plugin.
+- `core_tests` has the rest of AI agent access: wrong codes, also from several programs at once; the pipe against programs that send wrong lengths, pieces or nothing, or hang up; `termi-nous-agent.exe` given junk; and the windows that show the code and ask, opened and closed over and over. Handles, GDI objects and USER objects must not grow.
 - `plugin_contract_tests --self-test` shows that each check works. It runs the probe plugin with seven deliberate faults (`TN_PROBE_FAULT`) and expects each one to be reported.
 
 Build with AddressSanitizer to catch any out-of-bounds read or write, on the heap or the stack, and any use after free:

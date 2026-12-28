@@ -32,7 +32,11 @@ public:
 
     bool asBool(bool def = false) const { return isBool() ? bool_ : def; }
     double asNumber(double def = 0) const { return isNumber() ? num_ : def; }
-    int asInt(int def = 0) const { return isNumber() ? static_cast<int>(num_) : def; }
+    // The nearest there is, for a number too big for an int.
+    int asInt(int def = 0) const {
+        if (!isNumber()) return def;
+        return num_ >= 2147483647.0 ? 2147483647 : num_ > -2147483648.0 ? static_cast<int>(num_) : -2147483647 - 1;
+    }
     std::string asString(const std::string& def = std::string()) const { return isString() ? str_ : def; }
 
     // Object access. Missing keys return a shared null value.
