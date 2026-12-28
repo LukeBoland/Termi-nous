@@ -43,7 +43,11 @@ class CREDENTIAL(ctypes.Structure):
 
 
 def window(title, seconds=8.0):
-    return wait_until(lambda: user32.FindWindowW('#32770', title), seconds)
+    """Once it is shown: before that it still fills in its own fields, over what a test puts there."""
+    def shown():
+        found = user32.FindWindowW('#32770', title)
+        return found if found and user32.IsWindowVisible(found) else None
+    return wait_until(shown, seconds)
 
 
 def fill(dialog, id_, value):
