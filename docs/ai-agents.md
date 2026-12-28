@@ -69,7 +69,9 @@ Once in, an agent can read your sessions, open and close its own, and type into 
 - close a session it didn't open;
 - change hosts, workspaces and most settings, or choose a command that types, saves, sends or deletes something.
 
-Choose *Allow Once*, *Allow This Until It Disconnects* or *Don't Allow*. No answer in a minute means no. Only your own mouse, keyboard or touch can allow something; a program that clicks the button can't, and neither can an on-screen keyboard or remote-control program.
+Choose *Don't Allow*, *Allow Once*, or the third button, which allows everything of that kind until the agent disconnects, without asking again. Its name says what: *Allow All Typing Here Until It Disconnects*, for example, covers **any** command in that session, a restart or a deletion too, not only the one shown. To take it back, disconnect the agent.
+
+No answer in a minute means no. Only your own mouse, keyboard or touch can allow something; a program that clicks the button can't, and neither can an on-screen keyboard or remote-control program.
 
 An agent never gets your saved passwords. It can't open the Secret Vault or the password managers, remove a PROD mark, or turn agent access on. Text that looks like a password or key is replaced with `[REDACTED]`, but this goes by what it looks like, so don't show secrets in a session an agent reads.
 

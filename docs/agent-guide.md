@@ -203,7 +203,7 @@ Termi-nous shows the user a question, and your command waits up to a minute for 
 - closing a session you didn't open;
 - most changes to settings, all changes to hosts and workspaces, and actions that type, save, send or delete.
 
-They can allow it once, or allow that kind of thing until you disconnect. No answer means no. **Tell the user before you do something that will ask**, or they will wonder what the window is. Your answer to `denied` is to ask them what they want instead.
+They can allow it once, or allow all of that kind until you disconnect, such as all typing in that pane. No answer means no. A result with `"not_asked_again": true` means they chose the second: **you won't be held back there again**, so get their yes in your chat before anything that changes, restarts or deletes something, and don't tell them that Termi-nous will ask. **Tell the user before you do something that will ask**, or they will wonder what the window is. Your answer to `denied` is to ask them what they want instead.
 
 `production` is a mark the user puts on a profile or host. If you type `ssh` to a live server in an ordinary pane, Termi-nous doesn't know, so be as careful there without being asked.
 

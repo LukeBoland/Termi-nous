@@ -8956,11 +8956,15 @@ void TestAgentServing() {
     did.clear();
     CHECK(errorOf(ask(type, token)) == "denied" && did.empty() && asked.size() == 1);
     answer = 1;
-    CHECK(ask(type, token)["ok"].asBool() && did.size() == 1 && asked.size() == 2);
+    j = ask(type, token);
+    CHECK(j["ok"].asBool() && did.size() == 1 && asked.size() == 2 && j["results"].at(0)["not_asked_again"].isNull());
     answer = 8;
     CHECK(ask(type, token)["ok"].asBool() && asked.size() == 4 && asked.back() == "type into another" && did.size() == 2);
     answer = 2;
-    CHECK(ask(type + "," + type, token)["ok"].asBool() && asked.size() == 5 && did.size() == 4);
+    j = ask(type + "," + type + R"(,{"op":"list"})", token);
+    CHECK(j["ok"].asBool() && asked.size() == 5 && did.size() == 5);
+    // It is told that the user won't be asked.
+    CHECK(j["results"].at(0)["not_asked_again"].asBool() && j["results"].at(1)["not_asked_again"].asBool() && j["results"].at(2)["not_asked_again"].isNull());
     // Turned off while waiting; sent away while asked; and then it is out.
     on = false;
     looks = 0;

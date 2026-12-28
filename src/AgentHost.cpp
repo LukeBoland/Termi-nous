@@ -73,10 +73,10 @@ uint64_t IdOf(const Json& j) { return static_cast<uint64_t>(j.asNumber(0)); }
 Outcome NoPane(uint64_t id) { return Fail("no_such_pane", "There is no pane " + std::to_string(id) + " (any more). Use list to see those there are."); }
 
 // The question isn't asked again once the user has said yes to this very text.
-std::optional<Outcome> Leave(const std::string& allowed, const std::string& key, const std::string& text) {
+std::optional<Outcome> Leave(const std::string& allowed, const std::string& key, const std::string& always, const std::string& text) {
     if (allowed == text) return std::nullopt;
     Outcome out;
-    out.question = Question{key, text};
+    out.question = Question{key, text, always};
     return out;
 }
 
@@ -205,7 +205,7 @@ void AppWindow::ApplyAgentAccess() {
                 const size_t end = question.text.find('\n');
                 c.text = L"The AI agent \"" + Utf8ToWide(by.name) + L"\" wants to " + Utf8ToWide(question.text.substr(0, end));
                 if (end != std::string::npos) c.detail = Utf8ToWide(question.text.substr(end + 1));
-                c.buttons = {L"Don't Allow", L"Allow Once", L"Allow This Until It Disconnects"};
+                c.buttons = {L"Don't Allow", L"Allow Once", Utf8ToWide(question.always) + L" Until It Disconnects"};
                 c.lifeMs = kAskMs;
                 raw->questionBox = std::make_unique<AgentBox>(hInstance_, ActiveMonitorForPlugins(), std::move(c), [answer](int b) { *answer = b; });
                 if (!raw->questionBox->shown()) *answer = 0;
@@ -464,7 +464,7 @@ Outcome AppWindow::DoForAgent(const Agent& by, const Op& op, const std::string& 
         const bool there = FindWorkspace(LoadWorkspaceBook(), which) != nullptr;
         if (what != "save" && !there) return Fail("no_such_workspace", "There is no workspace by that name. Use workspaces to see them.");
         if (what == "save" && CleanWorkspaceName(which).empty()) return Fail("bad_request", "workspace: a name has up to 80 characters and no quotation marks");
-        if (auto ask = Leave(allowed, "workspace:" + what, what + " the workspace \"" + agent::Spelled(which) + "\"" +
+        if (auto ask = Leave(allowed, "workspace:" + what, what == "open" ? "Allow Every Open" : what == "save" ? "Allow Every Save" : "Allow Every Delete", what + " the workspace \"" + agent::Spelled(which) + "\"" +
                                           (what == "save" ? there ? ", replacing the one there is" : " from the open sessions" : ""))) return *ask;
         if (what == "open") {
             const uint64_t front = ActiveTab() ? ActiveTab()->id : 0;
@@ -542,9 +542,9 @@ Outcome AppWindow::AgentOpen(const Agent& by, const Op& op, const std::string& a
     if (split && profile.elevated != ElevatedShell::None) return Fail("refused", "An administrator session can't be split by an agent. Use open with elevated.");
     if (op.args["elevated"].asBool()) {
         if (profile.elevatable == ElevatedShell::None) return Fail("refused", shown + " can't be opened as administrator.");
-        if (auto ask = Leave(allowed, "open-elevated", "open " + shown + " as administrator")) return *ask;
+        if (auto ask = Leave(allowed, "open-elevated", "Allow Admin Shells", "open " + shown + " as administrator")) return *ask;
     } else if (profile.production) {
-        if (auto ask = Leave(allowed, "open-production:" + profile.name, "open a session on a PRODUCTION system: " + shown)) return *ask;
+        if (auto ask = Leave(allowed, "open-production:" + profile.name, "Allow Opening It", "open a session on a PRODUCTION system: " + shown)) return *ask;
     }
     if (const std::string variant = op.args["variant"].asString(); !variant.empty()) {
         profile.variant = variant;
@@ -635,7 +635,7 @@ Outcome AppWindow::AgentClose(const Agent& by, const Op& op, const std::string& 
         names += std::string(names.empty() ? "" : ", ") + (p->profile().production ? "PRODUCTION session " : "") + agent::Spelled(p->DisplayTitle());
     }
     if (!names.empty())
-        if (auto ask = Leave(allowed, "close:" + std::to_string(pane ? pane->id() : tab->id), "close, with what runs there: " + names)) return *ask;
+        if (auto ask = Leave(allowed, "close:" + std::to_string(pane ? pane->id() : tab->id), "Allow Closing It", "close, with what runs there: " + names)) return *ask;
     if (window) OnDetachedWindowClosed(window);
     else if (pane) ClosePane(index, pane);
     else CloseTab(index);
@@ -681,7 +681,7 @@ Outcome AppWindow::AgentType(const Agent& by, const Op& op, const std::string& a
     if (pane->profile().production || elevated) {
         const std::string which = std::string(pane->profile().production ? "a PRODUCTION session" : "") + (pane->profile().production && elevated ? " that is " : "") +
                                   (elevated ? "an ADMINISTRATOR session" : "");
-        if (auto ask = Leave(allowed, "type:" + std::to_string(id), "type into " + which + ", " + agent::Spelled(pane->DisplayTitle()) + ":\n" + typed)) return *ask;
+        if (auto ask = Leave(allowed, "type:" + std::to_string(id), "Allow All Typing Here", "type into " + which + ", " + agent::Spelled(pane->DisplayTitle()) + ":\n" + typed)) return *ask;
     }
 
     Seen& seen = agents_->seen[{by.id, id}];
@@ -809,7 +809,7 @@ Outcome AppWindow::AgentAction(const Agent&, const Op& op, const std::string& al
     if (name == "newDefaultTab" && settings_.DefaultProfile().production) return Fail("refused", "Use open: the user is asked.");
     if (risk == agent::Risk::Ask) {
         const std::string where = !pane ? "" : std::string(" in the ") + (pane->profile().production ? "PRODUCTION " : "") + "session " + agent::Spelled(pane->DisplayTitle());
-        if (auto ask = Leave(allowed, "action:" + name + ":" + std::to_string(id), "choose \"" + agent::Spelled(at->second) + "\"" + where)) return *ask;
+        if (auto ask = Leave(allowed, "action:" + name + ":" + std::to_string(id), "Allow This Action", "choose \"" + agent::Spelled(at->second) + "\"" + where)) return *ask;
     }
     const std::string before = renderState_.statusBanner;
     renderState_.statusBanner.clear();
@@ -865,7 +865,7 @@ Outcome AppWindow::AgentSettings(const Op& op, const std::string& allowed) {
     const Json before = ReadSettingsValue(key);
     if (!agent::KeepsProductionMarks(before, value)) return Fail("refused", "That would take away a production mark, or rename what has it, which only the user can.");
     if (risk == agent::Risk::Ask)
-        if (auto ask = Leave(allowed, "set:" + key, "change the setting " + key + " to:\n" + agent::Spelled(text))) return *ask;
+        if (auto ask = Leave(allowed, "set:" + key, "Allow Any Value", "change the setting " + key + " to:\n" + agent::Spelled(text))) return *ask;
     std::string error;
     if (!UpdateSettingsFile({{key, value}}, &error)) return Fail("failed", "The setting couldn't be saved: " + error);
     return reloaded();
@@ -916,7 +916,7 @@ Outcome AppWindow::AgentHosts(const Op& op, const std::string& allowed) {
     std::string error;
     if (op.name == "remove_host") {
         if (!before) return Fail("bad_request", "remove_host needs a name");
-        if (auto ask = Leave(allowed, "remove-host", std::string("remove the ") + (before->production ? "PRODUCTION " : "") + "host " + agent::Spelled(name) + " from every plugin:\n" +
+        if (auto ask = Leave(allowed, "remove-host", "Allow All Removals", std::string("remove the ") + (before->production ? "PRODUCTION " : "") + "host " + agent::Spelled(name) + " from every plugin:\n" +
                                           agent::Spelled(described(*before).Dump(2)))) return *ask;
         return plugins_->SaveHostRecord(before, nullptr, error) ? out : Fail("failed", error);
     }
@@ -963,7 +963,7 @@ Outcome AppWindow::AgentHosts(const Op& op, const std::string& allowed) {
     }
     if (before && (before->production || before->productionDiffers) && !after.production)
         return Fail("refused", "Only the user can take away a production mark, in All Hosts.");
-    if (auto ask = Leave(allowed, "save-host", before ? "change the host " + agent::Spelled(name) + " from the first to the second:\n" + agent::Spelled(described(*before).Dump(2) + "\n\n" + described(after).Dump(2))
+    if (auto ask = Leave(allowed, "save-host", "Allow All Host Edits", before ? "change the host " + agent::Spelled(name) + " from the first to the second:\n" + agent::Spelled(described(*before).Dump(2) + "\n\n" + described(after).Dump(2))
                                                       : "add a host:\n" + agent::Spelled(described(after).Dump(2)))) return *ask;
     return plugins_->SaveHostRecord(before, &after, error) ? out : Fail("failed", error);
 }
@@ -1005,7 +1005,7 @@ Outcome AppWindow::AgentPlugins(const Op& op, const std::string& allowed) {
     if (plugin == "vault") return Fail("refused", "Agents can't use the password managers.");
     const auto at = std::find_if(items.begin(), items.end(), [&](const auto& i) { return i.pluginId == plugin && i.id == item; });
     if (at == items.end()) return Fail("no_such_item", "There is no such plugin or row in its menu. Use plugins to see them.");
-    if (auto ask = Leave(allowed, "menu:" + plugin + ":" + item, "choose \"" + agent::Spelled(at->label) + "\" in the menu of the " + plugin + " plugin")) return *ask;
+    if (auto ask = Leave(allowed, "menu:" + plugin + ":" + item, "Allow This Choice", "choose \"" + agent::Spelled(at->label) + "\" in the menu of the " + plugin + " plugin")) return *ask;
     plugins_->MenuItemChosen(plugin, item);
     return out;
 }

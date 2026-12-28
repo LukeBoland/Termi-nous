@@ -311,7 +311,7 @@ with Live(tabs=[pane('Command Prompt')], start_wait=6 if HOOKS else 3,
         time.sleep(1.2)  # past the moment in which nothing counts
         buttons = {text_of(c): c for c in children(window) if class_of(c) == 'Button'}
         t.shot('agent-question', whole_monitor=True)
-        for label in ('Allow Once', 'Allow This Until It Disconnects'):
+        for label in ('Allow Once', 'Allow Opening It Until It Disconnects'):
             b = buttons[label]
             user32.SendMessageW(b, BM_CLICK, 0, 0)
             user32.PostMessageW(b, WM_LBUTTONDOWN, 1, 5 | 5 << 16)
@@ -339,9 +339,22 @@ with Live(tabs=[pane('Command Prompt')], start_wait=6 if HOOKS else 3,
         user32.SendMessageW(buttons["Don't Allow"], BM_CLICK, 0, 0)
         is_error(finish(opening)['results'][0], 'denied', 'it can say no')
 
+        labels = []
+
         def with_answer(button, op, /, **params):
             p = start(op, *['%s=%s' % (k, v if isinstance(v, str) else json.dumps(v)) for k, v in params.items()])
             q = told('question.txt')
+            window = wait_until(box, 5)
+            r = wintypes.RECT()
+            user32.GetClientRect(window, ctypes.byref(r))
+            for c in children(window):
+                if class_of(c) == 'Button':
+                    b = wintypes.RECT()
+                    user32.GetWindowRect(c, ctypes.byref(b))
+                    user32.MapWindowPoints(None, window, ctypes.byref(b), 2)
+                    labels.append(text_of(c))
+                    if b.left < 0 or b.right > r.right:
+                        check(False, 'the button "%s" fits' % text_of(c))
             answer(button)
             return finish(p)['results'][0], q or ''
 
@@ -354,8 +367,10 @@ with Live(tabs=[pane('Command Prompt')], start_wait=6 if HOOKS else 3,
         check('denied-text' not in agent('read', pane=live['pane'])['text'], 'and nothing was typed')
         ran, q = with_answer(2, 'run', pane=live['pane'], command='echo allowed-text')
         check('\nallowed-text' in ran.get('text', ''), 'typed once allowed', json.dumps(ran))
+        check('Allow All Typing Here Until It Disconnects' in labels, 'the button says that it allows all typing there', labels)
         ran = agent('run', pane=live['pane'], command='echo again')
         check('\nagain' in ran.get('text', '') and told('question.txt', 1) is None, 'allowed until it goes: not asked again', json.dumps(ran))
+        check(ran.get('not_asked_again') is True, 'and it is told so', json.dumps(ran))
         closing, q = with_answer(0, 'close', pane=first)
         is_error(closing, 'denied', "closing the user's own session: asked")
         fine(agent('close', pane=live['pane']), 'closing its own: not')

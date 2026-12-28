@@ -584,6 +584,7 @@ Outcome PairCode(const Op& op, Access& access, const Hooks& hooks) {
 Outcome Do(const Agent& agent, Op op, Access& access, const Hooks& hooks) {
     const Outcome gone = Fail("not_paired", "The user has disconnected you, or agent access was turned off. Ask before pairing again.");
     std::string allowed;
+    bool standing = false;
     for (;;) {
         if (!access.IsIn(agent.id, hooks.now())) return gone;
         Outcome out = hooks.run(agent, op, allowed);
@@ -596,11 +597,18 @@ Outcome Do(const Agent& agent, Op op, Access& access, const Hooks& hooks) {
                 if (answer != 1 && answer != 2)
                     return Fail("denied", "The user said no, or didn't answer in a minute. Don't try another way to do it: ask them.");
                 if (answer == 2) access.Allow(agent.id, out.question->key);
+                standing = answer == 2;
+            } else {
+                standing = true;
             }
             allowed = out.question->text;
             continue;
         }
-        if (!out.then) return out;
+        if (!out.then) {
+            // So that it doesn't tell the user they will be asked.
+            if (standing) out.result.set("not_asked_again", true);
+            return out;
+        }
         op = std::move(*out.then);
         allowed.clear();
         if (!hooks.pause()) return gone;

@@ -118,6 +118,7 @@ private:
 struct Question {
     std::string key;   // the same for the same kind of thing: allowing it "until it disconnects" allows these
     std::string text;  // what is asked, whole
+    std::string always;  // the button that allows them all, such as "Allow All Typing Here"; "Until It Disconnects" is added
 };
 
 enum class Risk { Free, Ask, Never };
