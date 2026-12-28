@@ -74,7 +74,7 @@ const ShortcutInfo kShortcuts[] = {
     {"exportAllSessionsRedacted", "none", "Save all sessions as text"},
     {"toggleRecording", "none", "Toggle session recording (asciicast)"},
     {"openLogsFolder", "none", "Open session logs folder"},
-    {"secretVault", "none", "Secret Vault"},
+    {"secretVault", "none", "Credentials and Secret Vault"},
     {"allHosts", "none", "All hosts"},
     {"uploadSettings", "none", "Upload settings to a git repository"},
     {"restoreSettings", "none", "Restore settings from a git repository"},
@@ -750,7 +750,8 @@ Json ReadSettingsRoot() {
     return root;
 }
 
-std::string MoveHostsToOnePlace() {
+std::string MoveHostsToOnePlace(bool& moved) {
+    moved = false;
     const Json root = ReadSettingsRoot();
     if (!root.isObject()) return {};
     const SettingsChanges changes = HostsInOnePlace(root);
@@ -766,6 +767,7 @@ std::string MoveHostsToOnePlace() {
     }
     std::string error;
     if (!UpdateSettingsFile(changes, &error)) return "The hosts couldn't be moved to one list: " + error;
+    moved = true;
     return "Your hosts are in one list now: All Hosts in the command palette. The settings as they were are in " + WideToUtf8(name);
 }
 

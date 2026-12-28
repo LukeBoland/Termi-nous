@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.join(HERE, '..', 'out', 'pydeps'))
 
 import paramiko  # noqa: E402
 
-from live_harness import Live, pane, press_button, user32  # noqa: E402
+from live_harness import DEFAULT_EXE, Live, pane, press_button, user32  # noqa: E402
 
 IDOK, IDCANCEL, ID_FILL = 1, 2, 142
 WM_GETTEXT = 0x000D
@@ -43,7 +43,7 @@ user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, w
 user32.SendMessageW.restype = wintypes.LPARAM
 
 KP = os.path.join(os.environ['ProgramFiles'], 'KeePassXC', 'keepassxc-cli.exe')
-EXE = os.path.join(HERE, '..', 'x64', 'Release', 'Termi-nous.exe')
+EXE = DEFAULT_EXE
 OUT = os.path.join(os.environ['TEMP'], 'tn-ssh-manager-live')
 DB, KEY = os.path.join(OUT, 'tn ssh.kdbx'), os.path.join(OUT, 'tn ssh.keyx')
 KNOWN = os.path.join(os.path.expanduser('~'), '.ssh', 'known_hosts')

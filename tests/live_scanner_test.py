@@ -224,9 +224,10 @@ def ports_and_by_hand():
         shot_window('scanner-web', d)
         add(t, d, 'Web Consoles, port %d' % secure.port, 'is added to Web Consoles')
         add(t, d, 'Web Consoles, port %d' % web.port, 'is added to Web Consoles')
-        wait_until(lambda: len(saved(t, 'hostLookup') or []) == 2, 4.0)  # the answer reads the same as the last one
-        urls = [m['plugins']['webconsoles']['url'] for m in saved(t, 'hostLookup') or []]
-        t.check(urls == ['https://{host}:%d/' % secure.port, 'http://{host}:%d/' % web.port], 'each with its address', repr(urls))
+        urls = lambda: [h['url'] for h in hosts_of(saved(t, None), 'webconsoles')]
+        wait_until(lambda: len(urls()) == 2, 4.0)  # the answer reads the same as the last one
+        t.check(urls() == ['https://127.0.0.1:%d/' % secure.port, 'http://127.0.0.1:%d/' % web.port] and len(saved(t, 'hostLookup')) == 1,
+                'each with its address, of one computer', repr(urls()))
 
         services = edit_services(t, d)
         lv = user32.GetDlgItem(services, 300)
@@ -345,7 +346,7 @@ def new_ports():
         shot_window('scanner-open-with', w)
         click(w, IDCANCEL)
         t.check(closed(w) and wait_until(lambda: 'Nothing was added' in status(d), 4.0), 'Cancel adds nothing', status(d))
-        t.check(not saved(t, 'hostLookup') and saved(t, 'scannedPorts') is None, 'and saves nothing')
+        t.check([h['name'] for h in hosts_of(saved(t, None), 'telnet')] == ['Mine'] and saved(t, 'scannedPorts') is None, 'and saves nothing')
 
         scan(t, d, '127.0.0.1', ports, answer=False)
         w = asked_and_yes()
@@ -359,11 +360,12 @@ def new_ports():
         click(w, IDOK)
         t.check(closed(w) and wait_until(lambda: '2 ports are in' in status(d), 5.0), 'OK adds both', status(d))
         shared = saved(t, 'hostLookup') or []
-        t.check(len(shared) == 1 and shared[0]['plugins'].get('telnet', {}).get('port') == plain.port and
-                shared[0]['plugins'].get('webconsoles', {}).get('url') == 'http://{host}:%d/' % web.port, 'as hosts of those plugins', json.dumps(shared))
+        telnets = hosts_of(saved(t, None), 'telnet')
+        t.check(len(shared) == 1 and [h['port'] for h in telnets] == [saved_one.port, plain.port] and
+                [h['url'] for h in hosts_of(saved(t, None), 'webconsoles')] == ['http://127.0.0.1:%d/' % web.port], 'as hosts of those plugins', json.dumps(shared))
         t.check(saved(t, 'scannedPorts') == {'127.0.0.1': sorted([plain.port, web.port])}, 'and remembers them', json.dumps(saved(t, 'scannedPorts')))
         plain.greeted.clear()
-        subprocess.run([os.path.abspath(DEFAULT_EXE), '--profile', 'Telnet: ' + (shared[0]['name'] if shared else '?')], timeout=15, check=False)
+        subprocess.run([os.path.abspath(DEFAULT_EXE), '--profile', 'Telnet: ' + telnets[-1]['name']], timeout=15, check=False)
         t.check(wait_until(lambda: plain.greeted, 10.0), 'the new Telnet host connects')
         t.give_back_foreground()
 
@@ -479,11 +481,16 @@ def new_ports_rest():
         t.check('14 new open ports' in text and 'and 2 more' in text, 'the box says how many more there are', text)
         t.check(wait_until(lambda: status(d).startswith('14 ports are in'), 40.0), 'all of them are added', status(d))
         t.check(len(saved(t, 'scannedPorts')['127.0.0.1']) == 15, 'and remembered', json.dumps(saved(t, 'scannedPorts')))
-        names = [h['name'] for h in saved(t, 'hostLookup')]
+        names = [h['name'] for h in hosts_of(saved(t, None), 'ssh')]
         t.check(len(names) == len(set(names)) == 14, 'each host with a name of its own', repr(names))
         click(d, IDCANCEL)
         t.check(closed(d), 'the window closes')
     return t.failures
+
+
+def here(t):
+    """The records of this computer, by address."""
+    return [r for r in saved(t, 'hostLookup') or [] if r.get('host') == '127.0.0.1']
 
 
 def main():
@@ -520,7 +527,7 @@ def main():
             time.sleep(0.5)
             add(t, d, 'Telnet, port %d' % port, 'is added to Telnet')
             shot_window('scanner', d)
-            shared = saved(t, 'hostLookup') or []
+            shared = here(t)
             t.check(len(shared) == 1 and shared[0].get('host') == '127.0.0.1' and
                     shared[0].get('plugins', {}).get('telnet', {}).get('port') == port, 'it is in the host lookup list',
                     json.dumps(shared))
@@ -529,7 +536,7 @@ def main():
             add(t, d, 'Telnet, port %d' % port, 'Telnet has it already')
             add(t, d, 'Web Consoles, port %d' % port, 'is added to Web Consoles')
             add(t, d, 'VNC, port %d' % port, 'turned off')
-            shared = saved(t, 'hostLookup') or []
+            shared = here(t)
             t.check(len(shared) == 1 and sorted(shared[0]['plugins']) == ['telnet', 'vnc', 'webconsoles'],
                     'one machine there, with its three plugins', json.dumps(shared))
 
@@ -553,8 +560,8 @@ def main():
                 wait_until(lambda: len(listview_rows(user32.GetDlgItem(telnet, 300), t.proc.pid, 2)) == 1, 4.0)
                 click(telnet, IDOK)
                 closed(telnet)
-                gone = wait_until(lambda: 'telnet' not in saved(t, 'hostLookup')[0]['plugins'], 5.0)
-                t.check(gone and 'webconsoles' in saved(t, 'hostLookup')[0]['plugins'], 'removed from Telnet, it stays for the others',
+                gone = wait_until(lambda: 'telnet' not in here(t)[0]['plugins'], 5.0)
+                t.check(gone and 'webconsoles' in here(t)[0]['plugins'], 'removed from Telnet, it stays for the others',
                         json.dumps(saved(t, 'hostLookup')))
                 # Telnet's window writes what it knows of its own hosts, as it always has: the odd value goes.
                 t.check([h['name'] for h in hosts_of(saved(t, None), 'telnet')] == ['Own host'], "and Telnet's own host is still there",

@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include "Json.h"
+
 namespace tn {
 
 // Validates a vault secret name (non-empty, safe characters, no Credential Manager wildcards).
@@ -67,5 +69,33 @@ inline constexpr unsigned long kAskPassReply = 0x544E4152;    // "TNAR"
 // What can be named: the Secret Vault's entries ("vault:...") and generic Credential Manager entries ("cred:..."),
 // leaving out Termi-nous's own (its AI keys and VNC passwords).
 std::vector<std::string> ListCredentialRefs();
+
+// --- All credentials, for the window that manages them (CredentialsDialog)
+
+struct SavedCredential {
+    std::string ref;   // "vault:..." or "cred:...", also for Termi-nous's own; or a password manager's
+    std::string name;  // as shown
+    std::string user;
+    std::string keptIn;
+    bool renamable = false;  // not what another program saved, which it finds by that name
+    bool hasUser = false;    // whether its user name can be set
+    bool own = false;        // a VNC view's password or an AI key: used where it was saved, and never named elsewhere
+    bool manager = false;    // a password manager's
+};
+// Those in Windows Credential Manager: the vault's, Termi-nous's own, then the other generic ones. No passwords.
+std::vector<SavedCredential> ListCredentials();
+// Where a new one can go without plugins ("vault", "cred"), with labels; and saving one there.
+std::vector<std::pair<std::string, std::string>> BuiltInSaveTargets();
+bool SaveBuiltInSecret(const std::string& target, const std::string& name, const std::string& user, const std::string& secret,
+                       std::string& ref, std::string& error);
+// Gives a vault: or cred: entry a new name, user name or secret; an empty name or secret stays as it is. All else that
+// another program saved with it stays too. A name that is taken is refused. `newRef` is what it is called now.
+bool ChangeCredential(const std::string& ref, const std::string& newName, const std::string& user, const std::string& secret,
+                      std::string& newRef, std::string& error);
+bool DeleteCredential(const std::string& ref, std::string* error = nullptr);
+// What in the settings names a credential: each host, profile and so on, by name. And the settings that change, with
+// their new values, when it gets a new reference.
+std::vector<std::string> CredentialUses(const Json& settings, const std::string& ref);
+std::vector<std::pair<std::string, Json>> CredentialRenamed(const Json& settings, const std::string& from, const std::string& to);
 
 }  // namespace tn

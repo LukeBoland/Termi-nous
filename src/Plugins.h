@@ -140,6 +140,7 @@ public:
     // one `ref` names, from Credential Manager (vault:, cred:) or the plugin that has it; false with why.
     // ChooseSavedPassword: the box for choosing one; false if cancelled.
     std::vector<std::pair<std::string, std::string>> ListSecrets() const;
+    bool CanListSecrets() const;  // whether a plugin that reads password managers is loaded
     std::vector<std::pair<std::string, std::string>> ListSaveTargets() const;
     bool SaveSecretToTarget(const std::string& targetId, const std::string& title, const std::string& username,
                             const std::string& secret, HWND owner, std::string& refOut, std::string& why) const;

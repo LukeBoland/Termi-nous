@@ -218,7 +218,7 @@ Json ReadSettingsValue(const std::string& key);
 Json ReadSettingsRoot();
 // Moves hosts from the plugins' own lists, where they were before "hostLookup", to it: see HostLookup.h. A copy of
 // settings.json as it was is kept next to it. Returns what to tell the user, or nothing if there was nothing to move.
-std::string MoveHostsToOnePlace();
+std::string MoveHostsToOnePlace(bool& moved);
 // Load settings from disk (creating defaults if needed) and append discovered profiles.
 Settings LoadSettings();
 // Discover WSL distributions, Git Bash, every installed PowerShell and ~/.ssh/config hosts.

@@ -44,7 +44,7 @@ except ImportError:
 
 from live_dialogs import children, class_of, click_button, dismiss_box, message_boxes, shot_window, text_of, wait_until
 from live_editors_test import CREDENTIAL, advapi32, click, closed, fill, palette, refused, saved, window
-from live_harness import CTRL, ERROR_LOG, SHIFT, Live, get_clipboard, pane, set_clipboard, user32
+from live_harness import CTRL, ERROR_LOG, SHIFT, Live, get_clipboard, hosts_of, pane, set_clipboard, user32
 from live_help_test import helped
 from live_inspector_more_test import menu_window
 from live_scanner_test import HOSTS as FOUND, RANGE, STATUS as SCAN_STATUS, Plain, listview_rows, say_no
@@ -724,6 +724,7 @@ def same_address():
             t.check('%d Grafana' % second.port in text_of(canvas), 'and said', text_of(canvas))
             shown = menu(canvas, [], shot=lambda _: t.shot('netmap-named-port'))
             t.check(wanted[1] + ' Grafana' in shown and any(s.endswith('port %d, Grafana' % second.port) for s in shown.get('Open with') or []), 'and in the menu', repr(shown))
+            had = json.dumps([hosts_of(saved(t, None), p) for p in ('webconsoles', 'telnet')])
             menu(canvas, [wanted[2]])
             t.check(wait_until(lambda: telnet.greeted, 8.0), 'one is opened in Telnet')
             t.give_back_foreground()
@@ -733,7 +734,7 @@ def same_address():
             asked = len(first.paths()), len(second.paths())  # looking for ports asks both
             menu(canvas, [wanted[1]])
             t.check(wait_until(lambda: '/' in second.paths()[asked[1]:], 25.0) and len(first.paths()) == asked[0], 'and the second page, not the first', repr((first.paths(), second.paths())))
-            t.check(len(saved(t, 'hostLookup')) == 4, 'with nothing added to the lookup list', repr(saved(t, 'hostLookup')))
+            t.check(json.dumps([hosts_of(saved(t, None), p) for p in ('webconsoles', 'telnet')]) == had, 'with nothing added to the lookup list', repr(saved(t, 'hostLookup')))
             t.give_back_foreground()
             canvas = open_map(t)
             button(canvas, ADD)

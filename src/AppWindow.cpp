@@ -3,7 +3,7 @@
 #include "FindFiles.h"
 #include "AuditLog.h"
 #include "ConnectionBook.h"
-#include "SecretVaultDialog.h"
+#include "CredentialsDialog.h"
 #include "AllHostsDialog.h"
 #include "SettingsRepositoryDialog.h"
 #include "KittyKeys.h"
@@ -113,7 +113,8 @@ AppWindow::~AppWindow() {
 
 bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const LaunchRequest& request) {
     hInstance_ = hInstance;
-    const std::string hostsMoved = MoveHostsToOnePlace();
+    bool moved = false;
+    const std::string hostsMoved = MoveHostsToOnePlace(moved);
     settings_ = LoadSettings();
     if (!settings_.connectionBooks.empty()) {
         ConnectionBookSummary synced;
@@ -122,7 +123,7 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const La
         if (synced.changed()) settings_ = LoadSettings();
         for (const std::string& w : bookWarnings) settings_.warnings.push_back(w);
     }
-    if (!hostsMoved.empty()) settings_.warnings.push_back(hostsMoved);
+    if (!hostsMoved.empty() && !moved) settings_.warnings.push_back(hostsMoved);
     renderState_.settings = &settings_;
     renderState_.tabs = &tabs_;
     taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
@@ -225,6 +226,8 @@ bool AppWindow::Create(HINSTANCE hInstance, int nCmdShow, bool atLogin, const La
                              (more ? " (and " + std::to_string(more) + " more: Open Error Log in the command palette)" : ""),
                          6000);
         OfferHelp("termi-nous", plugin ? HelpAt{"Plugins"}.section : kHelpSettingsFile.section);
+    } else if (moved && bannerHelp_.first.empty()) {  // not over an error
+        ShowStatusBanner(hostsMoved, 8000);
     }
     ApplyHotkeys();
 
@@ -1162,7 +1165,10 @@ bool AppWindow::ExecuteAction(const std::string& action) {
     if (action == "exportAllSessionsRedacted") { ExportSessionText(true, true); return true; }
     if (action == "toggleRecording") { ToggleSessionRecording(); return true; }
     if (action == "openLogsFolder") { OpenLogsFolder(); return true; }
-    if (action == "secretVault") { ShowSecretVaultDialog(hwnd_); return true; }
+    if (action == "secretVault") {
+        ShowCredentialsDialog(hwnd_, *plugins_, [this] { ExecuteAction("reloadSettings"); });
+        return true;
+    }
     if (action == "allHosts") { ShowAllHostsDialog(hwnd_, *plugins_); return true; }
     if (action == "uploadSettings") { ShowSettingsUploadDialog(hwnd_); return true; }
     if (action == "restoreSettings") {
@@ -1508,7 +1514,7 @@ void AppWindow::RebuildOverlayItems() {
             {"Save All Sessions as Text...", "exportAllSessionsRedacted"},
             {"Toggle Session Recording (Asciicast)", "toggleRecording"},
             {"Open Session Logs Folder", "openLogsFolder"},
-            {"Secret Vault...", "secretVault"},
+            {"Credentials and Secret Vault...", "secretVault"},
             {"All Hosts...", "allHosts"},
             {"Upload Settings to a Git Repository...", "uploadSettings"},
             {"Restore Settings from a Git Repository...", "restoreSettings"},

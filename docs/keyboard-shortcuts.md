@@ -161,7 +161,7 @@ A shortcut that can't be read is left out, with the message *Invalid key binding
 | *Save All Sessions as Text...* | `exportAllSessionsRedacted` | none |
 | *Toggle Session Recording (Asciicast)* | `toggleRecording` | none |
 | *Open Session Logs Folder* | `openLogsFolder` | none |
-| *Secret Vault...* | `secretVault` | none |
+| *Credentials and Secret Vault...* | `secretVault` | none |
 | *All Hosts...* | `allHosts` | none |
 | *Upload Settings to a Git Repository...* | `uploadSettings` | none |
 | *Restore Settings from a Git Repository...* | `restoreSettings` | none |
@@ -254,7 +254,6 @@ These aren't in the palette, only on keys:
 | [Output Inspector](plugins/inspector.md) | *Inspect Output (JSON, YAML, CSV)* | `inspector.inspect` | `Ctrl+Shift+I` |
 | [Output Inspector](plugins/inspector.md) | *Close the Output Inspector* | `inspector.close` | none |
 | [Password Managers](plugins/vault.md) | *Type a Password from a Password Manager...* | `vault.type` | `Ctrl+Shift+U` |
-| [Password Managers](plugins/vault.md) | *Save a Credential to a Password Manager...* | `vault.save` | none |
 | [Password Managers](plugins/vault.md) | *Lock the Password Managers Again* | `vault.lock` | none |
 | [Password Managers](plugins/vault.md) | *Add a KeePass Database to the Password Managers...* | `vault.addKeePass` | none |
 | [Python](plugins/python.md) | *Look for Python in WSL* | `python.scanWsl` | none |

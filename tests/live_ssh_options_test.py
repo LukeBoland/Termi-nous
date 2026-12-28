@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-from live_harness import DEFAULT_EXE, VK_CONTROL, VK_RETURN, VK_SHIFT, Live, pane, user32
+from live_harness import DEFAULT_EXE, VK_CONTROL, VK_RETURN, VK_SHIFT, Live, hosts_of, pane, user32
 
 T = os.path.join(os.environ['TEMP'], 'tn-live')
 os.makedirs(T, exist_ok=True)
@@ -107,7 +107,7 @@ def part_dialog(user):
         wait_until(lambda: not user32.IsWindow(hosts_window), 5)
         time.sleep(1.0)
         settings = json.load(open(os.path.join(os.environ['APPDATA'], 'Termi-nous', 'settings.json'), encoding='utf-8'))
-        saved = [h for h in settings.get('hosts', []) if h.get('name') == NAME]
+        saved = [h for h in hosts_of(settings, 'ssh') if h.get('name') == NAME]
         t.check(len(saved) == 1 and saved[0].get('options') == options(),
                 'settings.json lists it with its options, one per item, without the "-o"', repr(saved))
         if saved:

@@ -69,7 +69,7 @@ The *From* column says which manager each entry came from. The tools run one aft
 
 ### Saving a credential
 
-*Save a Credential to a Password Manager...* in the command palette (or *Save Credential...* on the Settings page) opens *Save Credential*. Termi-nous's own credential choosers use the same saving through their *Save new...* button. You choose where it goes:
+*Credentials and Secret Vault...* in the command palette, which is [Termi-nous's one window for credentials](../passwords-and-logs.md#secret-vault), saves new ones with *Add...*. You choose where it goes:
 
 | Target | Saved as | Reference |
 |---|---|---|
@@ -80,7 +80,7 @@ The *From* column says which manager each entry came from. The tools run one aft
 | *Keeper Commander* (if `keeper` is found) | A new `login` record, by `keeper record-add`. | `keeper:<uid>` |
 | *KeePassXC (<file>)*, one per database (if `keepassxc-cli` is found) | A new entry at the path you typed as its title (such as `Servers/Prod Web`), by `keepassxc-cli add`, unlocking the database first if needed. | `keepass:<database>\|<entry>` |
 
-Dashlane isn't offered as a target. When it is saved, a banner says *Saved credential as <reference>*. Use that reference in a host's *Password from*.
+Dashlane isn't offered as a target. When it is saved, the window says *Saved <reference>*. Use that reference in a host's *Password from*.
 
 ### Passwords for saved hosts
 
@@ -110,15 +110,6 @@ A window of its own (not modal), placed on the monitor Termi-nous is on, in the 
 
 Titled *Unlock Bitwarden* or *Unlock <file>*, with one line saying whose password it is (and what for, when a host or chooser asked), a box that shows only dots, ***Unlock*** and ***Cancel***. The box is emptied as soon as you press either.
 
-### Save Credential
-
-- ***Save into:*** (`Alt+I`): the targets above. *Username* is disabled for the Secret Vault.
-- ***Name / Title:*** (`Alt+N`): the Secret Vault name, Credential Manager name, item title or KeePass entry path.
-- ***Username:*** (`Alt+U`).
-- ***Password:*** (`Alt+P`), shown as dots, and ***Show*** (`Alt+W`) to show what you typed.
-- *Saved directly into the selected credential manager; passwords are never written to settings.json.*
-- ***Save***: if it fails, a message box titled *Termi-nous* says why and the window stays. ***Cancel*** closes. Either way, the password box is emptied.
-
 ### Add a KeePass Database
 
 Windows' file box, described under [Adding a KeePass database](#adding-a-keepass-database).
@@ -130,7 +121,6 @@ You can change or remove the shortcut in `keybindings` in `settings.json`, by it
 | Command palette | Action id | Default shortcut | Settings page button |
 |---|---|---|---|
 | *Type a Password from a Password Manager...* | `vault.type` | `Ctrl+Shift+U` | *Open Password Managers...* |
-| *Save a Credential to a Password Manager...* | `vault.save` | | *Save Credential...* |
 | *Lock the Password Managers Again* | `vault.lock` | | |
 | *Add a KeePass Database to the Password Managers...* | `vault.addKeePass` | | *Add KeePass DB...* |
 | | | | *Rescan CLI Tools* |
@@ -188,7 +178,7 @@ Hosts name entries in their own keys (`"passwordFrom"`), not here.
 | *KeePass databases* | *N configured*. |
 | *Keeper config* | The `keeperConfig` path, or *(default)*. |
 
-Buttons: *Open Password Managers...* (the *Type a Password* window), *Save Credential...*, *Add KeePass DB...* and *Rescan CLI Tools* (looks for the tools again and reads `passwordManagers` again).
+Buttons: *Open Password Managers...* (the *Type a Password* window), *Add KeePass DB...* and *Rescan CLI Tools* (looks for the tools again and reads `passwordManagers` again).
 
 ## Files and programs
 
@@ -264,7 +254,7 @@ The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: 
 | *<file> didn't give <entry>. Is the master password right, and the entry there?* / *<Manager> didn't give the password of <reference>. Is it unlocked, and the entry there?* | Reading a host's entry failed. | Check the entry exists and the manager is unlocked. |
 | *<file> is already among the password managers.* | That database is already listed. | |
 | *It couldn't be saved: <error>* | `settings.json` couldn't be written when adding a database. | Check the file isn't read-only. |
-| *Enter a title for the credential.* / *Enter a password or secret value.* | A box is empty in *Save Credential*. | |
+| *Enter a title for the credential.* / *Enter a password or secret value.* | A box is empty in *Add Credential*. | |
 | *Title, username, and secret cannot contain control characters or line breaks.* | | |
 | *Enter a valid KeePass entry title (no '\|', '..', leading '-', or control characters).* | | Choose another title. |
 | *KeePassXC couldn't add "<entry>" (an entry with that name may already exist).* | | Choose another title, or check the database is unlocked. |

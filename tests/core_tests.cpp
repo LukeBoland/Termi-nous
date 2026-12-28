@@ -92,6 +92,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <wincred.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
 #pragma comment(lib, "ws2_32.lib")
@@ -2925,6 +2926,88 @@ static void TestConnectionBook() {
 #ifdef _WIN32
     const std::wstring expanded = ResolveConnectionBookPath("%TEMP%\\book.jsonc");
     CHECK(!expanded.empty() && expanded.find(L'%') == std::wstring::npos && expanded.rfind(L"\\book.jsonc") != std::wstring::npos);
+#endif
+}
+
+static void TestCredentials() {
+    // What names one, and a new name for it, everywhere in the settings.
+    Json settings;
+    CHECK(Json::Parse(R"({
+        "hostLookup": [{"name": "nas", "host": "1.2.3.4", "plugins": {"vnc": {"passwordFrom": "vault:Web"}, "rdp": [{"name": "nas 2", "passwordFrom": "vault:web"}]}}],
+        "profiles": [{"name": "Shell", "environment": {"KEY": "vault:web", "OTHER": "vault:web2"}}],
+        "networkMap": {"snmp": {"communityFrom": "vault:web"}},
+        "note": "cred:Web"})", settings));
+    CHECK((CredentialUses(settings, "vault:web") == std::vector<std::string>{"nas", "nas 2", "Shell", "Network Map"}));
+    CHECK((CredentialUses(settings, "cred:web") == std::vector<std::string>{"note"}) && CredentialUses(settings, "op:web").empty() &&
+          CredentialUses(Json(), "vault:web").empty());
+    const auto renamed = CredentialRenamed(settings, "vault:web", "vault:new");
+    CHECK(renamed.size() == 3 && renamed[1].first == "profiles" && renamed[1].second.at(0)["environment"]["KEY"].asString() == "vault:new" &&
+          renamed[1].second.at(0)["environment"]["OTHER"].asString() == "vault:web2" && CredentialRenamed(settings, "vault:none", "vault:new").empty());
+
+#ifdef _WIN32
+    // In Windows Credential Manager, with names of this test alone.
+    const std::string base = "tn_unit_test_cred_" + std::to_string(GetCurrentProcessId());
+    const std::string a = "cred:" + base, b = "cred:" + base + "_b", v = "vault:" + base;
+    std::string ref, error, secret;
+    const auto find = [](const std::string& r) {
+        for (const SavedCredential& c : ListCredentials())
+            if (c.ref == r) return c;
+        return SavedCredential{};
+    };
+    CHECK(SaveBuiltInSecret("cred", base, "me", "first", ref, error) && ref == a && SaveBuiltInSecret("cred", base + "_b", "", "other", ref, error));
+    CHECK(SaveBuiltInSecret("vault", base, "ignored", "kept", ref, error) && ref == v && !SaveBuiltInSecret("vault", "bad name", "", "x", ref, error));
+    CHECK(find(a).user == "me" && find(a).renamable && find(a).hasUser && !find(a).own && find(v).keptIn == "Secret Vault" && !find(v).hasUser);
+    // Only the user name; only the secret.
+    CHECK(ChangeCredential(a, "", "you", "", ref, error) && ref == a && find(a).user == "you" && ReadCredentialRef(a, secret) && secret == "first");
+    CHECK(ChangeCredential(a, base, "you", "p\xC3\xA4ss", ref, error) && ReadCredentialRef(a, secret) && secret == "p\xC3\xA4ss");
+    // A name that is taken, whatever its capitals, is refused, and both stay.
+    CHECK(!ChangeCredential(a, base + "_B", "you", "lost", ref, error) && error.find("already") != std::string::npos);
+    CHECK(ReadCredentialRef(b, secret) && secret == "other" && ReadCredentialRef(a, secret) && secret == "p\xC3\xA4ss");
+    CHECK(!ChangeCredential(a, "Termi-nous x", "", "", ref, error) && !ChangeCredential(a, "x*", "", "", ref, error) &&
+          !ChangeCredential(v, "bad name", "", "", ref, error) && !ChangeCredential("op:x", "", "", "x", ref, error) &&
+          !ChangeCredential(a, "", "", std::string(3000, 'x'), ref, error) && !ChangeCredential("cred:" + base + "_none", "", "", "x", ref, error));
+    // New names: other capitals alone, and another.
+    CHECK(ChangeCredential(v, "TN" + base.substr(2), "", "", ref, error) && ref == "vault:TN" + base.substr(2) && find(v).ref.empty() && ReadCredentialRef(ref, secret) && secret == "kept");
+    CHECK(ChangeCredential(ref, base, "", "newer", ref, error) && ref == v && ReadCredentialRef(v, secret) && secret == "newer");
+    CHECK(ChangeCredential(a, base + "_c", "you", "", ref, error) && find(a).ref.empty() && ReadCredentialRef(ref, secret) && secret == "p\xC3\xA4ss" && DeleteCredential(ref));
+    // Another program's: its bytes stay bytes, what else it saved stays, and it isn't renamed.
+    {
+        std::wstring target = Utf8ToWide(base), comment = L"theirs";
+        std::string blob = "abcd";
+        CREDENTIALW c{};
+        c.Type = CRED_TYPE_GENERIC;
+        c.TargetName = target.data();
+        c.Comment = comment.data();
+        c.CredentialBlob = reinterpret_cast<BYTE*>(blob.data());
+        c.CredentialBlobSize = 4;
+        c.Persist = CRED_PERSIST_SESSION;
+        CHECK(CredWriteW(&c, 0) && !find(a).renamable && ChangeCredential(a, "", "u", "xyz", ref, error));
+        PCREDENTIALW got = nullptr;
+        CHECK(CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &got));
+        if (got) {
+            CHECK(got->CredentialBlobSize == 3 && memcmp(got->CredentialBlob, "xyz", 3) == 0 && comment == got->Comment && got->Persist == CRED_PERSIST_SESSION);
+            CredFree(got);
+        }
+    }
+    // Termi-nous's own are listed, but can't be named by a host or renamed.
+    const std::string own = "Termi-nous VNC " + base + ":5900";
+    {
+        std::wstring target = Utf8ToWide(own), user = L"VNC";
+        CREDENTIALW c{};
+        c.Type = CRED_TYPE_GENERIC;
+        c.TargetName = target.data();
+        c.UserName = user.data();
+        c.CredentialBlob = reinterpret_cast<BYTE*>(user.data());
+        c.CredentialBlobSize = 1;
+        c.Persist = CRED_PERSIST_SESSION;
+        CHECK(CredWriteW(&c, 0));
+    }
+    const std::vector<std::string> refs = ListCredentialRefs();
+    CHECK(find("cred:" + own).own && find("cred:" + own).name == "VNC " + base + ":5900" && std::find(refs.begin(), refs.end(), "cred:" + own) == refs.end() &&
+          std::find(refs.begin(), refs.end(), a) != refs.end());
+    CHECK(!ChangeCredential("cred:" + own, base + "_d", "", "", ref, error) && ChangeCredential("cred:" + own, "", "", "pw", ref, error) && ReadCredentialRef("cred:" + own, secret) && secret == "pw");
+    for (const std::string& r : {a, b, v, "cred:" + own}) CHECK(DeleteCredential(r, &error));
+    CHECK(!DeleteCredential(a, &error) && !DeleteCredential("bw:x", &error) && find(a).ref.empty());
 #endif
 }
 
@@ -10761,6 +10844,7 @@ int main() {
     TestTrimPastedLine();
     TestSshKeys();
     TestAuditLog();
+    TestCredentials();
     TestSecretVault();
     TestSessionLifetimes();
     TestTunnelLaunch();

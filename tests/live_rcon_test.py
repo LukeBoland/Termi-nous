@@ -20,7 +20,7 @@ import threading
 import time
 
 from live_dialogs import listview_select, wait_until
-from live_harness import Live, VK_CONTROL, VK_RETURN, VK_SHIFT, user32
+from live_harness import Live, hosts_of, VK_CONTROL, VK_RETURN, VK_SHIFT, user32
 from live_local_models_test import EM_REPLACESEL, EM_SETSEL, text_of
 
 PASSWORD = 'live-rcon-test'
@@ -167,7 +167,7 @@ def test_game():
             wait_until(lambda: not user32.IsWindow(servers), 4.0)
             time.sleep(0.5)
             with open(SETTINGS, encoding='utf-8') as f:
-                after = json.load(f).get('rconServers', [])
+                after = hosts_of(json.load(f), 'rcon')
             t.check(len(after) == 1 and after[0].get('game') == 'cs2', 'saved with "game": "cs2" kept',
                     'saved %r' % after)
     return t.failures

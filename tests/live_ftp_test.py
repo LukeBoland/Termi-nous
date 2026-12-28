@@ -21,7 +21,7 @@ from ctypes import wintypes
 
 from ftp_client_test import make_certificate, start_server
 from live_dialogs import pick_folder
-from live_harness import CTRL, SHIFT, VK_RETURN, Live, fill_file_box, pane, save_png, user32
+from live_harness import CTRL, SHIFT, VK_RETURN, Live, hosts_of, fill_file_box, pane, save_png, user32
 
 VK_P, VK_HOME, VK_DOWN = 0x50, 0x24, 0x28
 WM_SETTEXT, WM_GETTEXT, WM_CLOSE, WM_KEYDOWN, WM_CHAR, BM_CLICK = 0x000C, 0x000D, 0x0010, 0x0100, 0x0102, 0x00F5
@@ -166,7 +166,7 @@ try:
         t.check(press_button('FTP: Certificate Not Trusted', IDYES), 'the test\'s certificate isn\'t trusted: asked')
         t.check(wait_until(lambda: rows() == 3, 10.0), 'trusted: connected and listed', status())
         t.check('3 items in /' in status(), 'the status says so', status())
-        saved = json.load(open(t.settings_path, encoding='utf-8')).get('ftpSites', [{}])[0].get('certificate', '')
+        saved = hosts_of(json.load(open(t.settings_path, encoding='utf-8')), 'ftp')[0].get('certificate', '')
         t.check(len(saved) == 95, 'the fingerprint saved with the site', saved)
         t.shot('ftp-1-connected')
 

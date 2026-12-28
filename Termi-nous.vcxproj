@@ -113,7 +113,7 @@
     <ClCompile Include="src\DetachedWindow.cpp" />
     <ClCompile Include="src\Secrets.cpp" />
     <ClCompile Include="src\SecretVault.cpp" />
-    <ClCompile Include="src\SecretVaultDialog.cpp" />
+    <ClCompile Include="src\CredentialsDialog.cpp" />
     <ClCompile Include="src\SettingsRepository.cpp" />
     <ClCompile Include="src\SettingsRepositoryDialog.cpp" />
     <ClCompile Include="src\AllHostsDialog.cpp" />
@@ -148,7 +148,7 @@
     <ClInclude Include="src\Accessibility.h" />
     <ClInclude Include="src\DetachedWindow.h" />
     <ClInclude Include="src\SecretVault.h" />
-    <ClInclude Include="src\SecretVaultDialog.h" />
+    <ClInclude Include="src\CredentialsDialog.h" />
     <ClInclude Include="src\SettingsRepository.h" />
     <ClInclude Include="src\SettingsRepositoryDialog.h" />
     <ClInclude Include="src\AllHostsDialog.h" />

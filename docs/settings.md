@@ -227,7 +227,7 @@ Logs, backups, browser data and the Secret Vault are never uploaded. Pictures an
 1. On the old computer, choose *Upload Settings to a Git Repository...*. Tick `workspace.json` too if you want the open tabs.
 2. On the new one, install Git for Windows and Termi-nous, and start Termi-nous.
 3. Choose *Restore Settings from a Git Repository...*, enter the same address, branch and folder, and tick the files.
-4. Add the passwords the message lists: `vault:` names under *Secret Vault...* in the command palette, `cred:` names in Windows' Credential Manager. Password managers' entries work once that program is signed in.
+4. Add the passwords the message lists: `vault:` and `cred:` names under *Credentials and Secret Vault...* in the command palette. Password managers' entries work once that program is signed in.
 5. Correct paths that differ, such as folders and key files, with *Open settings.json in Editor*, then *Reload settings.json*.
 6. Restart Termi-nous to open the restored tabs.
 7. If both computers are to upload, give each a folder of its own, or the last upload replaces the other's.

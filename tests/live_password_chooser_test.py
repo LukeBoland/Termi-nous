@@ -23,15 +23,15 @@ import subprocess
 import time
 from ctypes import wintypes
 
-from live_harness import CTRL, SHIFT, VK_RETURN, Live, pane, user32
+from live_dialogs import listview_rows, listview_select
+from live_harness import CTRL, SHIFT, VK_RETURN, Live, hosts_of, pane, user32
 
 VK_P = 0x50
 WM_SETTEXT, WM_GETTEXT, WM_CLOSE, BM_CLICK = 0x000C, 0x000D, 0x0010, 0x00F5
-LB_GETCOUNT, LB_GETTEXT, LB_GETTEXTLEN, LB_SETCURSEL = 0x018B, 0x0189, 0x018A, 0x0186
 CB_GETCOUNT, CB_GETLBTEXT, CB_GETLBTEXTLEN = 0x0146, 0x0148, 0x0149
 IDOK = 1
 ID_NAME, ID_HOST, ID_PASSWORD_FROM, ID_CHOOSE, ID_ADD = 140, 141, 148, 149, 301
-ID_PICK_LIST, ID_PICK_MANAGERS, ID_PICK_NOTE = 100, 101, 102
+ID_PICK_LIST, ID_PICK_MANAGERS, ID_PICK_NOTE = 500, 504, 505
 user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user32.SendMessageW.restype = wintypes.LPARAM
 user32.GetDlgItem.restype = wintypes.HWND
@@ -149,18 +149,17 @@ try:
         t.check(bool(chooser), '"..." opens the chooser')
         if chooser:
             box = user32.GetDlgItem(chooser, ID_PICK_LIST)
-            first = items(box, LB_GETCOUNT, LB_GETTEXTLEN, LB_GETTEXT)
-            t.check(any(('cred:' + CRED) in r for r in first) and not any('Lab/Chooser' in r for r in first),
+            rows_of = lambda: [' / '.join(r) for r in listview_rows(box, t.proc.pid, 4)]
+            first = rows_of()
+            t.check(any(CRED in r for r in first) and not any('Lab/Chooser' in r for r in first),
                     'it lists the saved entries at once, not yet the password managers\'', '%d rows' % len(first))
             click(chooser, ID_PICK_MANAGERS)
-            more = wait_until(lambda: [r for r in items(box, LB_GETCOUNT, LB_GETTEXTLEN, LB_GETTEXT)
-                                       if 'Lab/Chooser' in r], 60.0)
+            more = wait_until(lambda: [r for r in rows_of() if 'Lab/Chooser' in r or 'Chooser (chooser)' in r], 60.0)
             t.check(bool(more) and 'tn chooser.kdbx' in more[0],
                     '"Look in password managers" adds the KeePass entry, saying where it is from',
                     (more or [''])[0] + ' / ' + text(user32.GetDlgItem(chooser, ID_PICK_NOTE)))
-            rows = items(box, LB_GETCOUNT, LB_GETTEXTLEN, LB_GETTEXT)
-            at = next((i for i, r in enumerate(rows) if 'Lab/Chooser' in r), -1)
-            user32.SendMessageW(box, LB_SETCURSEL, max(at, 0), 0)
+            at = next((i for i, r in enumerate(rows_of()) if r in more), -1)
+            listview_select(box, t.proc.pid, max(at, 0))
             click(chooser, IDOK)
             wait_until(lambda: not user32.IsWindow(chooser), 4.0)
         t.check(text(combo) == REF, 'choosing it puts its reference in the box', text(combo))
@@ -186,7 +185,7 @@ try:
                 s = json.load(open(t.settings_path, encoding='utf-8'))
             except (OSError, ValueError):
                 return None
-            return next((h for h in s.get('vncHosts', []) if h.get('name') == HOST), None)
+            return next((h for h in hosts_of(s, 'vnc') if h.get('name') == HOST), None)
 
         host = wait_until(saved, 6.0)
         t.check(bool(host) and host.get('passwordFrom') == REF, 'the host is saved with the reference chosen',

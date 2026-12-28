@@ -324,9 +324,17 @@ class Live:
         settings['tabBarAutoHide'] = False
         settings['restoreSession'] = True
         if callable(self.extra_settings):
-            settings.update(self.extra_settings(settings))
-        elif self.extra_settings:
-            settings.update(self.extra_settings)
+            extra = self.extra_settings(settings)
+        else:
+            extra = self.extra_settings or {}
+        # A test that gives hosts, in "hostLookup" or the plugins' lists of old, has those alone, without the user's.
+        lists = ('hostLookup', 'hosts', 'tunnels', 'telnetHosts', 'ftpSites', 'rdpHosts', 'vncHosts', 'rconServers', 'webConsoles')
+        if any(k in extra for k in lists):
+            settings.update({k: [] for k in lists})
+            settings['networkMap'] = None  # which has what was set for them too
+            if isinstance(settings.get('cloud'), dict):
+                settings['cloud'] = {k: v for k, v in settings['cloud'].items() if k != 'hosts'}
+        settings.update(extra)
         with open(self.settings_path, 'w', encoding='utf-8') as f:
             json.dump(settings, f, indent=2)
         tabs = self.tabs or [pane(settings.get('defaultProfile') or 'Windows PowerShell')]

@@ -104,11 +104,13 @@ Recordings, exported text, colour schemes and named workspaces are files you can
 | What you see | What to do |
 |---|---|
 | The name is refused | Use a short name without control characters or `*`, such as `openai_key`. |
-| There is already a secret of that name | Use another name, or select that one and choose *Edit...*. |
-| A secret has to be changed or renamed | Select it in *Secret Vault...* and choose *Edit...*. After a new name, change `vault:<name>` where it is used. |
+| There is already a credential of that name | Use another name, or select that one and choose *Edit...*. |
+| A password or name has to be changed | Select it in *Credentials and Secret Vault...* and choose *Edit...*. A new name is also put wherever Termi-nous uses the old one. |
+| The name can't be changed | Another program saved it and looks for that name, or you are choosing a password for a host: rename it in *Credentials and Secret Vault...* then. |
+| *Edit...* and *Delete...* are grey | The entry is a password manager's. Change it there. |
 | The value is too large | Windows keeps at most 2560 bytes. Keep a longer secret, such as a key file, in a file instead. |
 | A saved password can't be read | It was deleted or renamed. Choose it again in the host's editor, under *Password from*. |
-| There are no saved passwords | Add one with *Secret Vault...* in the command palette. |
+| There are no saved passwords | Choose *Add...* in the same window. |
 | A password manager's entry can't be read | Unlock the password manager and try again. See the help of the Password Managers plugin. |
 
 ## Settings in a git repository
@@ -130,7 +132,7 @@ Recordings, exported text, colour schemes and named workspaces are files you can
 | None of the ticked files is there | Check the folder and the branch, and that the files were uploaded. |
 | A file in the repository isn't valid JSON, is too large, or isn't what Termi-nous writes | Nothing was changed. Correct the file in the repository, or upload it again. |
 | A file can't be copied or replaced | Close the program that has it open, such as an editor, and try again. The files are as they were, unless the message says otherwise and names the copies. |
-| Passwords that aren't saved on this computer | They are never in the repository. Add each `vault:` name with *Secret Vault...*, and each `cred:` name in Windows' Credential Manager. |
+| Passwords that aren't saved on this computer | They are never in the repository. Add each `vault:` and `cred:` name with *Credentials and Secret Vault...*. |
 
 ## Updates
 

@@ -219,7 +219,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         src/LoadingScreen.cpp
         src/Plugins.cpp
         src/FindFiles.cpp
-        src/SecretVaultDialog.cpp
+        src/CredentialsDialog.cpp
         src/SettingsRepositoryDialog.cpp
         src/AllHostsDialog.cpp
         src/SettingsDialog.cpp
@@ -382,7 +382,7 @@ if(TARGET Termi-nous)
     add_library(probe_plugin SHARED tests/probe_plugin.cpp)
     target_link_libraries(probe_plugin PRIVATE terminous_core comctl32 shell32 ole32 user32)
     set_target_properties(probe_plugin PROPERTIES OUTPUT_NAME probe RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test_plugins)
-    add_executable(plugin_contract_tests tests/plugin_contract_tests.cpp src/Plugins.cpp)
+    add_executable(plugin_contract_tests tests/plugin_contract_tests.cpp src/Plugins.cpp src/CredentialsDialog.cpp)
     target_link_libraries(plugin_contract_tests PRIVATE terminous_core comctl32 user32 advapi32 ole32 shell32 ws2_32)
     terminous_warnings(plugin_contract_tests)
     add_dependencies(plugin_contract_tests Termi-nous probe_plugin)

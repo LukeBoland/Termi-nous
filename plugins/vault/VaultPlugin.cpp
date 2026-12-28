@@ -844,23 +844,17 @@ void AddKeePass() {
 void Commands(void* context, void (*add)(void*, const TnCommand*)) {
     const TnCommand type{"type", "Type a Password from a Password Manager...", "ctrl+shift+u"};
     add(context, &type);
-    const TnCommand save{"save", "Save a Credential to a Password Manager...", nullptr};
-    add(context, &save);
     const TnCommand lock{"lock", "Lock the Password Managers Again", nullptr};
     add(context, &lock);
     const TnCommand addKeePass{"addKeePass", "Add a KeePass Database to the Password Managers...", nullptr};
     add(context, &addKeePass);
 }
 
-void SaveCredentialDialog(HWND owner);
-
 void RunCommand(const char* id) {
     if (!id) return;  // null: nothing to do
     const std::string command = id;
     if (command == "type") {
         Show();
-    } else if (command == "save") {
-        SaveCredentialDialog(plugin::MainWindow());
     } else if (command == "lock") {
         Wipe(g_bwSession);
         for (KeePassDb& db : g_kpDbs) {
@@ -1176,118 +1170,6 @@ int SaveSecret(const char* targetId, const char* titleText, const char* userText
     return 1;
 }
 
-void SaveCredentialDialog(HWND owner) {
-    enum : WORD { kSaveTarget = 400, kSaveTitle, kSaveUser, kSaveSecret, kSaveShow };
-    struct Box {
-        std::vector<std::pair<std::string, std::string>> targets;
-        std::string savedRef;
-
-        void UpdateUser(HWND hwnd) const {
-            const LRESULT sel = SendDlgItemMessageW(hwnd, kSaveTarget, CB_GETCURSEL, 0, 0);
-            const bool isVault = sel >= 0 && static_cast<size_t>(sel) < targets.size() &&
-                                 targets[static_cast<size_t>(sel)].first == "vault";
-            EnableWindow(GetDlgItem(hwnd, kSaveUser), !isVault);
-        }
-
-        static INT_PTR CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-            if (msg == WM_INITDIALOG) {
-                SetWindowLongPtrW(hwnd, DWLP_USER, lParam);
-                auto* self = reinterpret_cast<Box*>(lParam);
-                for (const auto& t : self->targets)
-                    SendDlgItemMessageW(hwnd, kSaveTarget, CB_ADDSTRING, 0,
-                                        reinterpret_cast<LPARAM>(Utf8ToWide(t.second).c_str()));
-                if (!self->targets.empty()) SendDlgItemMessageW(hwnd, kSaveTarget, CB_SETCURSEL, 0, 0);
-                self->UpdateUser(hwnd);
-                CenterOnOwner(hwnd);
-                SetFocus(GetDlgItem(hwnd, kSaveTitle));
-                return FALSE;
-            }
-            auto* self = reinterpret_cast<Box*>(GetWindowLongPtrW(hwnd, DWLP_USER));
-            if (!self || msg != WM_COMMAND) return FALSE;
-            const WORD id = LOWORD(wParam);
-            if (id == kSaveTarget && HIWORD(wParam) == CBN_SELCHANGE) {
-                self->UpdateUser(hwnd);
-                return TRUE;
-            }
-            if (id == kSaveShow) {
-                const bool show = IsDlgButtonChecked(hwnd, kSaveShow) == BST_CHECKED;
-                HWND edit = GetDlgItem(hwnd, kSaveSecret);
-                SendMessageW(edit, EM_SETPASSWORDCHAR, show ? 0 : static_cast<WPARAM>(L'\u25CF'), 0);
-                InvalidateRect(edit, nullptr, TRUE);
-                return TRUE;
-            }
-            if (id == IDOK) {
-                const LRESULT sel = SendDlgItemMessageW(hwnd, kSaveTarget, CB_GETCURSEL, 0, 0);
-                if (sel < 0 || static_cast<size_t>(sel) >= self->targets.size()) return TRUE;
-                const std::string& targetId = self->targets[static_cast<size_t>(sel)].first;
-                const std::string title = GetText(hwnd, kSaveTitle);
-                const std::string user = GetText(hwnd, kSaveUser);
-                std::string secret = GetText(hwnd, kSaveSecret);
-                std::string why;
-                bool ok = false;
-                if (targetId == "vault") {
-                    ok = SetVaultSecret(title, secret, &why);
-                    if (ok) self->savedRef = "vault:" + title;
-                } else if (targetId == "cred") {
-                    ok = SetGenericCredential(title, user, secret, &why);
-                    if (ok) self->savedRef = "cred:" + title;
-                } else {
-                    char refBuf[1024] = {};
-                    char errBuf[512] = {};
-                    ok = SaveSecret(targetId.c_str(), title.c_str(), user.c_str(), secret.c_str(), hwnd, refBuf,
-                                    sizeof(refBuf), errBuf, sizeof(errBuf)) > 0;
-                    if (ok) self->savedRef = refBuf;
-                    else why = errBuf;
-                }
-                Wipe(secret);
-                if (!ok) {
-                    ErrorBox(hwnd, Utf8ToWide(why.empty() ? "Couldn't save credential." : why), HelpAt{"If something goes wrong"});
-                    return TRUE;
-                }
-                SetDlgItemTextW(hwnd, kSaveSecret, L"");
-                EndDialog(hwnd, IDOK);
-                return TRUE;
-            }
-            if (id == IDCANCEL) {
-                SetDlgItemTextW(hwnd, kSaveSecret, L"");
-                EndDialog(hwnd, IDCANCEL);
-                return TRUE;
-            }
-            return FALSE;
-        }
-    };
-
-    Box box;
-    box.targets = {
-        {"vault", "Termi-nous Secret Vault (Windows Credential Manager)"},
-        {"cred", "Windows Credential Manager (Generic)"},
-    };
-    ListSaveTargets(&box.targets, [](void* c, const char* id, const char* label) {
-        if (id && *id && label && *label)
-            static_cast<std::vector<std::pair<std::string, std::string>>*>(c)->push_back({id, label});
-    });
-
-    TemplateBuilder t(L"Save Credential", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0, 276, 126);
-    t.Add(kStatic, L"Save &into:", kNoId, SS_LEFT, 10, 12, 54, 9);
-    t.Add(kComboBox, L"", kSaveTarget, WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 68, 10, 198, 110);
-    t.Add(kStatic, L"&Name / Title:", kNoId, SS_LEFT, 10, 31, 54, 9);
-    t.Add(kEditBox, L"", kSaveTitle, WS_TABSTOP | ES_AUTOHSCROLL, 68, 29, 198, 13, WS_EX_CLIENTEDGE);
-    t.Add(kStatic, L"&Username:", kNoId, SS_LEFT, 10, 50, 54, 9);
-    t.Add(kEditBox, L"", kSaveUser, WS_TABSTOP | ES_AUTOHSCROLL, 68, 48, 198, 13, WS_EX_CLIENTEDGE);
-    t.Add(kStatic, L"&Password:", kNoId, SS_LEFT, 10, 69, 54, 9);
-    t.Add(kEditBox, L"", kSaveSecret, WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD, 68, 67, 160, 13, WS_EX_CLIENTEDGE);
-    t.Add(kButton, L"Sho&w", kSaveShow, WS_TABSTOP | BS_AUTOCHECKBOX, 232, 68, 36, 11);
-    t.Add(kStatic, L"Saved directly into the selected credential manager; passwords are never written to settings.json.",
-          kNoId, SS_LEFT, 10, 86, 256, 16);
-    t.Add(kButton, L"Save", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 154, 104, 54, 15);
-    t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 212, 104, 54, 15);
-    if (!owner) owner = plugin::MainWindow();
-    if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), owner, GuardedDialogProc<Box::Proc>, reinterpret_cast<LPARAM>(&box)) == IDOK &&
-        !box.savedRef.empty()) {
-        plugin::Banner("Saved credential as " + box.savedRef, 5000);
-    }
-}
-
 void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*)) {
     if (!provide) return;
     auto cliStatus = [](const std::wstring& p) { return p.empty() ? std::string("Not found") : WideToUtf8(p); };
@@ -1302,22 +1184,20 @@ void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*))
     };
     const std::vector<std::pair<std::string, std::string>> actions = {
         {"open", "Open Password Managers..."},
-        {"save", "Save Credential..."},
         {"addKeePass", "Add KeePass DB..."},
         {"rescan", "Rescan CLI Tools"},
     };
     plugin::ProvideSettingsTab(
         context, provide, "Password Managers",
         "Reads and saves credentials in Credential Manager, Secret Vault, 1Password, Bitwarden, KeePassXC, Dashlane, or Keeper.",
-        "Use Save Credential... or the '...' chooser on any host dialog to store credentials directly into a manager.",
+        "Credentials and Secret Vault... in the command palette, or '...' in any host's editor, saves new ones into a manager.",
         items, actions);
 }
 
-int RunSettingsAction(const char* actionId, void* owner) {
+int RunSettingsAction(const char* actionId, void*) {
     if (!actionId) return 0;
     const std::string id(actionId);
     if (id == "open") { Show(); return 0; }
-    if (id == "save") { SaveCredentialDialog(owner ? static_cast<HWND>(owner) : plugin::MainWindow()); return 1; }
     if (id == "addKeePass") { AddKeePass(); return 1; }
     if (id == "rescan") { FindTools(); return 1; }
     return 0;

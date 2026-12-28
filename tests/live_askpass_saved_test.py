@@ -16,11 +16,14 @@ import subprocess
 import time
 from ctypes import wintypes
 
+from live_dialogs import listview_rows, listview_select
+from live_harness import DEFAULT_EXE
+
 user32 = ctypes.WinDLL('user32', use_last_error=True)
 advapi32 = ctypes.WinDLL('advapi32', use_last_error=True)
-EXE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'x64', 'Release', 'Termi-nous.exe')
-BM_CLICK, LB_GETCOUNT, LB_GETTEXT, LB_GETTEXTLEN, LB_SETCURSEL = 0x00F5, 0x018B, 0x0189, 0x018A, 0x0186
-ID_FILL, ID_CHOOSE, ID_LIST, IDOK = 142, 143, 144, 1
+EXE = DEFAULT_EXE
+BM_CLICK = 0x00F5
+ID_FILL, ID_CHOOSE, ID_LIST, IDOK = 142, 143, 500, 1
 user32.FindWindowW.restype = wintypes.HWND
 user32.GetDlgItem.restype = wintypes.HWND
 user32.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
@@ -112,22 +115,19 @@ try:
         if not picker:
             return 'no list'
         lst = user32.GetDlgItem(picker, ID_LIST)
-        n = user32.SendMessageW(lst, LB_GETCOUNT, 0, 0)
-        names = []
-        for i in range(n):
-            buf = ctypes.create_unicode_buffer(user32.SendMessageW(lst, LB_GETTEXTLEN, i, 0) + 1)
-            user32.SendMessageW(lst, LB_GETTEXT, i, ctypes.cast(buf, ctypes.c_void_p).value)
-            names.append(buf.value)
-        want = 'cred:' + GENERIC
-        if want in names:
-            user32.SendMessageW(lst, LB_SETCURSEL, names.index(want), 0)
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(picker, ctypes.byref(pid))
+        time.sleep(0.5)
+        names = [r[0] for r in listview_rows(lst, pid.value, 1)]
+        if GENERIC in names:
+            listview_select(lst, pid.value, names.index(GENERIC))
             user32.PostMessageW(user32.GetDlgItem(picker, IDOK), BM_CLICK, 0, 0)
         return names
     out, names = run_askpass("me@db's password: ", '', choose)
-    listed = isinstance(names, list) and 'cred:' + GENERIC in names and 'vault:' + VAULT_NAME in names
-    own = isinstance(names, list) and any(n.startswith('cred:Termi-nous ') for n in names)
-    check(listed and not own, 'Choose saved... lists the vault (vault:) and generic (cred:) entries, not Termi-nous\'s own',
-          str(names)[:200])
+    listed = isinstance(names, list) and GENERIC in names and VAULT_NAME in names
+    own = isinstance(names, list) and any(n.startswith('Termi-nous ') for n in names)
+    check(listed and not own, 'Choose saved... lists the vault\'s and generic entries, not Termi-nous\'s own',
+          '%d listed' % len(names))
     check(out == GENERIC_PW, 'and choosing a generic entry (saved as UTF-16) gives ssh its password', repr(out))
 
     # --- A passphrase: no Fill from ---

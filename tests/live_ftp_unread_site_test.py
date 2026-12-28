@@ -10,7 +10,7 @@ import time
 from ctypes import wintypes
 
 from live_dialogs import children, class_of
-from live_harness import CTRL, SHIFT, VK_RETURN, Live, pane, user32
+from live_harness import CTRL, SHIFT, VK_RETURN, Live, hosts_of, pane, user32
 
 VK_P = 0x50
 WM_COMMAND, BM_CLICK, CB_GETCOUNT, CB_SETCURSEL, CBN_SELCHANGE = 0x0111, 0x00F5, 0x0146, 0x014E, 1
@@ -77,7 +77,8 @@ def main():
             user32.PostMessageW(user32.GetDlgItem(box, IDOK), BM_CLICK, 0, 0)
             wait_until(lambda: not user32.IsWindow(box), 4.0)
         time.sleep(1.0)
-        saved = json.load(open(t.settings_path, encoding='utf-8')).get('ftpSites', [])
+        settings = json.load(open(t.settings_path, encoding='utf-8'))
+        saved = settings.get('ftpSites', []) + hosts_of(settings, 'ftp')  # one without an address stays in the old list
         names = [s.get('name') for s in saved]
         t.check('Gone' not in names and 'Keep' in names, 'the chosen site was removed', repr(names))
         t.check(UNREAD in saved, 'the entry it couldn\'t read is still there, as it was', repr(saved))

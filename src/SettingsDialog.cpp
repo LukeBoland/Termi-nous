@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <utility>
 
+#include "CredentialsDialog.h"
 #include "DialogKit.h"
 #include "PluginIcons.h"
 #include "SecretVault.h"
@@ -40,7 +41,7 @@ enum : WORD {
     kIdAboutIcon = 240, kIdAboutTitle, kIdAboutSubtitle, kIdAboutCopyright, kIdAboutLinks,
     kIdAboutGplBtn, kIdAboutLicenseBtn, kIdAboutLicenses, kIdAboutUpdateBtn,
     kIdName = 140, kIdNote,  // in the small boxes that ask for text
-    kIdFillSaved, kIdChooseSaved, kIdSavedList,  // in the askpass box: a saved password
+    kIdFillSaved, kIdChooseSaved,  // in the askpass box: a saved password
 };
 
 constexpr UINT kMsgPressed = WM_APP + 1;  // a shortcut was pressed in the capture box
@@ -89,39 +90,6 @@ struct TextPrompt {
 }  // namespace
 
 namespace {
-
-// Lists the saved passwords that can be used (names only) and gives back the one chosen.
-struct SavedPicker {
-    std::vector<std::string> refs;
-    std::string chosen;
-    static INT_PTR CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-        if (msg == WM_INITDIALOG) {
-            SetWindowLongPtrW(hwnd, DWLP_USER, lParam);
-            auto* self = reinterpret_cast<SavedPicker*>(lParam);
-            for (const std::string& r : self->refs)
-                SendDlgItemMessageW(hwnd, kIdSavedList, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(r).c_str()));
-            SendDlgItemMessageW(hwnd, kIdSavedList, LB_SETCURSEL, 0, 0);
-            CenterOnOwner(hwnd);
-            SetFocus(GetDlgItem(hwnd, kIdSavedList));
-            return FALSE;
-        }
-        auto* self = reinterpret_cast<SavedPicker*>(GetWindowLongPtrW(hwnd, DWLP_USER));
-        if (!self || msg != WM_COMMAND) return FALSE;
-        const bool pick = LOWORD(wParam) == IDOK || (LOWORD(wParam) == kIdSavedList && HIWORD(wParam) == LBN_DBLCLK);
-        if (pick) {
-            const LRESULT at = SendDlgItemMessageW(hwnd, kIdSavedList, LB_GETCURSEL, 0, 0);
-            if (at == LB_ERR || at >= static_cast<LRESULT>(self->refs.size())) return TRUE;
-            self->chosen = self->refs[static_cast<size_t>(at)];
-            EndDialog(hwnd, IDOK);
-            return TRUE;
-        }
-        if (LOWORD(wParam) == IDCANCEL) {
-            EndDialog(hwnd, IDCANCEL);
-            return TRUE;
-        }
-        return FALSE;
-    }
-};
 
 // What ssh asked: a secret to type, a question to answer yes or no, or something just to show.
 struct AskPassBox {
@@ -235,23 +203,8 @@ struct AskPassBox {
             return TRUE;
         }
         if (LOWORD(wParam) == kIdChooseSaved) {
-            SavedPicker picker;
-            picker.refs = ListCredentialRefs();
-            if (picker.refs.empty()) {
-                ErrorBox(hwnd, L"There are no saved passwords: none in the Secret Vault, and no generic entries in "
-                                  L"Windows Credential Manager.", HelpAt{"Secret Vault and saved passwords"}, L"Termi-nous", MB_ICONINFORMATION);
-                return TRUE;
-            }
-            TemplateBuilder t(L"Choose a Saved Password", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME, 0, 0, 240, 150);
-            t.Add(kStatic, L"Secret Vault (vault:) and Windows Credential Manager (cred:) entries:", kNoId, SS_LEFT, 8, 6,
-                  224, 9);
-            t.Add(L"ListBox", L"", kIdSavedList, WS_TABSTOP | WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 8,
-                  18, 224, 104);
-            t.Add(kButton, L"Use", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 120, 128, 54, 15);
-            t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 178, 128, 54, 15);
-            if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), t.get(), hwnd, GuardedDialogProc<SavedPicker::Proc>,
-                                        reinterpret_cast<LPARAM>(&picker)) == IDOK &&
-                self->UseSaved(hwnd, picker.chosen))
+            std::string ref;
+            if (ChooseCredential(hwnd, nullptr, ref) && self->UseSaved(hwnd, ref))
                 EndDialog(hwnd, IDOK);
             return TRUE;
         }

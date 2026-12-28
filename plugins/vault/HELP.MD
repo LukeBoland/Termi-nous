@@ -28,7 +28,8 @@ Windows Credential Manager needs nothing. Each of the others needs its command-l
 | Type the user name | The same window, *Type user name*. |
 | Unlock Bitwarden or a KeePass database | *Unlock...* in the window, once for each one locked. |
 | Lock them again | *Lock the Password Managers Again* in the command palette. |
-| Save a new password | *Save a Credential to a Password Manager...*, choose where, fill it in, *Save*. Dashlane can't be saved to. |
+| Save a new password | *Credentials and Secret Vault...* in the command palette, *Add...*, choose where, fill it in, *Save*. Dashlane can't be saved to. |
+| Edit or delete one | In the same window for those in Windows Credential Manager. Entries of a password manager are changed in the password manager. |
 | Use an entry for a saved host | In the host's editor, *...* beside *Password from*, then *Look in password managers*. |
 
 Check that the prompt really is a password prompt before typing: at a shell prompt, the password would show on the screen.

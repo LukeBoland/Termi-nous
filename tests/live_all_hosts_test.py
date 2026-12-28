@@ -11,9 +11,9 @@ import json
 import os
 import time
 
-from live_dialogs import click_button, message_boxes, shot_window, text_of, wait_until
+from live_dialogs import click_button, listview_rows, listview_select, message_boxes, shot_window, text_of, wait_until
 from live_editors_test import click, closed, fill, palette, refused, saved, window
-from live_harness import Live, hosts_of, listview_rows, listview_select, pane, user32
+from live_harness import Live, hosts_of, pane, user32
 from live_netmap_test import canvas_of, select
 
 FIND, HOSTS, ADD, EDIT, REMOVE = 700, 701, 702, 703, 704
@@ -66,21 +66,21 @@ def main():
 
         e = edit()
         if t.check(bool(e), 'Edit Host opens'):
-            fill(e, PORT, '3000')
+            fill(e, PORT, '2323')
             fill(e, PORT_NAME, 'Grafana')
             flip(e, SET)
             flip(e, PRODUCTION)
             flip(e, TELNET)
             shot_window('all-hosts-edit', e)
             fill(e, ADDRESS, '127.0.0.8')
-            refused(t, e, 'has that address already', WINDOW if False else 'Termi-nous')
+            refused(t, e, 'Termi-nous', 'another computer\'s address is refused', 'has that address already')
             fill(e, ADDRESS, '127.0.0.9')
             click(e, IDOK)
             t.check(closed(e), 'it is saved')
         record = next((r for r in saved(t, 'hostLookup') or [] if r['name'] == 'box'), {})
-        t.check(record.get('production') is True and record.get('portNames') == [{'port': 3000, 'name': 'Grafana'}] and record.get('hiddenFrom') == ['telnet'] and
+        t.check(record.get('production') is True and record.get('portNames') == [{'port': 2323, 'name': 'Grafana'}] and record.get('hiddenFrom') == ['telnet'] and
                 record['plugins']['telnet'].get('port') == 2323, 'all in its record, with what Telnet had', json.dumps(record))
-        t.check(rows()[0][2] == 'PROD' and rows()[0][4] == 'SSH, Network Map' and rows()[0][5] == '22, 2323, 3000 Grafana', 'and the list shows it', repr(rows()))
+        t.check(rows()[0][2] == 'PROD' and rows()[0][4] == 'SSH, Network Map' and rows()[0][5] == '22, 2323 Grafana', 'and the list shows it', repr(rows()))
         click(d, IDCANCEL)
         closed(d)
 
@@ -108,7 +108,7 @@ def main():
         if t.check(bool(e), 'Add Host opens'):
             fill(e, NAME, 'new one')
             fill(e, ADDRESS, 'bad address')
-            refused(t, e, 'without spaces', 'Termi-nous')
+            refused(t, e, 'Termi-nous', 'an address with a space is refused', 'address')
             fill(e, ADDRESS, '127.0.0.7')
             flip(e, SSH)
             click(e, IDOK)
@@ -129,7 +129,7 @@ def main():
 
         palette(t, 'Network Map')
         canvas = wait_until(lambda: canvas_of(t), 6.0)
-        t.check(bool(canvas) and select(canvas, 'box') and '3000 Grafana' in text_of(canvas), 'the map has the name of the port', canvas and text_of(canvas))
+        t.check(bool(canvas) and select(canvas, 'box') and '2323 Grafana' in text_of(canvas), 'the map has the name of the port', canvas and text_of(canvas))
     return t.failures
 
 

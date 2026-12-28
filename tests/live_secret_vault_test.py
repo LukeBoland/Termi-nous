@@ -1,7 +1,7 @@
 # Live test of the built-in Secret Vault dialog and profile environment variable injection in the running program
 # (see live_harness.py):
 #   - Opens "Secret Vault..." from the command palette
-#   - Adds a throwaway secret through the "Save Secret" sub-dialog (stored in Windows Credential Manager)
+#   - Adds a throwaway secret through the "Add Credential" sub-dialog (stored in Windows Credential Manager)
 #   - Copies its "vault:<name>" reference to the clipboard (clipboard restored afterwards)
 #   - Starts a Command Prompt profile configured with "environment": {"TN_VAULT_LIVE": "vault:<name>"} and verifies
 #     the live shell receives the secret value without it ever appearing in settings.json
@@ -10,6 +10,7 @@
 #
 #   python tests\live_secret_vault_test.py
 import ctypes
+import json
 import os
 import subprocess
 import tempfile
@@ -31,12 +32,13 @@ ID_VAULT_DELETE = 503
 ID_VAULT_STATUS = 505
 ID_VAULT_EDIT = 506
 ID_VAULT_LIST = 500
-ID_EDIT_NAME = 520
-ID_EDIT_VALUE = 521
+ID_VAULT_FIND = 507
+ID_EDIT_NAME = 521
+ID_EDIT_VALUE = 523
 
-TITLE_VAULT = 'Secret Vault'
-TITLE_SAVE = 'Save Secret'
-TITLE_EDIT = 'Edit Secret'
+TITLE_VAULT = 'Credentials'
+TITLE_SAVE = 'Add Credential'
+TITLE_EDIT = 'Edit Credential'
 
 advapi32 = ctypes.WinDLL('advapi32')
 user32.GetDlgItem.restype = wintypes.HWND
@@ -103,7 +105,10 @@ def edit(t, dlg, expected, name, value):
     set_text(user32.GetDlgItem(box, ID_EDIT_NAME), name)
     set_text(user32.GetDlgItem(box, ID_EDIT_VALUE), value)
     click(box, IDOK)
-    return t.check(wait_until(lambda: not user32.FindWindowW('#32770', TITLE_EDIT), 5.0), 'and saves')
+    closed = wait_until(lambda: not user32.FindWindowW('#32770', TITLE_EDIT), 5.0)
+    # The status is said last, after a new name has been put into the settings.
+    said = wait_until(lambda: ('Saved vault:' + name) in text_of(user32.GetDlgItem(dlg, ID_VAULT_STATUS)), 20.0)
+    return t.check(closed and said, 'and saves')
 
 
 def main():
@@ -145,7 +150,7 @@ def main():
                 t.check(wait_until(lambda: not user32.FindWindowW('#32770', TITLE_SAVE), 5.0),
                         'Save Secret completed and closed')
 
-            t.check(wait_until(lambda: ('Saved secret "' + secret_name) in text_of(status), 4.0),
+            t.check(wait_until(lambda: ('Saved vault:' + secret_name) in text_of(status), 4.0),
                     'status confirms secret saved', repr(text_of(status)))
 
             # 2. Copy Reference copies "vault:<name>" to clipboard.
@@ -164,7 +169,7 @@ def main():
                 set_text(user32.GetDlgItem(again, ID_EDIT_NAME), secret_name.upper())
                 set_text(user32.GetDlgItem(again, ID_EDIT_VALUE), 'another')
                 click(again, IDOK)
-                refused = wait_until(lambda: [b for b, said in message_boxes(t.proc.pid) if 'There is already a secret named' in said], 5.0)
+                refused = wait_until(lambda: [b for b, said in message_boxes(t.proc.pid) if 'There is already a credential named' in said], 5.0)
                 t.check(bool(refused) and stored(secret_name) == secret_val, 'a name that is taken is refused')
                 if refused:
                     click_button(refused[0], 'OK')
@@ -175,6 +180,8 @@ def main():
             t.check(stored(secret_name) == 'changed', 'a new value is kept')
             edit(t, dlg, secret_name, renamed, '')
             t.check(stored(renamed) == 'changed' and stored(secret_name) is None, 'a new name keeps the value, and the old name is gone')
+            used = lambda: json.load(open(t.settings_path, encoding='utf-8'))['profiles'][0]['environment']['TN_VAULT_LIVE']
+            t.check(used() == 'vault:' + renamed and wait_until(lambda: 'also where it is used' in text_of(status), 3.0), 'the profile that uses it has the new name', used())
             edit(t, dlg, renamed, renamed.lower(), '')
             listed = subprocess.run(['cmdkey', '/list'], capture_output=True, text=True, check=False).stdout
             t.check(stored(renamed) == 'changed' and listed.count(secret_name) == 1 and renamed.lower() in listed,
@@ -207,15 +214,17 @@ def main():
             t.check(bool(dlg2), 'Secret Vault re-opened for cleanup')
             if dlg2:
                 status2 = user32.GetDlgItem(dlg2, ID_VAULT_STATUS)
+                set_text(user32.GetDlgItem(dlg2, ID_VAULT_FIND), secret_name)
+                time.sleep(0.5)
                 # The Delete key. The box names the secret: only the test's own is deleted.
                 user32.PostMessageW(user32.GetDlgItem(dlg2, ID_VAULT_LIST), WM_KEYDOWN, VK_DELETE, 0)
-                confirm = wait_until(lambda: [b for b in message_boxes(t.proc.pid) if 'Delete secret "' in b[1]], 4.0)
+                confirm = wait_until(lambda: [b for b in message_boxes(t.proc.pid) if 'Delete the credential "' in b[1]], 4.0)
                 if t.check(bool(confirm), 'the Delete key asks'):
                     box, said = confirm[0]
-                    own = 'Delete secret "%s"' % secret_name in said
-                    t.check(own and 'vault:' + secret_name in said, 'about the secret selected, and says what it means')
+                    own = 'Delete the credential "%s"' % secret_name in said
+                    t.check(own and 'used by Vault Test CMD' in said, 'about the secret selected, and says what uses it')
                     click_button(box, 'Yes' if own else 'No')
-                t.check(wait_until(lambda: ('Deleted secret "' + secret_name) in text_of(status2), 4.0),
+                t.check(wait_until(lambda: ('Deleted "' + secret_name) in text_of(status2), 4.0),
                         'status confirms secret deleted', repr(text_of(status2)))
                 user32.PostMessageW(dlg2, WM_CLOSE, 0, 0)
                 wait_until(lambda: not user32.FindWindowW('#32770', TITLE_VAULT), 4.0)
