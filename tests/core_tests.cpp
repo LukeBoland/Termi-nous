@@ -7578,6 +7578,17 @@ static void TestDetachAndMerge() {
 // More sections than F keys: F1 and F12 scroll one at a time, except at the far left and right, where they are tabs.
 static void TestBarScroll() {
     using namespace tn;
+    // A submenu: all its rows, or as many as fit less the two that say how many more there are.
+    const auto rows = [](int scroll, int items, int fit, int selected) {
+        const MenuView v = MenuShown(scroll, items, fit, selected);
+        CHECK(v.first >= 0 && v.first + v.shown <= items && (items == 0 || (selected >= v.first && selected < v.first + v.shown)));
+        return std::vector<int>{v.first, v.shown, v.scrolls};
+    };
+    CHECK(rows(3, 10, 10, 9) == (std::vector<int>{0, 10, 0}) && rows(0, 0, 10, 0) == (std::vector<int>{0, 0, 0}));
+    CHECK(rows(0, 11, 10, 0) == (std::vector<int>{0, 8, 1}) && rows(0, 11, 10, 10) == (std::vector<int>{3, 8, 1}));
+    CHECK(rows(20, 50, 10, 22) == (std::vector<int>{20, 8, 1}) && rows(20, 50, 10, 5) == (std::vector<int>{5, 8, 1}));
+    CHECK(rows(99, 50, 10, 49) == (std::vector<int>{42, 8, 1}) && rows(-5, 50, 10, 0) == (std::vector<int>{0, 8, 1}));
+    CHECK(rows(0, 5, -3, 4) == (std::vector<int>{4, 1, 1}) && rows(0, 5, 2, 3) == (std::vector<int>{3, 1, 1}));
     CHECK(!BarScrolls(12) && BarScrolls(13));
     // Up to 12, every key opens its section and there's nothing to scroll.
     CHECK(ClampBarScroll(5, 12) == 0);

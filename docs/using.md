@@ -55,6 +55,7 @@ If loading the plugins takes more than a moment, as it can on the first start af
 | Show or hide the panel | `Ctrl+Alt+~` (the key left of `1`; no Shift) |
 | Open a tab's submenu | `Ctrl+Alt+F1` to `F12`, or click the tab |
 | Choose from a submenu | Arrow keys and `Enter`, a number key, or click |
+| See the rest of a long submenu | The mouse wheel over it, a click on *▼ 12 more*, `Page Down`, or `End` for the last row |
 | Close a session | `Delete` in the submenu, its ×, or `Ctrl+Shift+W` |
 | Open settings | `Ctrl+Alt+Space` |
 | Find any command | `Ctrl+Shift+P` |

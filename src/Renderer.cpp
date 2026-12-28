@@ -485,7 +485,7 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
     state.barItems.clear();
     state.sectionHits.clear();
     state.menuHits.clear();
-    state.menuRect = RectF{};
+    state.menuRect = state.menuMore[0] = state.menuMore[1] = RectF{};
     state.scrollLeft = state.scrollRight = RenderState::BarArrow{};
     if (!uiFormat_ || !uiSmallFormat_ || !state.tabs || !state.settings) return;
 
@@ -646,11 +646,17 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
     float anchor = state.menuSection < count ? state.barItems[state.menuSection].rect.left : kMargin;
     float left = std::max(8.0f, std::min(anchor, state.barWidth - boxW - 8.0f));
     int items = static_cast<int>(state.overlayItems.size());
-    int shown = std::min(items, std::max(1, static_cast<int>((maxHeight - top - 2.0f * pad - 8.0f) / rowH)));
-    int first = std::max(0, state.overlaySelected - shown + 1);
-    state.menuRect = RectF{left, top, left + boxW, top + 2.0f * pad + shown * rowH};
+    const int fit = static_cast<int>((maxHeight - top - 2.0f * pad - 8.0f) / rowH);
+    const MenuView menu = MenuShown(state.menuScroll, items, fit, state.overlaySelected);
+    const int first = state.menuScroll = menu.first, shown = menu.shown;
+    const float rowsTop = top + pad + (menu.scrolls ? rowH : 0.0f), rowsBottom = rowsTop + shown * rowH;
+    state.menuRect = RectF{left, top, left + boxW, rowsBottom + (menu.scrolls ? rowH : 0.0f) + pad};
+    if (menu.scrolls) {
+        state.menuMore[0] = RectF{left + pad, top + pad, left + boxW - pad, rowsTop - 2.0f};
+        state.menuMore[1] = RectF{left + pad, rowsBottom, left + boxW - pad, rowsBottom + rowH - 2.0f};
+    }
     for (int row = 0; row < shown; ++row) {
-        float y = top + pad + row * rowH;
+        float y = rowsTop + row * rowH;
         RectF r{left + pad, y, left + boxW - pad, y + rowH - 2.0f};
         RectF closeR{};
         if (state.overlayItems[static_cast<size_t>(first + row)].actionId == "switchTab") {
@@ -905,6 +911,18 @@ void Renderer::DrawSectionMenu(const RenderState& state) {
     brush_->SetColor(RgbToD2D(ui.menuBorderOverride ? ui.menuBorderOverride : accent));
     rt_->DrawRectangle(D2D1::RectF(m.left + 0.75f, m.top + 0.75f, m.right - 0.75f, m.bottom - 0.75f), brush_.Get(),
                        ui.menuBorderWidth);
+
+    const int above = state.menuScroll;
+    const int below = static_cast<int>(state.overlayItems.size()) - above - static_cast<int>(state.menuHits.size());
+    for (int end = 0; end < 2; ++end) {
+        const RectF& r = state.menuMore[end];
+        const int more = end == 0 ? above : below;
+        if (r.width() <= 0.0f || more <= 0) continue;
+        const std::wstring text = (end == 0 ? L"\u25B2  " : L"\u25BC  ") + std::to_wstring(more) + L" more";
+        brush_->SetColor(RgbToD2D(ui.menuMutedText));
+        rt_->DrawText(text.c_str(), static_cast<UINT32>(text.size()), uiSmallFormat_.Get(),
+                      D2D1::RectF(r.left + 8.0f, r.top + 5.0f, r.right, r.bottom), brush_.Get());
+    }
 
     for (const auto& hit : state.menuHits) {
         size_t index = static_cast<size_t>(hit.itemIndex);

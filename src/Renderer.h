@@ -74,6 +74,7 @@ struct RenderState {
     size_t activeTab = 0;
     std::vector<SessionSection> sections;
     size_t menuSection = 0;     // section whose submenu is open in OverlayMode::SectionMenu
+    int menuScroll = 0;         // the first row of it shown, when it has more than fit on the screen (MenuShown)
     size_t sectionScroll = 0;   // the first section shown, when there are too many for the F keys (BarScrolls)
     float barShift = 0.0f;      // how far the bar and the terminal are drawn up out of their windows (sliding)
     float paneShift = 0.0f;
@@ -134,6 +135,7 @@ struct RenderState {
     std::vector<SectionHitRect> sectionHits;
     std::vector<MenuItemHitRect> menuHits;
     RectF menuRect{};
+    RectF menuMore[2];  // the rows above and below the submenu's that say how many more there are; empty if all fit
 
     // Populated during Render() for mouse hit-testing.
     std::vector<PaneLayout> paneLayouts;

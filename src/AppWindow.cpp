@@ -2156,6 +2156,14 @@ bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {
             CloseMenuItem(renderState_.overlaySelected);
             return true;
         }
+        if (vk == VK_PRIOR || vk == VK_NEXT || vk == VK_HOME || vk == VK_END) {
+            const int last = std::max(0, static_cast<int>(renderState_.overlayItems.size()) - 1);
+            const int page = std::max(1, static_cast<int>(renderState_.menuHits.size()));
+            int& row = renderState_.overlaySelected;
+            row = vk == VK_HOME ? 0 : vk == VK_END ? last : std::clamp(row + (vk == VK_NEXT ? page : -page), 0, last);
+            InvalidateBar();
+            return true;
+        }
     }
 
     // When an overlay is open, route navigation keys to the overlay first.

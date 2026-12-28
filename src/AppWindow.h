@@ -178,6 +178,7 @@ private:
     bool PressSectionKey(size_t key);  // the section F key `key` (0 for F1) was pressed
     void ScrollBar(int direction, bool openMenu);
     void OpenPortMenu(const Profile& profile);
+    void ScrollSectionMenu(int rows);
     void CancelSectionMenu();
     void CloseMenuItem(int itemIndex);
     void ApplyHotkeys();
@@ -304,6 +305,7 @@ private:
     RECT barMenuRegion_{};
     int paneRegion_ = -1;
     float slide_ = 0.0f;            // the whole panel: 0 = up out of view, 1 = down
+    int menuWheel_ = 0;  // of a turn of the mouse wheel over a submenu, what is less than a row
     float tuck_ = 0.0f;             // the terminal under a pinned bar: 0 = down, 1 = tucked away
     bool dismissed_ = false;        // hidden by the user until summoned again
     bool sizing_ = false;           // the user is resizing the panel

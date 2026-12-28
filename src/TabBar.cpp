@@ -308,7 +308,7 @@ void AppWindow::PlaceBar(int panelWidth, int stripHeight, int hidden) {
             {"toggleTabBar", L"Stay open and on top", L"Stay open", L"", !settings_.tabBarAutoHide, {}},
         };
         barRenderer_.LayoutBar(renderState_, minWidth, static_cast<float>(m.right - m.left) / scale,
-                               static_cast<float>(m.bottom - m.top) / scale);
+                               static_cast<float>(mi.rcWork.bottom - m.top) / scale);  // a submenu ends above the taskbar
         InvalidateRect(bar_, nullptr, FALSE);
     }
     const bool menu = renderState_.overlay == OverlayMode::SectionMenu;
@@ -477,12 +477,24 @@ LRESULT AppWindow::BarProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         case WM_MOUSEWHEEL:
         case WM_MOUSEHWHEEL: {
-            // Over the tabs, the wheel scrolls them, when there are too many to show at once.
+            // Over a submenu, the wheel scrolls it, when it has more rows than fit. Over the tabs, the wheel scrolls them, when there are too many to show at once.
             POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             ScreenToClient(bar, &pt);
             const float py = static_cast<float>(pt.y) / barRenderer_.dpiScale() + renderState_.barShift;
-            if (py >= Renderer::kTabBarHeight || !BarScrolls(renderState_.sections.size())) return 0;
             const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+            const float px = static_cast<float>(pt.x) / barRenderer_.dpiScale();
+            if (renderState_.overlay == OverlayMode::SectionMenu && renderState_.menuRect.contains(px, py)) {
+                if (msg == WM_MOUSEHWHEEL) return 0;
+                menuWheel_ += delta * 3;  // three rows a notch; a touchpad sends parts of one
+                const int rows = menuWheel_ / WHEEL_DELTA;
+                menuWheel_ -= rows * WHEEL_DELTA;
+                ScrollSectionMenu(-rows);
+                // The rows moved under the mouse, and the one there is chosen, as when the mouse moves.
+                for (size_t i = 0; i < renderState_.menuHits.size(); ++i)
+                    if (renderState_.menuHits[i].rect.contains(px, py)) renderState_.overlaySelected = renderState_.menuScroll + static_cast<int>(i);
+                return 0;
+            }
+            if (py >= Renderer::kTabBarHeight || !BarScrolls(renderState_.sections.size())) return 0;
             const bool right = msg == WM_MOUSEHWHEEL ? delta > 0 : delta < 0;
             if (delta != 0) ScrollBar(right ? 1 : -1, false);
             return 0;
@@ -583,6 +595,8 @@ void AppWindow::OnBarMouseDown(float x, float y, bool rightButton) {
             }
             return;
         }
+        for (int end = 0; end < 2; ++end)
+            if (renderState_.menuMore[end].contains(x, y)) ScrollSectionMenu(static_cast<int>(renderState_.menuHits.size()) * (end == 0 ? -1 : 1));
         if (renderState_.menuRect.contains(x, y)) return;
     }
     for (const auto& mark : renderState_.barMarks) {
@@ -640,6 +654,7 @@ bool AppWindow::OpenSectionMenu(size_t sectionIndex) {
     if (!IsPanelFocused() && !pointerReveal_) FollowMonitor();
 
     renderState_.menuSection = sectionIndex;
+    renderState_.menuScroll = menuWheel_ = 0;
     renderState_.menuHits.clear();
     OpenOverlay(OverlayMode::SectionMenu);
     uint64_t newest = 0;
@@ -700,6 +715,16 @@ void AppWindow::OpenPortMenu(const Profile& profile) {
         InvalidateBar();
         return;
     }
+}
+
+// Scrolls the open submenu down (rows > 0) or up, if it has more rows than are shown. The selected row stays in view.
+void AppWindow::ScrollSectionMenu(int rows) {
+    const int shown = static_cast<int>(renderState_.menuHits.size()), items = static_cast<int>(renderState_.overlayItems.size());
+    if (shown == 0 || shown >= items) return;
+    int& scroll = renderState_.menuScroll;
+    scroll = std::clamp(scroll + rows, 0, items - shown);
+    renderState_.overlaySelected = std::clamp(renderState_.overlaySelected, scroll, scroll + shown - 1);
+    InvalidateBar();
 }
 
 // Closes the submenu without choosing anything and returns to the window that was in use.

@@ -127,6 +127,14 @@ struct BarKey {
 };
 BarKey BarKeyAction(size_t key, size_t sectionCount, size_t scroll);
 
+// The rows of a submenu that are shown, [first, first + shown), where `fit` fit on the screen. With more than that it
+// scrolls, nearest to `scroll` with the selected row in view, and a row at each end is kept for how many are beyond it.
+struct MenuView {
+    int first = 0, shown = 0;
+    bool scrolls = false;
+};
+MenuView MenuShown(int scroll, int items, int fit, int selected);
+
 // Collect all leaf panes in pre-order.
 void CollectPanes(SplitNode* node, std::vector<PaneSession*>& out);
 // Which of two OSC 9;4 progress states matters more to show: 2 error, 4 paused, 1 progress, 3 busy, 0 none.

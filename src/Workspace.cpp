@@ -121,6 +121,14 @@ size_t BarScrollShowing(size_t scroll, size_t sectionCount, size_t section) {
     return next;
 }
 
+MenuView MenuShown(int scroll, int items, int fit, int selected) {
+    if (items <= std::max(1, fit)) return {0, items, false};
+    MenuView view{0, std::max(1, fit - 2), true};
+    selected = std::clamp(selected, 0, items - 1);
+    view.first = std::clamp(std::clamp(scroll, selected - view.shown + 1, selected), 0, items - view.shown);
+    return view;
+}
+
 BarKey BarKeyAction(size_t key, size_t sectionCount, size_t scroll) {
     if (!BarScrolls(sectionCount)) return {0, key};
     const BarView view = BarShown(scroll, sectionCount);
