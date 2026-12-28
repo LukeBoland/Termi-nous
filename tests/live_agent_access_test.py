@@ -9,6 +9,8 @@
 #   - a production session: asked about first, and neither a posted click or key, BM_CLICK nor SendInput can say yes;
 #   - an agent disconnected, or access turned off, while it waits for something: cut off at once.
 #
+# Where Windows asks for administrator approval, say yes to it once.
+#
 # Needs a build with TERMINOUS_TEST_HOOKS (the AddressSanitizer one), which writes the codes and questions to a folder
 # and takes the answers from it. With another build only what needs no code is checked, and that it writes none.
 #
@@ -357,6 +359,13 @@ with Live(tabs=[pane('Command Prompt')], start_wait=6 if HOOKS else 3,
         closing, q = with_answer(0, 'close', pane=first)
         is_error(closing, 'denied', "closing the user's own session: asked")
         fine(agent('close', pane=live['pane']), 'closing its own: not')
+
+        # Windows blocks the window while it starts an administrator session: what is asked for meanwhile waits for it.
+        admin, q = with_answer(1, 'open', profile='Command Prompt', elevated=True)
+        fine(admin, 'Command Prompt opened as administrator once allowed')
+        check('Command Prompt as administrator' in q, 'asked first', q)
+        fine(agent('rename', tab=admin['tab'], title='Agent admin'), 'an operation straight after')
+        fine(agent('close', pane=admin['pane']), 'closed')
 
         added, q = with_answer(1, 'save_host', set={'name': 'agent-nas', 'host': '192.0.2.10', 'production': True})
         fine(added, 'a host added')

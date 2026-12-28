@@ -124,6 +124,7 @@
     <ClCompile Include="src\AuditLog.cpp" />
     <ClCompile Include="src\ConnectionBook.cpp" />
     <ClCompile Include="src\HostLookup.cpp" />
+    <ClCompile Include="src\MoreSettings.cpp" />
     <ClCompile Include="src\ShellIntegration.cpp" />
     <ClCompile Include="src\WtImport.cpp" />
     <ClCompile Include="src\Terminal.cpp" />
@@ -161,6 +162,7 @@
     <ClInclude Include="src\LoadingScreen.h" />
     <ClInclude Include="src\ConnectionBook.h" />
     <ClInclude Include="src\HostLookup.h" />
+    <ClInclude Include="src\MoreSettings.h" />
     <ClInclude Include="src\Json.h" />
     <ClInclude Include="src\Renderer.h" />
     <ClInclude Include="src\Session.h" />

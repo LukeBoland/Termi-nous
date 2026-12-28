@@ -17,6 +17,8 @@ Termi-nous and its plugins keep their settings in `%APPDATA%\Termi-nous\settings
 |---|---|
 | The settings can't be read | Another program may have the file open, or it isn't valid JSON. The message says where. Termi-nous uses its defaults meanwhile and leaves the file as it is. |
 | The settings can't be saved | Close the program that has the file open. Check that the file isn't read-only and that the disk has room. |
+| *This isn't valid JSON*, *Write a number from ...* | What you wrote under *More Settings* can't be used, so nothing was saved. Correct it, or press *Default*. |
+| *... was changed somewhere else* | A plugin's window or another program saved that setting while Settings was open. Copy what you wrote, choose *Cancel* and open Settings again. |
 | *Invalid tabBarMonitor*, *Invalid globalHotkey* and the like | That one setting is wrong. The others are used. See the values below. |
 | *Profile ... inherits unknown profile* | `inherits` must be the name of another profile, spelled the same. |
 | *The trigger pattern ... isn't a valid regular expression* | Correct the pattern, such as a bracket that is never closed. It is left out until then. |

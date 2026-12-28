@@ -97,6 +97,7 @@ cpack --config out/build/windows-x64-release/CPackConfig.cmake -G WIX -B out/pac
 | `src/KeyHook` | Shortcuts that other programs hold |
 | `src/Renderer` | Drawing with Direct2D and DirectWrite (including cached tab bar icons) |
 | `src/AppWindow`, `src/TabBar`, `src/DetachedWindow` | The terminal window, drop-down tab bar, hotkeys, and standalone detached tab/pane windows |
+| `src/MoreSettings` | The settings on the *More Settings* page: names, kinds, defaults and limits. Add new ones here |
 | `src/SettingsDialog`, `src/DialogKit.h`, `src/PluginIcons.h`, `src/icons/` | Unified scrollable Settings & About dialog, dialog helpers, and multi-resolution `.ico` assets |
 | `src/PaneGrid`, `src/BannerLayout`, `src/HostClockWindow` | Where a pane's grid, the banners and a remote host's clock go |
 | `src/Folds`, `src/PaneDiff`, `src/SearchAll` | Folding command output, comparing panes, and finding in all sessions |

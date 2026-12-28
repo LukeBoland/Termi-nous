@@ -40,6 +40,7 @@ enum : WORD {
     kIdPlugAction0 = 230, kIdPlugAction1, kIdPlugAction2, kIdPlugAction3, kIdPlugAction4,
     kIdAboutIcon = 240, kIdAboutTitle, kIdAboutSubtitle, kIdAboutCopyright, kIdAboutLinks,
     kIdAboutGplBtn, kIdAboutLicenseBtn, kIdAboutLicenses, kIdAboutUpdateBtn,
+    kIdMoreFilter = 260, kIdMoreList, kIdMoreAbout, kIdMoreChoice, kIdMoreText, kIdMoreJson, kIdMoreDefault,
     kIdName = 140, kIdNote,  // in the small boxes that ask for text
     kIdFillSaved, kIdChooseSaved,  // in the askpass box: a saved password
 };
@@ -51,6 +52,10 @@ constexpr UINT kMsgTogglePlugin = WM_APP + 2;  // wParam: the row; lParam: wheth
 constexpr const char* kRowPanel = "@panel";
 constexpr const char* kRowSettings = "@settings";
 constexpr const char* kRowTabs = "@tabs";
+std::string Lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
 bool IsTabKey(const KeyChord& c) { return c.vk >= VK_F1 && c.vk <= VK_F12; }
 
 
@@ -354,6 +359,7 @@ void SettingsDialog::Show(HMONITOR monitor, Page page, const DialogSettings& ini
                           std::function<bool(HWND, const DialogSettings&)> onSave) {
     if (!hwnd_) {
         values_ = initial;
+        moreEdited_.clear();
         monitor_ = monitor;
         firstPage_ = page;
         onCapture_ = std::move(onCapture);
@@ -447,6 +453,9 @@ INT_PTR SettingsDialog::OnMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
                 const UINT before = v->uOldState & LVIS_STATEIMAGEMASK, now = v->uNewState & LVIS_STATEIMAGEMASK;
                 if (now && before && now != before) SetHidden(v->iItem, now == INDEXTOSTATEIMAGEMASK(1));
                 UpdateButtons();
+            } else if (n->idFrom == kIdMoreList) {
+                const auto* v = reinterpret_cast<const NMLISTVIEW*>(lParam);
+                if (n->code == LVN_ITEMCHANGED && !filling_ && (v->uNewState & LVIS_SELECTED)) ShowMore();
             } else if (n->idFrom == kIdShortcuts) {
                 if (n->code == LVN_ITEMCHANGED && !filling_) UpdateButtons();
                 else if (n->code == NM_DBLCLK && SelectedRow(kIdShortcuts) >= 0) SetFocus(Item(kIdCapture));
@@ -547,6 +556,19 @@ void SettingsDialog::OnInit() {
     general.Add(kButton, L"&The monitor Termi-nous is on now", kIdTerminal, BS_AUTORADIOBUTTON, 16, 240, 288, 11);
     general.Add(kStatic, L"", kIdLastCheck, SS_LEFT | SS_NOPREFIX, 8, 264, 310, 9);
 
+    TemplateBuilder more(L"", pageStyle, 144, 7, 326, 288, WS_EX_CONTROLPARENT);
+    more.Add(kStatic, L"&Search:", kNoId, SS_LEFT, 8, 8, 30, 9);
+    more.Add(kEditBox, L"", kIdMoreFilter, WS_TABSTOP | ES_AUTOHSCROLL, 40, 6, 278, 13, WS_EX_CLIENTEDGE);
+    more.Add(WC_LISTVIEWW, L"", kIdMoreList,
+             WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 8, 24, 310, 128);
+    more.Add(kStatic, L"", kIdMoreAbout, SS_LEFT | SS_NOPREFIX, 8, 157, 310, 27);
+    more.Add(kStatic, L"&Value:", kNoId, SS_LEFT, 8, 190, 30, 9);
+    more.Add(kComboBox, L"", kIdMoreChoice, WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, 40, 188, 212, 120);
+    more.Add(kEditBox, L"", kIdMoreText, WS_TABSTOP | ES_AUTOHSCROLL, 40, 188, 212, 13, WS_EX_CLIENTEDGE);
+    more.Add(kEditBox, L"", kIdMoreJson,
+             WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL, 8, 206, 310, 76, WS_EX_CLIENTEDGE);
+    more.Add(kButton, L"&Default", kIdMoreDefault, WS_TABSTOP | BS_PUSHBUTTON, 258, 187, 60, 15);
+
     TemplateBuilder plugins(L"", pageStyle, 144, 7, 326, 288, WS_EX_CONTROLPARENT);
     plugins.Add(kStatic, L"P&lugins (ticked ones are loaded; each loaded plugin appears as a tab on the left):",
                 kNoId, SS_LEFT, 8, 6, 310, 18);
@@ -601,7 +623,7 @@ void SettingsDialog::OnInit() {
                      static_cast<short>(8 + i * 62), 262, 60, 16);
     }
 
-    const DLGTEMPLATE* templates[] = {general.get(), keys.get(), plugins.get(), about.get(), plugPage.get()};
+    const DLGTEMPLATE* templates[] = {general.get(), more.get(), keys.get(), plugins.get(), about.get(), plugPage.get()};
     for (int i = 0; i < kChildPageCount; ++i) {
         pages_[i] = CreateDialogIndirectParamW(GetModuleHandleW(nullptr), templates[i], hwnd_, GuardedDialogProc<DialogProc>,
                                                reinterpret_cast<LPARAM>(this));
@@ -719,6 +741,11 @@ void SettingsDialog::OnInit() {
     SetWindowSubclass(Item(kIdCapture), GuardedSubclassProc<CaptureProc>, 1, reinterpret_cast<DWORD_PTR>(this));
     FillShortcuts();
 
+    SetColumns(Item(kIdMoreList), {{L"Setting", 58}, {L"Value", 42}});
+    SendMessageW(Item(kIdMoreFilter), EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search the settings..."));
+    SendMessageW(Item(kIdMoreJson), EM_SETLIMITTEXT, 0, 0);  // as much as it can hold, not 30,000 characters
+    FillMore();
+
     RebuildPluginTabs();
     ShowPage(firstPage_);
 
@@ -763,6 +790,34 @@ void SettingsDialog::OnCommand(WORD id, WORD code) {
                 AssignShortcut(idx, DefaultOf(shortcuts_[static_cast<size_t>(idx)].first));
             break;
         case kIdResetAll: ResetShortcuts(); break;
+        case kIdMoreFilter:
+            if (code == EN_CHANGE && !filling_) {
+                const MoreSetting* s = SelectedMore();
+                FillMore(s ? s->key : std::string());
+            }
+            break;
+        case kIdMoreChoice:
+            if (const MoreSetting* s = SelectedMore(); s && code == CBN_SELCHANGE && !filling_) {
+                const LRESULT at = SendMessageW(Item(id), CB_GETCURSEL, 0, 0);
+                if (at >= 0 && static_cast<size_t>(at) < s->choices.size()) EditMore(s->choices[static_cast<size_t>(at)]);
+            }
+            break;
+        case kIdMoreText:
+        case kIdMoreJson:
+            if (code == EN_CHANGE && !filling_) {
+                std::string text = GetText(pages_[kMore], id);
+                text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+                EditMore(text);
+            }
+            break;
+        case kIdMoreDefault:
+            if (const MoreSetting* s = SelectedMore(); s && !s->usual.isNull()) {
+                MoreSetting usual = *s;
+                usual.value = usual.usual;
+                EditMore(MoreSettingText(usual));
+                ShowMore();
+            }
+            break;
         case kIdUp: MoveSection(-1); break;
         case kIdDown: MoveSection(1); break;
         case kIdPluginSettings: {
@@ -794,6 +849,7 @@ void SettingsDialog::OnCommand(WORD id, WORD code) {
             if (values_.checkForUpdates) values_.checkForUpdates();
             break;
         case IDOK:
+            if (!CheckMore()) break;
             values_.autoHide = IsDlgButtonChecked(pages_[kGeneral], kIdAutoHide) == BST_CHECKED;
             values_.startAtLogin = IsDlgButtonChecked(pages_[kGeneral], kIdStartAtLogin) == BST_CHECKED;
             values_.explorerMenu = IsDlgButtonChecked(pages_[kGeneral], kIdExplorerMenu) == BST_CHECKED;
@@ -854,6 +910,7 @@ HICON SettingsDialog::LoadIconCached(unsigned resId, bool large) {
 
 HICON SettingsDialog::IconForTab(int tabIndex) {
     if (tabIndex == kGeneral) return LoadIconCached(kIconIdTabGeneral, true);
+    if (tabIndex == kMore) return LoadIconCached(kIconIdTabGeneral, true);
     if (tabIndex == kShortcuts) return LoadIconCached(kIconIdTabShortcuts, true);
     if (tabIndex == kPlugins) return LoadIconCached(kIconIdTabPlugins, true);
     if (tabIndex == kAbout) return LoadIconCached(kIconIdTabAbout, true);
@@ -913,6 +970,7 @@ void SettingsDialog::OnDrawTabItem(const DRAWITEMSTRUCT* dis) {
 
     std::wstring label;
     if (idx == kGeneral) label = L"General";
+    else if (idx == kMore) label = L"More Settings";
     else if (idx == kShortcuts) label = L"Shortcuts";
     else if (idx == kPlugins) label = L"Plugins";
     else if (idx == kAbout) label = L"About";
@@ -945,7 +1003,7 @@ void SettingsDialog::RebuildPluginTabs(const std::string& keepPluginId) {
     SendMessageW(tabs, WM_SETREDRAW, FALSE, 0);
     SendMessageW(tabs, LB_RESETCONTENT, 0, 0);
 
-    const wchar_t* coreTitles[] = {L"General", L"Shortcuts", L"Plugins", L"About"};
+    const wchar_t* coreTitles[] = {L"General", L"More Settings", L"Shortcuts", L"Plugins", L"About"};
     for (int i = 0; i < kPageCount; ++i) {
         SendMessageW(tabs, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(coreTitles[i]));
     }
@@ -1195,11 +1253,7 @@ int SettingsDialog::SelectedShortcutIndex() const {
 
 void SettingsDialog::FillShortcuts(const std::string& keepAction) {
     HWND list = Item(kIdShortcuts);
-    auto lower = [](std::string s) {
-        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        return s;
-    };
-    const std::string needle = lower(shortcutFilter_);
+    const std::string needle = Lower(shortcutFilter_);
     visibleShortcuts_.clear();
     int selectRow = 0;
     for (size_t i = 0; i < shortcuts_.size(); ++i) {
@@ -1207,9 +1261,9 @@ void SettingsDialog::FillShortcuts(const std::string& keepAction) {
             const KeyChord chord = ShortcutOf(shortcuts_[i].first);
             std::string chordStr = chord.valid() ? KeyChordToString(chord) : "None";
             if (chord.valid() && shortcuts_[i].first == kRowTabs) chordStr += " to F12";
-            if (lower(shortcuts_[i].second).find(needle) == std::string::npos &&
-                lower(shortcuts_[i].first).find(needle) == std::string::npos &&
-                lower(chordStr).find(needle) == std::string::npos) {
+            if (Lower(shortcuts_[i].second).find(needle) == std::string::npos &&
+                Lower(shortcuts_[i].first).find(needle) == std::string::npos &&
+                Lower(chordStr).find(needle) == std::string::npos) {
                 continue;
             }
         }
@@ -1337,6 +1391,102 @@ void SettingsDialog::MoveSection(int delta) {
 
 int SettingsDialog::SelectedRow(int listId) const {
     return static_cast<int>(SendMessageW(Item(listId), LVM_GETNEXTITEM, static_cast<WPARAM>(-1), LVNI_SELECTED));
+}
+
+MoreSetting* SettingsDialog::SelectedMore() {
+    const int row = SelectedRow(kIdMoreList);
+    return row >= 0 && static_cast<size_t>(row) < visibleMore_.size() ? &values_.more[visibleMore_[static_cast<size_t>(row)]] : nullptr;
+}
+
+std::string SettingsDialog::MoreText(const MoreSetting& setting) const {
+    const auto edited = moreEdited_.find(setting.key);
+    return edited == moreEdited_.end() ? MoreSettingText(setting) : edited->second;
+}
+
+void SettingsDialog::FillMore(const std::string& keepKey) {
+    HWND list = Item(kIdMoreList);
+    const std::string needle = Lower(GetText(pages_[kMore], kIdMoreFilter));
+    const bool was = std::exchange(filling_, true);
+    SendMessageW(list, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+    visibleMore_.clear();
+    int selected = 0;
+    for (size_t i = 0; i < values_.more.size(); ++i) {
+        const MoreSetting& s = values_.more[i];
+        if (Lower(s.label + "\n" + s.key + "\n" + s.help).find(needle) == std::string::npos) continue;
+        const int row = static_cast<int>(visibleMore_.size());
+        if (s.key == keepKey) selected = row;
+        SetRow(list, row, {Utf8ToWide(s.label), Utf8ToWide(MoreSettingSummary(s, MoreText(s)))});
+        visibleMore_.push_back(i);
+    }
+    SelectRow(list, selected, static_cast<int>(visibleMore_.size()));
+    SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(list, nullptr, TRUE);
+    filling_ = was;
+    ShowMore();
+}
+
+void SettingsDialog::ShowMore() {
+    const bool was = std::exchange(filling_, true);
+    const HWND page = pages_[kMore];
+    const MoreSetting* s = SelectedMore();
+    const int box = !s ? 0 : s->isJson() ? kIdMoreJson : s->choices.empty() ? kIdMoreText : kIdMoreChoice;
+    for (const int id : {kIdMoreChoice, kIdMoreText, kIdMoreJson}) ShowWindow(GetDlgItem(page, id), id == box ? SW_SHOW : SW_HIDE);
+    SetText(page, kIdMoreAbout, s ? s->help + (s->help.empty() ? "" : "\n") + "In settings.json: " + s->key : "Nothing matches the search.");
+    if (box == kIdMoreChoice) {
+        const HWND combo = GetDlgItem(page, box);
+        SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+        const std::string now = MoreText(*s);
+        for (size_t i = 0; i < s->choices.size(); ++i) {
+            SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(s->choices[i]).c_str()));
+            if (s->choices[i] == now) SendMessageW(combo, CB_SETCURSEL, i, 0);
+        }
+    } else if (s) {
+        // An edit box breaks lines only at a carriage return and a line feed.
+        std::string text;
+        for (const char c : MoreText(*s)) text += c == '\n' ? "\r\n" : std::string(1, c);
+        SetText(page, box, text);
+    }
+    const HWND button = GetDlgItem(page, kIdMoreDefault);
+    const bool usual = s && !s->usual.isNull();
+    if (!usual && GetFocus() == button) SetFocus(Item(kIdMoreList));
+    EnableWindow(button, usual);
+    filling_ = was;
+}
+
+// Keeps what the box holds until Save, and shows it in the list.
+void SettingsDialog::EditMore(const std::string& text) {
+    const MoreSetting* s = SelectedMore();
+    if (!s) return;
+    if (text == MoreSettingText(*s)) moreEdited_.erase(s->key);
+    else moreEdited_[s->key] = text;
+    std::wstring shown = Utf8ToWide(MoreSettingSummary(*s, text));
+    LVITEMW item{};
+    item.iSubItem = 1;
+    item.pszText = shown.data();
+    SendMessageW(Item(kIdMoreList), LVM_SETITEMTEXTW, static_cast<WPARAM>(SelectedRow(kIdMoreList)), reinterpret_cast<LPARAM>(&item));
+}
+
+// Reads what was changed into values_, or shows the first that can't be used.
+bool SettingsDialog::CheckMore() {
+    values_.moreChanged.clear();
+    for (const MoreSetting& s : values_.more) {
+        const auto edited = moreEdited_.find(s.key);
+        if (edited == moreEdited_.end()) continue;
+        Json value;
+        std::string error;
+        if (ParseMoreSetting(s, edited->second, value, error)) {
+            values_.moreChanged.push_back({s.key, std::move(value)});
+            continue;
+        }
+        ShowPage(kMore);
+        SetText(pages_[kMore], kIdMoreFilter, "");
+        FillMore(s.key);
+        SetFocus(Item(s.isJson() ? kIdMoreJson : kIdMoreText));
+        ErrorBox(hwnd_, Utf8ToWide(s.label + ": " + error), kHelpSettingsFile);
+        return false;
+    }
+    return true;
 }
 
 void SettingsDialog::FillPlugins(int selected) {

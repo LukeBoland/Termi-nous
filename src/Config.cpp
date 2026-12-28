@@ -905,6 +905,7 @@ std::vector<Profile> DiscoverProfiles() {
     DiscoverPwsh(out);
 
     out.push_back(MakeLocal("Command Prompt", "cmd.exe", "C:\\", "local", 0x6C7A89));
+    out.back().elevatable = ElevatedShell::Cmd;
 
     // WSL distributions from the registry.
     HKEY lxss;

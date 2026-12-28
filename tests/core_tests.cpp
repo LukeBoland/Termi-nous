@@ -23,6 +23,7 @@
 
 #include "ErrorLog.h"
 #include "../src/Config.h"
+#include "../src/MoreSettings.h"
 #include "../src/Json.h"
 #include "../src/Session.h"
 #include "../plugins/ssh/Sftp.h"
@@ -11296,12 +11297,55 @@ static void TestScannerScan() {
     WSACleanup();
 }
 
+static void TestMoreSettings() {
+    const auto find = [](const std::vector<MoreSetting>& all, const std::string& key) {
+        for (const MoreSetting& s : all)
+            if (s.key == key) return s;
+        return MoreSetting{};
+    };
+    // Every setting is on one page or another, and each default can be saved and is what an empty file gives.
+    const std::vector<MoreSetting> fresh = MoreSettings(Json::MakeObject(), Settings{});
+    const Json defaults = DefaultSettingsJson();
+    for (size_t i = 0; i < defaults.objectSize(); ++i) CHECK(IsOnAnotherPage(defaults.keyAt(i)) != (find(fresh, defaults.keyAt(i)).key == defaults.keyAt(i)));
+    Json written = Json::MakeObject();
+    for (const MoreSetting& s : fresh) {
+        Json value;
+        std::string error;
+        CHECK(!s.label.empty() && ParseMoreSetting(s, MoreSettingText(s), value, error));
+        CHECK(value.Dump(-1) == s.usual.Dump(-1));
+        written.set(s.key, value);
+    }
+    const Settings now = ParseSettings(written), none = ParseSettings(Json::MakeObject());
+    CHECK(now.warnings.empty() && now.fontSize == none.fontSize && now.scrollback == none.scrollback && now.padding == none.padding);
+    CHECK(now.opacity == none.opacity && now.theme == none.theme && now.editorCommand == none.editorCommand && now.copyOnSelect == none.copyOnSelect);
+
+    Json root;
+    CHECK(Json::Parse(R"({"defaultProfile":"Gone","cursorBlink":false,"networkMap":{"community":"hidden"},"theme":"light","keybindings":{}})", root));
+    const std::vector<MoreSetting> all = MoreSettings(root, Settings{});
+    CHECK(find(all, "keybindings").key.empty() && find(all, "networkMap").kind == MoreSetting::Kind::Any);  // an unknown one is there too
+    const MoreSetting profile = find(all, "defaultProfile"), map = find(all, "networkMap");
+    CHECK(std::count(profile.choices.begin(), profile.choices.end(), "Gone") == 1);  // kept, though there is no such profile
+    CHECK(MoreSettingText(find(all, "cursorBlink")) == "Off" && MoreSettingText(find(all, "theme")) == "light");
+    CHECK(MoreSettingSummary(map, MoreSettingText(map)) == "1 value");  // not what is in it
+    CHECK(MoreSettingSummary(map, "{") == "(not valid JSON)");
+
+    Json value;
+    std::string error;
+    const auto takes = [&](const char* key, const char* text) { return ParseMoreSetting(find(all, key), text, value, error); };
+    CHECK(takes("fontSize", "13.5") && value.asNumber() == 13.5 && !takes("fontSize", "5") && !takes("fontSize", "73") && !takes("fontSize", "") && !takes("fontSize", "big"));
+    CHECK(takes("scrollback", "0") && !takes("scrollback", "1.5") && !takes("scrollback", "-1") && !takes("scrollback", "\"5\""));
+    CHECK(takes("cursorBlink", "On") && value.asBool() && takes("fontFace", "Consolas") && value.asString() == "Consolas");
+    CHECK(takes("triggers", "[]") && !takes("triggers", "{}") && !takes("triggers", "") && !takes("triggers", "[") && !takes("defaults", "[]"));
+    CHECK(takes("networkMap", "{}") && !takes("networkMap", "[]") && !takes("networkMap", "null"));
+}
+
 int main() {
 #ifdef _WIN32
     // Not the user's error log.
     SetEnvironmentVariableW(L"TN_ERROR_LOG", (std::filesystem::temp_directory_path() / L"tn_core_tests_errors.log").c_str());
 #endif
     TestErrorLog();
+    TestMoreSettings();
     TestLongTextIsSearched();
     TestTriggerProblems();
     TestBarScroll();

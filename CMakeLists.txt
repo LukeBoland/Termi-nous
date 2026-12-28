@@ -57,6 +57,7 @@ add_library(terminous_core STATIC
     src/Folds.cpp
     src/Elevated.cpp
     src/AgentAccess.cpp
+    src/MoreSettings.cpp
     src/AgentPipe.cpp
     src/Autostart.cpp
     src/SearchAll.cpp

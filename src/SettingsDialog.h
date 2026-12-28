@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "Config.h"
+#include "MoreSettings.h"
 #include "Win32Common.h"
 #include <commctrl.h>
 
@@ -32,6 +33,9 @@ struct DialogSettings {
     KeyChord globalHotkey, settingsHotkey;
     bool tabKeys = true;  // F1 to F12 with tabMods open the sections
     uint8_t tabMods = 0;
+
+    std::vector<MoreSetting> more;                         // the More Settings page
+    std::vector<std::pair<std::string, Json>> moreChanged;  // what was changed there, on Save
 
     // The plugins, and what to do with them; they act at once rather than on Save.
     struct PluginRow {
@@ -66,7 +70,7 @@ bool AskForText(HWND owner, const std::wstring& title, const std::wstring& promp
 
 class SettingsDialog {
 public:
-    enum Page { kGeneral, kShortcuts, kPlugins, kAbout, kPageCount };
+    enum Page { kGeneral, kMore, kShortcuts, kPlugins, kAbout, kPageCount };
 
     ~SettingsDialog() { Close(); }
 
@@ -81,7 +85,7 @@ public:
 
 private:
     static constexpr int kPluginPageIndex = kPageCount;
-    static constexpr int kChildPageCount = kPageCount + 1;  // General, Shortcuts, Plugins, About, and shared Plugin tab view
+    static constexpr int kChildPageCount = kPageCount + 1;  // General, More Settings, Shortcuts, Plugins, About, and shared Plugin tab view
     static constexpr int kMaxPluginActions = 5;
 
     static INT_PTR CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -114,6 +118,12 @@ private:
     KeyChord ShortcutOf(const std::string& action) const;
     KeyChord DefaultOf(const std::string& action) const;
     void PutShortcut(const std::string& action, const KeyChord& chord);
+    void FillMore(const std::string& keepKey = {});
+    void ShowMore();  // the setting selected, in the box for its kind
+    void EditMore(const std::string& text);
+    MoreSetting* SelectedMore();
+    std::string MoreText(const MoreSetting& setting) const;
+    bool CheckMore();
     void FillPlugins(int selected);
     void TogglePlugin(int row, bool load);
     void UpdateButtons();
@@ -136,6 +146,8 @@ private:
     std::vector<std::pair<std::string, std::string>> shortcuts_;  // action id (or @...), label
     std::vector<size_t> visibleShortcuts_;                        // filtered indices into shortcuts_
     std::string shortcutFilter_;
+    std::vector<size_t> visibleMore_;          // filtered indices into values_.more
+    std::map<std::string, std::string> moreEdited_;  // by key: the text now, where it was changed
     std::vector<DialogSettings::PluginRow> pluginRows_;
     std::vector<DialogSettings::PluginTab> pluginTabs_;
     bool filling_ = false;

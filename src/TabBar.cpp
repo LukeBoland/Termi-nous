@@ -814,6 +814,7 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
     current.startAtLogin = StartsAtLogin();
     current.explorerMenu = ExplorerMenuInstalled();
     current.updateAtStart = settings_.checkForUpdates;
+    current.more = MoreSettings(ReadSettingsRoot(), settings_);
     {
         std::time_t when = 0;
         std::tm local{};
@@ -868,6 +869,14 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
     auto capturing = [this](bool on) { on ? ReleaseHotkeys() : ApplyHotkeys(); };
     auto save = [this, before = current](HWND dialog, const DialogSettings& s) {
         std::string error;
+        // A plugin's window, or another program, may have saved the same setting since: its change isn't written over.
+        for (const auto& [key, value] : s.moreChanged)
+            for (const MoreSetting& was : before.more)
+                if (was.key == key && ReadSettingsValue(key).Dump(-1) != was.value.Dump(-1)) {
+                    ErrorBox(dialog, Utf8ToWide(was.label + " was changed somewhere else while this window was open. Nothing was saved. Copy what you wrote, then choose Cancel and open Settings again."),
+                             kHelpSettingsFile, L"Termi-nous", MB_ICONWARNING);
+                    return false;
+                }
         if (s.startAtLogin != before.startAtLogin && !SetStartAtLogin(s.startAtLogin, &error)) {
             ErrorBox(dialog, Utf8ToWide("Starting at sign-in could not be changed: " + error), HelpAt{"Starting with Windows, and Explorer's menu"}, L"Termi-nous", MB_ICONERROR);
             return false;
@@ -894,6 +903,7 @@ void AppWindow::OpenSettingsDialog(SettingsDialog::Page page) {
         if (s.tabMods != before.tabMods) changes.push_back({"tabSwitchModifier", ModsToConfig(s.tabMods)});
         if (s.keybindings != before.keybindings)
             changes.push_back({"keybindings", ChangedKeybindings(ReadSettingsValue("keybindings"), before.keybindings, s.keybindings)});
+        changes.insert(changes.end(), s.moreChanged.begin(), s.moreChanged.end());
         if (UpdateSettingsFile(changes, &error)) {
             ExecuteAction("reloadSettings");
             return true;

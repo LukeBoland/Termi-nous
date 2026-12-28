@@ -33,6 +33,7 @@ namespace {
 constexpr int kAskMs = 60 * 1000;     // for the user to answer a question
 constexpr DWORD kPauseMs = 50;        // between looks at something waited for
 constexpr DWORD kDoneMs = 5 * 1000;   // for an operation, unless it has opened a box that waits for the user
+constexpr uint64_t kBusyMs = 5 * 1000;  // for a box to close: Windows keeps the window from being used while it starts an administrator session
 constexpr uint64_t kQuietMs = 1000;   // without output: "quiet"
 constexpr uint64_t kNoMarksMs = 10 * 1000;  // without output or a prompt marked: the shell doesn't mark them
 constexpr uint32_t kMarkColor = 0xB45309;
@@ -154,17 +155,23 @@ void AppWindow::ApplyAgentAccess() {
         agent::Hooks hooks;
         hooks.now = [] { return GetTickCount64(); };
         hooks.pause = [raw, &connected] { return raw->pipe->Pause(kPauseMs) && connected(); };
-        hooks.run = [this, raw](const Agent& by, const Op& op, const std::string& allowed) {
-            auto out = std::make_shared<Outcome>(Fail("failed", "Something went wrong in Termi-nous. Its error log has more."));
-            switch (raw->OnWindow([this, out, by, op, allowed] { *out = DoForAgent(by, op, allowed); }, kDoneMs)) {
-                case Task::Step::Done: return *out;
-                case Task::Step::Running: {
-                    Outcome unfinished;
-                    unfinished.result.set("finished", false);
-                    unfinished.result.set("note", "It was started, and isn't finished: most likely a box in Termi-nous waits for the user. Tell them.");
-                    return unfinished;
+        hooks.run = [this, raw, &connected](const Agent& by, const Op& op, const std::string& allowed) {
+            const uint64_t until = GetTickCount64() + kBusyMs;
+            for (;;) {
+                auto out = std::make_shared<Outcome>(Fail("failed", "Something went wrong in Termi-nous. Its error log has more."));
+                switch (raw->OnWindow([this, out, by, op, allowed] { *out = DoForAgent(by, op, allowed); }, kDoneMs)) {
+                    case Task::Step::Done:
+                        if (out->error == "busy" && GetTickCount64() < until && raw->pipe->Pause(kPauseMs) && connected() &&
+                            raw->access.IsIn(by.id, GetTickCount64())) continue;
+                        return *out;
+                    case Task::Step::Running: {
+                        Outcome unfinished;
+                        unfinished.result.set("finished", false);
+                        unfinished.result.set("note", "It was started, and isn't finished: most likely a box in Termi-nous waits for the user. Tell them.");
+                        return unfinished;
+                    }
+                    default: return Fail("busy", "Termi-nous didn't get to it, so it wasn't done. Try again in a moment.");
                 }
-                default: return Fail("busy", "Termi-nous didn't get to it, so it wasn't done. Try again in a moment.");
             }
         };
         hooks.showCode = [this, raw](const std::string& id, const std::string& name, const std::string& code, std::string& why) {
@@ -410,7 +417,7 @@ Outcome AppWindow::DoForAgent(const Agent& by, const Op& op, const std::string& 
     }
 
     // The rest changes something, which the user couldn't do either while a box waits for them.
-    if (!IsWindowEnabled(hwnd_)) return Fail("busy", "A box in Termi-nous waits for the user. Tell them, and try again once it is closed.");
+    if (!IsWindowEnabled(hwnd_)) return Fail("busy", "A box in Termi-nous, or Windows asking for administrator approval, waits for the user. Tell them, and try again once it is closed.");
     if (name == "open" || name == "split") return AgentOpen(by, op, allowed);
     if (name == "close" || name == "pop_out" || name == "put_back") return AgentClose(by, op, allowed);
     if (name == "type" || name == "keys" || name == "run") return AgentType(by, op, allowed);
