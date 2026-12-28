@@ -1,6 +1,6 @@
 // termi-nous-agent.exe: the command AI agents run to control the Termi-nous that is running. It sends one request over
 // the pipe (AgentPipe.h) and prints the answer, as JSON. It keeps nothing: the token is given to it each time, in the
-// environment. Its instructions, "help", are docs/agent-guide.md, kept next to it.
+// environment. Its instructions, "help", are SKILL.md next to it, made from docs/agent-guide.md.
 #include <windows.h>
 #include <shellapi.h>
 #include <fcntl.h>
@@ -58,9 +58,9 @@ int main() {
     const std::filesystem::path folder = std::filesystem::path(self).parent_path();
 
     if (words.empty() || words[0] == "help" || words[0] == "--help" || words[0] == "-h" || words[0] == "/?") {
-        std::ifstream in(folder / L"help" / L"agent-guide.md", std::ios::binary);
+        std::ifstream in(folder / L"SKILL.md", std::ios::binary);
         const std::string guide((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        if (guide.empty()) return Problem("failed", "The guide, help\\agent-guide.md next to this program, is missing.");
+        if (guide.empty()) return Problem("failed", "The guide, SKILL.md next to this program, is missing.");
         return Print(guide, 0);
     }
 

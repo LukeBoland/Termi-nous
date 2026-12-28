@@ -10,6 +10,16 @@ An AI agent, such as Claude Code or Codex CLI, can work in Termi-nous for you: o
 
 The agent must run on this PC, under your own Windows account, and be able to run commands. Nothing else needs installing.
 
+### As a skill
+
+The instructions are also a skill, for agents that load skills, such as Claude Code. An agent that has it knows when and how to use Termi-nous without being told each time. It is `SKILL.md`, next to `termi-nous-agent.exe`. To add it to Claude Code, run this in PowerShell, with the folder Termi-nous is in:
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\.claude\skills\termi-nous" | Out-Null; Copy-Item 'C:\Program Files\Termi-nous\SKILL.md' "$HOME\.claude\skills\termi-nous"
+```
+
+Copy it again after updating Termi-nous. The skill lets nobody in: access still has to be on, and an agent still needs a code.
+
 ## Letting an agent in
 
 1. The agent asks to connect, and Termi-nous shows a window with its name and a code, such as `K7QM-2XRA`.

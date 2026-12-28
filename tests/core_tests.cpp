@@ -8983,6 +8983,12 @@ void TestAgentGuide() {
         return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     };
     const std::string guide = read("docs/agent-guide.md");
+    // The header that makes SKILL.md, which has the guide in it, a skill: from the first byte, with a name and a description.
+    std::smatch header;
+    std::string skill = read("src/SKILL.md.in");
+    skill.erase(std::remove(skill.begin(), skill.end(), '\r'), skill.end());
+    CHECK(std::regex_search(skill, header, std::regex("^---\nname: ([a-z0-9-]{1,64})\ndescription: ([^\n]+)\n---\n\n@AGENT_GUIDE@\n$")));
+    CHECK(header.size() == 3 && header[2].length() <= 1024 && header[2].str().find(": ") == std::string::npos);
     std::istringstream lines(guide);
     std::map<std::string, std::string> rows;
     std::string all;

@@ -271,7 +271,14 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         install(FILES ${CMAKE_BINARY_DIR}/help/${name}.md DESTINATION help)
     endfunction()
     terminous_help(termi-nous HELP.MD)
-    terminous_help(agent-guide docs/agent-guide.md)  # what termi-nous-agent help prints
+
+    # The guide for AI agents, next to termi-nous-agent.exe, whose "help" prints it. With the header a skill needs, it is
+    # one too: docs/agent-guide.md is its text, with its link to another page made to work outside docs.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS docs/agent-guide.md)
+    file(READ docs/agent-guide.md AGENT_GUIDE)
+    string(REPLACE "](ai-agents.md)" "](https://github.com/LukeBoland/Termi-nous/blob/main/docs/ai-agents.md)" AGENT_GUIDE "${AGENT_GUIDE}")
+    configure_file(src/SKILL.md.in ${CMAKE_BINARY_DIR}/SKILL.md @ONLY NEWLINE_STYLE LF)
+    install(FILES ${CMAKE_BINARY_DIR}/SKILL.md DESTINATION .)
 
     # Plugins: DLLs in the "plugins" folder next to the program, built with it.
     function(terminous_plugin target output)

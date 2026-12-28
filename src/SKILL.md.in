@@ -1,0 +1,6 @@
+---
+name: termi-nous
+description: Controls Termi-nous, the user's terminal program on Windows, through termi-nous-agent.exe. Opens tabs and split panes, runs commands in them, reads their output, types into sessions the user has open (PowerShell, WSL, SSH, serial), and changes Termi-nous's settings and saved hosts. Use when the user asks for something in Termi-nous or in one of its tabs, panes or sessions, or asks to see work done in their own terminal.
+---
+
+@AGENT_GUIDE@

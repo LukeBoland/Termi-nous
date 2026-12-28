@@ -2,7 +2,7 @@
 
 You are an AI agent and the user wants you to work in **Termi-nous**, a terminal for Windows with tabs, split panes, SSH, serial and other sessions. This is all you need to control it. People should read [Letting AI agents control Termi-nous](ai-agents.md) instead.
 
-You run a command, `termi-nous-agent.exe`, which is in the same folder as `Termi-nous.exe` (usually `C:\Program Files\Termi-nous`). It sends operations to the Termi-nous that is running and prints one JSON answer. `termi-nous-agent help` prints this guide.
+You run a command, `termi-nous-agent.exe`, which is in the same folder as `Termi-nous.exe` (usually `C:\Program Files\Termi-nous`). It sends operations to the Termi-nous that is running and prints one JSON answer. `termi-nous-agent help` prints this guide, which is also `SKILL.md` in that folder.
 
 ## Rules
 
