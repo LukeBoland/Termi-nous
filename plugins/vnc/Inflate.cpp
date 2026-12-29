@@ -100,6 +100,10 @@ bool Inflater::Block(std::vector<uint8_t>& out, std::string& error) {
             error = "The compressed data ended in a stored block.";
             return false;
         }
+        if (out.size() > most_) {
+            error = "The compressed data holds more than it should.";
+            return false;
+        }
         for (unsigned i = 0; i < len; ++i) Put(in_[at_ + i], out);
         at_ += len;
         if (last) finished_ = true;
@@ -201,6 +205,10 @@ bool Inflater::Block(std::vector<uint8_t>& out, std::string& error) {
     }
 
     for (;;) {
+        if (out.size() > most_) {
+            error = "The compressed data holds more than it should.";
+            return false;
+        }
         int symbol = 0;
         if (!Decode(lengthCodes, symbol)) {
             error = "The compressed data ended in a block, or has a code that isn't defined.";
@@ -239,7 +247,7 @@ bool Inflater::Block(std::vector<uint8_t>& out, std::string& error) {
     return true;
 }
 
-bool Inflater::Feed(const uint8_t* data, size_t size, std::vector<uint8_t>& out, std::string& error) {
+bool Inflater::Feed(const uint8_t* data, size_t size, std::vector<uint8_t>& out, std::string& error, size_t most) {
     if (failed_) {
         error = "The compressed stream had already failed.";
         return false;
@@ -247,6 +255,7 @@ bool Inflater::Feed(const uint8_t* data, size_t size, std::vector<uint8_t>& out,
     in_ = data;
     size_ = size;
     at_ = 0;
+    most_ = most;
     if (!headerRead_ && size_ > 0) {
         if (size_ < 2) {
             error = "The compressed stream's header is cut short.";

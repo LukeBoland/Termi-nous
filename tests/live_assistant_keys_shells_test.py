@@ -149,7 +149,9 @@ def transcript(panel):
 
 
 def start(t, word):
-    """Opens the panel, grants the session, and sends `word`: the first keys are approved with Don't ask again."""
+    """Opens the panel, grants the session, and sends `word`: the first keys are approved here, the others in result()."""
+    global running
+    running = t
     t.press(VK_X, [VK_CONTROL, VK_SHIFT], 1.5)
     panel = wait_until(lambda: find_panel(t.hwnd), 6.0)
     t.check(bool(panel), word + ': the AI Assistant panel opened')
@@ -164,7 +166,6 @@ def start(t, word):
     t.check(bool(box), word + ': asked before the first keys')
     if box:
         time.sleep(1.2)
-        user32.SendMessageW(box[0][0], TDM_CLICK_VERIFICATION, 1, None)
         user32.SendMessageW(box[0][0], TDM_CLICK_BUTTON, PRESS, None)
     return panel
 
@@ -175,8 +176,15 @@ def send(panel, text):
     user32.PostMessageW(panel, WM_COMMAND, (BN_CLICKED << 16) | ID_SEND, item(ID_SEND))
 
 
+def press_when_asked(t):
+    """Keys are asked about every time: presses "Press them" if it is asking now."""
+    for box in [d for d in dlg.dialogs_of(t.proc.pid) if d[1] == 'AI Assistant']:
+        time.sleep(1.2)  # it can't be chosen for the first moment
+        user32.SendMessageW(box[0], TDM_CLICK_BUTTON, PRESS, None)
+
+
 def result(n, seconds=40.0):
-    return wait_until(lambda: results().get('call_%d' % n), seconds) or ''
+    return wait_until(lambda: results().get('call_%d' % n) or press_when_asked(running), seconds) or ''
 
 
 def main():

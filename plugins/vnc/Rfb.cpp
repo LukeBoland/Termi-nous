@@ -43,7 +43,7 @@ uint32_t PixelAt(const uint8_t* b) { return static_cast<uint32_t>(b[2]) << 16 | 
 // Text the server sends with a length before it (reasons, the desktop's name), up to `limit` bytes kept.
 bool ReadString(RfbReader& in, std::string& s, uint32_t limit = 4096) {
     uint32_t n = 0;
-    if (!ReadU32(in, n)) return false;
+    if (!ReadU32(in, n) || n > (16u << 20)) return false;  // the rest is read past, but not for ever
     s.clear();
     char buffer[4096];
     while (n > 0) {
@@ -176,7 +176,9 @@ bool Zrle(RfbReader& in, RfbScreen& screen, int x, int y, int w, int h, Inflater
         error = "ZRLE was sent without a zlib stream to read it with.";
         return false;
     }
-    if (!zlib->Feed(packed.data(), packed.size(), data, error)) {
+    // The most its tiles can take: runs of one pixel each (4 bytes), and a palette for every tile.
+    const size_t most = static_cast<size_t>(w) * h * 4 + (static_cast<size_t>(w) / 64 + 1) * (static_cast<size_t>(h) / 64 + 1) * 400 + 65536;
+    if (!zlib->Feed(packed.data(), packed.size(), data, error, most)) {
         error = "The server's ZRLE data couldn't be decompressed: " + error;
         return false;
     }

@@ -4,7 +4,7 @@
 # A throwaway Debian container runs sshd with nano, vim and less, and takes a key made for the run (no password). A
 # fake local model server plays a model that, in a granted Command Prompt:
 #
-#   1. starts ssh (approved, with "Don't ask again in this chat" ticked): ssh asks about the new host key;
+#   1. starts ssh (approved, as all the keys after it are): ssh asks about the new host key;
 #   2. answers yes: the shell prompt comes;
 #   3. opens nano, types a line, saves it (Ctrl+O, Enter) and leaves (Ctrl+X);
 #   4. opens vim on the same file, adds a line (G, o, text, Esc, :wq, Enter);
@@ -176,6 +176,13 @@ def docker(*args, **kw):
     return subprocess.run(['docker'] + list(args), capture_output=True, text=True, **kw)
 
 
+def press_when_asked(t):
+    """Keys are asked about every time: presses "Press them" if it is asking now."""
+    for box in [d for d in dlg.dialogs_of(t.proc.pid) if d[1] == 'AI Assistant']:
+        time.sleep(1.2)  # it can't be chosen for the first moment
+        user32.SendMessageW(box[0], TDM_CLICK_BUTTON, PRESS, None)
+
+
 def main():
     shutil.rmtree(BASE, ignore_errors=True)
     os.makedirs(BASE)
@@ -215,11 +222,10 @@ def main():
             t.check(bool(box), 'asked before the first keys')
             if box:
                 time.sleep(1.2)
-                user32.SendMessageW(box[0][0], TDM_CLICK_VERIFICATION, 1, None)
                 user32.SendMessageW(box[0][0], TDM_CLICK_BUTTON, PRESS, None)
 
             def result(n, seconds=40.0):
-                return wait_until(lambda: results().get('call_%d' % n), seconds) or ''
+                return wait_until(lambda: results().get('call_%d' % n) or press_when_asked(t), seconds) or ''
 
             got = result(1)
             t.check('continue connecting' in got, '1: ssh asks about the new host key', ascii(got[-300:]))

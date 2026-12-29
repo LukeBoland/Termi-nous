@@ -1722,6 +1722,7 @@ public:
     std::set<std::string> links;
     size_t maxRead = 1 << 20;  // smaller makes the server answer reads short
     bool denyWrites = false;
+    bool damage = false;
     bool closed = false;
     int reads = 0;
 
@@ -1830,6 +1831,10 @@ private:
                 ++reads;
                 if (offset >= content.size()) return Status(id, sftp::kEof);
                 const std::string data = content.substr(static_cast<size_t>(offset), std::min<size_t>(length, maxRead));
+                if (damage) {  // a length that is past the end of the packet
+                    out_ += sftp::Writer(sftp::kData).U32(id).U32(1000).Finish();
+                    return;
+                }
                 out_ += sftp::Writer(sftp::kData).U32(id).Str(data).Finish();
                 return;
             }
@@ -1925,6 +1930,10 @@ static void TestSftp() {
     CHECK(error == "Cancelled." && !std::filesystem::exists(dir / "cancelled.bin") &&
           !std::filesystem::exists(dir / "cancelled.bin.part"));
     CHECK(client.List(home, list, error) && list.size() == 4);
+    server.damage = true;  // a damaged answer isn't the end of the file
+    CHECK(!client.Download("/home/me/big.bin", dir / "damaged.bin", nullptr, error) && error.find("damaged") != std::string::npos);
+    CHECK(!std::filesystem::exists(dir / "damaged.bin") && !std::filesystem::exists(dir / "damaged.bin.part"));
+    server.damage = false;
     CHECK(!client.Download("/home/me/none", dir / "none", nullptr, error) && error.find("no such file") != std::string::npos);
     CHECK(!std::filesystem::exists(dir / "none"));
 
@@ -3261,6 +3270,45 @@ static void TestAuditLog() {
         CHECK(ends == 200);
     }
 
+    for (const char* asks : {"[sudo] password for me: ", "me@host's password:", "Enter passphrase for key '/x/id_rsa': ", "Enter PIN for key:",
+                             "Passwort:", "Verification code: "})
+        CHECK(AsksForSecret(asks));
+    for (const char* plain : {"", "C:\\password>", "PS C:\\> echo password", "me@host:~$ ", "Shipping:", "Name:", "~/pins:"})
+        CHECK(!AsksForSecret(plain));
+    // What is typed where a password is asked for isn't logged, nor kept as a command.
+    {
+        const fs::path hidden = root / L"hidden";
+        Profile p;
+        p.name = "Hidden";
+        p.kind = "local";
+        p.commandLine = "powershell.exe -NoProfile -Command \"$null = Read-Host -AsSecureString 'Password'; 'got it'; Read-Host 'Name'\"";
+        p.shellIntegration = false;
+        PaneSession pane(98, p, 80, 24, 1000, {}, WideToUtf8(hidden.wstring()), true);
+        CHECK(pane.Start(nullptr, &err));
+        const auto shows = [&](const char* text) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+            while (std::chrono::steady_clock::now() < deadline) {
+                pane.DrainOutput(true);
+                std::string all;
+                for (int64_t i = pane.terminal().firstLine(); i < pane.terminal().endLine(); ++i)
+                    all += WideToUtf8(U32ToWide(pane.terminal().LineText(i)));
+                if (all.find(text) != std::string::npos) return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            return false;
+        };
+        CHECK(shows("Password:"));
+        for (char c : std::string("Hush7zebra")) pane.SendInput(std::string(1, c));
+        pane.SendInput("\r");
+        CHECK(shows("Name:"));
+        for (char c : std::string("Ada")) pane.SendInput(std::string(1, c));
+        pane.SendInput("\r");
+        pane.Terminate();
+        std::ifstream af(ResolveAuditLogPath(WideToUtf8(hidden.wstring())), std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(af)), {});
+        CHECK(text.find("Hush") == std::string::npos && text.find("[REDACTED]") != std::string::npos && text.find("Ada") != std::string::npos);
+    }
+
     // Real PaneSession with audit logging, secret input exclusion, on-demand asciicast recording and resize event.
     {
         const fs::path liveDir = root / L"pane";
@@ -4586,6 +4634,10 @@ static void TestInlineImages() {
     CHECK(dw == 150.0f && dh == 60.0f);
     FitImage(300, 120, "50%", "auto", true, 80, 24, 8.0f, 16.0f, dw, dh);
     CHECK(dw == 320.0f && dh == 128.0f);
+    FitImage(1, 1, "1", "200000000", false, 80, 24, 8.0f, 16.0f, dw, dh);  // a program can ask for anything
+    CHECK(dh == 500 * 16.0f && dw >= 1.0f);
+    FitImage(1, 1, "1e300", "1e300", false, 80, 24, 8.0f, 16.0f, dw, dh);
+    CHECK(dw >= 1.0f && dw <= 640.0f && dh >= 1.0f && dh <= 500 * 16.0f);
     FitImage(3000, 1200, "auto", "auto", true, 80, 24, 8.0f, 16.0f, dw, dh);
     CHECK(dw == 640.0f && dh == 256.0f);
 
@@ -5145,6 +5197,15 @@ static void TestInspector() {
         "-----\n"
         "Done.\n";
     MarkdownSigns signs;
+    {
+        std::string deep;
+        for (int i = 0; i < 5000; ++i) deep += std::string(static_cast<size_t>(i), ' ') + "- x\n";
+        Node tree;
+        CHECK(ParseMarkdown(deep, tree));
+        int depth = 0;
+        for (const Node* at = &tree; !at->children.empty(); at = &at->children.back()) ++depth;
+        CHECK(depth < 100);
+    }
     CHECK(ParseMarkdown(md, n, &signs) && signs.headings == 4 && signs.fences == 1 && signs.tables == 1);
     CHECK(n.children.size() == 1 && n.children[0].key == "Termi-nous");
     if (n.children.size() == 1 && n.children[0].children.size() == 4) {
@@ -5794,6 +5855,9 @@ static void TestInflateAndZrle() {
         const uint8_t junk[] = {0x12, 0x34, 0x56};
         CHECK(!inf.Feed(junk, sizeof(junk), out, error) && !error.empty());
         CHECK(!inf.Feed(kInfFixed, sizeof(kInfFixed), out, error));
+        Inflater bomb;  // more than the piece may hold
+        out.clear();
+        CHECK(!bomb.Feed(kInfDyn1, sizeof(kInfDyn1), out, error, 100) && out.size() < 1000 && !error.empty());
         Inflater cut;  // a piece cut off in the middle of a block
         CHECK(!cut.Feed(kInfDyn1, sizeof(kInfDyn1) / 2, out, error) && !error.empty());
     }
@@ -5922,6 +5986,12 @@ static void TestAssistantCore() {
             std::printf("not taken for risky: %s\n", risky);
             CHECK(false);
         }
+    for (const char* looks : {"ls -la", "ls | grep src", "pwd; whoami", "git status", "cat a.txt && ls", "docker ps -a", "ls;", "echo hello"})
+        CHECK(OnlyLooks(looks));
+    for (const char* asks : {"", "r\\m -rf x", "python -c 1", "ls > a", "ls & del x", "ls &", "cat `x`", "echo $(x)", "find . -delete", "git push",
+                             "git diff --output=x", "powershell -EncodedCommand x", "ls\nrm x", "ls | sh", "ls ||", "hostname new", "sort -o a b",
+                             "cat //host/share/x", "ipconfig /release", "lsof", "echo %x%"})
+        CHECK(!OnlyLooks(asks));
     CHECK(CommandFromAnswer("Try this:\n```powershell\nGet-ChildItem -Force\n```\nIt lists hidden files.") == "Get-ChildItem -Force");
     CHECK(CommandFromAnswer("```bash\n$ ls -la\n```") == "ls -la");
     CHECK(CommandFromAnswer("```\nline one\nline two\n```").empty());

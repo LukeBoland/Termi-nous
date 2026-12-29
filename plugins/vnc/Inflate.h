@@ -12,8 +12,9 @@ namespace tn {
 class Inflater {
 public:
     // Decompresses one piece of the stream, appending to `out`. False with why if it isn't valid deflate data, after
-    // which the stream can't be continued.
-    bool Feed(const uint8_t* data, size_t size, std::vector<uint8_t>& out, std::string& error);
+    // which the stream can't be continued. Nor can it if `out` would pass `most` bytes: a small piece can hold a
+    // thousand times its size.
+    bool Feed(const uint8_t* data, size_t size, std::vector<uint8_t>& out, std::string& error, size_t most = SIZE_MAX);
     void Reset();
 
 private:
@@ -28,7 +29,7 @@ private:
     void Put(uint8_t b, std::vector<uint8_t>& out);
 
     const uint8_t* in_ = nullptr;
-    size_t size_ = 0, at_ = 0;
+    size_t size_ = 0, at_ = 0, most_ = SIZE_MAX;
     uint32_t bitBuffer_ = 0;
     int bitCount_ = 0;
     bool headerRead_ = false, finished_ = false, failed_ = false;

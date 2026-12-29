@@ -5,13 +5,16 @@
 
 #include <atomic>
 #include <functional>
-#include <mutex>
 #include <string>
 
 namespace tn::ai {
 
 class HttpCall {
 public:
+    HttpCall();
+    ~HttpCall();
+    HttpCall(const HttpCall&) = delete;
+    HttpCall& operator=(const HttpCall&) = delete;
     // Sends the request and passes the response body on in pieces (`chunk` returns false to stop). `status` gets the
     // HTTP status; false with why if it couldn't be sent or was stopped.
     bool Run(const std::string& host, const std::string& method, const std::string& path, const std::string& headers,
@@ -34,8 +37,7 @@ public:
     bool unreachable() const { return unreachable_; }
 
 private:
-    std::mutex lock_;
-    void* request_ = nullptr;
+    void* stop_;  // an event
     std::atomic<bool> stopped_{false};
     bool direct_ = false;
     bool unreachable_ = false;

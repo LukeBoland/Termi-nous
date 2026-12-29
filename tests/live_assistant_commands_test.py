@@ -141,12 +141,13 @@ def powershell(settings, long):
 
         send(panel, 'ASK-TEST')
         box = question(t)
-        answer(box, RUN)
+        answer(box, RUN, dont_ask=True)
         got = result(1)
         t.check('ran-first' in got and got.startswith('Exit code 0.'), 'Run it: output and exit code 0 sent back',
                 ascii(got[:200]))
         box = question(t)
-        answer(box, RUN, dont_ask=True)
+        t.check(bool(box), 'a command that does more than look still asks')
+        answer(box, RUN)
         got = result(2)
         t.check(got.startswith('Exit code 3.'), 'exit code 3 sent back', ascii(got[:200]))
         got = result(3)

@@ -380,7 +380,9 @@ Outcome AppWindow::DoForAgent(const Agent& by, const Op& op, const std::string& 
     if (name == "status") {
         Outcome out;
         out.result.set("agent", by.name);
+#ifdef TERMINOUS_VERSION  // Visual Studio's own project doesn't have it
         out.result.set("version", TERMINOUS_VERSION);
+#endif
         out.result.set("panel_open", !dismissed_);
         out.result.set("front_pane", ActivePane() ? Id(ActivePane()->id()) : Json());
         out.result.set("message", RedactSecrets(renderState_.statusBanner));

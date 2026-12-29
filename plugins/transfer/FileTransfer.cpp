@@ -324,6 +324,7 @@ private:
         size_t n = data.size();
         if (size_ && got_ + n > size_) n = static_cast<size_t>(size_ - got_);  // YMODEM pads the last block
         file_.write(data.data(), static_cast<std::streamsize>(n));
+        if (!file_) return Cancel("Couldn't write " + NameOf(path_) + ": the disk may be full.");
         got_ += n;
         status_.done = got_;
     }
@@ -784,6 +785,7 @@ private:
                     return;
                 }
                 file_.close();
+                if (!file_) return CouldNotWrite();
                 written_.push_back(path_);
                 ++status_.files;
                 total_ += pos_;
@@ -814,6 +816,8 @@ private:
                 if (name == name_) return Send(HexHeader(ZRPOS, pos_), now);
                 file_.close();  // another: what came of this one stays as it is
             }
+            if (++offered_ > kMostFiles) return Cancel("The other side sent more than " + std::to_string(kMostFiles) + " files.");
+            if (!Room(size)) return Cancel("There isn't room on the disk for " + SafeFileName(name) + ".");
             name_ = name;
             path_ = FreePath(options_.folder, SafeFileName(name));
             file_.open(path_, std::ios::binary | std::ios::trunc);
@@ -827,11 +831,25 @@ private:
         }
         if (type_ != ZDATA || !file_.is_open()) return;
         file_.write(ev.data.data(), static_cast<std::streamsize>(ev.data.size()));
+        if (!file_) return CouldNotWrite();
+        if (pos_ / kCheckRoomEvery != (pos_ + ev.data.size()) / kCheckRoomEvery && !Room(0))
+            return Cancel("The disk is nearly full, so " + NameOf(path_) + " isn't complete.");
         pos_ += ev.data.size();
         status_.done = pos_;
         if (ev.end == ZCRCQ || ev.end == ZCRCW) Send(HexHeader(ZACK, pos_), now);
     }
 
+    // The sender chooses the size and the number of files, and receiving can start by itself: it mustn't fill the disk.
+    static constexpr int kMostFiles = 1000;
+    static constexpr uint64_t kLeaveFree = 256ull << 20, kCheckRoomEvery = 16ull << 20;
+    bool Room(uint64_t size) const {
+        std::error_code ec;
+        const auto space = std::filesystem::space(options_.folder, ec);
+        return ec || (space.available > kLeaveFree && space.available - kLeaveFree >= size);
+    }
+    void CouldNotWrite() { Cancel("Couldn't write " + NameOf(path_) + ": the disk may be full."); }
+
+    int offered_ = 0;
     ReceiveOptions options_;
     ZReader reader_;
     std::ofstream file_;

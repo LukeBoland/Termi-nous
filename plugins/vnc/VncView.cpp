@@ -45,6 +45,9 @@ HCURSOR DotCursor(HINSTANCE module) {
 class SocketReader : public RfbReader {
 public:
     explicit SocketReader(SOCKET s) : s_(s) {}
+    // A lock to let go of while waiting for the server, so that one stalling in the middle of a message doesn't stop
+    // the window, which takes it to paint. Null for none.
+    void LetGo(std::unique_lock<std::mutex>* held) { held_ = held; }
     // Waits for more from the server, unless some is already here. False if the connection ended.
     bool Wait() {
         if (have_ > used_) return true;
@@ -55,7 +58,9 @@ public:
         auto* p = static_cast<char*>(data);
         while (size > 0) {
             if (have_ == used_) {
+                if (held_) held_->unlock();
                 const int got = recv(s_, buffer_, sizeof(buffer_), 0);
+                if (held_) held_->lock();
                 if (got <= 0) return false;
                 have_ = static_cast<size_t>(got);
                 used_ = 0;
@@ -73,6 +78,7 @@ private:
     SOCKET s_;
     char buffer_[65536];
     size_t have_ = 0, used_ = 0;
+    std::unique_lock<std::mutex>* held_ = nullptr;
 };
 
 class ViewWriter : public RfbWriter {
@@ -348,9 +354,11 @@ void VncView::Run() {
             if (!reader.Wait()) break;  // the server closed the connection
             bool ok;
             {
-                std::lock_guard<std::mutex> hold(lock_);
+                std::unique_lock<std::mutex> hold(lock_);
+                reader.LetGo(&hold);  // only this thread changes the screen, so it is as it was afterwards
                 ok = RfbReadServerMessage(reader, screen_, event, error, &zlib_);
                 if (ok && event.type == RfbServerEvent::CutText) serverClipboard_.push_back(event.cutText);
+                reader.LetGo(nullptr);
             }
             if (!ok) break;
             if (event.type == RfbServerEvent::Update) {

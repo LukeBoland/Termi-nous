@@ -29,7 +29,7 @@ How to use each part of the AI Assistant plugin, what to type in its settings, a
 | Choose the model or key | *AI Assistant Settings...*. *List models* shows what your key or server offers. |
 | Remove a saved key | *Forget the saved key* in the same window. |
 
-Read each command before you approve it. *Don't ask again in this chat* skips the question for commands that don't look risky, which is judged from a list of patterns.
+Read each command before you approve it. *Don't ask again in this chat* skips the question only for commands that just look at things, such as `ls` or `git status`. Anything else, and every key it wants to press, still asks.
 
 ## Settings: correct and incorrect values
 

@@ -204,6 +204,8 @@ private:
     void OnExitFromThread(int code);
     void RecordInputCharForHistory(const std::string& data);
     void RecordInputForAudit(const std::string& data);
+    // Whether the line being typed is a secret, going by the screen: a password is asked for, or what is typed isn't shown.
+    bool TypingSecret() const;
     void LogAuditEvent(const std::string& type, const std::string& detail = {}, bool hasExit = false, int code = 0);
     void OpenLogFile(const std::string& logDir);
     void WriteLogEvent(const std::string& data);
@@ -263,6 +265,9 @@ private:
     bool auditStarted_ = false;
     std::atomic<bool> auditEnded_{false};
     std::string auditInputLine_;
+    bool hiddenPrompt_ = false;    // a password was asked for when the line was begun
+    bool plainTyping_ = false;     // the line came a key at a time, without keys that move about in it
+    uint64_t typingSince_ = 0;     // when the line was begun
     std::string recordingPath_;
     std::ofstream logStream_;
     int64_t logStartTick_ = 0;

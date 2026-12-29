@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <regex>
+#include <set>
 
 namespace tn::ai {
 
@@ -74,6 +75,37 @@ std::string RiskyCommand(const std::string& command) {
     for (const auto& r : kRisks)
         if (std::regex_search(command, r.pattern)) return r.why;
     return {};
+}
+
+bool OnlyLooks(const std::string& command) {
+    // Nothing that redirects, substitutes, expands or escapes, or puts a second command where it isn't seen as one.
+    if (command.empty() || command.find_first_of("<>`$(){}%^\\\n\r\"'@#!") != std::string::npos ||
+        command.find("//") != std::string::npos)
+        return false;
+    static const std::set<std::string> any = {"ls",   "cat",  "head", "tail",   "grep",    "wc",        "echo",          "df",
+                                              "du",   "free", "ps",   "uptime", "tasklist", "dir",      "findstr",       "get-childitem",
+                                              "stat", "get-process", "get-service", "select-string", "test-path"};
+    static const std::set<std::string> alone = {"pwd", "whoami", "hostname", "ver", "get-location", "ipconfig", "ipconfig /all", "uname", "uname -a",
+                                                "id", "date /t", "git status", "git log", "git diff", "git branch", "git log --oneline",
+                                                "docker ps", "docker ps -a", "docker images"};
+    std::string rest = command + ";";
+    size_t start = 0;
+    for (size_t i = 0; i < rest.size(); ++i) {
+        const char c = rest[i];
+        if (c != ';' && c != '|' && c != '&') continue;
+        // "a & b" and "a &" start something of their own; only && does what ; does.
+        const bool pair = i + 1 < rest.size() && rest[i + 1] == c;
+        if (c == '&' && !pair) return false;
+        std::string part = Lower(rest.substr(start, i - start));
+        part.erase(0, part.find_first_not_of(' '));
+        part.erase(part.find_last_not_of(' ') + 1);
+        if (!alone.count(part) && !any.count(part.substr(0, part.find(' ')))) return false;
+        if (pair) ++i;
+        start = i + 1;
+        if (start == rest.size() - 1 && c != ';') return false;  // it ends in | or &&
+        if (rest.find_first_not_of(" ;", start) == std::string::npos) break;
+    }
+    return true;
 }
 
 std::string CommandFromAnswer(const std::string& answer) {

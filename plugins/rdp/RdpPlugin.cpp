@@ -236,7 +236,7 @@ int OpenSession(const char* profileId, const char* variant, int, int, const TnSe
         }
         return Start(RdpAddress(host, port), host, port, "", false, true, "", io, out, error, errorSize);
     }
-    for (const RdpHost& h : g_hosts)
+    for (const RdpHost h : g_hosts)  // a copy: asking for a password lets the settings, and so the list, change
         if (id == "host:" + h.name)
             return Start(h.name, h.host, h.port, h.user, h.admin, h.nla, h.passwordFrom, io, out, error, errorSize);
     plugin::CopyOut("That Remote Desktop host is no longer saved.", error, errorSize);

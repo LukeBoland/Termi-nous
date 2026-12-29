@@ -85,6 +85,8 @@ struct InlineImage {
     int pixelWidth = 0, pixelHeight = 0;
     std::string file;
     std::vector<uint32_t> pixels;
+    // The memory it takes, once drawn: a file is decoded for that.
+    size_t Bytes() const { return file.size() + static_cast<size_t>(pixelWidth) * static_cast<size_t>(pixelHeight) * 4; }
 };
 
 // Where one is: its top-left cell, and its size in device-independent pixels and in cells.
@@ -131,6 +133,7 @@ public:
 
     int cursorX() const { return cx_; }
     int cursorY() const { return cy_; }
+    int64_t cursorLine() const { return AbsCursorLine(); }  // absolute
     bool cursorVisible() const { return cursorVisible_; }
     bool appCursorKeys() const { return appCursorKeys_; }
     bool bracketedPaste() const { return bracketedPaste_; }

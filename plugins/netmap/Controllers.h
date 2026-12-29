@@ -4,7 +4,6 @@
 
 #include <functional>
 #include <map>
-#include <mutex>
 #include <string>
 #include <vector>
 
@@ -87,6 +86,9 @@ bool ReadController(const Controller& controller, const std::string& secret, con
 class PinnedHttps {
 public:
     PinnedHttps(std::string host, int port, std::string fingerprint);
+    ~PinnedHttps();
+    PinnedHttps(const PinnedHttps&) = delete;
+    PinnedHttps& operator=(const PinnedHttps&) = delete;
     // Looks at the certificate, sending nothing of the user's. False with why: `untrusted` gets its fingerprint if that
     // is what is wrong.
     bool Check(std::string& untrusted, std::string& error);
@@ -97,13 +99,10 @@ public:
 private:
     bool Send(const std::string& method, const std::string& path, const std::string& headers, const std::string& body, bool lenient,
               const std::string& mustBe, std::string* fingerprint, int& status, std::string& answer, unsigned long& code);
-    void CloseRequest();
     std::string host_, fingerprint_;
     int port_;
     bool pinned_ = false;
-    std::mutex lock_;
-    void* request_ = nullptr;
-    bool stopped_ = false;
+    void* stop_;  // an event
 };
 
 }  // namespace tn::netmap

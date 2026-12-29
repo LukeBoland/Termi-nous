@@ -899,7 +899,7 @@ bool MakePanel() {
     ListView_SetExtendedListViewStyle(g_list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_HEADERDRAGDROP);
     SetWindowSubclass(g_list, GuardedSubclassProc<ListProc>, 1, 0);
     g_status = Make(WC_STATICW, L"", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, kIdStatus);
-    if (!g_richEdit) g_richEdit = LoadLibraryW(L"msftedit.dll");
+    if (!g_richEdit) g_richEdit = LoadLibraryExW(L"msftedit.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     g_text_ = Make(MSFTEDIT_CLASS, L"", ES_MULTILINE | ES_READONLY | ES_NOHIDESEL | WS_VSCROLL | WS_HSCROLL | ES_AUTOHSCROLL | WS_TABSTOP, kIdText);
     if (g_text_) {
         SendMessageW(g_text_, EM_SETTEXTMODE, TM_RICHTEXT | TM_MULTILEVELUNDO | TM_MULTICODEPAGE, 0);

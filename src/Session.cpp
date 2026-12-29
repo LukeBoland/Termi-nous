@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -210,6 +211,7 @@ public:
         startedAt_ = GetTickCount64();
         reader_ = std::thread([this]() { ReaderLoop(); });
         watcher_ = std::thread([this]() { WatchProcess(); });
+        writer_ = std::thread([this]() { WriterLoop(); });
 
         if (!profile_.startupCommand.empty()) {
             Write(profile_.startupCommand + "\r\n");
@@ -219,8 +221,11 @@ public:
 
     void Write(const std::string& data) override {
         if (!alive_ || inWrite_ == INVALID_HANDLE_VALUE || data.empty()) return;
-        DWORD written = 0;
-        WriteFile(inWrite_, data.data(), static_cast<DWORD>(data.size()), &written, nullptr);
+        {
+            std::lock_guard<std::mutex> lock(writeLock_);
+            toWrite_ += data;
+        }
+        writeReady_.notify_one();
     }
 
     void Resize(int cols, int rows) override {
@@ -241,6 +246,15 @@ public:
         ClosePty();
         if (pi_.hProcess && WaitForSingleObject(pi_.hProcess, 50) == WAIT_TIMEOUT) TerminateProcess(pi_.hProcess, 0);
         if (watcher_.joinable()) watcher_.join();
+        if (writer_.joinable()) {
+            {
+                std::lock_guard<std::mutex> lock(writeLock_);
+                stopWriting_ = true;
+            }
+            writeReady_.notify_one();
+            while (WaitForSingleObject(writer_.native_handle(), 10) == WAIT_TIMEOUT) CancelSynchronousIo(writer_.native_handle());
+            writer_.join();
+        }
         if (reader_.joinable()) {
             // The reader normally ends on its own once the pseudoconsole is gone. If not, abort its blocking read,
             // repeating because a cancel that lands between two reads has no effect.
@@ -253,7 +267,7 @@ public:
             }
             reader_.join();
         }
-        // Both threads have finished, so nothing else can be using these handles.
+        // The threads have finished, so nothing else can be using these handles.
         if (inWrite_ != INVALID_HANDLE_VALUE) { CloseHandle(inWrite_); inWrite_ = INVALID_HANDLE_VALUE; }
         if (outRead_ != INVALID_HANDLE_VALUE) { CloseHandle(outRead_); outRead_ = INVALID_HANDLE_VALUE; }
         if (pi_.hProcess) { CloseHandle(pi_.hProcess); pi_.hProcess = nullptr; }
@@ -280,6 +294,28 @@ private:
     void WatchProcess() {
         WaitForSingleObject(pi_.hProcess, INFINITE);
         ClosePty();
+    }
+
+    // What is typed or pasted goes to the program from here, as it waits while the program isn't reading.
+    void WriterLoop() {
+        std::unique_lock<std::mutex> lock(writeLock_);
+        for (;;) {
+            writeReady_.wait(lock, [this] { return stopWriting_ || !toWrite_.empty(); });
+            if (stopWriting_) break;
+            std::string data;
+            data.swap(toWrite_);
+            lock.unlock();
+            bool ok = true;
+            for (size_t at = 0; ok && at < data.size();) {
+                DWORD written = 0;
+                ok = WriteFile(inWrite_, data.data() + at, static_cast<DWORD>(std::min<size_t>(data.size() - at, 65536)), &written, nullptr) &&
+                     written > 0;
+                at += written;
+            }
+            SecureZeroMemory(data.data(), data.size());
+            lock.lock();
+            if (!ok) break;  // the session is over
+        }
     }
 
     void ReaderLoop() {
@@ -315,6 +351,11 @@ private:
     std::vector<uint8_t> attrBuf_;
     std::thread reader_;
     std::thread watcher_;
+    std::thread writer_;
+    std::mutex writeLock_;
+    std::condition_variable writeReady_;
+    std::string toWrite_;
+    bool stopWriting_ = false;
     std::atomic<bool> stopReading_{false};
     std::atomic<bool> alive_{false};
     std::atomic<int> exitCode_{0};
@@ -645,6 +686,21 @@ void PaneSession::SendInput(const std::string& data) {
     if (!session_ || !session_->IsAlive()) return;
     scrollOffset_ = 0;
 
+    if (currentInputLine_.empty() && auditInputLine_.empty()) {
+        typingSince_ = NowMs();
+        plainTyping_ = true;
+        hiddenPrompt_ = AsksForSecret(WideToUtf8(U32ToWide(term_.LineText(term_.cursorLine()))));
+    }
+    if (data.size() > 4 || data.find('\x1b') != std::string::npos || data.find('\t') != std::string::npos) plainTyping_ = false;
+    if (data.find_first_of("\r\n") != std::string::npos && TypingSecret()) {
+        currentInputLine_.clear();
+        auditInputLine_.clear();
+        if (auditEnabled_) LogAuditEvent("command", "[REDACTED]");
+        term_.NoteCommandStarted();
+        session_->Write(data);
+        hiddenPrompt_ = false;
+        return;
+    }
     if (profile_.commandHistory) {
         RecordInputCharForHistory(data);
     }
@@ -655,6 +711,17 @@ void PaneSession::SendInput(const std::string& data) {
     if (data.find('\r') != std::string::npos) term_.NoteCommandStarted();
 
     session_->Write(data);
+}
+
+bool PaneSession::TypingSecret() const {
+    if (hiddenPrompt_) return true;
+    const std::string& typed = auditEnabled_ ? auditInputLine_ : currentInputLine_;
+    // Given time to be echoed, its start should be on the cursor's line or, when it is long, the ones before.
+    if (!plainTyping_ || typed.size() < 4 || NowMs() - typingSince_ < 700) return false;
+    std::string shown;
+    const int64_t at = term_.cursorLine();
+    for (int64_t line = std::max(term_.firstLine(), at - 3); line <= at; ++line) shown += WideToUtf8(U32ToWide(term_.LineText(line)));
+    return shown.find(typed.substr(0, 4)) == std::string::npos;
 }
 
 void PaneSession::SendSecret(std::string data) {

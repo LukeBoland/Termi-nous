@@ -9,6 +9,8 @@
 #include <objbase.h>
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
+    // DLLs come from Termi-nous's own folder and Windows', never the current one or the PATH.
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     // Ctrl+C handled as usual by the programs in its sessions, which inherit this from it. Started by a program that
     // ignores Ctrl+C (some launchers and task runners do), it would ignore it too, and pass that on: Ctrl+C would then

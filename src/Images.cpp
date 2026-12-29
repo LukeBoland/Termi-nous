@@ -10,6 +10,8 @@ namespace {
 
 constexpr int kMaxSide = 8192;           // pixels, either way
 constexpr size_t kMaxPixels = 16u << 20; // in all
+constexpr size_t kMaxFilePixels = 50000000;  // of a file, which can be a photo; a tiny file can hold a huge plain one
+constexpr int kMaxRows = 500;            // cells; the cursor moves down past every one
 
 uint32_t Be32(const std::string& d, size_t at) {
     return (static_cast<uint32_t>(static_cast<unsigned char>(d[at])) << 24) |
@@ -99,7 +101,8 @@ bool ImageFileSize(const std::string& d, int& width, int& height) {
             at += 2 + length;
         }
     }
-    return width > 0 && height > 0 && width <= kMaxSide && height <= kMaxSide;
+    return width > 0 && height > 0 && width <= kMaxSide && height <= kMaxSide &&
+           static_cast<size_t>(width) * static_cast<size_t>(height) <= kMaxFilePixels;
 }
 
 bool ParseITermFile(const std::string& osc, ITermFile& out) {
@@ -128,8 +131,8 @@ void FitImage(int pixelWidth, int pixelHeight, const std::string& width, const s
     // A side given as cells, pixels or a share of the terminal; 0 for "auto".
     auto side = [](const std::string& spec, float cell, float whole) -> float {
         if (spec.empty() || spec == "auto") return 0.0f;
-        const float n = static_cast<float>(std::atof(spec.c_str()));
-        if (n <= 0) return 0.0f;
+        const float n = static_cast<float>(std::min(std::atof(spec.c_str()), 1e6));
+        if (!(n > 0)) return 0.0f;
         if (spec.size() > 2 && spec.compare(spec.size() - 2, 2, "px") == 0) return n;
         if (spec.back() == '%') return whole * n / 100.0f;
         return n * cell;
@@ -151,6 +154,10 @@ void FitImage(int pixelWidth, int pixelHeight, const std::string& width, const s
     if (w > termW && termW > 0) {
         h = h * termW / w;
         w = termW;
+    }
+    if (const float most = cellHeight * kMaxRows; h > most && most > 0) {
+        w = w * most / h;
+        h = most;
     }
     outWidth = std::max(1.0f, w);
     outHeight = std::max(1.0f, h);

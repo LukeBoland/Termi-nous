@@ -419,7 +419,8 @@ void PluginManager::LoadFolder(const std::filesystem::path& folder, const std::s
             continue;
         }
         auto get = reinterpret_cast<TnGetPluginFunction>(GetProcAddress(library, "TnGetPlugin"));
-        const TnPlugin* plugin = get ? get() : nullptr;
+        const TnPlugin* plugin = nullptr;
+        if (get) Guarded("Asking a plugin what it is", [&] { plugin = get(); });
         if (!plugin || !plugin->id || std::any_of(entries_.begin(), entries_.end(), [&](const Entry& e) { return e.id == plugin->id; })) {
             FreeLibrary(library);
             continue;
@@ -430,10 +431,11 @@ void PluginManager::LoadFolder(const std::filesystem::path& folder, const std::s
         e.description = Str(plugin->description);
         e.version = Str(plugin->version);
         e.path = path.wstring();
-        e.hasSettings = plugin->ShowSettings != nullptr || plugin->GetSettingsTab != nullptr;
-        if (plugin->apiVersion != TN_PLUGIN_API_VERSION) {
+        if (plugin->apiVersion != TN_PLUGIN_API_VERSION) {  // what follows the names may not be there at all
             e.problem = kOtherVersion;
             LogError("Loading the " + e.id + " plugin", e.problem);
+        } else {
+            e.hasSettings = plugin->ShowSettings != nullptr || plugin->GetSettingsTab != nullptr;
         }
         FreeLibrary(library);
         entries_.push_back(e);

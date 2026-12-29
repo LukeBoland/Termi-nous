@@ -19,7 +19,7 @@ Prebuilt Windows x64 MSI installers are available on the [GitHub Releases](https
 
 ### Visual Studio
 
-Open `Termi-nous.sln`, choose `Release | x64` and build. The program is written to `x64\Release\Termi-nous.exe`, and its plugins to `x64\Release\plugins`. The RCON and Web Consoles plugins and the test programs aren't in the solution; build them with CMake.
+Open `Termi-nous.sln`, choose `Release | x64` and build. The program is written to `x64\Release\Termi-nous.exe`, and its plugins to `x64\Release\plugins`. The RCON and Web Consoles plugins and the test programs aren't in the solution; build them with CMake. Releases are built with CMake too, which also turns on the compiler's protections against memory bugs (`/guard:cf`, `/sdl`, `/CETCOMPAT`) and gives the program its version number.
 
 ### CMake
 

@@ -45,6 +45,7 @@ std::string FromStdin() {
 }  // namespace
 
 int main() {
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);  // never from the current folder or the PATH
     _setmode(_fileno(stdout), _O_BINARY);
     _setmode(_fileno(stdin), _O_BINARY);
     std::vector<std::string> words;

@@ -179,7 +179,7 @@ bool g_headless = false;     // a chat moved along while another is shown: nothi
 // The session the user lets the assistant run commands in (0: none), by the host's number for it, and its name.
 uint64_t g_grant = 0;
 std::string g_grantName;
-bool g_noAsk = false;  // the user chose not to be asked again in this chat (risky commands still ask)
+bool g_noAsk = false;  // the user chose not to be asked again in this chat (only for commands that just look at things)
 int g_steps = 0;       // commands run for the user's last message
 
 // The calls of the last answer, worked through one at a time on the window's thread, and what they came to.
@@ -1440,11 +1440,13 @@ void Suggest(const std::string& description, bool withOutput) {
 
 // --- Commands the assistant runs
 
-// Asks the user whether to run `command`. A risky one always asks, with "Don't run" as the default.
+// Asks the user whether to run `command`, or press keys, which always asks: keys can move about and delete, so what they
+// come to can't be told from them. "Don't ask again" covers only commands that just look at things.
 bool Approve(const std::string& command, const std::string& why, const std::string& risk, const std::string& warning,
              bool keys = false) {
-    if (g_noAsk && risk.empty()) {
-        Note(keys ? "Pressed without asking, as you chose for this chat." : "Run without asking, as you chose for this chat.");
+    const bool looks = !keys && risk.empty() && OnlyLooks(command);
+    if (g_noAsk && looks) {
+        Note("Run without asking, as you chose for this chat.");
         return true;
     }
     std::wstring content = L"In " + Utf8ToWide(g_grantName) + L":\n\n" + Utf8ToWide(command);
@@ -1477,7 +1479,7 @@ bool Approve(const std::string& command, const std::string& why, const std::stri
         c.cButtons = 2;
         c.pButtons = buttons;
         c.nDefaultButton = kSkip;
-        if (risk.empty()) c.pszVerificationText = L"Don't ask again in this chat (risky commands still ask)";
+        if (looks) c.pszVerificationText = L"Don't ask again in this chat for commands that only look at things";
         int chosen = 0;
         BOOL dontAsk = FALSE;
         if (SUCCEEDED(taskDialog(&c, &chosen, nullptr, &dontAsk))) {
@@ -1575,7 +1577,7 @@ bool KeysCall(const ToolCall& call, StateOf& st, ToolResult& result) {
                                  "may have ended.";
                 return true;
             }
-            LogAction(name, g_noAsk ? "pressed (not asked)" : "pressed", shown);
+            LogAction(name, "pressed", shown);
             ++g_steps;
             g_ranAny = true;
             g_running = Running();
@@ -1679,7 +1681,7 @@ void NextCall() {
                 LogAction(name, "failed", command);
                 result.content = "It couldn't be typed into the session.";
             } else {
-                LogAction(name, g_noAsk ? "ran (not asked)" : "ran", command);
+                LogAction(name, g_noAsk && RiskyCommand(command).empty() && OnlyLooks(command) ? "ran (not asked)" : "ran", command);
                 ++g_steps;
                 g_ranAny = true;
                 g_running = Running();
@@ -2480,7 +2482,7 @@ bool MakePanel() {
     g_new = Make(WC_BUTTONW, L"&New chat", BS_PUSHBUTTON | WS_TABSTOP, kIdNew);
     g_settingsButton = Make(WC_BUTTONW, L"Se&ttings", BS_PUSHBUTTON | WS_TABSTOP, kIdSettings);
     g_close = Make(WC_BUTTONW, L"✕", BS_PUSHBUTTON | WS_TABSTOP, kIdClose);
-    if (!g_richEdit) g_richEdit = LoadLibraryW(L"Msftedit.dll");
+    if (!g_richEdit) g_richEdit = LoadLibraryExW(L"Msftedit.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     g_transcript = Make(MSFTEDIT_CLASS, L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_NOHIDESEL | WS_VSCROLL | WS_TABSTOP,
                         kIdTranscript, WS_EX_CLIENTEDGE);
     SendMessageW(g_transcript, EM_EXLIMITTEXT, 0, 0x7FFFFFFE);

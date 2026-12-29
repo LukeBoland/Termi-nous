@@ -89,6 +89,26 @@ std::wstring ResolveLogsDirectory(const std::string& logDir) {
     return L".\\logs";
 }
 
+bool AsksForSecret(const std::string& line) {
+    std::string s;
+    for (char c : line) s += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    while (!s.empty() && s.back() == ' ') s.pop_back();
+    // It ends in a colon (or the wide one Chinese and Japanese use), as a shell's prompt doesn't.
+    if (s.empty() || (s.back() != ':' && !(s.size() >= 3 && s.compare(s.size() - 3, 3, "\xEF\xBC\x9A") == 0))) return false;
+    for (const char* word : {"password", "passphrase", "passcode", "passwort", "kennwort", "mot de passe", "contrase", "senha", "wachtwoord",
+                             "has\xC5\x82o", "\xD0\xBF\xD0\xB0\xD1\x80\xD0\xBE\xD0\xBB\xD1\x8C", "\xE5\xAF\x86\xE7\xA0\x81",
+                             "\xE3\x83\x91\xE3\x82\xB9\xE3\x83\xAF\xE3\x83\xBC\xE3\x83\x89", "verification code", "one-time code", "pin",
+                             "token", "secret"}) {
+        const size_t at = s.rfind(word);
+        if (at == std::string::npos) continue;
+        // A whole word: "shipping:" doesn't ask for a PIN.
+        const auto letter = [](char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; };
+        if (std::string(word) == "pin" && ((at > 0 && letter(s[at - 1])) || (at + 3 < s.size() && letter(s[at + 3])))) continue;
+        return true;
+    }
+    return false;
+}
+
 std::wstring ResolveAuditLogPath(const std::string& logDir) {
     const std::filesystem::path dir(ResolveLogsDirectory(logDir));
     return (dir / L"audit.jsonl").wstring();

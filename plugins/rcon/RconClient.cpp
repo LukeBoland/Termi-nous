@@ -97,9 +97,16 @@ void RconClient::CloseSocket() {
     }
 }
 
+void RconClient::Disconnect() {
+    std::lock_guard<std::mutex> lock(sendLock_);
+    if (sock_ == static_cast<uintptr_t>(INVALID_SOCKET)) return;
+    shutdown(static_cast<SOCKET>(sock_), SD_BOTH);
+    CancelIoEx(reinterpret_cast<HANDLE>(sock_), nullptr);
+}
+
 void RconClient::Close() {
     stopping_ = true;
-    CloseSocket();
+    Disconnect();
     if (thread_.joinable()) thread_.join();
     if (!password_.empty()) {
         SecureZeroMemory(password_.data(), password_.size());
@@ -138,7 +145,7 @@ void RconClient::SendCommand(const std::string& cmd) {
     if (!authed_) return;
     if (cmd == "exit" || cmd == "quit") {
         Emit("Closing RCON session.\r\n");
-        CloseSocket();
+        Disconnect();
         return;
     }
     const int32_t id = nextId_.fetch_add(1);
@@ -214,7 +221,7 @@ void RconClient::Write(const char* data, size_t size) {
         }
         if (ch == '\x04') {  // Ctrl+D: disconnect
             Emit("\r\nClosing RCON session.\r\n");
-            CloseSocket();
+            Disconnect();
             return;
         }
         if (ch == '\x7f' || ch == '\b') {  // Backspace
@@ -281,12 +288,14 @@ void RconClient::Run() {
     }
 
     // Authenticate (id = 1, type = SERVERDATA_AUTH).
-    const std::string authPkt = EncodePacket(1, kAuth, password_);
+    std::string authPkt = EncodePacket(1, kAuth, password_);
     if (!password_.empty()) {
         SecureZeroMemory(password_.data(), password_.size());
         password_.clear();
     }
-    if (!SendRaw(authPkt)) {
+    const bool sent = SendRaw(authPkt);
+    SecureZeroMemory(authPkt.data(), authPkt.size());
+    if (!sent) {
         EmitError("Failed to send RCON authentication: the server closed the connection.");
         CloseSocket();
         WSACleanup();
@@ -301,7 +310,8 @@ void RconClient::Run() {
     PacketDecoder decoder;
     char buf[4096];
     int exitCode = 0;
-    while (!stopping_) {
+    bool refused = false;
+    while (!stopping_ && !refused) {
         const int n = recv(s, buf, sizeof(buf), 0);
         if (n < 0 && !authed_ && !stopping_ && WSAGetLastError() == WSAETIMEDOUT) {
             EmitError("The server didn't answer the sign-in within " + std::to_string(kSignInSeconds) +
@@ -318,14 +328,14 @@ void RconClient::Run() {
         }
         for (const Packet& p : packets) {
             if (!authed_) {
-                // Some servers send an empty RESPONSE_VALUE (0) before AUTH_RESPONSE (2).
-                if (p.type == kResponseValue && p.id != -1) continue;
                 if (p.id == -1) {
                     EmitError("RCON authentication failed (wrong password).");
                     exitCode = 1;
-                    CloseSocket();
+                    refused = true;
                     break;
                 }
+                // Some servers send an empty RESPONSE_VALUE (0) before AUTH_RESPONSE (2), which answers our id, 1.
+                if (p.type != kAuthResponse || p.id != 1) continue;
                 authed_ = true;
                 DWORD noLimit = 0;  // a command's answer may take as long as it takes
                 setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&noLimit), sizeof(noLimit));

@@ -69,8 +69,8 @@ void Terminal::PruneImages() {
     constexpr size_t kMaxBytes = 256u << 20;
     size_t bytes = 0;
     for (auto it = images_.rbegin(); it != images_.rend(); ++it) {
-        bytes += it->image->file.size() + it->image->pixels.size() * 4;
-        if (bytes > kMaxBytes) {
+        bytes += it->image->Bytes();
+        if (bytes > kMaxBytes && it != images_.rbegin()) {
             images_.erase(images_.begin(), it.base());
             break;
         }
@@ -93,7 +93,7 @@ static uint64_t NextImageId() {
 
 // The image goes at the cursor, over blank cells, and the cursor goes to the start of the line under it.
 void Terminal::ShowImage(std::shared_ptr<InlineImage> image, float width, float height) {
-    image->id = NextImageId();
+    if (!image->id) image->id = NextImageId();  // a kept image shown again is the same one
     ImagePlacement p;
     p.image = image;
     p.width = width;
@@ -131,7 +131,7 @@ void Terminal::DcsDispatch() {
         int k = 0;
         for (size_t i = 0; i < q && k < 3; ++i) {
             if (d[i] == ';') ++k;
-            else params[k] = params[k] * 10 + (d[i] - '0');
+            else params[k] = std::min(params[k] * 10 + (d[i] - '0'), 100000);
         }
         auto image = std::make_shared<InlineImage>();
         int w = 0, h = 0;
@@ -234,16 +234,20 @@ void Terminal::KittyGraphics(const std::string& command) {
         if (id) {
             image->id = NextImageId();
             kittyImages_[id] = image;
-            if (kittyImages_.size() > 256)  // the oldest goes
-                kittyImages_.erase(std::min_element(kittyImages_.begin(), kittyImages_.end(), [](const auto& a, const auto& b) {
-                    return a.second->id < b.second->id;
-                }));
+            size_t bytes = 0;
+            for (const auto& [key, kept] : kittyImages_) bytes += kept->Bytes();
+            while (kittyImages_.size() > 1 && (kittyImages_.size() > 256 || bytes > (256u << 20))) {  // the oldest goes
+                const auto oldest = std::min_element(kittyImages_.begin(), kittyImages_.end(),
+                                                     [](const auto& a, const auto& b) { return a.second->id < b.second->id; });
+                bytes -= oldest->second->Bytes();
+                kittyImages_.erase(oldest);
+            }
         }
         if (action == "t") return reply("OK");
     } else if (action == "p") {
         auto it = kittyImages_.find(id);
         if (it == kittyImages_.end()) return reply("ENOENT:no such image");
-        image = std::make_shared<InlineImage>(*it->second);  // a placement of its own
+        image = it->second;
     } else {
         return;
     }

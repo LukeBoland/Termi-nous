@@ -1066,7 +1066,8 @@ bool ParseMarkdown(std::string_view text, Node& out, MarkdownSigns* signs) {
                     continue;
                 }
                 while (levels.size() > 1 && indent < levels.back().first) levels.pop_back();
-                if (indent > levels.back().first && !levels.back().second->children.empty()) {
+                // Deeper than anyone writes, the rest stays at the same level: the tree is walked by recursion.
+                if (levels.size() < 64 && indent > levels.back().first && !levels.back().second->children.empty()) {
                     Node* parent = &levels.back().second->children.back();
                     // An item with items under it becomes a list headed by its own text.
                     if (parent->kind != Node::Array) {

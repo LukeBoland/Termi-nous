@@ -30,6 +30,10 @@ std::string FormatAuditLine(const AuditEvent& ev);
 // Resolves `logDir` (or %USERPROFILE%\Documents\Termi-nous Logs when empty).
 std::wstring ResolveLogsDirectory(const std::string& logDir);
 
+// Whether a program is asking for a password, or something like it, at the end of `line`: what is typed there isn't
+// written down.
+bool AsksForSecret(const std::string& line);
+
 // Path to audit.jsonl inside the resolved logs directory.
 std::wstring ResolveAuditLogPath(const std::string& logDir);
 

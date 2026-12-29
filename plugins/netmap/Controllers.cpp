@@ -11,6 +11,7 @@
 
 #include "SecretVault.h"
 #include "Utf.h"
+#include "../WebRequest.h"
 
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "crypt32.lib")
@@ -736,13 +737,6 @@ bool ReadController(const Controller& controller, const std::string& secret, con
 
 namespace {
 
-struct Handle {
-    HINTERNET h = nullptr;
-    ~Handle() {
-        if (h) WinHttpCloseHandle(h);
-    }
-};
-
 std::string WinHttpError(DWORD code) {
     switch (code) {
         case ERROR_WINHTTP_NAME_NOT_RESOLVED: return "its name wasn't found. Check the address.";
@@ -753,132 +747,74 @@ std::string WinHttpError(DWORD code) {
     }
 }
 
-// For WinHTTP's callback, which comes on this thread, once the server has shown its certificate and before the request
-// is sent.
-struct Watch {
-    std::string mustBe;  // the fingerprint to accept; empty for any
-    std::string got;
-    std::function<void()> refuse;
-    bool refused = false;
-};
-
-void CALLBACK OnStatus(HINTERNET handle, DWORD_PTR context, DWORD status, LPVOID, DWORD) {
-    auto* watch = reinterpret_cast<Watch*>(context);
-    if (!watch || status != WINHTTP_CALLBACK_STATUS_SENDING_REQUEST || watch->refused) return;
-    PCCERT_CONTEXT certificate = nullptr;
-    DWORD size = sizeof(certificate);
-    watch->got.clear();
-    if (WinHttpQueryOption(handle, WINHTTP_OPTION_SERVER_CERT_CONTEXT, &certificate, &size) && certificate) {
-        watch->got = Fingerprint(certificate);
-        CertFreeCertificateContext(certificate);
-    }
-    if (watch->mustBe.empty() || watch->got == watch->mustBe) return;
-    watch->refused = true;
-    watch->refuse();
-}
-
 }  // namespace
 
 PinnedHttps::PinnedHttps(std::string host, int port, std::string fingerprint)
-    : host_(std::move(host)), fingerprint_(std::move(fingerprint)), port_(port) {}
+    : host_(std::move(host)), fingerprint_(std::move(fingerprint)), port_(port), stop_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
 
-void PinnedHttps::CloseRequest() {
-    std::lock_guard<std::mutex> hold(lock_);
-    if (request_) WinHttpCloseHandle(static_cast<HINTERNET>(request_));
-    request_ = nullptr;
+PinnedHttps::~PinnedHttps() {
+    if (stop_) CloseHandle(stop_);
 }
 
 void PinnedHttps::Stop() {
-    {
-        std::lock_guard<std::mutex> hold(lock_);
-        stopped_ = true;
-    }
-    CloseRequest();
+    if (stop_) SetEvent(stop_);
 }
 
 bool PinnedHttps::Send(const std::string& method, const std::string& path, const std::string& headers, const std::string& body, bool lenient,
                        const std::string& mustBe, std::string* fingerprint, int& status, std::string& answer, unsigned long& code) {
     status = 0;
     answer.clear();
-    code = ERROR_WINHTTP_OPERATION_CANCELLED;
-    Handle session, connection;
-    // No proxy: it is on the user's own network, and none should see where the key goes.
-    session.h = WinHttpOpen(L"Termi-nous", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (session.h) {
-        WinHttpSetTimeouts(session.h, 5000, 5000, 10000, 20000);
-        connection.h = WinHttpConnect(session.h, Utf8ToWide(host_).c_str(), static_cast<INTERNET_PORT>(port_), 0);
-    }
-    const HINTERNET request = connection.h ? WinHttpOpenRequest(connection.h, Utf8ToWide(method).c_str(), Utf8ToWide(path).c_str(), nullptr,
-                                                                WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
-                                           : nullptr;
-    if (!request) {
-        code = GetLastError();
-        return false;
-    }
-    Watch watch;
-    watch.mustBe = mustBe;
-    watch.refuse = [this] { CloseRequest(); };
-    // A redirect could take the key elsewhere.
-    DWORD off = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
-    DWORD_PTR context = reinterpret_cast<DWORD_PTR>(&watch);
-    bool ready = WinHttpSetOption(request, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof(off)) &&
-                 WinHttpSetOption(request, WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof(context)) &&
-                 WinHttpSetStatusCallback(request, OnStatus, WINHTTP_CALLBACK_FLAG_SEND_REQUEST, 0) != WINHTTP_INVALID_STATUS_CALLBACK;
-    if (lenient) {
-        DWORD ignore = SECURITY_FLAG_IGNORE_UNKNOWN_CA | SECURITY_FLAG_IGNORE_CERT_CN_INVALID | SECURITY_FLAG_IGNORE_CERT_DATE_INVALID |
-                       SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE;
-        ready = ready && WinHttpSetOption(request, WINHTTP_OPTION_SECURITY_FLAGS, &ignore, sizeof(ignore));
-    }
-    {
-        std::lock_guard<std::mutex> hold(lock_);
-        if (stopped_ || !ready) {
-            if (!ready) code = GetLastError();
-            WinHttpCloseHandle(request);
-            return false;
-        }
-        request_ = request;
-    }
     std::wstring wide = Utf8ToWide(headers);
-    bool ok = WinHttpSendRequest(request, wide.c_str(), static_cast<DWORD>(wide.size()), const_cast<char*>(body.data()),
-                                 static_cast<DWORD>(body.size()), static_cast<DWORD>(body.size()), 0) != FALSE;
-    if (!ok) code = GetLastError();
-    SecureZeroMemory(wide.data(), wide.size() * sizeof(wchar_t));
-    // Once refused or stopped, the request is closed, and its handle may be another's by now.
-    const auto closed = [&] {
-        std::lock_guard<std::mutex> hold(lock_);
-        return request_ == nullptr;
-    };
-    if (ok && !closed() && !WinHttpReceiveResponse(request, nullptr)) {
-        code = GetLastError();
-        ok = false;
-    }
-    if (ok && !closed()) {
-        DWORD number = 0, size = sizeof(number);
-        WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &number, &size,
-                            WINHTTP_NO_HEADER_INDEX);
-        status = static_cast<int>(number);
-    }
-    char buffer[16384];
-    while (ok && !closed()) {
-        DWORD got = 0;
-        if (!WinHttpReadData(request, buffer, sizeof(buffer), &got)) {
-            code = GetLastError();
-            ok = false;
-        } else if (got == 0) {
-            break;
-        } else if (answer.size() + got > kMostAnswer) {
-            code = ERROR_FILE_TOO_LARGE;
-            ok = false;
-        } else {
-            answer.append(buffer, got);
+    std::string got;
+    std::atomic<bool> refused{false};
+    bool ok = false;
+    {
+        WebRequest request(stop_);
+        request.allowed = [&](HINTERNET handle) {
+            if (refused) return false;
+            PCCERT_CONTEXT certificate = nullptr;
+            DWORD size = sizeof(certificate);
+            got.clear();
+            if (WinHttpQueryOption(handle, WINHTTP_OPTION_SERVER_CERT_CONTEXT, &certificate, &size) && certificate) {
+                got = Fingerprint(certificate);
+                CertFreeCertificateContext(certificate);
+            }
+            refused = !mustBe.empty() && got != mustBe;
+            return !refused;
+        };
+        // No proxy: it is on the user's own network, and none should see where the key goes. A redirect could take the
+        // key elsewhere.
+        ok = request.Open(WINHTTP_ACCESS_TYPE_NO_PROXY, Utf8ToWide(host_), port_, Utf8ToWide(method), Utf8ToWide(path), true, 5000, 5000, 10000,
+                          20000) &&
+             request.Set(WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION) &&
+             (!lenient || request.Set(WINHTTP_OPTION_SECURITY_FLAGS, SECURITY_FLAG_IGNORE_UNKNOWN_CA | SECURITY_FLAG_IGNORE_CERT_CN_INVALID |
+                                                                         SECURITY_FLAG_IGNORE_CERT_DATE_INVALID |
+                                                                         SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE)) &&
+             request.Send(wide, body);
+        if (ok) status = request.Status();
+        code = request.error();
+        while (ok) {
+            const char* data = nullptr;
+            size_t size = 0;
+            if (!request.Read(data, size)) {
+                ok = false;
+                code = request.error();
+            } else if (size == 0) {
+                break;
+            } else if (answer.size() + size > kMostAnswer) {
+                ok = false;
+                code = ERROR_FILE_TOO_LARGE;
+            } else {
+                answer.append(data, size);
+            }
         }
-    }
-    if (closed()) {
+    }  // WinHTTP is through with all of these from here
+    SecureZeroMemory(wide.data(), wide.size() * sizeof(wchar_t));
+    if (refused) {
         ok = false;
-        code = watch.refused ? ERROR_WINHTTP_SECURE_FAILURE : ERROR_WINHTTP_OPERATION_CANCELLED;
+        code = ERROR_WINHTTP_SECURE_FAILURE;
     }
-    if (fingerprint) *fingerprint = watch.got;
-    CloseRequest();
+    if (fingerprint) *fingerprint = got;
     return ok;
 }
 

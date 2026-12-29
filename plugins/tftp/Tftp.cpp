@@ -275,6 +275,7 @@ std::string PeerName(const sockaddr_in& a) {
 
 constexpr size_t kMaxTransfers = 200;    // kept in the list
 constexpr int kMaxActive = 64;           // at once
+constexpr uint64_t kLeaveFree = 256ull << 20, kCheckRoomEvery = 16ull << 20;  // uploads don't fill the disk
 constexpr uint64_t kMaxNetascii = 64ull << 20;  // text transfers are held in memory
 
 }  // namespace
@@ -524,8 +525,9 @@ void TftpServer::Impl::Serve(tftp::Request r, sockaddr_in peer) {
                        connect(s, reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) == 0;  // only from the device
 
     auto ticks = [] { return std::chrono::steady_clock::now(); };
-    auto lastWake = ticks();
+    auto lastWake = ticks(), moved = ticks();
     auto progress = [&](uint64_t done, uint64_t total) {
+        moved = ticks();
         Change(id, [&](TftpTransfer& t) {
             t.done = done;
             if (total) t.total = total;
@@ -548,9 +550,11 @@ void TftpServer::Impl::Serve(tftp::Request r, sockaddr_in peer) {
         send(tftp::MakeError(code, message));
         finish(false, message);
     };
-    // Waits for a packet from the device: its size, 0 if `ms` pass, or -1 if the server is stopping.
+    // Waits for a packet from the device: its size, 0 if `ms` pass, or -1 if the server is stopping. Once nothing has
+    // moved for as long as every try would take, it is 0 at once: packets that say nothing new mustn't keep a transfer.
     std::vector<char> in(65536 + 4);
     auto receive = [&](int ms) -> int {
+        if (ticks() - moved > std::chrono::milliseconds(ms) * (kRetries + 1)) return 0;
         const auto until = ticks() + std::chrono::milliseconds(ms);
         while (!stopping) {
             const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - ticks()).count();
@@ -691,6 +695,17 @@ void TftpServer::Impl::Serve(tftp::Request r, sockaddr_in peer) {
             continue;
         }
         const size_t len = static_cast<size_t>(n) - 4;
+        if (len > a.blockSize) {
+            send(tftp::MakeError(tftp::kIllegalOperation, "The block is bigger than agreed"));
+            return abandon("The device sent a block bigger than agreed.");
+        }
+        if (bytes / kCheckRoomEvery != (bytes + len) / kCheckRoomEvery || bytes == 0) {
+            const auto space = std::filesystem::space(path.parent_path(), ec);
+            if (!ec && space.available < kLeaveFree) {
+                send(tftp::MakeError(tftp::kDiskFull, "The disk is nearly full"));
+                return abandon("The disk is nearly full.");
+            }
+        }
         if (text) {
             if (received.size() + len > kMaxNetascii) {
                 send(tftp::MakeError(tftp::kDiskFull, "Too big to receive as netascii; use octet"));
@@ -722,8 +737,11 @@ void TftpServer::Impl::Serve(tftp::Request r, sockaddr_in peer) {
     }
     file.close();
     if (!file) return abandon("The file couldn't be written; the disk may be full.");
-    std::filesystem::rename(part, path, ec);
-    if (ec) return abandon("The file couldn't be put in place: " + ec.message());
+    // Another device may have sent a file of that name meanwhile.
+    if (!MoveFileExW(part.c_str(), path.c_str(), settings.allowOverwrite ? MOVEFILE_REPLACE_EXISTING : 0)) {
+        ec = std::error_code(static_cast<int>(GetLastError()), std::system_category());
+        return abandon("The file couldn't be put in place: " + ec.message());
+    }
     Change(id, [](TftpTransfer& t) { t.state = TftpTransfer::Done; });
     if (wake) wake();
     // The last acknowledgement may be lost: answer the last block again if it comes back, for a little while.

@@ -11,6 +11,7 @@
 #include <shlwapi.h>
 
 #include <map>
+#include <mutex>
 
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
@@ -204,6 +205,7 @@ private:
 
     // Downloads the file now, the first time Explorer asks for it, and hands over a stream of the local copy.
     HRESULT Contents(size_t index, STGMEDIUM* medium) {
+        std::lock_guard<std::mutex> hold(fetchLock_);  // Explorer may ask from several threads
         auto it = fetched_.find(index);
         if (it == fetched_.end()) {
             std::error_code ec;
@@ -226,6 +228,7 @@ private:
     std::vector<RemoteDragItem> items_;
     DragFetch fetch_;
     std::filesystem::path temp_;
+    std::mutex fetchLock_;
     std::map<size_t, std::filesystem::path> fetched_;
     CLIPFORMAT descriptor_ = 0, contents_ = 0, preferred_ = 0;
 };

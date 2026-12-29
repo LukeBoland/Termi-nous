@@ -194,7 +194,7 @@ using RaiseNotificationFn = HRESULT(WINAPI*)(IRawElementProviderSimple*, Notific
 RaiseNotificationFn GetRaiseNotificationFn() {
     static RaiseNotificationFn fn = []() -> RaiseNotificationFn {
         HMODULE mod = GetModuleHandleW(L"uiautomationcore.dll");
-        if (!mod) mod = LoadLibraryW(L"uiautomationcore.dll");
+        if (!mod) mod = LoadLibraryExW(L"uiautomationcore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         return mod ? reinterpret_cast<RaiseNotificationFn>(GetProcAddress(mod, "UiaRaiseNotificationEvent")) : nullptr;
     }();
     return fn;

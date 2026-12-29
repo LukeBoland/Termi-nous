@@ -114,6 +114,7 @@ std::string WithId(std::string packet, uint32_t id) {
     return packet;
 }
 
+constexpr int kMaxListed = 1000000;  // files in one folder
 constexpr uint32_t kMaxPacket = 4 * 1024 * 1024;  // well above the largest reply asked for
 
 const char* kClosed = "The connection closed.";
@@ -183,10 +184,13 @@ bool SftpClient::Call(sftp::Writer& w, Reply& r, std::string& error) {
         error = kClosed;
         return false;
     }
-    do {
+    for (int others = 0; others < 1000; ++others) {  // only answers to abandoned requests could come first
         if (!Receive(r, error)) return false;
-    } while (r.id != id);  // only an answer to an abandoned request could come first
-    return true;
+        if (r.id == id) return true;
+    }
+    broken_ = true;
+    error = "The server sent something that isn't SFTP.";
+    return false;
 }
 
 std::string SftpClient::StatusError(const Reply& r, const std::string& what) {
@@ -287,7 +291,12 @@ bool SftpClient::List(const std::string& path, std::vector<SftpEntry>& out, std:
     std::string handle;
     if (!OpenHandle(open, path, handle, error)) return false;
     bool ok = true;
-    for (;;) {
+    for (int replies = 0;; ++replies) {
+        if (replies > kMaxListed || out.size() > static_cast<size_t>(kMaxListed)) {
+            error = path + " has more than " + std::to_string(kMaxListed) + " files and folders.";
+            ok = false;
+            break;
+        }
         sftp::Writer w(sftp::kReaddir);
         w.Str(handle);
         Reply r;
@@ -417,6 +426,11 @@ bool SftpClient::Download(const std::string& remote, const std::filesystem::path
             sftp::Reader in(r.body.data(), r.body.size());
             const std::string data = in.Str();
             if (stop) continue;
+            if (!in.ok() || data.size() > length) {  // not the end of the file, which it would look like
+                error = remote + ": the server sent a damaged answer.";
+                stop = true;
+                continue;
+            }
             file.seekp(static_cast<std::streamoff>(offset));
             file.write(data.data(), static_cast<std::streamsize>(data.size()));
             if (!file) {

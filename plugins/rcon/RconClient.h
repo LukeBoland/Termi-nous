@@ -33,7 +33,8 @@ private:
     void EmitPrompt();
     void SendCommand(const std::string& cmd);
     bool SendRaw(const std::string& bytes);
-    void CloseSocket();
+    void CloseSocket();  // on the session's own thread, which reads from it
+    void Disconnect();   // from any thread: ends the connection, and the session's thread then closes the socket
 
     RconServer server_;
     std::string password_;

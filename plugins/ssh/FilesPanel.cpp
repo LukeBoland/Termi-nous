@@ -46,7 +46,7 @@ struct RemoteBrowser {
     std::string commandLine;  // the ssh command that runs SFTP
     bool production = false;
     std::string timezone;
-    std::unique_ptr<SftpConnection> connection;
+    std::shared_ptr<SftpConnection> connection;
     std::string folder;       // shown; empty until the first listing
     std::vector<SftpEntry> entries;
     std::string message;      // what happened last, or what went wrong
@@ -755,10 +755,16 @@ void StartDrag(RemoteBrowser& b, int row) {
     }
     const std::filesystem::path temp = tempFolder / L"Termi-nous drags" /
                                        (std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++drags));
-    SftpConnection* connection = b.connection.get();  // this browser stays while the drag lasts: the window waits
+    // Explorer may still ask for files after the drop, by when the browser may be gone.
+    const std::weak_ptr<SftpConnection> weak = b.connection;
     IDataObject* data = CreateRemoteDataObject(
         collected->items,
-        [connection](const std::string& remote, const std::filesystem::path& local, std::string& err) {
+        [weak](const std::string& remote, const std::filesystem::path& local, std::string& err) {
+            const std::shared_ptr<SftpConnection> connection = weak.lock();
+            if (!connection) {
+                err = "The connection has been closed.";
+                return false;
+            }
             return connection->RunAndWait(
                 [remote, local](SftpClient& client, std::string& e2) { return client.Download(remote, local, nullptr, e2); },
                 err, INFINITE);

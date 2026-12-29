@@ -5,9 +5,9 @@
 # Prompt:
 #
 #   1. types `set /p TNX=Your name? ` and Enter (approved): the screen it gets back shows the question waiting;
-#   2. answers it (Ada) and echoes the variable (approved, with "Don't ask again in this chat" ticked);
-#   3. starts `ping -t 127.0.0.1` (not asked: ticked), which runs on;
-#   4. presses Ctrl+C (not asked), which stops it;
+#   2. answers it (Ada) and echoes the variable (approved);
+#   3. starts `ping -t 127.0.0.1` (approved), which runs on;
+#   4. presses Ctrl+C (approved), which stops it;
 #   5. reads the screen;
 #   6. types a risky command: asked even so, and declined, so nothing is typed;
 #   7. names a key that doesn't exist: refused without asking;
@@ -178,22 +178,30 @@ def main():
             got = wait_until(lambda: results().get('call_1'), 20.0) or ''
             t.check('Your name?' in got, '1: the screen sent back shows the question waiting', ascii(got[-200:]))
 
-            # 2: asked, approved with "Don't ask again in this chat".
+            # 2: asked again, approved.
             box = approval()
             t.check(bool(box), '2: asked again')
             if box:
                 time.sleep(1.2)
-                user32.SendMessageW(box, TDM_CLICK_VERIFICATION, 1, None)
                 user32.SendMessageW(box, TDM_CLICK_BUTTON, PRESS, None)
             got = wait_until(lambda: results().get('call_2'), 20.0) or ''
             t.check('got-Ada-done' in got, '2: the answer was typed and echoed', ascii(got[-200:]))
 
-            # 3 and 4: not asked; the ping runs on, Ctrl+C stops it.
+            # 3 and 4: asked each time; the ping runs on, Ctrl+C stops it.
+            def approve(what):
+                box = approval()
+                t.check(bool(box), what)
+                if box:
+                    time.sleep(1.2)
+                    user32.SendMessageW(box, TDM_CLICK_BUTTON, PRESS, None)
+
+            approve('3: asked again')
             got = wait_until(lambda: results().get('call_3'), 20.0) or ''
-            t.check('Reply from 127.0.0.1' in got or 'Pinging' in got, '3: ping started, without asking',
+            t.check('Reply from 127.0.0.1' in got or 'Pinging' in got, '3: ping started',
                     ascii(got[-200:]))
+            approve('4: asked even for Ctrl+C')
             got = wait_until(lambda: results().get('call_4'), 20.0) or ''
-            t.check('Control-C' in got or 'Ping statistics' in got, '4: Ctrl+C stopped it, without asking',
+            t.check('Control-C' in got or 'Ping statistics' in got, '4: Ctrl+C stopped it',
                     ascii(got[-300:]))
 
             # 5: the screen read.
@@ -201,9 +209,9 @@ def main():
             t.check('got-Ada-done' in got and ('Control-C' in got or 'Ping statistics' in got),
                     '5: read_screen sent the screen back', ascii(got[-200:]))
 
-            # 6: risky: asked even with "Don't ask again", and declined.
+            # 6: risky: asked, and declined.
             box = approval()
-            t.check(bool(box), '6: a risky command is asked about even so')
+            t.check(bool(box), '6: a risky command is asked about')
             if box:
                 t.shot('assistant-keys-risky')
                 time.sleep(1.2)
@@ -226,8 +234,8 @@ def main():
             with open(log, 'rb') as f:
                 f.seek(log_before)
                 logged = f.read().decode('utf-8', 'replace')
-            t.check('\tpressed\t' in logged and '\tpressed (not asked)\t' in logged and '\tdeclined keys\t' in logged,
-                    'assistant.log has the keys pressed, not asked and declined', ascii(logged[-400:]))
+            t.check('\tpressed\t' in logged and '\tpressed (not asked)\t' not in logged and '\tdeclined keys\t' in logged,
+                    'assistant.log has the keys pressed and declined, none unasked', ascii(logged[-400:]))
             failures = t.failures
     finally:
         server.shutdown()

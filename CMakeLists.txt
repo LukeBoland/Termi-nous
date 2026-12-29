@@ -36,6 +36,18 @@ if(TERMINOUS_FUZZ AND MSVC)
                         /fsanitize-coverage=trace-cmp /fsanitize-coverage=trace-div)
 endif()
 
+if(MSVC AND NOT TERMINOUS_SANITIZE)
+    # Checks on indirect calls and return addresses, which make a memory bug harder to use, and extra checks at build
+    # time. The .pdb files next to the programs turn the offsets in errors.log into lines; they aren't installed.
+    add_compile_options("$<$<CONFIG:Release,RelWithDebInfo>:/guard:cf;/sdl;/Z7;/bigobj>")
+    add_link_options("$<$<CONFIG:Release,RelWithDebInfo>:/guard:cf;/CETCOMPAT;/DEBUG;/OPT:REF;/OPT:ICF;/INCREMENTAL:NO>")
+endif()
+# The version is also in the .rc file, which Visual Studio's own project builds without CMake.
+file(STRINGS src/Termi-nous.rc TERMINOUS_RC_VERSION REGEX "VALUE \"ProductVersion\"")
+if(NOT TERMINOUS_RC_VERSION MATCHES "${PROJECT_VERSION}")
+    message(FATAL_ERROR "src/Termi-nous.rc isn't for version ${PROJECT_VERSION}:${TERMINOUS_RC_VERSION}")
+endif()
+
 function(terminous_warnings target)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /utf-8 /permissive-)
@@ -253,6 +265,7 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
         gdi32
     )
     terminous_warnings(Termi-nous)
+    target_sources(Termi-nous PRIVATE src/Termi-nous.manifest)
     target_compile_definitions(Termi-nous PRIVATE TERMINOUS_VERSION="${TERMINOUS_DISPLAY_VERSION}")
     if(TERMINOUS_TEST_HOOKS)
         if(NOT TERMINOUS_SANITIZE)

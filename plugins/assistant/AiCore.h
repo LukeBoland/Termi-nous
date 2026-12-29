@@ -22,6 +22,9 @@ using tn::RedactSecrets;
 
 // Why a command could do harm (deleting, overwriting, formatting, forcing, shutting down...), or nothing.
 std::string RiskyCommand(const std::string& command);
+// Whether a command does nothing but look at things, so that it can run without asking once the user has said so. Only
+// known commands in their plainest form: a list of what is harmful can always be got round.
+bool OnlyLooks(const std::string& command);
 // The command in an answer: its last code block, when that is one line; empty otherwise.
 std::string CommandFromAnswer(const std::string& answer);
 // Whether `command` would type exactly what it shows: no control characters (ESC, DEL, C1) and none of the invisible

@@ -84,7 +84,8 @@ bool ParseVariantTarget(const std::string& variant, std::string& host, int& port
     return ValidateRconServer(probe).empty();
 }
 
-int StartSession(const RconServer& server, const TnSessionIo* io, TnSession* out, char* error, size_t errorSize) {
+int StartSession(const RconServer server,  // a copy: asking for the password lets the list change
+                  const TnSessionIo* io, TnSession* out, char* error, size_t errorSize) {
     std::string password;
     if (!server.passwordFrom.empty()) {
         std::string problem;
