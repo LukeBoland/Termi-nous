@@ -1,5 +1,7 @@
 # Termi-nous
 
+[![Build](https://github.com/LukeBoland/Termi-nous/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/LukeBoland/Termi-nous/actions/workflows/build.yml?query=branch%3Amain)
+
 A drop-down terminal for Windows. A bar of tabs and a terminal slide down from the top of the screen when you need them, and back up when you don't.
 
 Each tab holds one kind of session. PowerShell, Command Prompt and WSL are built in, and [21 plugins](#plugins) add the rest, from SSH and Remote Desktop to AI agents. Termi-nous is a native C++20 program for Windows, built on ConPTY, Direct2D and DirectWrite.
