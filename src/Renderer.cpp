@@ -473,7 +473,7 @@ void Renderer::Render(RenderState& state) {
 float Renderer::MeasureText(const std::wstring& text, IDWriteTextFormat* format) const {
     ComPtr<IDWriteTextLayout> layout;
     DWRITE_TEXT_METRICS m{};
-    if (FAILED(dwFactory_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format, 1000.0f, 1000.0f,
+    if (FAILED(dwFactory_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format, 100000.0f, 1000.0f,
                                             layout.GetAddressOf())) ||
         FAILED(layout->GetMetrics(&m)))
         return 0.0f;
@@ -642,7 +642,18 @@ void Renderer::LayoutBar(RenderState& state, float minWidth, float maxWidth, flo
 
     if (state.overlay != OverlayMode::SectionMenu) return;
     const float rowH = 28.0f, pad = 6.0f, top = kTabBarHeight + 2.0f;
-    float boxW = std::min(380.0f, state.barWidth - 16.0f);
+    // Wide enough for its longest row, laid out as DrawSectionMenu does: folders are shown in full.
+    float boxW = 380.0f;
+    for (const OverlayItem& item : state.overlayItems) {
+        float w = MeasureText(Utf8ToWide(item.label), uiFormat_.Get()) + 2.0f * pad + 26.0f + 14.0f;
+        if (!item.badge.empty()) w += MeasureText(Utf8ToWide(item.badge), uiSmallFormat_.Get()) + 10.0f;
+        if (item.elevated) w += MeasureText(L"ADMIN", uiSmallFormat_.Get()) + 16.0f;
+        if (item.production) w += MeasureText(L"PROD", uiSmallFormat_.Get()) + 16.0f;
+        if (!item.iconFile.empty()) w += 22.0f;
+        if (item.actionId == "switchTab") w += 20.0f;
+        boxW = std::max(boxW, w);
+    }
+    boxW = std::min(boxW, state.barWidth - 16.0f);
     float anchor = state.menuSection < count ? state.barItems[state.menuSection].rect.left : kMargin;
     float left = std::max(8.0f, std::min(anchor, state.barWidth - boxW - 8.0f));
     int items = static_cast<int>(state.overlayItems.size());
@@ -1002,9 +1013,7 @@ void Renderer::DrawSectionMenu(const RenderState& state) {
         }
         std::wstring label = Utf8ToWide(item.label);
         brush_->SetColor(RgbToD2D(hint ? ui.menuMutedText : (selected ? ui.menuSelectedText : ui.menuText)));
-        rt_->DrawText(label.c_str(), static_cast<UINT32>(label.size()), uiFormat_.Get(),
-                      D2D1::RectF(labelLeft, r.top + 4.0f, contentRight - badgeW - 6.0f, r.bottom),
-                      brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        DrawWhole(label, RectF{labelLeft, r.top + 4.0f, contentRight - badgeW - 6.0f, r.bottom});
         if (session) {
             brush_->SetColor(RgbToD2D(mutedCol));
             rt_->DrawText(L"\x00D7", 1, uiFormat_.Get(),
@@ -1373,9 +1382,39 @@ void Renderer::DrawPane(RenderState& state, PaneSession* pane, const RectF& boun
     }
 }
 
+void Renderer::DrawWhole(const std::wstring& text, const RectF& at) {
+    ComPtr<IDWriteTextLayout> layout;
+    if (at.width() <= 0.0f || !uiFormat_ ||
+        FAILED(dwFactory_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), uiFormat_.Get(), at.width(), at.height(),
+                                            layout.GetAddressOf())))
+        return;
+    layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    DWRITE_TEXT_METRICS m{};
+    if (SUCCEEDED(layout->GetMetrics(&m)) && m.width > at.width()) {
+        const float fits = std::max(0.7f, at.width() / m.width * 0.98f);
+        layout->SetFontSize(uiFormat_->GetFontSize() * fits, DWRITE_TEXT_RANGE{0, static_cast<UINT32>(text.size())});
+        const DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+        ComPtr<IDWriteInlineObject> ellipsis;
+        if (SUCCEEDED(dwFactory_->CreateEllipsisTrimmingSign(layout.Get(), ellipsis.GetAddressOf())))
+            layout->SetTrimming(&trimming, ellipsis.Get());
+    }
+    rt_->DrawTextLayout(D2D1::Point2F(at.left, at.top), layout.Get(), brush_.Get(),
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+}
+
+// As wide as the longest of the items needs. Only that one is measured, as there can be thousands of them.
+float Renderer::OverlayWidth(const RenderState& state, float width) const {
+    const OverlayItem* longest = nullptr;
+    for (const OverlayItem& item : state.overlayItems)
+        if (!longest || item.label.size() > longest->label.size()) longest = &item;
+    float boxW = 620.0f;
+    if (longest && uiFormat_) boxW = std::max(boxW, MeasureText(Utf8ToWide(longest->label.substr(0, 1000)), uiFormat_.Get()) + 170.0f);
+    return std::min(boxW, width - 40.0f);
+}
+
 void Renderer::DrawOverlay(const RenderState& state, float width, float height) {
     const UiPalette ui = UiPaletteFor(state.settings->theme);
-    float boxW = std::min(620.0f, width - 40.0f);
+    float boxW = OverlayWidth(state, width);
     float boxX = (width - boxW) * 0.5f;
     float boxY = 48.0f;
     size_t maxRows = (state.overlay == OverlayMode::SearchBar || state.overlay == OverlayMode::RenameTab ||
@@ -1436,9 +1475,7 @@ void Renderer::DrawOverlay(const RenderState& state, float width, float height) 
         if (uiFormat_) {
             std::wstring wl = Utf8ToWide(item.label);
             brush_->SetColor(RgbToD2D(selected ? ui.overlaySelectedItemText : ui.overlayItemText));
-            rt_->DrawText(wl.c_str(), static_cast<UINT32>(wl.size()), uiFormat_.Get(),
-                          D2D1::RectF(boxX + 14.0f, ry + 4.0f, boxX + boxW - 150.0f, ry + 26.0f), brush_.Get(),
-                          D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+            DrawWhole(wl, RectF{boxX + 14.0f, ry + 4.0f, boxX + boxW - 150.0f, ry + 26.0f});
         }
         if (uiSmallFormat_ && !item.badge.empty()) {
             std::wstring wb = Utf8ToWide(item.badge);
@@ -1455,7 +1492,7 @@ int Renderer::OverlayHit(const RenderState& state, float x, float y) const {
     if (!rt_) return kOverlayOutside;
     const float width = rt_->GetSize().width;
     // As DrawOverlay lays it out.
-    const float boxW = std::min(620.0f, width - 40.0f), boxX = (width - boxW) * 0.5f, boxY = 48.0f;
+    const float boxW = OverlayWidth(state, width), boxX = (width - boxW) * 0.5f, boxY = 48.0f;
     const size_t maxRows = (state.overlay == OverlayMode::SearchBar || state.overlay == OverlayMode::RenameTab ||
                             state.overlay == OverlayMode::SaveWorkspace) ? 0 : 10;
     const size_t shown = std::min(maxRows, state.overlayItems.size());

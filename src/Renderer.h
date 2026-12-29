@@ -201,6 +201,9 @@ private:
     void DrawPane(RenderState& state, PaneSession* pane, const RectF& bounds, bool isActive, bool isZoomed,
                   bool isBroadcast);
     float MeasureText(const std::wstring& text, IDWriteTextFormat* format) const;
+    // One line of a menu or list, all of it: in smaller letters if there isn't room, and only past that cut, with "...".
+    void DrawWhole(const std::wstring& text, const RectF& at);
+    float OverlayWidth(const RenderState& state, float width) const;
     void DrawSectionMenu(const RenderState& state);
     void DrawUnderline(uint16_t attrs, float left, float right, float baseline);
     // A thin progress bar from left to right at y, for OSC 9;4's state and value.

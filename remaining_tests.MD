@@ -8,6 +8,11 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 
 - [ ] **Monitors with different scaling:** moving the panel between them, and a plugin window in a pane at 150% or more. All three monitors here are at 100%; testing it means changing Windows' display scaling.
 
+## Next live run
+
+- [ ] **Long names in menus:** a folder with a very long path in the AI Agents and DOSBox folder menus and in the launcher, in a wide and a narrow window, and clicking the right row.
+- [ ] **Audit fixes:** links a program prints (a folder opens, a file is only shown in its folder, a share is refused), the web consoles' *Certificate not checked* note, the TFTP firewall rule through Windows' approval, and installing an update with the held file.
+
 ## Needs something not on the test machine
 
 - [ ] **Install WSL...** in the WSL menu: choosing it on a PC without WSL (the approval prompt, declining it, installing, and the distribution listed after *Reload settings.json*). Here the row was only looked at, with the WSL profiles hidden, and its command line run with `--version` instead.
