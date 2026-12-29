@@ -112,6 +112,10 @@ What runs as administrator is decided by Termi-nous, not the plugin: see `kShell
 - **Live tests:** [../../tests/live_everything_test.py](../../tests/live_everything_test.py) inserts a path into a Git Bash session and checks bash finds the file. [../../tests/live_gitbash_shortcut_row_test.py](../../tests/live_gitbash_shortcut_row_test.py) checks the Settings page's *Admin shortcut* row. Administrator shells, Git Bash among them, and Git Bash sessions surviving the plugin being unloaded, were tested in the running program (see `progress.MD` (kept locally, not in the repository)).
 - **Plugin contract tests** ([../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp)) load `gitbash.dll` against a stand-in host, call each function with null pointers, small buffers and unknown ids, and check for leaks over repeated loading and unloading.
 
+## License
+
+Copyright © 2026 Luke Boland. The Git Bash plugin has a license of its own, separate from Termi-nous': the [GNU General Public License v3.0 or later](../../plugins/gitbash/LICENSE) (`GPL-3.0-or-later`). Code it shares with Termi-nous and other plugins is under [Termi-nous' license](../../LICENSE), which is the same one.
+
 ## See also
 
 - [Python](python.md): the other plugin that starts programs found on the PC

@@ -347,6 +347,10 @@ Test servers: [../../tests/xfer_peer.cpp](../../tests/xfer_peer.cpp) is a telnet
 
 Live: [../../tests/live_wsl_test.py](../../tests/live_wsl_test.py) opens a *Telnet* tab to `fake_telnetd.py` in Ubuntu and runs `vim` through a zoom, the window size going by NAWS. [../../tests/live_transfers_test.py](../../tests/live_transfers_test.py) checks `folder`, `autoZmodem` off, a 30 MB file, and the tab closed and the plugin unloaded during a transfer. Other transfers were run in the program against `xfer_peer` (a ZMODEM send received by itself, a YMODEM batch, the hex view, a receive cancelled with `Ctrl+C`, a transfer ended by the connection closing, and the three send commands); those runs are recorded in `progress.MD` (kept locally, not in the repository). [../../tests/live_scanner_test.py](../../tests/live_scanner_test.py) and [../../tests/live_all_hosts_test.py](../../tests/live_all_hosts_test.py) check telnet hosts in the host lookup list: added, listed, hidden, shown again and removed. [../../tests/live_errors_test.py](../../tests/live_errors_test.py) checks that a refused connection and a host that can't be saved are reported. What is still untested is listed in [../../remaining_tests.MD](../../remaining_tests.MD).
 
+## License
+
+Copyright © 2026 Luke Boland. The Telnet plugin has a license of its own, separate from Termi-nous': the [GNU General Public License v3.0 or later](../../plugins/telnet/LICENSE) (`GPL-3.0-or-later`). Code it shares with Termi-nous and other plugins is under [Termi-nous' license](../../LICENSE), which is the same one.
+
 ## See also
 
 - [SSH](ssh.md): the encrypted way, where the other side has it

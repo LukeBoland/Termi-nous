@@ -18,7 +18,7 @@ BEGIN
             VALUE "FileDescription", "Termi-nous plugin: @output@"
             VALUE "FileVersion", "@PROJECT_VERSION@"
             VALUE "InternalName", "@output@"
-            VALUE "LegalCopyright", "Copyright (c) 2026 Luke Boland"
+            VALUE "LegalCopyright", "Copyright (c) 2026 Luke Boland. License: GPL-3.0-or-later"
             VALUE "OriginalFilename", "@output@.dll"
             VALUE "ProductName", "Termi-nous"
             VALUE "ProductVersion", "@PROJECT_VERSION@"

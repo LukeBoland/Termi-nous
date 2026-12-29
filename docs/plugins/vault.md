@@ -331,6 +331,10 @@ Live tests, run against the program (see [../../tests/live_harness.py](../../tes
 
 After changing the code, run `graphify update .` to keep the knowledge graph current.
 
+## License
+
+Copyright © 2026 Luke Boland. The Password Managers plugin has a license of its own, separate from Termi-nous': the [GNU General Public License v3.0 or later](../../plugins/vault/LICENSE) (`GPL-3.0-or-later`). Code it shares with Termi-nous and other plugins is under [Termi-nous' license](../../LICENSE), which is the same one.
+
 ## See also
 
 - [SSH](ssh.md): and [Remote Desktop](rdp.md), [VNC](vnc.md), [FTP](ftp.md) and [RCON](rcon.md), whose hosts can sign in with a saved password

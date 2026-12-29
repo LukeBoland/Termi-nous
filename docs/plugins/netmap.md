@@ -459,6 +459,10 @@ Tried on real equipment: Omada controllers 5.15 and 6.3, and three TP-Link Omada
 | [Netmap.h](../../plugins/netmap/Netmap.h) | What the window, the dialogs and the plugin share |
 | [NetmapPlugin.cpp](../../plugins/netmap/NetmapPlugin.cpp) | Refreshing, looking for ports and opening them, and the plugin's `TnPlugin` table |
 
+## License
+
+Copyright © 2026 Luke Boland. The Network Map plugin has a license of its own, separate from Termi-nous': the [GNU General Public License v3.0 or later](../../plugins/netmap/LICENSE) (`GPL-3.0-or-later`). Code it shares with Termi-nous and other plugins is under [Termi-nous' license](../../LICENSE), which is the same one.
+
 ## See also
 
 - [Network Scanner](scanner.md): finding hosts for the map

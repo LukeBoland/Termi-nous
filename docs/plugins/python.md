@@ -162,6 +162,10 @@ Profile ids are `win-` and a hash of the lower-cased path of `python.exe`, or `w
 - **Fuzz target** `pythons` in [../../tests/fuzz_targets.h](../../tests/fuzz_targets.h), run by `robustness_tests`: the WSL answer, conda's list and versions, checking that a WSL command line is never more than `wsl.exe -d <name> --cd ~ -- <path>` with a safe name and path.
 - **Live test:** [../../tests/live_python_test.py](../../tests/live_python_test.py), with the Pythons on the test PC. The Settings page lists the Store's Python 3.12.10 and the conda environment Whisper, and not a removed miniconda or an empty `Python311` folder. Each opened from the tab answers with its version; the conda one has `CONDA_PREFIX` set and imports `ssl`; Ctrl+C stops a running command and the prompt carries on. *Look for Python in WSL* finds Python 3.14.4 in Ubuntu and 3.15.0 in FedoraLinux-45, keeps them in settings.json, and the Ubuntu one opened from the tab answers. The distributions it started are stopped again.
 
+## License
+
+Copyright © 2026 Luke Boland. The Python plugin has a license of its own, separate from Termi-nous': the [GNU General Public License v3.0 or later](../../plugins/python/LICENSE) (`GPL-3.0-or-later`). Code it shares with Termi-nous and other plugins is under [Termi-nous' license](../../LICENSE), which is the same one.
+
 ## See also
 
 - [Git Bash](gitbash.md): another shell found on the PC

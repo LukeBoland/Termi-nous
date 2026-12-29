@@ -124,7 +124,7 @@ Copy-Item 'C:\Program Files\Termi-nous\SKILL.md' (New-Item -ItemType Directory -
 
 ## License
 
-Copyright © 2026 Luke Boland. Termi-nous is licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`).
+Copyright © 2026 Luke Boland. Termi-nous is licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`). Each of the [plugins](#plugins) is licensed separately under the same license, with a `LICENSE` file in its own folder.
 
 ### Third-Party Inclusions & Attributions
 

@@ -380,6 +380,10 @@ Other plugins can ask it to open a site: [`InvokePluginAction`](../plugin-api.md
 - **Fuzzing:** the `ftp-replies` and `ftp-listing` targets in [../../tests/fuzz_targets.h](../../tests/fuzz_targets.h), run by `robustness_tests` and by libFuzzer ([../../tests/fuzz_main.cpp](../../tests/fuzz_main.cpp)).
 - **Plugin contract:** [../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp) loads `ftp.dll` against a stand-in host, calls every function with null pointers and tiny buffers, and checks that loading and unloading leaves nothing behind.
 
+## License
+
+Copyright © 2026 Luke Boland. The FTP plugin has a license of its own, separate from Termi-nous': the [GNU General Public License v3.0 or later](../../plugins/ftp/LICENSE) (`GPL-3.0-or-later`). Code it shares with Termi-nous and other plugins is under [Termi-nous' license](../../LICENSE), which is the same one.
+
 ## See also
 
 - [SSH](ssh.md): files over SFTP, which is encrypted

@@ -269,6 +269,10 @@ An option with a value these don't allow (a block size under 8, a timeout of 0 o
 - **Plugin contract:** [../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp) loads `tftp.dll` against a stand-in host, calls every function with null pointers and tiny buffers, and checks that loading and unloading leaves nothing behind.
 - **In the running program:** `progress.MD` (kept locally, not in the repository) records the window, the bar mark, the banners and unloading (the port freed) as checked in the running program. `python tests\live_errors_test.py tftp` ([../../tests/live_errors_test.py](../../tests/live_errors_test.py)) starts the server from the window and checks that the error log has a file that isn't there, a device that gives up, and the server stopped halfway. [../../tests/live_help_test.py](../../tests/live_help_test.py) presses the window's *Help* button. No live test covers the rest of the window.
 
+## License
+
+Copyright © 2026 Luke Boland. The TFTP Server plugin has a license of its own, separate from Termi-nous': the [GNU General Public License v3.0 or later](../../plugins/tftp/LICENSE) (`GPL-3.0-or-later`). Code it shares with Termi-nous and other plugins is under [Termi-nous' license](../../LICENSE), which is the same one.
+
 ## See also
 
 - [Serial](serial.md): and [Telnet](telnet.md), for the console of the device being loaded

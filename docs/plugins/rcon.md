@@ -295,6 +295,10 @@ A session's `Close` sets `stopping_`, shuts the socket and joins the thread, so 
   - [../../tests/live_errors_test.py](../../tests/live_errors_test.py) (`sessions`): a session to a port where nothing listens, written to the error log with the reason.
   - [../../tests/live_scanner_test.py](../../tests/live_scanner_test.py) (`every_plugin`): a computer of the host lookup list shown in *RCON Game Servers* and removed there, while the other plugins keep it.
 
+## License
+
+Copyright © 2026 Luke Boland. The RCON plugin has a license of its own, separate from Termi-nous': the [GNU General Public License v3.0 or later](../../plugins/rcon/LICENSE) (`GPL-3.0-or-later`). Code it shares with Termi-nous and other plugins is under [Termi-nous' license](../../LICENSE), which is the same one.
+
 ## See also
 
 - [Web Consoles](webconsoles.md): the web panels of game servers

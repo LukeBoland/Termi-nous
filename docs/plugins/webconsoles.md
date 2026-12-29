@@ -305,6 +305,10 @@ Each pane's callbacks check a shared `alive_` flag, so nothing arrives after `Cl
   - [../../tests/live_lifetimes_test.py](../../tests/live_lifetimes_test.py) (`console`): a web console closed while WebView2 is starting, then the plugin unloaded.
   - [../../tests/live_scanner_test.py](../../tests/live_scanner_test.py) (`every_plugin`): a computer of the host lookup list shown in *Web Consoles* and removed there, while the other plugins keep it.
 
+## License
+
+Copyright © 2026 Luke Boland. The Web Consoles plugin has a license of its own, separate from Termi-nous': the [GNU General Public License v3.0 or later](../../plugins/webconsoles/LICENSE) (`GPL-3.0-or-later`). Code it shares with Termi-nous and other plugins is under [Termi-nous' license](../../LICENSE), which is the same one.
+
 ## See also
 
 - [RCON](rcon.md): consoles of game servers

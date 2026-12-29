@@ -325,6 +325,10 @@ The *VNC Connection* box says `Enter a computer's name or IP address, with :disp
   - [../../tests/live_connection_book_test.py](../../tests/live_connection_book_test.py): connection books, which carry `vncHosts`.
   - Sessions against TigerVNC and x11vnc in Docker with the real keyboard and mouse (the hosts window, input, clipboard, view only, ZRLE, dead keys, popping out) are recorded in `progress.MD` (kept locally, not in the repository).
 
+## License
+
+Copyright © 2026 Luke Boland. The VNC plugin has a license of its own, separate from Termi-nous': the [GNU General Public License v3.0 or later](../../plugins/vnc/LICENSE) (`GPL-3.0-or-later`). Code it shares with Termi-nous and other plugins is under [Termi-nous' license](../../LICENSE), which is the same one.
+
 ## See also
 
 - [Remote Desktop](rdp.md): Windows' own remote screens

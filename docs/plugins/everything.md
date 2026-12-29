@@ -148,6 +148,10 @@ The *Find Files* window, the built-in Windows Search and the folder scan are not
   - [../../tests/live_everything_upload_test.py](../../tests/live_everything_upload_test.py): *Upload to SFTP* of a file and a folder found by Everything, against the WSL test sshd.
   - [../../tests/live_plugins_reload_test.py](../../tests/live_plugins_reload_test.py): the plugin unloaded and loaded again from **Settings > Plugins**, and *Find Files* answered by the built-in search while it is unloaded.
 
+## License
+
+Copyright © 2026 Luke Boland. The Everything Search plugin has a license of its own, separate from Termi-nous': the [GNU General Public License v3.0 or later](../../plugins/everything/LICENSE) (`GPL-3.0-or-later`). Code it shares with Termi-nous and other plugins is under [Termi-nous' license](../../LICENSE), which is the same one.
+
 ## See also
 
 - [SSH](ssh.md): *Upload to SFTP* from the search results

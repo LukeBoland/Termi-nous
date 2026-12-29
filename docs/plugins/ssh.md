@@ -548,6 +548,10 @@ The askpass box with both OpenSSH clients, and unloading and loading the plugin,
 
 What has been tested by hand, and how, is in `progress.MD` (kept locally, not in the repository); what hasn't is in [../../remaining_tests.MD](../../remaining_tests.MD).
 
+## License
+
+Copyright © 2026 Luke Boland. The SSH plugin has a license of its own, separate from Termi-nous': the [GNU General Public License v3.0 or later](../../plugins/ssh/LICENSE) (`GPL-3.0-or-later`). Code it shares with Termi-nous and other plugins is under [Termi-nous' license](../../LICENSE), which is the same one.
+
 ## See also
 
 - [FTP](ftp.md): files on servers without SSH

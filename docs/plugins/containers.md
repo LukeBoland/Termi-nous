@@ -168,6 +168,10 @@ The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: 
 - **Fuzzing** ([../../tests/fuzz_targets.h](../../tests/fuzz_targets.h)): `cloud-and-containers` feeds `ParsePs` and `EngineFailure`.
 - **Plugin contract tests** ([../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp)) load `containers.dll` against a stand-in host, call each function with null pointers, small buffers and unknown ids, and check for leaks over repeated loading and unloading.
 
+## License
+
+Copyright © 2026 Luke Boland. The Containers plugin has a license of its own, separate from Termi-nous': the [GNU General Public License v3.0 or later](../../plugins/containers/LICENSE) (`GPL-3.0-or-later`). Code it shares with Termi-nous and other plugins is under [Termi-nous' license](../../LICENSE), which is the same one.
+
 ## See also
 
 - [Cloud & VMs](cloud.md): virtual machines and cloud machines

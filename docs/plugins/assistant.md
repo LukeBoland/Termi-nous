@@ -444,6 +444,10 @@ The model is downloaded the first time, loaded, and served until `Ctrl+C`. While
 
 What has been tested, and how, is recorded in `progress.MD` (kept locally, not in the repository); what hasn't, in [../../remaining_tests.MD](../../remaining_tests.MD).
 
+## License
+
+Copyright © 2026 Luke Boland. The AI Assistant plugin has a license of its own, separate from Termi-nous': the [GNU General Public License v3.0 or later](../../plugins/assistant/LICENSE) (`GPL-3.0-or-later`). Code it shares with Termi-nous and other plugins is under [Termi-nous' license](../../LICENSE), which is the same one.
+
 ## See also
 
 - [AI Agents](agents.md): coding agents in tabs of their own, and local models

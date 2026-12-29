@@ -324,6 +324,10 @@ Robustness and fuzzing ([../../tests/fuzz_targets.h](../../tests/fuzz_targets.h)
 
 Live: [../../tests/live_connection_book_test.py](../../tests/live_connection_book_test.py) checks a `serialPorts` entry synced from a connection book, and [../../tests/live_wsl_test.py](../../tests/live_wsl_test.py) opens the *Serial* tab's *Ports in Device Manager...* row and checks Device Manager appears (skipped when Device Manager is already open). The transfer protocols were tried in the running program over telnet against [../../tests/xfer_peer.cpp](../../tests/xfer_peer.cpp), with `folder` and `autoZmodem` set too ([../../tests/live_transfers_test.py](../../tests/live_transfers_test.py); see the Telnet plugin's [reference](telnet.md)). What is still untested is listed in [../../remaining_tests.MD](../../remaining_tests.MD).
 
+## License
+
+Copyright © 2026 Luke Boland. The Serial plugin has a license of its own, separate from Termi-nous': the [GNU General Public License v3.0 or later](../../plugins/serial/LICENSE) (`GPL-3.0-or-later`). Code it shares with Termi-nous and other plugins is under [Termi-nous' license](../../LICENSE), which is the same one.
+
 ## See also
 
 - [Telnet](telnet.md): the same file transfers, over a network
