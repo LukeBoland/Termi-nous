@@ -73,16 +73,14 @@ If another program already holds one of the first three, Termi-nous takes it ove
 | `Ctrl+Shift+Enter` | Focus mode (hide the tabs). While it is on, a banner at the top centre of the terminal says *Click here to leave Focus Mode* |
 | `Ctrl+Shift+M` | Privacy mode (mask IP addresses and secrets) |
 
-## Plugins and files
+## Files
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl+Shift+L` | Remote files sidebar, for [SSH](plugins/ssh.md) sessions (plugin) |
-| `Ctrl+Shift+J` | Find files (Windows Search, or Everything when [its plugin](plugins/everything.md) answers) |
-| `Ctrl+Shift+X` | Open or close the [AI Assistant](plugins/assistant.md) (plugin) |
-| `Ctrl+Shift+U` | Type a password from a [password manager](plugins/vault.md) (plugin) |
-| `Ctrl+Shift+I` | Inspect output as JSON, YAML or a table ([plugin](plugins/inspector.md)) |
+| `Ctrl+Shift+J` | Find files |
 | `Ctrl+,` | Open `settings.json` |
+
+Plugins have shortcuts of their own: see [Plugins' commands](#plugins-commands).
 
 ## In a detached window
 
@@ -229,66 +227,7 @@ These aren't in the palette, only on keys:
 
 ### Plugins' commands
 
-| Plugin | In the palette | Action name | Default shortcut |
-|---|---|---|---|
-| [AI Agents](plugins/agents.md) | *Look for AI Agents in WSL* | `agents.scanWsl` | none |
-| [AI Agents](plugins/agents.md) | *AI Agents: Command Lines and Flags...* | `agents.editCommandLines` | none |
-| [AI Agents](plugins/agents.md) | *AI Agents: Add an Agent...* | `agents.addAgent` | none |
-| [AI Agents](plugins/agents.md) | *AI Agents: Your Agents...* | `agents.yourAgents` | none |
-| [AI Assistant](plugins/assistant.md) | *AI Assistant* | `assistant.open` | `Ctrl+Shift+X` |
-| [AI Assistant](plugins/assistant.md) | *AI: Suggest a Command...* | `assistant.suggest` | none |
-| [AI Assistant](plugins/assistant.md) | *AI: Explain the Last Command's Output* | `assistant.explain` | none |
-| [AI Assistant](plugins/assistant.md) | *AI: Let the Assistant Run Commands in This Session* | `assistant.grant` | none |
-| [AI Assistant](plugins/assistant.md) | *AI: Stop the Assistant Running Commands* | `assistant.revoke` | none |
-| [AI Assistant](plugins/assistant.md) | *AI Assistant Settings...* | `assistant.settings` | none |
-| [Cloud & VMs](plugins/cloud.md) | *Look for Hyper-V VMs and Cloud Targets* | `cloud.refresh` | none |
-| [Cloud & VMs](plugins/cloud.md) | *Cloud Hosts, Profiles & Regions...* | `cloud.settings` | none |
-| [Containers](plugins/containers.md) | *Look for Running Containers* | `containers.refresh` | none |
-| [DOSBox](plugins/dosbox.md) | *Add a DOSBox Game...* | `dosbox.addGame` | none |
-| [Everything Search](plugins/everything.md) | *Start Everything* | `everything.start` | none |
-| [FTP](plugins/ftp.md) | *FTP Sites...* | `ftp.open` | none |
-| [Git Bash](plugins/gitbash.md) | *New Git Bash as Administrator* | `gitbash.admin` | `Ctrl+Shift+G` |
-| [Network Map](plugins/netmap.md) | *Network Map* | `netmap.open` | none |
-| [Network Map](plugins/netmap.md) | *Network Map: Controllers...* | `netmap.controllers` | none |
-| [Network Map](plugins/netmap.md) | *Network Map: SNMP Sign-in...* | `netmap.snmp` | none |
-| [Network Scanner](plugins/scanner.md) | *Network Scanner...* | `scanner.open` | none |
-| [Output Inspector](plugins/inspector.md) | *Inspect Output (JSON, YAML, CSV)* | `inspector.inspect` | `Ctrl+Shift+I` |
-| [Output Inspector](plugins/inspector.md) | *Close the Output Inspector* | `inspector.close` | none |
-| [Password Managers](plugins/vault.md) | *Type a Password from a Password Manager...* | `vault.type` | `Ctrl+Shift+U` |
-| [Password Managers](plugins/vault.md) | *Lock the Password Managers Again* | `vault.lock` | none |
-| [Password Managers](plugins/vault.md) | *Add a KeePass Database to the Password Managers...* | `vault.addKeePass` | none |
-| [Python](plugins/python.md) | *Look for Python in WSL* | `python.scanWsl` | none |
-| [RCON](plugins/rcon.md) | *RCON Servers...* | `rcon.servers` | none |
-| [Remote Desktop](plugins/rdp.md) | *Remote Desktop Hosts...* | `rdp.hosts` | none |
-| [Serial](plugins/serial.md) | *Serial Ports...* | `serial.ports` | none |
-| [Serial](plugins/serial.md) | *Serial: Send Files with ZMODEM...* | `serial.sendZ` | none |
-| [Serial](plugins/serial.md) | *Serial: Send Files with YMODEM...* | `serial.sendY` | none |
-| [Serial](plugins/serial.md) | *Serial: Send a File with XMODEM...* | `serial.sendX` | none |
-| [Serial](plugins/serial.md) | *Serial: Receive Files with ZMODEM* | `serial.recvZ` | none |
-| [Serial](plugins/serial.md) | *Serial: Receive Files with YMODEM* | `serial.recvY` | none |
-| [Serial](plugins/serial.md) | *Serial: Receive a File with XMODEM...* | `serial.recvX` | none |
-| [Serial](plugins/serial.md) | *Serial: Cancel the File Transfer* | `serial.cancelTransfer` | none |
-| [Serial](plugins/serial.md) | *Serial: Show Received Bytes in Hex, or as Text* | `serial.hex` | none |
-| [SSH](plugins/ssh.md) | *SSH Hosts and Tunnels...* | `ssh.hosts` | none |
-| [SSH](plugins/ssh.md) | *SSH Keys and Known Hosts...* | `ssh.keys` | none |
-| [SSH](plugins/ssh.md) | *Stop All SSH Tunnels* | `ssh.stopTunnels` | none |
-| [SSH](plugins/ssh.md) | *Toggle Remote Files Sidebar (SFTP)* | `ssh.toggleFileSidebar` | `Ctrl+Shift+L` |
-| [SSH](plugins/ssh.md) | *SSH: Diff PR with Host & Upload Changed Files...* | `ssh.prSync` | none |
-| [Telnet](plugins/telnet.md) | *Telnet Hosts...* | `telnet.hosts` | none |
-| [Telnet](plugins/telnet.md) | *Telnet: Send Files with ZMODEM...* | `telnet.sendZ` | none |
-| [Telnet](plugins/telnet.md) | *Telnet: Send Files with YMODEM...* | `telnet.sendY` | none |
-| [Telnet](plugins/telnet.md) | *Telnet: Send a File with XMODEM...* | `telnet.sendX` | none |
-| [Telnet](plugins/telnet.md) | *Telnet: Receive Files with ZMODEM* | `telnet.recvZ` | none |
-| [Telnet](plugins/telnet.md) | *Telnet: Receive Files with YMODEM* | `telnet.recvY` | none |
-| [Telnet](plugins/telnet.md) | *Telnet: Receive a File with XMODEM...* | `telnet.recvX` | none |
-| [Telnet](plugins/telnet.md) | *Telnet: Cancel the File Transfer* | `telnet.cancelTransfer` | none |
-| [Telnet](plugins/telnet.md) | *Telnet: Show Received Bytes in Hex, or as Text* | `telnet.hex` | none |
-| [TFTP Server](plugins/tftp.md) | *TFTP Server...* | `tftp.open` | none |
-| [TFTP Server](plugins/tftp.md) | *Stop TFTP Server* | `tftp.stop` | none |
-| [VNC](plugins/vnc.md) | *VNC Hosts...* | `vnc.hosts` | none |
-| [VNC](plugins/vnc.md) | *VNC: Send Ctrl+Alt+Del* | `vnc.cad` | none |
-| [Web Consoles](plugins/webconsoles.md) | *Web Consoles...* | `webconsoles.manage` | none |
-| [Web Consoles](plugins/webconsoles.md) | *Web Consoles: Reload Active Page* | `webconsoles.reload` | none |
+Each plugin's commands, their names and their default shortcuts are on its page: [AI Agents](plugins/agents.md#commands-and-shortcuts), [AI Assistant](plugins/assistant.md#commands-and-shortcuts), [Cloud & VMs](plugins/cloud.md#commands-and-shortcuts), [Containers](plugins/containers.md#commands-and-shortcuts), [DOSBox](plugins/dosbox.md#commands-and-shortcuts), [Everything Search](plugins/everything.md#commands-and-shortcuts), [FTP](plugins/ftp.md#commands-and-shortcuts), [Git Bash](plugins/gitbash.md#commands-and-shortcuts), [Network Map](plugins/netmap.md#menu-and-commands), [Network Scanner](plugins/scanner.md#commands-and-shortcuts), [Output Inspector](plugins/inspector.md#commands-and-shortcuts), [Password Managers](plugins/vault.md#commands-and-shortcuts), [Python](plugins/python.md#commands-and-shortcuts), [RCON](plugins/rcon.md#commands-and-shortcuts), [Remote Desktop](plugins/rdp.md#commands-and-shortcuts), [Serial](plugins/serial.md#commands-and-shortcuts), [SSH](plugins/ssh.md#commands-and-shortcuts), [Telnet](plugins/telnet.md#commands-and-shortcuts), [TFTP Server](plugins/tftp.md#commands-and-shortcuts), [VNC](plugins/vnc.md#commands-and-shortcuts), [Web Consoles](plugins/webconsoles.md#commands-and-shortcuts).
 
 The palette also lists, when there are any:
 

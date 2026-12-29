@@ -4,7 +4,7 @@ The Password Managers plugin types a password or user name from your password ma
 
 New to it? Its [help](../../plugins/vault/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
 
-It is the plugin `vault.dll`, listed as *Password Managers* in **Settings > Plugins**. It adds four commands to the command palette, the shortcut `Ctrl+Shift+U`, a page of its own in Settings, and the `passwordManagers` key in `settings.json`. It has no tab and no sessions. Choosing an entry is the approval for that one use: what it gets is typed into that session alone and then wiped, never shown, logged, saved or put on the clipboard.
+It is the plugin `vault.dll`, listed as *Password Managers* in **Settings > Plugins**. It adds three commands to the command palette, the shortcut `Ctrl+Shift+U`, a page of its own in Settings, and the `passwordManagers` key in `settings.json`. It has no tab and no sessions. Choosing an entry is the approval for that one use: what it gets is typed into that session alone and then wiped, never shown, logged, saved or put on the clipboard.
 
 ## Requirements
 
@@ -21,6 +21,8 @@ It is the plugin `vault.dll`, listed as *Password Managers* in **Settings > Plug
 | Keeper | `keeper` (Keeper Commander) | Persistent login turned on: `keeper shell`, then `this-device persistent_login on`. |
 
 A manager whose tool isn't found is simply left out.
+
+Hosts that name a password manager's entry work on another computer too, once that manager's tool is installed and signed in there.
 
 ## Using it
 
@@ -82,13 +84,15 @@ The *From* column says which manager each entry came from. The tools run one aft
 
 Dashlane isn't offered as a target. When it is saved, the window says *Saved <reference>*. Use that reference in a host's *Password from*.
 
+That window can choose and add password managers' entries, but doesn't edit or delete them: do that in the password manager itself.
+
 ### Passwords for saved hosts
 
 A saved SSH, RDP, VNC or RCON host, or an FTP site, can name a password manager's entry as its *Password from*: `op:<id>`, `bw:<id>`, `dashlane:<id>`, `keeper:<uid>` or `keepass:<database>|<entry path>`. Termi-nous asks this plugin for it when the host connects. (Secret Vault `vault:` and Credential Manager `cred:` entries are read by Termi-nous itself, without the plugin.)
 
 - In a host editor's *...* chooser, *Look in password managers* lists every entry this plugin can name, as *<title> (<user>)   - <manager>*. Before listing, it asks to unlock each locked KeePass database and Bitwarden (*..., to list its entries*); cancelling a box leaves that one out. Credential Manager entries aren't in this list, as the chooser lists them itself.
 - When a host connects, a locked database or Bitwarden is unlocked first, asking for its master password in a box over the window that asked, with what it is for.
-- For SSH tunnels and the files sidebar, the password box (askpass) offers *Fill from <reference>*, and the Termi-nous that started `ssh` reads the entry for it.
+- For SSH tunnels and the files sidebar, the password box (askpass) offers *Fill from <reference>* when `ssh` asks for a password, not for a key's passphrase. Nothing is filled until you choose it. The Termi-nous that started `ssh` reads the entry: it answers only a box given that entry, with a token made for it, and may ask there for a master password first.
 
 Each read is one use: the password is handed over and wiped.
 
@@ -104,6 +108,7 @@ A window of its own (not modal), placed on the monitor Termi-nous is on, in the 
 - ***Unlock...*** (`Alt+U`): shown only while Bitwarden or a KeePass database is locked.
 - *Typed into the session in use, and nowhere else.*
 - ***Type password*** (`Alt+P`, the default button), ***Password and Enter*** (`Alt+E`), ***Type user name*** (`Alt+N`): disabled until an entry is chosen, and while a tool is running.
+- ***Help***: opens the [help](../../plugins/vault/HELP.MD) at what to do when something goes wrong, for the errors in the status line.
 - ***Close*** (or `Esc`).
 
 ### Master password box
@@ -116,7 +121,7 @@ Windows' file box, described under [Adding a KeePass database](#adding-a-keepass
 
 ## Commands and shortcuts
 
-You can change or remove the shortcut in `keybindings` in `settings.json`, by its action id. **Settings > Shortcuts** doesn't list it.
+You can change or remove the shortcut, and give the other commands one, under **Settings > Shortcuts**, or in `keybindings` in `settings.json` by action id.
 
 | Command palette | Action id | Default shortcut | Settings page button |
 |---|---|---|---|
@@ -215,6 +220,8 @@ Bitwarden's session key, once unlocked, is given to each `bw` command in the `BW
 
 - **Each use is approved.** A password is fetched only when you choose an entry (or a host you connect names one) and is used once.
 - **Typed, not stored.** The password goes into the session in use as keystrokes. It isn't put on the clipboard, into other panes (it refuses while broadcast input is on), into the command history, onto the screen by Termi-nous, into `settings.json`, the audit log or any log of the plugin's own.
+- **Not in the error log.** What the password managers' tools print is never written to `errors.log`.
+- **Not for AI agents.** An agent that [controls Termi-nous](../ai-agents.md) can't run this plugin's commands or use the password managers.
 - **Wiped.** Every buffer that held a password is overwritten before it is freed: what the tools print, the environment block given to a tool, the line written to its standard input, Credential Manager's blobs (zeroed even when only names are listed), the master password box's text, and the save window's password box. Listings from `bw`, `dcli`, `keeper` and `keepassxc-cli export` contain passwords too: only titles and user names are taken from them, and the rest is wiped.
 - **Held in memory only, until locked:** Bitwarden's session key and KeePass master passwords. *Lock the Password Managers Again*, unloading the plugin or exiting Termi-nous wipes them. A KeePass password that fails to open its database is wiped at once.
 - **Master passwords are never put on a command line** (where other programs could read them): Bitwarden's goes in an environment variable of `bw` alone, KeePass's on `keepassxc-cli`'s standard input. New passwords saved to 1Password, Bitwarden, KeePassXC and Keeper go on standard input too (Keeper Commander in batch mode, reading the `record-add` command there).
@@ -328,6 +335,6 @@ After changing the code, run `graphify update .` to keep the knowledge graph cur
 
 - [SSH](ssh.md): and [Remote Desktop](rdp.md), [VNC](vnc.md), [FTP](ftp.md) and [RCON](rcon.md), whose hosts can sign in with a saved password
 - [Secret Vault](../passwords-and-logs.md#secret-vault): Termi-nous' own store
-- [Passwords for tunnels and files](../passwords-and-logs.md#passwords-for-tunnels-and-files): saving a password for a host safely
+- [Passwords for tunnels and files](ssh.md#passwords-for-tunnels-the-files-sidebar-and-pr-uploads): how SSH asks for them
 - [Plugins](../plugins.md): all of them, and turning them on and off
 - [Plugin API](../plugin-api.md): how a plugin like this one is written

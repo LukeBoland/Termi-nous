@@ -22,7 +22,7 @@ It is `tftp.dll`, in the `plugins` folder, and shows as **TFTP Server** in **Set
 6. If devices on other computers are to reach it, click *Allow through Windows Firewall...* once. See [The firewall rule](#the-firewall-rule).
 7. On the device, give this computer's address and the file's name, relative to the folder, such as `firmware/switch.bin` or `/firmware/switch.bin`.
 
-The settings are saved when the server starts, and when you close the window without starting it. While it runs, they are greyed out: *Stop* it to change them.
+The settings are saved when the server starts, and when you close the window without starting it (if the port is valid and there is a folder). While it runs, they are greyed out: *Stop* it to change them.
 
 ### While it runs
 
@@ -67,6 +67,7 @@ Titled *TFTP Server*. It stays on top of other windows, as the terminal panel do
 | Status line | *Serving &lt;folder&gt; on &lt;address&gt;:&lt;port&gt;* (with *, all networks* for 0.0.0.0), then *Devices can download and upload.* or *Devices can only download.*, and how many transfers are running. Stopped, it reads *Stopped.*, or why the server couldn't start. |
 | Transfers list | Newest first: *Time* (when it started), *Device* (its address and port), *File* (as the device asked for it), *Direction* (*To device* or *From device*), *Progress* (a percentage when the size is known, or how much so far), and *Result* (*Running*, *Done*, or *Failed:* and why). |
 | *Clear finished* | Removes the finished transfers from the list. |
+| *Help* | Opens the plugin's help: at its settings if the folder or port is what is wrong, otherwise at what to do when something goes wrong. |
 | *Close* | Closes the window. The server carries on. |
 
 `Esc` closes the window too.
@@ -89,13 +90,13 @@ All are titled *TFTP Server*.
 | *Stop Server* | **Settings > TFTP Server**, while it runs | | |
 | The **TFTP** mark | The end of the tab bar, while it runs | | Click to open the window |
 
-You can give `tftp.open` and `tftp.stop` shortcuts in `keybindings` in `settings.json`. **Settings > Shortcuts** doesn't list them. *Stop TFTP Server* does nothing when the server isn't running.
+You can give `tftp.open` and `tftp.stop` shortcuts in `keybindings` in `settings.json`. You can also do it under **Settings > Shortcuts**. *Stop TFTP Server* does nothing when the server isn't running.
 
 ## Settings
 
 ### settings.json
 
-The settings are kept under `tftp` in `%APPDATA%\Termi-nous\settings.json`. The window writes them each time the server starts; changes made in the window without starting aren't saved.
+The settings are kept under `tftp` in `%APPDATA%\Termi-nous\settings.json`. The window writes them each time the server starts. It also writes them when you close it with the server stopped, if you changed something, the port is from 1 to 65535 and the folder isn't empty.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -129,7 +130,7 @@ The window reads these each time it opens. If you edit them by hand while it is 
 | *Allow uploads (WRQ)* | *Yes*, or *No (read-only)* |
 | *Allow overwrite* | *Yes* or *No* |
 
-The rows show what is saved in `settings.json`, which is what the server last started with.
+The rows show what is saved in `settings.json`, which can differ from what a running server started with if you edit the file by hand.
 
 | Button | Does |
 |---|---|
@@ -242,7 +243,7 @@ An option with a value these don't allow (a block size under 8, a timeout of 0 o
 
 - **IPv4 only.**
 - **The server doesn't remember that it was running:** start it again each time Termi-nous starts.
-- **Settings are saved only by starting.** Changes in the window are lost if you close it without starting.
+- **Unfinished settings aren't saved.** Changes are lost if you close the window with an empty folder or a port that isn't valid.
 - **No multicast** option, and no way to limit which devices may connect beyond the address it listens on and the firewall.
 - **Not yet tested** ([remaining_tests.MD](../../remaining_tests.MD)):
   - a real network device across a network: the server has been tested over loopback only, with a test client and Windows' `curl`;
@@ -266,12 +267,11 @@ An option with a value these don't allow (a block size under 8, a timeout of 0 o
   - `TestTftpServer`: the server over loopback with a test client: downloads (plain, larger blocks with `tsize` and `windowsize`, an exact multiple of the block size, netascii), refusals (outside the folder, a missing file), an upload put in place once complete, an existing file not replaced, resending after the agreed timeout, uploads turned off, the same port twice, and a missing folder. With `TN_TFTP_CURL` set, also against Windows' `curl.exe`: downloads with and without options, an upload, and a name outside the folder refused.
 - **Fuzzing:** the `tftp` target in [../../tests/fuzz_targets.h](../../tests/fuzz_targets.h) (requests, option agreement, ERROR packets, netascii and `ResolvePath` given any bytes), run by `robustness_tests` and by libFuzzer ([../../tests/fuzz_main.cpp](../../tests/fuzz_main.cpp)).
 - **Plugin contract:** [../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp) loads `tftp.dll` against a stand-in host, calls every function with null pointers and tiny buffers, and checks that loading and unloading leaves nothing behind.
-- **In the running program:** `progress.MD` (kept locally, not in the repository) records the window, the bar mark, the banners and unloading (the port freed) as checked in the running program. There is no live test script for the window in `tests`.
+- **In the running program:** `progress.MD` (kept locally, not in the repository) records the window, the bar mark, the banners and unloading (the port freed) as checked in the running program. `python tests\live_errors_test.py tftp` ([../../tests/live_errors_test.py](../../tests/live_errors_test.py)) starts the server from the window and checks that the error log has a file that isn't there, a device that gives up, and the server stopped halfway. [../../tests/live_help_test.py](../../tests/live_help_test.py) presses the window's *Help* button. No live test covers the rest of the window.
 
 ## See also
 
 - [Serial](serial.md): and [Telnet](telnet.md), for the console of the device being loaded
 - [FTP](ftp.md): files on FTP servers
-- [TFTP server](../remote.md#tftp-server): an overview
 - [Plugins](../plugins.md): all of them, and turning them on and off
 - [Plugin API](../plugin-api.md): how a plugin like this one is written

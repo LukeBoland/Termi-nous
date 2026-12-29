@@ -22,7 +22,7 @@ How to use each part of the Serial plugin, what to type in its settings, and wha
 | Stop a transfer | *Serial: Cancel the File Transfer*. |
 | See the bytes received | *Serial: Show Received Bytes in Hex, or as Text*. Choose it again to go back. |
 
-The commands other than *Serial Ports...* work on the session in use. None has a shortcut until you give it one in `keybindings` in `settings.json`, such as `"serial.ports": "ctrl+alt+p"`. **Settings > Shortcuts** doesn't list them.
+The commands other than *Serial Ports...* work on the session in use. None has a shortcut until you give it one in `keybindings` in `settings.json`, such as `"serial.ports": "ctrl+alt+p"`. You can also do it under **Settings > Shortcuts**.
 
 ## Settings: correct and incorrect values
 

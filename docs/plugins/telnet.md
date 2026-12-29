@@ -4,7 +4,7 @@ The Telnet plugin connects to telnet servers: switches, routers, embedded boards
 
 New to it? Its [help](../../plugins/telnet/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
 
-It is the plugin `telnet.dll`, listed as *Telnet* in **Settings > Plugins**. It adds the *Telnet* tab to the tab bar, the *Telnet Hosts* window, nine commands in the command palette, and a page of its own in Settings. Its hosts are kept under `telnetHosts` in `settings.json`.
+It is the plugin `telnet.dll`, listed as *Telnet* in **Settings > Plugins**. It adds the *Telnet* tab to the tab bar, the *Telnet Hosts* window, nine commands in the command palette, and a page of its own in Settings. Its hosts are kept in the host lookup list, `hostLookup` in `settings.json`, which other plugins share.
 
 ## Requirements
 
@@ -41,7 +41,7 @@ Connecting tries each address the name has (IPv4 and IPv6), waiting up to 15 sec
 - **Echo:** if the server says it will echo what you type (most login prompts and shells do), the plugin leaves that to it. If not, the plugin shows what you type itself: letters, digits and symbols, `Enter` as a new line, and `Backspace` rubbing out a character. Keys such as the arrows aren't shown. A server can switch echo on and off, as it does around a password prompt.
 - **Window size:** if the server asks for it, the plugin tells it the session's columns and rows, and tells it again whenever the pane is resized, so full-screen programs such as `vim` and `top` fit the pane.
 - **Terminal type:** if the server asks, the plugin says `xterm-256color`.
-- **Production hosts** show the production warning banner and border on the session; **a host's timezone** shows its local time at the top right of the session. See [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones).
+- **Production hosts** show the production warning banner and border on the session; **a host's timezone** shows its local time at the top right of the session. See [Remote hosts and files](../remote.md) for how these work everywhere.
 - **Closing the tab** closes the connection, even while it is still connecting.
 
 ### Telnet options
@@ -143,7 +143,7 @@ The send commands open Windows' file picker, titled *Files to send* (several can
 
 ## Commands and shortcuts
 
-None of the commands has a default shortcut. Give them one in `keybindings` in `settings.json`, by their action names, which start with `telnet.`. **Settings > Shortcuts** doesn't list them.
+None of the commands has a default shortcut. Give them one in `keybindings` in `settings.json`, by their action names, which start with `telnet.`. You can also do it under **Settings > Shortcuts**.
 
 | Command palette | Action name | What it does |
 |---|---|---|
@@ -165,7 +165,7 @@ The *Telnet* tab's submenu opens with `Ctrl+Alt+F1` to `F12`, by the tab's place
 
 ### `telnetHosts`
 
-An array in `settings.json` (`%APPDATA%\Termi-nous\settings.json`), one object a host. The *Telnet Hosts* window writes it; you can also write it by hand and choose *Reload settings.json* in the command palette.
+An array in `settings.json` (`%APPDATA%\Termi-nous\settings.json`), one object a host. You can write hosts here by hand and choose *Reload settings.json* in the command palette. The *Telnet Hosts* window saves them in the [host lookup list](#the-host-lookup-list) instead, with the same fields.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -184,9 +184,27 @@ A host that breaks these rules, or has the same name as one before it, is left o
 ]
 ```
 
-**From earlier versions:** telnet hosts in the `hosts` list that SSH and telnet used to share (entries with `"protocol": "telnet"`) are read too, unless `telnetHosts` already has one of the same name. The next save from the *Telnet Hosts* window moves them into `telnetHosts` and takes them out of `hosts`, leaving the SSH hosts there alone.
+**From earlier versions:** telnet hosts in the `hosts` list that SSH and telnet used to share (entries with `"protocol": "telnet"`) are read too, unless `telnetHosts` already has one of the same name. They are moved to the host lookup list with the others, and taken out of `hosts`.
 
-Hosts can also come from shared connection books, which merge their `telnetHosts` into yours.
+Hosts can also come from [shared connection books](../remote.md), which merge their telnet hosts into yours.
+
+### The host lookup list
+
+Each computer is saved once, in `hostLookup` in `settings.json`, with its telnet hosts and what the other plugins have for it. The telnet part is under `telnet`: one entry, or a list of them, such as for two ports.
+
+```jsonc
+"hostLookup": [
+  { "name": "Core switch", "host": "10.0.0.2", "production": true, "timezone": "Europe/London",
+    "plugins": { "telnet": [ { "port": 23 }, { "name": "Core switch console", "port": 2003 } ] } }
+]
+```
+
+- **Shared:** the address, *Production* mark and timezone are the computer's, so changing them in *Telnet Hosts* changes them for every plugin that has it. An entry can have a `name`, `production` or `timezone` of its own under `telnet`. The port is telnet's alone.
+- **Removing** a host in *Telnet Hosts* leaves the computer in the other plugins that use it.
+- ***All Hosts...*** in the command palette shows every computer in one window, and can hide one from this plugin. What telnet has for it is kept, but it isn't listed here.
+- **Hosts under `telnetHosts`,** from version 0.1.23 or earlier or written by hand, are moved here when Termi-nous starts (after a copy of the settings is kept next to `settings.json`), or the next time hosts are saved.
+
+The whole format is in the [Network Scanner's help](../../plugins/scanner/HELP.MD#the-host-lookup-list).
 
 ### `fileTransfers`
 
@@ -222,7 +240,7 @@ The *Telnet* page, among the plugin pages on the left of the Settings dialog, sa
 
 ## Files and programs
 
-- **Reads and writes** `telnetHosts` (and, once, `hosts`) in `settings.json`, and reads `fileTransfers`. It changes no other setting.
+- **Reads and writes** its hosts in `hostLookup` (and `telnetHosts`, and once `hosts`) in `settings.json`, and reads `fileTransfers`. It changes no other setting.
 - **Connects** over TCP to the hosts you open, and nowhere else.
 - **Reads** the files you choose to send, and **writes** received files to the folder for them (Downloads, or `fileTransfers.folder`).
 - Starts no other programs.
@@ -326,7 +344,7 @@ Robustness and fuzzing ([../../tests/fuzz_targets.h](../../tests/fuzz_targets.h)
 
 Test servers: [../../tests/xfer_peer.cpp](../../tests/xfer_peer.cpp) is a telnet server on loopback that sends files (`send-z`, `send-y`, `send-x`), receives them (`recv-z`, `recv-y`), sends text, or echoes, with telnet framing on its side. [../../tests/fake_telnetd.py](../../tests/fake_telnetd.py) is a small telnet server with bash behind it, run in WSL by [../../tests/wsl_test_servers.sh](../../tests/wsl_test_servers.sh).
 
-Live: [../../tests/live_wsl_test.py](../../tests/live_wsl_test.py) opens a *Telnet* tab to `fake_telnetd.py` in Ubuntu and runs `vim` through a zoom, the window size going by NAWS. [../../tests/live_transfers_test.py](../../tests/live_transfers_test.py) checks `folder`, `autoZmodem` off, a 30 MB file, and the tab closed and the plugin unloaded during a transfer. Other transfers were run in the program against `xfer_peer` (a ZMODEM send received by itself, a YMODEM batch, the hex view, a receive cancelled with `Ctrl+C`, a transfer ended by the connection closing, and the three send commands); those runs are recorded in `progress.MD` (kept locally, not in the repository). What is still untested is listed in [../../remaining_tests.MD](../../remaining_tests.MD).
+Live: [../../tests/live_wsl_test.py](../../tests/live_wsl_test.py) opens a *Telnet* tab to `fake_telnetd.py` in Ubuntu and runs `vim` through a zoom, the window size going by NAWS. [../../tests/live_transfers_test.py](../../tests/live_transfers_test.py) checks `folder`, `autoZmodem` off, a 30 MB file, and the tab closed and the plugin unloaded during a transfer. Other transfers were run in the program against `xfer_peer` (a ZMODEM send received by itself, a YMODEM batch, the hex view, a receive cancelled with `Ctrl+C`, a transfer ended by the connection closing, and the three send commands); those runs are recorded in `progress.MD` (kept locally, not in the repository). [../../tests/live_scanner_test.py](../../tests/live_scanner_test.py) and [../../tests/live_all_hosts_test.py](../../tests/live_all_hosts_test.py) check telnet hosts in the host lookup list: added, listed, hidden, shown again and removed. [../../tests/live_errors_test.py](../../tests/live_errors_test.py) checks that a refused connection and a host that can't be saved are reported. What is still untested is listed in [../../remaining_tests.MD](../../remaining_tests.MD).
 
 ## See also
 
@@ -334,8 +352,7 @@ Live: [../../tests/live_wsl_test.py](../../tests/live_wsl_test.py) opens a *Teln
 - [Serial](serial.md): the same equipment by cable
 - [TFTP Server](tftp.md): loading firmware and configurations
 - [Network Scanner](scanner.md): finds computers on the network and adds them here
-- [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones): what the *Production* mark and a timezone do
-- [The host lookup list](../remote.md#the-host-lookup-list): computers that several plugins share
-- [Shared connection books](../remote.md#shared-connection-books): sharing saved hosts with a team
+- [Network Map](netmap.md): opens a computer's telnet port here
+- [Remote hosts and files](../remote.md): what the *Production* mark and a timezone do, all your hosts in one window, and sharing them with a team
 - [Plugins](../plugins.md): all of them, and turning them on and off
 - [Plugin API](../plugin-api.md): how a plugin like this one is written

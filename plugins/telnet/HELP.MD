@@ -26,7 +26,7 @@ How to use each part of the Telnet plugin, what to type in its settings, and wha
 | Stop a transfer | *Telnet: Cancel the File Transfer*. |
 | See the bytes received | *Telnet: Show Received Bytes in Hex, or as Text*. Choose it again to go back. |
 
-The commands other than *Telnet Hosts...* work on the session in use. None has a shortcut until you give it one in `keybindings` in `settings.json`, such as `"telnet.hosts": "ctrl+alt+t"`. **Settings > Shortcuts** doesn't list them.
+The commands other than *Telnet Hosts...* work on the session in use. None has a shortcut until you give it one in `keybindings` in `settings.json`, such as `"telnet.hosts": "ctrl+alt+t"`. You can also do it under **Settings > Shortcuts**.
 
 ## Settings: correct and incorrect values
 

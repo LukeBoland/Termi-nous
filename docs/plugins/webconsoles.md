@@ -34,8 +34,9 @@ A web console pane has a toolbar at the top and the page below it:
 - **Reload** loads the page again. If WebView2 couldn't start, it tries again to start it.
 - **Home** goes back to the page's saved address.
 - **Open in Browser** opens the page's saved address (not the page you have moved to since) in your default browser.
+- **Help** opens the plugin's help, at what to do if something goes wrong.
 
-The right of the toolbar shows the saved address. When the pane has accepted a certificate because the page allows it, it also shows **⚠ Untrusted certificate accepted** in amber, for as long as the pane is open.
+The right of the toolbar shows the address the page is at now, which its links and redirects can change. When a certificate of the local network was accepted (see [Certificates](#certificates)), *Certificate not checked (local network)* is shown before it. When the pane has accepted a certificate because the page allows it, it also shows **⚠ Untrusted certificate accepted** in amber, for as long as the pane is open.
 
 Until the page has loaded, the pane shows what is happening, such as *Loading https://pve.lan:8006/...*. If WebView2 can't start, it says why there (see [Troubleshooting](#troubleshooting)). These status lines are also written, in grey, to the session's text.
 
@@ -49,13 +50,13 @@ Everything else is the web page itself: sign in, click and type as in a browser.
 
 Management pages often use a self-signed certificate, or one Windows doesn't trust for another reason (expired, the wrong name). WebView2 refuses such a page. Web Consoles excuses some of them:
 
-- **Servers on the local network** have their untrusted certificate accepted without a word. The server is judged by the name or address in the request alone; nothing is looked up. It counts as local if it is:
+- **Servers on the local network** have their untrusted certificate accepted without a warning: the toolbar only notes *Certificate not checked (local network)*. Both the page's saved address and the server asked must be on the local network. They are judged by the name or address alone; nothing is looked up. A server counts as local if it is:
   - a loopback, private or link-local IPv4 address: `127.x`, `10.x`, `172.16.x` to `172.31.x`, `192.168.x`, `169.254.x`;
   - IPv6 loopback (`::1`), unique local (`fc00::/7`, such as `fd12:3456::1`), link-local (`fe80::/10`), or an IPv4-mapped address (`::ffff:192.168.0.10`) of one of the above;
   - a name of one label, such as `nas` or `localhost`;
   - a name ending in `.localhost`, `.local`, `.lan`, `.home.arpa`, `.internal` or `.localdomain` (a trailing dot is allowed).
 
-  A name in a public domain, such as `pve.example.com`, is not local even if it points to a local address, and neither is a name made only of digits and dots that isn't an IPv4 address (such as `1.2.3`). This applies to every request the page makes, so an image or script from another local server is accepted too.
+  A name in a public domain, such as `pve.example.com`, is not local even if it points to a local address, and neither is a name made only of digits and dots that isn't an IPv4 address (such as `1.2.3`). This applies to every request a local page makes, so an image or script from another local server is accepted too. A page on the internet that asks for something from a local server doesn't have that server's certificate accepted.
 
   To turn this off, untick *Accept untrusted certificates from servers on the local network without a warning* in *Web Consoles...*, or set `"webConsolesAcceptLocalNetworkCertificates": false` in `settings.json`. Each pane asks for the setting at every certificate error, so the change applies to open panes too.
 - **A page's own server.** For a server elsewhere (a public name, or a server reached over a VPN), tick *Accept this server's certificate even if Windows doesn't trust it (self-signed)* for that page. Only the page's own host and port are excused: a request to another host, or to another port on the same host, is still refused. The toolbar then shows **⚠ Untrusted certificate accepted**. This needs an `https://` address.
@@ -120,6 +121,8 @@ Asked for by *Web Page* > *Open a web page...*.
 
 An address opened this way never has its own certificate accepted (only the local network rule applies), and is never marked as production.
 
+When an address or a page is refused, the box that says why has a *Help* button, which opens the plugin's help. So does `F1`. The toolbar of the pane has one too, for a page that fails to open.
+
 ## Commands and shortcuts
 
 | Command (palette) | Action id | Default shortcut | What it does |
@@ -127,17 +130,17 @@ An address opened this way never has its own certificate accepted (only the loca
 | *Web Consoles...* | `webconsoles.manage` | none | Opens the *Web Consoles* list |
 | *Web Consoles: Reload Active Page* | `webconsoles.reload` | none | Reloads the page in the web console in use, like *Reload* on its toolbar. If the session in use isn't a web console, a banner says *The active pane isn't a web console.* |
 
-Give them shortcuts in `keybindings` in `settings.json` (**Settings > Shortcuts** doesn't list them), such as `"keybindings": { "webconsoles.reload": "ctrl+alt+r" }`.
+Give them shortcuts in **Settings > Shortcuts**, or in `keybindings` in `settings.json`, such as `"keybindings": { "webconsoles.reload": "ctrl+alt+r" }`.
 
 While a web page has the keyboard, the keys go to the page.
 
 ## Settings
 
-The plugin keeps two top-level keys in `%APPDATA%\Termi-nous\settings.json`.
+The plugin has two settings in `%APPDATA%\Termi-nous\settings.json`.
 
 ### `webConsoles`
 
-A list of saved pages. Each one is an object:
+A list of saved pages. Termi-nous keeps them in the host lookup list (see [Where the pages are kept](#where-the-pages-are-kept)), with the same fields. Each one is an object:
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -170,6 +173,25 @@ When the list is read (at start, and when `settings.json` is read again), a page
 
 Use *Reload settings.json* in the command palette after editing the file by hand.
 
+The pages can also be shared with a team through a connection book, a file that *Export Connection Book to File...* in the command palette writes. A page's `acceptUntrustedCertificate` is shared with it; `webConsolesAcceptLocalNetworkCertificates` isn't.
+
+### Where the pages are kept
+
+Each computer is kept once in `settings.json`, in the [host lookup list](../../plugins/scanner/HELP.MD#the-host-lookup-list) (`hostLookup`), which all plugins with hosts share. What this plugin has for a computer is under `"webconsoles"` in the computer's `plugins`, with the fields above. In `url`, `{host}` stands for the computer's address:
+
+```json
+"hostLookup": [
+  { "name": "nas", "host": "192.168.1.20", "timezone": "Europe/London",
+    "plugins": { "webconsoles": [ { "url": "https://{host}:5001/" },
+                                  { "name": "Grafana", "url": "http://{host}:3000/" } ] } }
+]
+```
+
+- The address, *Production* mark and timezone are the computer's, so changing them here changes them for every plugin that has it. An entry has a `name`, `production` or `timezone` of its own only where it differs. A computer with two pages here has a list of entries under `"webconsoles"`.
+- Removing a page here leaves the computer in the other plugins.
+- *All Hosts...* in the command palette shows every computer, and can hide one from this plugin (`"hiddenFrom": ["webconsoles"]`). What the plugin has for it is kept.
+- Up to version 0.1.23 the pages were kept in a list of their own, `webConsoles`. That list is still read, so you can write it by hand: Termi-nous moves it to `hostLookup` when it next starts, or when hosts are next saved. When it moves hosts at the start, it first keeps a copy of the settings next to `settings.json`, as `settings.before-one-host-list-` with the date and time.
+
 ### The Settings page
 
 **Settings** (`Ctrl+Alt+Space`) has a *Web Consoles* tab on the left while the plugin is loaded. It shows:
@@ -186,7 +208,7 @@ Its buttons are *Manage Web Consoles...*, which opens the *Web Consoles* list, a
 
 | Path | What it is |
 |---|---|
-| `%APPDATA%\Termi-nous\settings.json` | `webConsoles` and `webConsolesAcceptLocalNetworkCertificates`, written by the *Web Consoles* list |
+| `%APPDATA%\Termi-nous\settings.json` | The saved pages, in `hostLookup` (and `webConsoles` if it is there), and `webConsolesAcceptLocalNetworkCertificates`, written by the *Web Consoles* list |
 | `%LOCALAPPDATA%\Termi-nous\WebView2\WebConsoles` | WebView2's data for all web consoles: cookies, sign-ins and cache. Delete it (with Termi-nous closed) to sign out of everything |
 | `%LOCALAPPDATA%\Termi-nous\WebConsoles\Favicons` | One `<16 hex digits>.png` per saved page's address. Written through a `.part` file and then renamed. Delete them to clear the icons |
 | `...\Microsoft\EdgeWebView\Application\<version>\EBWebView\x64\EmbeddedBrowserWebView.dll` | The WebView2 Runtime, loaded from where Windows installed it |
@@ -197,7 +219,7 @@ Its buttons are *Manage Web Consoles...*, which opens the *Web Consoles* list, a
 
 - **Only web addresses.** An address must be `http://` or `https://`: `file:`, `javascript:`, `ftp:` and the like are refused, both in the editor and when `settings.json` is read.
 - **No passwords in addresses.** An address with a user name or password (`user:pass@host`) is refused, so no password is kept in `settings.json`. Sign in on the page; WebView2 remembers the sign-in in its own data folder.
-- **Certificates are excused narrowly.** A page's opt-in covers only its own host and port, never other servers it loads from. The toolbar warns for as long as the pane is open. The local network rule goes by the name or address alone, so it can't be widened by a DNS answer; turn it off with `webConsolesAcceptLocalNetworkCertificates` if you don't trust your local network.
+- **Certificates are excused narrowly.** A page's opt-in covers only its own host and port, never other servers it loads from. The toolbar warns for as long as the pane is open. The local network rule covers only pages that are on the local network themselves, and goes by the name or address alone, so it can't be widened by a DNS answer; turn it off with `webConsolesAcceptLocalNetworkCertificates` if you don't trust your local network.
 - **DevTools are off** in the pane.
 - **The production banner** marks pages that change real systems.
 - **Favicons** are kept only if they are PNG data (WebView2 converts other formats) of at most 1 MiB.
@@ -223,6 +245,7 @@ The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: 
 | *Accepted the untrusted certificate of ...* | Pane's text | The page's own server's certificate was accepted because the page allows it |
 | The page shows WebView2's own certificate error | Pane | The certificate isn't excused: the server isn't on the local network by its name (or the local network rule is off), and the page doesn't allow its own certificate, or the request went to another host or port. Tick *Accept this server's certificate...* for the page, or use the server's local name |
 | *The page couldn't be opened: the connection was refused or cut off. ...* and the like | Pane's text | The page didn't open, and why: the port, the name, the time it took or the certificate. The error log has it too |
+| *The web page stopped: Microsoft Edge WebView2 ended unexpectedly. Click Reload to open it again.* | Pane | WebView2 ended. Press *Reload* |
 | *That web console is no longer saved.* | Opening a tab | The page was renamed or removed since the tab was saved |
 | *The active pane isn't a web console.* | Banner | *Web Consoles: Reload Active Page* was used on another kind of session |
 | *The web consoles couldn't be saved: ...* | Banner | `settings.json` couldn't be written. Nothing was changed |
@@ -251,7 +274,7 @@ Not yet tested (from [remaining_tests.MD](../../remaining_tests.MD)):
 - **Favicons from real devices:** ICO or SVG favicons, a page that changes its favicon, and a page behind a sign-in page.
 - **Favicons in menus** at 150% or 200% scaling, and in the light and high-contrast themes.
 - **An old WebView2 Runtime** (before 1.0.1245) and its message.
-- **Keyboard focus** leaving a web console for a new tab is tested live ([tests/live_embedded_focus_test.py](../../tests/live_embedded_focus_test.py)), but not re-run since the plugin became Web Consoles.
+- **The toolbar's *Certificate not checked* note.**
 
 ## For developers
 
@@ -264,7 +287,7 @@ Not yet tested (from [remaining_tests.MD](../../remaining_tests.MD)):
 | [WcView.h](../../plugins/webconsoles/WcView.h), [WcView.cpp](../../plugins/webconsoles/WcView.cpp) | `WebConsoleView`: the pane's window, toolbar and status text, and WebView2 driven through its COM interfaces declared by hand (no SDK). Finds and loads `EmbeddedBrowserWebView.dll`, calls `CreateWebViewEnvironmentWithOptionsInternal`, turns DevTools off, and reaches `ICoreWebView2_14` (certificate errors) and `ICoreWebView2_15` (favicons) through their vtable slots |
 | [WcDialog.h](../../plugins/webconsoles/WcDialog.h), [WcDialog.cpp](../../plugins/webconsoles/WcDialog.cpp) | The *Web Consoles* list, the page editor and the *Open a Web Page* box, built at run time with `TemplateBuilder` |
 
-The plugin is built by CMake as `plugin_webconsoles` (`webconsoles.dll`), from `WcPlugin.cpp`, `WcView.cpp` and `WcDialog.cpp` linked with `tn_webconsoles` (see [../../CMakeLists.txt](../../CMakeLists.txt)). It uses plugin API 10 (`TnProfile.iconFile`), and API 9 for the Settings tab.
+The plugin is built by CMake as `plugin_webconsoles` (`webconsoles.dll`), from `WcPlugin.cpp`, `WcView.cpp` and `WcDialog.cpp` linked with `tn_webconsoles` (see [../../CMakeLists.txt](../../CMakeLists.txt)). It is in `Termi-nous.sln` too, as [webconsoles.vcxproj](../../plugins/webconsoles/webconsoles.vcxproj). It uses plugin API 10 (`TnProfile.iconFile`), and API 9 for the Settings tab.
 
 Each pane's callbacks check a shared `alive_` flag, so nothing arrives after `Close`. `Unload` closes every view and unregisters the window classes `TermiNousWebConsoleView` and `TermiNousWebConsoleHost`.
 
@@ -274,9 +297,13 @@ Each pane's callbacks check a shared `alive_` flag, so nothing arrives after `Cl
 - **Fuzz target:** `webconsoles` in [../../tests/fuzz_targets.h](../../tests/fuzz_targets.h): `ParseUrl`, `DecideUntrustedCertificate`, `IsLocalNetworkHost` and `LoadWebConsoles` on any input. Run by `robustness_tests`, or with libFuzzer through [../../tests/run_fuzz.py](../../tests/run_fuzz.py).
 - **Plugin contract:** [../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp) loads and unloads every plugin DLL, this one included, against a stand-in host with bad and long inputs.
 - **Live tests:**
-  - [../../tests/live_web_consoles_test.py](../../tests/live_web_consoles_test.py) runs its own https server with a self-signed certificate: a page off the local network refused; a `localhost` page accepted with no toolbar warning, with an image from `127.0.0.1` accepted and one from another host refused; a page allowing its own certificate accepted with the warning; the local network setting turned off; and the favicon saved and shown in the menu.
+  - [../../tests/live_web_consoles_test.py](../../tests/live_web_consoles_test.py) runs its own https server with a self-signed certificate: a page off the local network refused; a `localhost` page accepted with no toolbar warning, with an image from `127.0.0.1` accepted and one from another host refused; a page allowing its own certificate accepted with the warning; the local network setting turned off; and the favicon saved and shown in the menu. It needs DNS (it uses `localtest.me` names, which lead to `127.0.0.1`) and Python's `cryptography`.
   - [../../tests/live_editors_test.py](../../tests/live_editors_test.py): a page added, edited and removed in *Web Consoles...*, and an address opened once with *Web Page*.
   - [../../tests/live_embedded_focus_test.py](../../tests/live_embedded_focus_test.py) checks that the keyboard leaves a web console's hidden web view when another tab opens.
+  - [../../tests/live_embedded_still_test.py](../../tests/live_embedded_still_test.py): a web console with the host's clock over it is left alone while nothing changes, so neither flickers.
+  - [../../tests/live_errors_test.py](../../tests/live_errors_test.py): `sessions` (nothing listens at the address), `webview` (WebView2 isn't installed) and `webcrash` (WebView2 is ended, and *Reload* opens the page again).
+  - [../../tests/live_lifetimes_test.py](../../tests/live_lifetimes_test.py) (`console`): a web console closed while WebView2 is starting, then the plugin unloaded.
+  - [../../tests/live_scanner_test.py](../../tests/live_scanner_test.py) (`every_plugin`): a computer of the host lookup list shown in *Web Consoles* and removed there, while the other plugins keep it.
 
 ## See also
 
@@ -284,6 +311,6 @@ Each pane's callbacks check a shared `alive_` flag, so nothing arrives after `Cl
 - [SSH](ssh.md): a shell on the same device
 - [Network Scanner](scanner.md): finds computers on the network and adds them here
 - [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones): what the *Production* mark and a timezone do
-- [The host lookup list](../remote.md#the-host-lookup-list): computers that several plugins share
+- [The host lookup list](../../plugins/scanner/HELP.MD#the-host-lookup-list): computers that several plugins share
 - [Plugins](../plugins.md): all of them, and turning them on and off
 - [Plugin API](../plugin-api.md): how a plugin like this one is written

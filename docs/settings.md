@@ -16,20 +16,12 @@ Press `Ctrl+Alt+Space`. All core settings and loaded plugins are unified in a si
 
 - **General:** which tabs to show and in what order (listing all active built-in and plugin tabs cleanly), auto-hide, starting Termi-nous when you sign in to Windows, *Open in Termi-nous* in Explorer's menu for folders, drives and a folder's background (on Windows 11, under *Show more options*), and which monitor to use. Started at sign-in, it waits in the notification area (a pinned tab bar shows) until you press the hotkey. The setting is Windows' own startup entry, so Task Manager's *Startup apps* page shows it and can turn it off too. A hidden tab takes up no shortcut key. If a session of that kind is open, its tab is shown at the end until you close it.
 - **More Settings:** every other setting of [`settings.json`](#settingsjson), with a search box: choose one in the list and change it under it. *Default* puts its default back. Lists such as profiles, colour schemes and triggers, and the plugins' settings, are edited as JSON, and lose the comments inside them when you change them here. Nothing is saved until you choose *Save*, which checks it first.
-- **Shortcuts:** type in the **Search** box to filter by action name or key chord (use Up/Down to select and Enter to focus the key-capture box), click the capture box and press the new keys. It lists Termi-nous's own actions; a plugin's command is given a shortcut in [`keybindings`](keyboard-shortcuts.md#writing-a-shortcut-in-settingsjson). (Elsewhere in the dialog, `Ctrl+Tab` and `Ctrl+Shift+Tab`, or `Ctrl+Page Down` and `Ctrl+Page Up`, change page; the capture box takes them as keys.)
+- **Shortcuts:** type in the **Search** box to filter by action name or key chord (use Up/Down to select and Enter to focus the key-capture box), click the capture box and press the new keys. It lists Termi-nous's own actions and the loaded plugins' commands. Shortcuts are saved in [`keybindings`](keyboard-shortcuts.md#writing-a-shortcut-in-settingsjson). (Elsewhere in the dialog, `Ctrl+Tab` and `Ctrl+Shift+Tab`, or `Ctrl+Page Down` and `Ctrl+Page Up`, change page; the capture box takes them as keys.)
 - **Plugins:** tick or untick plugins to load or unload them live, double-click a loaded plugin to jump to its settings tab, or open the `plugins` folder.
 - **About:** version info, clickable links to [GNU GPLv3](https://www.gnu.org/licenses/gpl-3.0.html) and the GitHub repository, a button to view the local `LICENSE` file, copyright notice (`Luke Boland — 2026`), and full third-party license attributions. Also reachable from the Command Palette (*About Termi-nous...*) and the notification area icon menu.
 - **Plugin tabs:** each loaded plugin appears directly below the divider on the left with its own icon, settings overview, and management actions.
 
-Plugins also open focused editor dialogs from their settings tabs, the command palette, or their tab's submenu:
-
-- **[SSH](plugins/ssh.md) Hosts and Tunnels:** SSH hosts, with an optional user name, key file, jump hosts (*Jump via*, as `ssh -J` takes them: `[user@]host[:port]`, several separated by commas), agent forwarding, production warning, remote timezone, and port forwards through them. The jump hosts' keys come from `~/.ssh/config`, the SSH agent or the usual key files (`~/.ssh/id_*`), as ssh uses the key file for the host itself only. Tunnels and the files sidebar go through the jump hosts too. *SSH options* adds more of ssh's settings, as `-o` takes them (`Key=Value`, separated by spaces, such as `MACs=hmac-sha2-256-etm@openssh.com ServerAliveInterval=30`), to the session, its tunnels and its files sidebar; they are saved as `"options"`, a list. Options that run a program or load code on this computer (`ProxyCommand`, `LocalCommand`, `PermitLocalCommand`, `KnownHostsCommand`, `PKCS11Provider`, `SecurityKeyProvider`), and those that read settings from elsewhere (`Include`, `Match`, `Host`), are refused, also in a [shared hosts file](remote.md#shared-connection-books), which could otherwise run a program on everyone's computer; put those in `~/.ssh/config`. A `RemoteCommand` is for the terminal only: tunnels and the files sidebar leave it out. Passwords are never stored. See [SSH tunnels](remote.md#ssh-tunnels).
-- **SSH Keys & Known Hosts** (*SSH Keys & Known Hosts...* in the SSH menu, *SSH Keys and Known Hosts...* in the command palette): lists private keys in `~/.ssh` (or the folder named in `"sshDirectory"`) with their algorithm, passphrase protection, SHA-256 fingerprint and comment; generates Ed25519, RSA 4096, ECDSA 256, and FIDO2 (`ed25519-sk`, `ecdsa-sk`) keys through `ssh-keygen`; imports existing private keys with owner-only Windows file permissions (deriving `.pub` automatically when unencrypted); copies public keys to the clipboard; deletes keys after asking; and lists or removes entries from `known_hosts` without touching comments or other hosts.
-- **[Telnet](plugins/telnet.md) Hosts:** telnet hosts, ports, production warnings and remote timezones.
-- **[Serial](plugins/serial.md) Ports:** named serial configurations, with a fixed port or *Ask each time*.
-- **[Cloud & VMs](plugins/cloud.md):** named cloud scopes (AWS profiles/regions, Azure subscriptions/locations, GCP projects/zones) and saved Cloud hosts. An Azure session's resource group, Bastion and user come from a saved host or the `cloud` settings.
-- **RCON Servers & Web Consoles:** see [RCON (Game Servers)](remote.md#rcon-game-servers) and [Web Consoles](remote.md#web-consoles).
-- **TFTP Server:** see [TFTP server](remote.md#tftp-server).
+Plugins also open windows of their own from their settings tabs, the command palette or their tab's submenu. [Each plugin's page](plugins.md#the-plugins) describes its windows.
 
 Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain comments and trailing commas. The dialog changes only the settings you change. Use *Reload settings.json* in the command palette after editing the file by hand (this applies `panelWidthPercent` and `panelHeightPercent` too). The open tabs are kept in `workspace.json` next to it.
 
@@ -70,26 +62,37 @@ Everything is kept in `%APPDATA%\Termi-nous\settings.json`, which may contain co
 | `auditLogging` | `false` | Append timestamped session lifecycle and redacted command events to `audit.jsonl` (also per-profile) |
 | `connectionBooks` | `[]` | Shared JSONC connection book files synced on startup and via *Sync Shared Connection Books* |
 | `settingsRepository` | | The [git repository](#settings-in-a-git-repository) the settings are uploaded to and restored from: `address`, `branch`, `folder`, and `files`, a list of names. A restore keeps this computer's own |
-| `cloud` | `{}` | Settings for the [Cloud & VMs](plugins/cloud.md) plugin (`hyperv`, `awsSsm`, `azure`, `gcp`, `hypervMode`, `awsProfile`, `awsRegion`, `azureBastion`, `azureBastionResourceGroup`, `azureAuthType`, `azureUser`, `gcpProject`, `gcpZone`, `scopes`, `hosts`) |
-| [`hosts`](plugins/ssh.md), [`tunnels`](plugins/ssh.md), [`telnetHosts`](plugins/telnet.md), [`serialPorts`](plugins/serial.md), [`rdpHosts`](plugins/rdp.md), [`vncHosts`](plugins/vnc.md), [`ftpSites`](plugins/ftp.md), [`rconServers`](plugins/rcon.md), [`webConsoles`](plugins/webconsoles.md), [`tftp`](plugins/tftp.md) | | Written by the plugins' windows |
 | `hostLookup` | `[]` | [Your hosts](remote.md#the-host-lookup-list), with what each plugin has for them |
-| `portServices` | | What each port is probably for, [edited in the Network Scanner](../plugins/scanner/HELP.MD#what-each-port-is-for); without it, the built-in list |
-| `scannedPorts` | | The open ports the Network Scanner [has asked you about](../plugins/scanner/HELP.MD#new-open-ports), under each computer |
-| `networkMap` | | The [Network Map](plugins/netmap.md): its devices, connections, controllers and SNMP sign-in ([format](../plugins/netmap/HELP.MD#the-settings-file)) |
-| [`aiAgents`](plugins/agents.md#settings) | | AI Agents: agents you added, flags and command lines |
-| [`assistant`](plugins/assistant.md#settings) | | AI Assistant: provider, models and local server. Never a key |
-| [`dosbox`](plugins/dosbox.md#settings) | | DOSBox: saved games, your own copies of DOSBox |
-| [`everything`](plugins/everything.md#settings) | | `useEverything`: whether *Find Files* uses Everything (`true`) |
-| [`fileTransfers`](remote.md#file-transfers-over-serial-and-telnet) | | Serial and telnet transfers: `folder` (Downloads) and `autoZmodem` (`true`) |
-| [`passwordManagers`](plugins/vault.md#settings) | | KeePass databases, and Keeper's configuration file |
-| [`python`](plugins/python.md#settings) | | The Pythons found in WSL, written by the plugin |
-| `sshDirectory` | `%USERPROFILE%\\.ssh` | The folder of keys and `known_hosts` that *SSH Keys and Known Hosts...* shows |
-| `webConsolesAcceptLocalNetworkCertificates` | `true` | Whether [Web Consoles](remote.md#web-consoles) accepts untrusted certificates from the local network |
 | `disabledPlugins` | | [Plugins](plugins.md) not to load, by id, written by the Plugins page |
 | `profiles`, `defaults` | | [Your own profiles](#profiles), and settings they all share |
 | `schemes` | | [Your own colour schemes](#colour-schemes). *Campbell*, *One Half Light*, *High Contrast* and *Dracula* are built in |
 | `triggers` | two | [Regular expressions](#triggers) to highlight or be notified about |
 | `commands` | four | [Commands to list in the palette](#commands-in-the-palette) |
+
+### Plugins' settings
+
+Each plugin's settings are described on its page. Hosts are saved in `hostLookup`; the older lists, such as `hosts` and `ftpSites`, are still read, and moved there.
+
+| Setting | Plugin |
+|---|---|
+| `aiAgents` | [AI Agents](plugins/agents.md#settings) |
+| `assistant` | [AI Assistant](plugins/assistant.md#settings) |
+| `cloud` | [Cloud & VMs](plugins/cloud.md#settings) |
+| `dosbox` | [DOSBox](plugins/dosbox.md#settings) |
+| `everything` | [Everything Search](plugins/everything.md#settings) |
+| `ftpSites` | [FTP](plugins/ftp.md#settings) |
+| `networkMap` | [Network Map](plugins/netmap.md#settings) |
+| `passwordManagers` | [Password Managers](plugins/vault.md#settings) |
+| `python` | [Python](plugins/python.md#settings) |
+| `rconServers` | [RCON](plugins/rcon.md#settings) |
+| `rdpHosts` | [Remote Desktop](plugins/rdp.md#settings) |
+| `portServices`, `scannedPorts` | [Network Scanner](plugins/scanner.md#settings) |
+| `serialPorts`, `fileTransfers` | [Serial](plugins/serial.md#settings) |
+| `hosts`, `tunnels`, `sshDirectory` | [SSH](plugins/ssh.md#settings) |
+| `telnetHosts`, `fileTransfers` | [Telnet](plugins/telnet.md#settings) |
+| `tftp` | [TFTP Server](plugins/tftp.md#settings) |
+| `vncHosts` | [VNC](plugins/vnc.md#settings) |
+| `webConsoles`, `webConsolesAcceptLocalNetworkCertificates` | [Web Consoles](plugins/webconsoles.md#settings) |
 
 ## Background pictures and colour schemes
 

@@ -31,6 +31,8 @@ When Git for Windows isn't found, the menu says *Git for Windows is not installe
 
 Find Files' *Insert path* puts paths into Git Bash sessions in its own form (`/c/work` for `C:\work`).
 
+Termi-nous adds its [shell integration](../using.md#shell-integration-and-folding-output) (folding output, exit statuses, going from command to command) to PowerShell and Command Prompt only. In Git Bash those work if your prompt sends the same marks (OSC 133) itself, as Oh My Posh and Starship can.
+
 ### As administrator
 
 Termi-nous stays unelevated. An administrator session is run by a hidden elevated copy of Termi-nous, which finds bash itself, in `Program Files\Git\bin\bash.exe`, and runs it with `--login -i`. The plugin only asks for it by name; it can't choose what runs elevated. Only the install under Program Files is offered. If Termi-nous itself is running as administrator, the session simply starts as an ordinary one, already elevated. Administrator sessions come back as ordinary ones after a restart. See [Administrator shells](../using.md#administrator-shells) for what to know before relying on this.
@@ -45,7 +47,7 @@ The plugin has no windows or dialogs.
 |---|---|---|---|
 | *New Git Bash as Administrator* | `gitbash.admin` | `Ctrl+Shift+G` | Opens Git Bash from Program Files as administrator |
 
-The shortcut works while the terminal is shown. Change it in `keybindings` in `settings.json`: `"gitbash.admin": "ctrl+alt+g"`, or `"none"` for no shortcut. **Settings > Shortcuts** doesn't list it.
+The shortcut works while the terminal is shown. Change it under **Settings > Shortcuts**, or in `keybindings` in `settings.json`: `"gitbash.admin": "ctrl+alt+g"`, or `"none"` for no shortcut.
 
 ## Settings
 

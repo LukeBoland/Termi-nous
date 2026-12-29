@@ -162,7 +162,7 @@ The inspector has one window: the side panel *Output Inspector*. From top to bot
 | Control | What it does |
 |---|---|
 | First list | Which text to read: *Automatic*, *Selection*, *Last command's output*, *Screen*, *Whole session*. |
-| Second list | Which format: *Any format*, *JSON*, *YAML*, *CSV*, *Columns*, *Markdown*. |
+| Second list | Which format: *Any format*, *JSON*, *YAML*, *CSV*, *Columns*, *Markdown*, *Variable dump*. |
 | Third list | The view: *Tree* (JSON, YAML, Markdown), *Table* (where there is a table to show) and *Text*. |
 | *Refresh* | Reads the text again. |
 | `✕` | Closes the panel. |
@@ -179,7 +179,7 @@ There are no dialogs. The right-click menus are listed under [Copying](#copying)
 | *Inspect Output (JSON, YAML, CSV)* | `Ctrl+Shift+I` | Opens the panel and reads the session in use (source back to *Automatic*, filter emptied). |
 | *Close the Output Inspector* | none | Closes the panel. |
 
-The shortcut can be changed in `keybindings` in `settings.json`, as `inspector.inspect` (and `inspector.close`). **Settings > Shortcuts** doesn't list them.
+The shortcut can be changed in `keybindings` in `settings.json`, as `inspector.inspect` (and `inspector.close`). You can also do it under **Settings > Shortcuts**.
 
 Inside the panel:
 
@@ -234,7 +234,7 @@ The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: 
 | What you see | What it means | What to do |
 |---|---|---|
 | Banner *There is no session to inspect.* | No session is open in the window. | Open a session first. |
-| *Nothing in the selection reads as JSON, YAML, CSV, columns or Markdown.* (or *the last command's output*, *the screen*, *the whole session*) | The text didn't fit any format, or there was no such text (nothing selected, no marked command output). | Select just the output and choose *Selection*; or choose the format in the second list; or try *Whole session*. |
+| *Nothing in the selection reads as JSON, YAML, CSV, columns, Markdown or a variable dump.* (or *the last command's output*, *the screen*, *the whole session*) | The text didn't fit any format, or there was no such text (nothing selected, no marked command output). | Select just the output and choose *Selection*; or choose the format in the second list; or try *Whole session*. |
 | It reads the wrong part, or YAML where you wanted Markdown | *Any format* takes the first format that fits. | Choose the format in the second list, or select exactly the output. |
 | *Last command's output* never finds anything | The shell doesn't mark its commands (OSC 133). | Set up shell integration, or use *Selection* or *Screen*. |
 | Code in the text view has no colours | The block's language isn't one the inspector knows, or it has none; or the theme is high contrast. | Add the language after the fence (```` ```python ````). |
@@ -274,7 +274,7 @@ Plugin helpers come from [../PluginKit.h](../../plugins/PluginKit.h) (`plugin::H
 ### Tests
 
 - **Unit tests:** `TestInspector` in [../../tests/core_tests.cpp](../../tests/core_tests.cpp): JSON (key order, escapes and surrogate pairs, numbers, eight kinds of bad JSON, compact and indented output); YAML (mappings, sequences level with their key, flow, scalars of each kind, block scalars, comments); delimited tables (quotes, commas and line breaks in them, Markdown pipes); column tables (`docker ps`, PowerShell's dashes); which format a text is, with a prompt and command before and the next prompt after; Markdown (headings `#` and underlined, paragraphs, nested lists, fenced code with a `#` in it, quotes, tables with an escaped `\|`, told apart from YAML, the prompt left out); one fenced code block (YAML inside it by its language, with and without the closing fence, asked for as YAML and as Markdown, JSON in a fence with no language, plain text in a fence, two blocks, a whole answer with headings); jq paths, labels and comparing cells. `TestInspectorText`: GitHub's tables, task lists, strikethrough and links in text, and the same text with them off; deep nesting and long runs of `*` and backticks finishing in time; code languages and colours for JSON, YAML, C++, PowerShell, Python, bash, diff, HTML and TOML; the rich text's escaping, parts and balanced braces in each theme; the source text kept for the text view.
-- **CommonMark specification:** `markdown_spec` ([../../tests/markdown_spec.cpp](../../tests/markdown_spec.cpp)) runs every example of the specification's `spec.json` through `Parse` and `ToHtml`: `markdown_spec spec.json [-v] [section]`. All 652 examples of CommonMark 0.31.2 pass. `markdown_spec --rtf file.md [dark|light] [width] [language]` writes the rich text for a file, to look at.
+- **CommonMark specification:** `markdown_spec` ([../../tests/markdown_spec.cpp](../../tests/markdown_spec.cpp)) is run by hand, and puts every example of the specification's `spec.json` through `Parse` and `ToHtml`: `markdown_spec spec.json [-v] [section]`. All 652 examples of CommonMark 0.31.2 pass. `markdown_spec --rtf file.md [dark|light] [width] [language]` writes the rich text for a file, to look at.
 - **Fuzz targets** in [../../tests/fuzz_targets.h](../../tests/fuzz_targets.h), run by `robustness_tests` and [../../tests/run_fuzz.py](../../tests/run_fuzz.py): `structured` (`ParseJson`, `ParseYaml`, `ParseDelimited` with `,` and tab, `ParseColumns`, `Detect`) and `markdown` (which includes `ParseMarkdown`, `md::Parse` with and without GitHub's extensions, `ToHtml` and `FromMarkdown`) and `highlight` (`Highlight` in 17 languages, checking each span is in order and inside the text, and `FromCode`).
 - **Live tests:** [../../tests/live_inspector_text_test.py](../../tests/live_inspector_text_test.py) types a Markdown file and a JSON file in Command Prompt and checks the text view in the dark and light themes: Markdown opens in it laid out, with no `**`, fences or table lines left, code blocks, lists and a task; the filter's count, and scrolling to a match at the end of a long document; Tree and back; JSON in the tree, then as text. [../../tests/live_inspector_text_more_test.py](../../tests/live_inspector_text_more_test.py) checks the mouse over a link (its address in the status line), a click on a `file:` link (a banner, nothing opened), each item of the right-click menu on the clipboard (and the menu from the keyboard), a long README and every plugin README together (490 KB, laid out in under a second), the filter over them, the window made smaller and back, and the high contrast theme. Web links aren't clicked, so no browser opens. [../../tests/live_inspector_more_test.py](../../tests/live_inspector_more_test.py) checks the other formats, the sources, large outputs and copying rows; [../../tests/live_inspector_panel_test.py](../../tests/live_inspector_panel_test.py) lists, the wheel, `Tab` and unloading with the panel open; [../../tests/live_inspector_fence_test.py](../../tests/live_inspector_fence_test.py) text inside one code block; and [../../tests/live_inspector_pretty_test.py](../../tests/live_inspector_pretty_test.py) *Pretty-print*. Before it, the inspector was tested by hand in the running program, with real keys, mouse and clipboard, as `progress.MD` (kept locally, not in the repository) records: JSON with the prompt around it (tree and `.items` table), the filter, `Esc` and `Ctrl+Shift+I` again, YAML, CSV with a quoted comma, a PowerShell `Format-Table`, the message when nothing reads, Markdown release notes (with its table), `Ctrl+C` on a value and a branch, *Copy path (jq)*, *Copy as JSON*, sorting both ways, and `Ctrl+A`, `Ctrl+C` on rows.
 
@@ -283,6 +283,5 @@ Plugin helpers come from [../PluginKit.h](../../plugins/PluginKit.h) (`plugin::H
 - [AI Assistant](assistant.md): explains output in words
 - [Containers](containers.md): whose lists read well as tables
 - [Shell integration](../using.md#shell-integration-and-folding-output): needed to read just the last command's output
-- [Output Inspector](../tools.md#output-inspector): an overview
 - [Plugins](../plugins.md): all of them, and turning them on and off
 - [Plugin API](../plugin-api.md): how a plugin like this one is written

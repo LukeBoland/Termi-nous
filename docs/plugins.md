@@ -32,7 +32,7 @@ Each plugin's *help* says how to use each function, which values its settings ta
 
 ## Turning plugins on and off
 
-**Settings > Plugins** lists all 21 plugins with their icons. Untick one to unload it at once, and tick it to load it again; Termi-nous remembers which are off. Each loaded plugin also appears as its own vertical tab on the left side of the Settings dialog. Unloading a plugin takes away its tab, menus, commands and windows. Sessions it runs itself, such as serial, telnet, VNC and Remote Desktop, are closed after asking; sessions it only started, such as Git Bash or SSH in a terminal, keep running. Unloading the SSH plugin stops its tunnels. The TFTP server won't unload while a transfer is under way.
+**Settings > Plugins** lists all 21 plugins with their icons. Untick one to unload it at once, and tick it to load it again; Termi-nous remembers which are off. Each loaded plugin also appears as its own vertical tab on the left side of the Settings dialog. Unloading a plugin takes away its tab, menus, commands and windows. Sessions it runs itself, such as serial, telnet, VNC and Remote Desktop, are closed after asking; sessions it only started, such as Git Bash or SSH in a terminal, keep running.
 
 ## Writing a plugin
 

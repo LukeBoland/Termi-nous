@@ -16,7 +16,6 @@
 - [Coming from Windows Terminal](#coming-from-windows-terminal)
 - [Accessibility (screen readers)](#accessibility-screen-readers)
 - [Updates](#updates)
-- [Limitations](#limitations)
 
 ## Installing, code signing and SmartScreen
 
@@ -199,9 +198,3 @@ Termi-nous exposes a Windows UI Automation provider (`IRawElementProviderSimple`
 Only a copy that the installer put there can update itself. A portable copy, or one you built, is offered the release's page instead.
 
 With `checkForUpdates` on (the default; *Check for updates once a day* on the General page of Settings), Termi-nous also asks by itself when the last check was a day or more ago: it looks at that a few seconds after it starts, and every hour while it is open. When it last did is kept in `settings.json` as `lastUpdateCheck` (in UTC), and shown on the General page; a check that fails isn't recorded, so it is tried again an hour later, or at the next start. A newer version is told of once until Termi-nous is started again, in a banner, *Termi-nous 0.1.5 is available. Click here to update.*, which stays for five minutes, and in a Windows notification (when `notifications` is on) saying the same. Clicking either shows what changed, with *Download and install*. Nothing is downloaded until you ask, and nothing is sent to GitHub but the request itself.
-
-## Limitations
-
-- **Telnet isn't encrypted.** Anyone on the network path can read it, including passwords.
-- **Serial sessions** haven't been tested with real hardware.
-- **SSH passwords** are asked for by the OpenSSH client, not by Termi-nous, unless the host names a saved one.

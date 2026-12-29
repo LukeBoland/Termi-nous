@@ -25,6 +25,8 @@ It is `ftp.dll`, in the `plugins` folder, and shows as **FTP** in **Settings > P
 5. If the server's certificate isn't one Windows trusts, Termi-nous asks whether to trust it. See [Certificates](#certificates).
 6. Once connected, the window lists the site's start folder, or the folder the login starts in when the site has none.
 
+Opening a computer's FTP port in the [Network Map](netmap.md) opens this window too, chooses its site and connects.
+
 ### Browsing
 
 - **Open a folder:** double-click it, or select it and press `Enter`. A link is opened the same way, as the folder it leads to.
@@ -76,7 +78,7 @@ Termi-nous keeps the password in memory while connected, and only then. If the s
 
 ### Production sites and time zones
 
-A site can be marked as a production system. While it is the site chosen, a red banner across the top of the window reads *⚠ PRODUCTION SYSTEM — &lt;name&gt; (&lt;host&gt;)*, the window's title starts with *[PRODUCTION]*, and the site list shows it with *[PROD]* in front. A site with a *Timezone* shows the current time there in the window's title, and in the banner of a production site. See [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones).
+A site can be marked as a production system. While it is the site chosen, a red banner across the top of the window reads *⚠ PRODUCTION SYSTEM — &lt;name&gt; (&lt;host&gt;)*, the window's title starts with *[PRODUCTION]*, and the site list shows it with *[PROD]* in front. A site with a *Timezone* shows the current time there in the window's title, and in the banner of a production site. See [Remote hosts and files](../remote.md) for how these marks work everywhere.
 
 ## Windows and dialogs
 
@@ -103,6 +105,7 @@ A window of its own, titled *FTP*, with its own taskbar button. It can be resize
 | *Rename* | Renames the one selected item. |
 | *Delete* | Deletes the selected items, after asking. |
 | *Cancel* | Shows only while something is under way, and stops a transfer. |
+| *Help* | Opens the plugin's help at what to do when something goes wrong. |
 | Status line | What is happening, how it ended, or why it failed. |
 
 `Esc`, or closing the window, closes it and disconnects. The plugin keeps running, and the window opens again from the command palette.
@@ -142,6 +145,7 @@ Changing a site's host or port forgets the certificate trusted for it.
 - **Certificate not trusted:** *FTP: Certificate Not Trusted*. See [Certificates](#certificates).
 - **Replacing:** *FTP: Download* and *FTP: Upload*.
 - **Deleting:** *FTP: Delete*.
+- **Errors:** the boxes that say what is wrong have a *Help* button (`F1` too), which opens the plugin's help at the section about it.
 - **Choosing files and folders:** Windows' own open box (*Upload*) and folder box (*Download to*).
 
 ## Commands and shortcuts
@@ -152,7 +156,7 @@ Changing a site's host or port forgets the certificate trusted for it.
 | *FTP sites...* | The SSH tab's menu | | |
 | *Open FTP Sites Window...* | **Settings > FTP** | | |
 
-You can give `ftp.open` a shortcut in `keybindings` in `settings.json`. **Settings > Shortcuts** doesn't list it.
+You can give `ftp.open` a shortcut in `keybindings` in `settings.json`. You can also do it under **Settings > Shortcuts**.
 
 Keys in the FTP window:
 
@@ -173,7 +177,7 @@ The buttons' underlined letters work with `Alt` as well.
 
 ### settings.json
 
-Sites are kept as a list under `ftpSites` in `%APPDATA%\Termi-nous\settings.json`. Passwords are never kept there.
+Sites are kept in `%APPDATA%\Termi-nous\settings.json`, in the [host lookup list](#the-host-lookup-list), `hostLookup`. You can also write them by hand as a list under `ftpSites`, as here. Passwords are never kept there.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -212,9 +216,34 @@ Termi-nous always writes `name`, `host` and `security`, and the rest only when t
 ]
 ```
 
-After editing the file by hand, use *Reload settings.json* in the command palette. The FTP window reads the sites again unless something is under way.
+After editing the file by hand, use *Reload settings.json* in the command palette. The FTP window reads the sites again unless something is under way; then it reads them once that has ended.
 
-FTP sites can be shared with others in a [connection book](../remote.md#shared-connection-books); `passwordFrom` and `certificate` go with them, but no password does.
+FTP sites can be shared with others in a [connection book](../remote.md); `passwordFrom` and `certificate` go with them, but no password does.
+
+### The host lookup list
+
+Each computer is saved once, in `hostLookup`, with its FTP sites and what the other plugins have for it. The FTP part is under `ftp`: one site, or a list of them, with the fields above except the address.
+
+```json
+"hostLookup": [
+    {
+        "name": "Firmware",
+        "host": "files.example.com",
+        "timezone": "Europe/London",
+        "plugins": {
+            "ftp": { "user": "builds", "security": "tls", "folder": "/pub/firmware", "passwordFrom": "vault:ftp-builds" }
+        }
+    }
+]
+```
+
+- **Shared:** the address, *Production* mark and timezone are the computer's, so changing them here changes them for every plugin that has it. A site can have a `name`, `production` or `timezone` of its own under `ftp`.
+- **Yours alone:** the port, user name, security, folder, certificate and saved password belong to the FTP site.
+- **Removing** a site here leaves the computer in the other plugins that use it.
+- ***All Hosts...*** in the command palette shows every computer in one window, and can hide one from this plugin. Its site is kept, but isn't listed here.
+- **Sites under `ftpSites`,** from version 0.1.23 or earlier or written by hand, are still read. They are moved to `hostLookup` when Termi-nous starts (after a copy of the settings is kept next to `settings.json`), or the next time hosts are saved. One without an address can't be moved and stays there.
+
+The whole format is in the [Network Scanner's help](../../plugins/scanner/HELP.MD#the-host-lookup-list).
 
 ### The FTP page in Settings
 
@@ -232,7 +261,7 @@ FTP sites can be shared with others in a [connection book](../remote.md#shared-c
 
 ## Files and programs
 
-- **Reads and writes** `ftpSites` in `%APPDATA%\Termi-nous\settings.json`.
+- **Reads and writes** its sites in `hostLookup` (and `ftpSites`) in `%APPDATA%\Termi-nous\settings.json`.
 - **Writes** downloaded files into the folder you choose, each first as `<name>.part`, and makes the folders being downloaded.
 - **Reads** the files and folders you upload.
 - **Reads** saved passwords through Termi-nous: the Secret Vault, Windows Credential Manager, or a password manager through the Password Managers plugin. The password manager may ask for its master password first.
@@ -288,6 +317,8 @@ Messages show in the window's status line unless said otherwise.
 | *TLS isn't available*, *TLS couldn't start: ...*, *The TLS handshake failed: ...*, *The server closed the connection during the TLS handshake* | Windows and the server couldn't agree on TLS, often because the server offers only old protocols or weak ciphers. |
 | *The server refused the user name or password (...)* | Check the user name and password. |
 | *The password from &lt;entry&gt; was refused.* | The saved password is wrong. Type the right one in the box that follows, and update the saved entry. |
+| *The FTP window is busy. Wait for it, or cancel what it is doing, then try again.* | Shown when a port is opened in FTP from the Network Map while something is under way. |
+| *The FTP window doesn't have that site.* | The site asked for from the Network Map isn't in the list, such as one that was removed or can't be read. |
 | A reason the saved password couldn't be read | The *Password from* entry is missing, or the password manager is locked or not set up. The box then asks for the password. |
 | *The server said: &lt;code&gt; &lt;text&gt;* | The server refused what was asked, such as a folder that isn't there, or no permission. Its own words follow. |
 | *The server won't open a data connection: ...* | The server refused both `EPSV` and `PASV`. Only passive mode is supported. |
@@ -319,7 +350,7 @@ Messages show in the window's status line unless said otherwise.
   - other servers: IIS (its `LIST` format, no `MLSD`), vsftpd and FileZilla Server, which may require the TLS session to be reused on the data connection, and a server behind NAT giving a private address in `PASV`;
   - the *...* chooser beside *Password from* in the site box (the box itself, choosing a saved entry, is tested live);
   - a password manager's entry as a site's saved password.
-- The live test doesn't cover dropping files onto the window, the window's *Cancel* button, the production banner or the *Timezone* (the client's cancelling is tested on its own).
+- The live tests don't cover uploading by dropping files onto the window (only a drop that fails), the window's *Cancel* button, the production banner or the *Timezone* (the client's cancelling is tested on its own).
 
 ## For developers
 
@@ -332,13 +363,17 @@ Messages show in the window's status line unless said otherwise.
 | [FtpCore.h](../../plugins/ftp/FtpCore.h), [FtpCore.cpp](../../plugins/ftp/FtpCore.cpp) | What doesn't need Windows: the reply reader, `PASV`/`EPSV`/`PWD`/`FEAT` replies, `MLSD` and `LIST` lines (Unix `ls -l` and IIS), `SafeArgument`, `Join` and `Parent`, the `Site` structure and its JSON, and fingerprints. Built as the `tn_ftp` library in CMake for the tests. |
 | [ftp.vcxproj](../../plugins/ftp/ftp.vcxproj) | The Visual Studio project. CMake builds it as `plugin_ftp`. |
 
-It uses the plugin API through [../PluginKit.h](../../plugins/PluginKit.h): `ReadSavedPassword` and `ChooseSavedPassword` (plugin API 7) for saved passwords, and `GetSettingsTab`/`RunSettingsAction` (plugin API 9) for its Settings page.
+It uses the plugin API through [../PluginKit.h](../../plugins/PluginKit.h): `ReadSavedPassword` and `ChooseSavedPassword` (plugin API 7) for saved passwords, `GetSettingsTab`/`RunSettingsAction` (plugin API 9) for its Settings page, and `GetHosts`/`SaveHosts` (plugin API 13) for its sites.
+
+Other plugins can ask it to open a site: [`InvokePluginAction`](../plugin-api.md#other-plugins-and-passwords) with the action `connect` and the site's name as the payload. It shows the window, chooses the site and connects. It is refused, with why, while the window is busy or if there is no such site. The Network Map uses it.
 
 ### Tests
 
 - **Unit tests:** `TestFtpParsing` in [../../tests/core_tests.cpp](../../tests/core_tests.cpp): replies of one line and several, `PASV` and `EPSV`, `PWD`, `FEAT`, `MLSD` and `LIST` listings (Unix with and without a group, a year or a time, links; IIS), times, names that can be sent, paths, sites as saved (defaults, bad sites left out, `passwordFrom` kept or dropped), and fingerprints.
 - **Against a real server:** [../../tests/ftp_client_test.cpp](../../tests/ftp_client_test.cpp) (the `ftp_client_test` executable), run by [../../tests/ftp_client_test.py](../../tests/ftp_client_test.py) against pyftpdlib ([../../tests/ftp_test_server.py](../../tests/ftp_test_server.py)), once with TLS required and once plain: an untrusted certificate, then trusted by its fingerprint, and another refused; a server that refuses TLS and hangs up; a wrong password; listing; large files up and down byte for byte; folders; renaming and deleting; cancelling a download and an upload part of the way; stopping from another thread and connecting again; anonymous. It needs `pyftpdlib`, `pyopenssl` and `cryptography` in `out\pydeps`.
 - **Live, in the running program:** [../../tests/live_ftp_test.py](../../tests/live_ftp_test.py): a site from the settings, *Connect* asking for the password, the certificate trusted, browsing, *New Folder*, *Rename*, *Delete*, *Download* (and asking before replacing) and *Upload* through Windows' boxes, and *Disconnect*. [../../tests/live_saved_passwords_test.py](../../tests/live_saved_passwords_test.py) connects with a site's `cred:` entry, and with a wrong one that is refused and then asked for. [../../tests/live_ftp_unread_site_test.py](../../tests/live_ftp_unread_site_test.py) checks that a site the window can't read stays in `settings.json`, and [../../tests/live_editors_test.py](../../tests/live_editors_test.py) the site editor's *Password from*.
+- **Live, when things go wrong:** `python tests\live_errors_test.py ftp` ([../../tests/live_errors_test.py](../../tests/live_errors_test.py)) tries a server and a folder that aren't there, a folder that can't be made, a file dropped on a folder that has gone and a download of a file that has gone, and looks for each in the error log. `python tests\live_lifetimes_test.py ftp` ([../../tests/live_lifetimes_test.py](../../tests/live_lifetimes_test.py)) takes the connected site out of `settings.json` and then reads its folder again; run it on the AddressSanitizer build, by setting `TN_LIVE_EXE` to that `Termi-nous.exe`. Both need pyftpdlib (see [../../tests/ftp_test_server.py](../../tests/ftp_test_server.py)).
+- **Live, with other plugins:** [../../tests/live_scanner_test.py](../../tests/live_scanner_test.py) checks that a computer in the host lookup list is offered next to FTP's own site, and [../../tests/live_netmap_test.py](../../tests/live_netmap_test.py) opens a port in the FTP window. [../../tests/live_help_test.py](../../tests/live_help_test.py) presses the window's *Help* button.
 - **Fuzzing:** the `ftp-replies` and `ftp-listing` targets in [../../tests/fuzz_targets.h](../../tests/fuzz_targets.h), run by `robustness_tests` and by libFuzzer ([../../tests/fuzz_main.cpp](../../tests/fuzz_main.cpp)).
 - **Plugin contract:** [../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp) loads `ftp.dll` against a stand-in host, calls every function with null pointers and tiny buffers, and checks that loading and unloading leaves nothing behind.
 
@@ -348,8 +383,7 @@ It uses the plugin API through [../PluginKit.h](../../plugins/PluginKit.h): `Rea
 - [TFTP Server](tftp.md): serving files to network devices
 - [Network Scanner](scanner.md): finds computers on the network and adds them here
 - [Password Managers](vault.md): signs in with a password from your password manager
-- [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones): what the *Production* mark and a timezone do
-- [The host lookup list](../remote.md#the-host-lookup-list): computers that several plugins share
-- [Shared connection books](../remote.md#shared-connection-books): sharing saved hosts with a team
+- [Network Map](netmap.md): opens a computer's FTP port here
+- [Remote hosts and files](../remote.md): what the *Production* mark and a timezone do, all your hosts in one window, and sharing them with a team
 - [Plugins](../plugins.md): all of them, and turning them on and off
 - [Plugin API](../plugin-api.md): how a plugin like this one is written

@@ -4,7 +4,7 @@ The Remote Desktop plugin adds an *RDP* tab to Termi-nous. Each Remote Desktop s
 
 New to it? Its [help](../../plugins/rdp/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
 
-It is the file `rdp.dll` in the `plugins` folder next to `Termi-nous.exe`. It keeps saved hosts under `"rdpHosts"` in `settings.json`, edited in the *Remote Desktop Hosts* window, and adds a *Remote Desktop* page to the Settings dialog.
+It is the file `rdp.dll` in the `plugins` folder next to `Termi-nous.exe`. It keeps saved hosts in `settings.json` (see [Where the hosts are kept](#where-the-hosts-are-kept)), edited in the *Remote Desktop Hosts* window, and adds a *Remote Desktop* page to the Settings dialog.
 
 ## Requirements
 
@@ -102,7 +102,7 @@ Opened by *Remote Desktop Hosts...* in the command palette, *Add a host...* in t
 | *Computer* | The host name or IP address, IPv6 in brackets, without spaces. Just the computer: the port goes in *Port* |
 | *Port* | 1 to 65535, numbers only. The box shows 3389 for a new host |
 | *User name* | Filled in for you when signing in, such as `EXAMPLE\builder` or `me@example.com`. At most 256 characters, with no quotes or control characters. Empty: Windows or the computer asks |
-| *Password from* | A saved password to sign in with: `vault:<name>` (Secret Vault), `cred:<name>` (a generic Windows Credential Manager entry, as `cmdkey /generic` saves them), or a password manager's entry: `op:<id>` (1Password), `bw:<id>` (Bitwarden), `dashlane:<id>`, `keeper:<uid>` or `keepass:<database>\|<entry path>`. The drop-down lists the Secret Vault and Credential Manager entries there are. Empty: Remote Desktop asks |
+| *Password from* | A saved password to sign in with: `vault:<name>` (Secret Vault), `cred:<name>` (a generic Windows Credential Manager entry, as `cmdkey /generic` saves them), or a password manager's entry: `op:<id>` (1Password), `bw:<id>` (Bitwarden), `dashlane:<id>`, `keeper:<uid>` or `keepass:<database>\|<entry path>`, the database being one added to the Password Managers plugin. The drop-down lists the Secret Vault and Credential Manager entries there are. Empty: Remote Desktop asks |
 | *...* | Opens *Choose a Saved Password*: the Secret Vault's and Credential Manager's entries at once, and *Look in password managers* adds the Password Managers plugin's (asking to unlock a locked KeePass database or Bitwarden first) |
 | *Administrative session (/admin)* | Connects to the server's administrative session, as `mstsc /admin` does |
 | *Sign in through Windows first (NLA)* | Ticked by default. *Untick for computers that show their own sign-in screen, such as Linux with xrdp.* |
@@ -131,13 +131,13 @@ Windows' password box (with sign-in through Windows first) and the certificate w
 | *Remote Desktop on this PC...* | RDP tab's menu | None | Opens Windows' Remote Desktop settings |
 | *Pop Out or Put Back the Window in This Pane* | Command palette (Termi-nous's own) | None | Makes the session a window of its own, or puts it back |
 
-You can give *Remote Desktop Hosts...* a shortcut in `keybindings` in `settings.json`, as `rdp.hosts`. **Settings > Shortcuts** doesn't list it.
+You can give *Remote Desktop Hosts...* a shortcut in **Settings > Shortcuts**, or in `keybindings` in `settings.json`, as `rdp.hosts`.
 
 ## Settings
 
 ### `rdpHosts` in settings.json
 
-An array of saved hosts, written by the *Remote Desktop Hosts* window. Each host is an object:
+An array of saved hosts. Termi-nous keeps them in the host lookup list (see [Where the hosts are kept](#where-the-hosts-are-kept)), with the same fields. Each host is an object:
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -151,7 +151,7 @@ An array of saved hosts, written by the *Remote Desktop Hosts* window. Each host
 | `production` | boolean | `false` | Show the production warning on the session |
 | `timezone` | string | none | IANA name, Windows timezone name, or UTC offset, for the clock on the pane |
 
-Fields left at their defaults aren't written. A host that fails these checks, or has the same name as one before it, is skipped when the settings are read, and a banner says so (for the first one), such as `Remote Desktop host Lab was skipped: The user name has characters that can't be used.` Editing `settings.json` by hand takes effect when it is saved.
+Fields left at their defaults aren't written. A host that fails these checks, or has the same name as one before it, is skipped when the settings are read, and a banner says so (for the first one), such as `Remote Desktop host Lab was skipped: The user name has characters that can't be used.` After editing `settings.json` by hand, use *Reload settings.json* in the command palette.
 
 ```jsonc
 "rdpHosts": [
@@ -164,6 +164,22 @@ Fields left at their defaults aren't written. A host that fails these checks, or
 
 `rdpHosts` can also be shared through a [connection book](../remote.md#shared-connection-books). `passwordFrom` is only a name, so it is shared too; the password itself never is.
 
+### Where the hosts are kept
+
+Each computer is kept once in `settings.json`, in the [host lookup list](../../plugins/scanner/HELP.MD#the-host-lookup-list) (`hostLookup`), which all plugins with hosts share. What this plugin has for a computer is under `"rdp"` in the computer's `plugins`, with the fields above except `host`:
+
+```json
+"hostLookup": [
+  { "name": "Lab", "host": "10.0.0.20", "timezone": "Europe/London",
+    "plugins": { "rdp": { "port": 3390, "admin": true, "passwordFrom": "vault:lab-admin" } } }
+]
+```
+
+- The address, *Production* mark and timezone are the computer's, so changing them here changes them for every plugin that has it. An entry has a `name`, `production` or `timezone` of its own only where it differs. A computer with two hosts here has a list of entries under `"rdp"`.
+- Removing a host here leaves the computer in the other plugins.
+- *All Hosts...* in the command palette shows every computer, and can hide one from this plugin (`"hiddenFrom": ["rdp"]`). What the plugin has for it is kept.
+- Up to version 0.1.23 the hosts were kept in a list of their own, `rdpHosts`. That list is still read, so you can write it by hand: Termi-nous moves it to `hostLookup` when it next starts, or when hosts are next saved. When it moves hosts at the start, it first keeps a copy of the settings next to `settings.json`, as `settings.before-one-host-list-` with the date and time.
+
 ### The Remote Desktop page in Settings
 
 Each loaded plugin has its own page on the left of the Settings dialog. The *Remote Desktop* page shows:
@@ -171,7 +187,7 @@ Each loaded plugin has its own page on the left of the Settings dialog. The *Rem
 - *Saved Windows Remote Desktop (RDP) hosts with NLA, saved credentials, Production warnings, and per-host timezones.*
 - **Saved RDP hosts:** how many there are.
 - **Host: \<name\>**, one row per host: `user@address` (or just the address when there is no user name), then `(admin)`, `[PROD]` and `(<timezone>)` where they apply.
-- *Hosts are stored under "rdpHosts" in settings.json.*
+- *Hosts are stored under "rdpHosts" in settings.json.* (They are now in `hostLookup`: see [Where the hosts are kept](#where-the-hosts-are-kept).)
 - **Manage RDP Hosts...** opens the *Remote Desktop Hosts* window.
 - **Add RDP Host...** opens the *Remote Desktop Hosts* window and starts adding a host.
 
@@ -179,7 +195,7 @@ Each loaded plugin has its own page on the left of the Settings dialog. The *Rem
 
 | What | Where | Read or written |
 |---|---|---|
-| Saved hosts | `"rdpHosts"` in `settings.json` | Read at start and when settings change; written by the *Remote Desktop Hosts* window |
+| Saved hosts | `"hostLookup"` in `settings.json`, and `"rdpHosts"` if it is there | Read at start and when settings change; written by the *Remote Desktop Hosts* window |
 | Remote Desktop Connection's recent computers | The registry: `HKEY_CURRENT_USER\Software\Microsoft\Terminal Server Client\Default`, values `MRU0` to `MRU9` | Read only, each time the *Remote Desktop Connection* submenu opens. Entries that aren't plain addresses are left out |
 | Passwords Windows saves | Windows Credential Manager, saved by Remote Desktop itself when you let it | Not read or written by the plugin |
 | *Password from* entries | The Secret Vault, Windows Credential Manager, or a password manager through the Password Managers plugin | Read only, as a session starts |
@@ -286,6 +302,9 @@ The *Remote Desktop Connection* box says `Enter a computer's name or IP address,
   - [../../tests/live_editors_test.py](../../tests/live_editors_test.py): the host editor's *Password from*.
   - [../../tests/live_host_clock_test.py](../../tests/live_host_clock_test.py) (`rdp`, `embedded-split rdp`): the timezone clock over a Remote Desktop screen.
   - [../../tests/live_connection_book_test.py](../../tests/live_connection_book_test.py): connection books, which carry `rdpHosts`.
+  - [../../tests/live_popped_out_remote_test.py](../../tests/live_popped_out_remote_test.py) (`rdp`, `signed-in`), against xrdp in Docker: a session popped out and its window closed; the connection ends, the tab stays, the remote session goes on, and the host can be opened again. The comment at its top has the Docker commands.
+  - [../../tests/live_errors_test.py](../../tests/live_errors_test.py) (`helped`): a failed connection written to the error log with its reason.
+  - [../../tests/live_scanner_test.py](../../tests/live_scanner_test.py) (`every_plugin`): a computer of the host lookup list shown in *Remote Desktop Hosts* and removed there, while the other plugins keep it.
   - [../../tests/live_wsl_test.py](../../tests/live_wsl_test.py) opens the RDP menu's *Windows* row.
   - Sessions against xrdp with the real keyboard and mouse (the hosts window, the certificate warning, xrdp's sign-in, typing, popping out and resizing, the clipboard, closing and reconnecting, signing out there, the recent list) are recorded in `progress.MD` (kept locally, not in the repository).
 
@@ -297,7 +316,7 @@ The *Remote Desktop Connection* box says `Enter a computer's name or IP address,
 - [Network Scanner](scanner.md): finds computers on the network and adds them here
 - [Password Managers](vault.md): signs in with a password from your password manager
 - [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones): what the *Production* mark and a timezone do
-- [The host lookup list](../remote.md#the-host-lookup-list): computers that several plugins share
+- [The host lookup list](../../plugins/scanner/HELP.MD#the-host-lookup-list): computers that several plugins share
 - [Shared connection books](../remote.md#shared-connection-books): sharing saved hosts with a team
 - [Plugins](../plugins.md): all of them, and turning them on and off
 - [Plugin API](../plugin-api.md): how a plugin like this one is written

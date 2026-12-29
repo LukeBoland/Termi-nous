@@ -104,9 +104,11 @@ When a found machine matches a saved host (the same provider and target, and the
 
 A saved host isn't listed while its provider is turned off in settings.json.
 
+Saved hosts are kept in the host lookup list, with the hosts of the other plugins (see [Settings](#settings)). *All Hosts...* in the command palette shows them, and can change their name, Production mark and timezone, but it can't add one: only the Cloud & VMs window asks where a host runs.
+
 ### Production and timezones
 
-A host or scope marked Production opens with the red **⚠ PRODUCTION** banner and border, and a **PROD** pill in the menu. A timezone shows that place's time at the top right of the session. See [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones) for how they look.
+A host or scope marked Production opens with the red **⚠ PRODUCTION** banner and border, and a **PROD** pill in the menu. A timezone shows that place's time at the top right of the session. See [Remote hosts and files](../remote.md) for how they look.
 
 A saved host's own timezone wins over a scope's.
 
@@ -127,7 +129,7 @@ Opened by *Cloud Hosts, Profiles & Regions...* (in the tab's menu or the command
 
 - ***Add Scope...***, ***Edit Scope...*** (or a double-click) and ***Remove Scope*** (or `Delete`).
 
-*Save* writes the `cloud` key of settings.json and looks for machines again.
+*Save* writes the hosts to the host lookup list (`hostLookup`) and the rest to the `cloud` key of settings.json, then looks for machines again.
 
 ### Add / Edit Cloud / VM Host
 
@@ -148,7 +150,7 @@ Opened by *Cloud Hosts, Profiles & Regions...* (in the tab's menu or the command
 
 The labels of the profile and region fields change with the provider (*Profile (n/a)* and *Region (n/a)* for Hyper-V). When *OK* finds something wrong it says what, in a box titled *Cloud & VMs*, and keeps the editor open (see [Troubleshooting](#troubleshooting)).
 
-The editor has no fields for an Azure host's resource ID or Bastion name. A host made with *Mark Found...* keeps the resource ID it was found with; a Bastion name can only be set in settings.json (`bastion`). An Azure host without a resource ID always connects with `az ssh vm`.
+An Azure host without a resource ID always connects with `az ssh vm`.
 
 ### Add / Edit Cloud Profile / Region Scope
 
@@ -169,11 +171,11 @@ At least one of the profile and the region is needed.
 | *Look for Hyper-V VMs and Cloud Targets* | `cloud.refresh` | none | Finds the tools again and looks for machines |
 | *Cloud Hosts, Profiles & Regions...* | `cloud.settings` | none | Opens the Cloud & VMs window |
 
-You can give either one a shortcut in `keybindings` in `settings.json`, by its command name. **Settings > Shortcuts** doesn't list them.
+You can give either one a shortcut under **Settings > Shortcuts**, or in `keybindings` in `settings.json` by its command name.
 
 ## Settings
 
-Everything is kept under the `cloud` key of `%APPDATA%\Termi-nous\settings.json`. The Cloud & VMs window edits `scopes` and `hosts`; the other fields are set in the file only. A field that is missing, of the wrong type or not valid keeps its default, and a scope or host that isn't valid is left out, without a message.
+Everything but the saved hosts is kept under the `cloud` key of `%APPDATA%\Termi-nous\settings.json`. The Cloud & VMs window edits `scopes` and the hosts; the other fields are set in the file only. A field that is missing, of the wrong type or not valid keeps its default, and a scope or host that isn't valid is left out, without a message.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -191,7 +193,7 @@ Everything is kept under the `cloud` key of `%APPDATA%\Termi-nous\settings.json`
 | `gcpProject` | string | none | `--project=` for GCP when there are no GCP scopes, and for saved GCP hosts without one |
 | `gcpZone` | string | none | A zone (`us-central1-a`) or region (`us-central1`): with no GCP scopes, only instances in it are listed. Saved hosts and sessions use each instance's own zone |
 | `scopes` | array | none | Scopes (below) |
-| `hosts` | array | none | Saved hosts (below) |
+| `hosts` | array | none | Saved hosts (below), where versions up to 0.1.23 kept them. Still read, and moved to `hostLookup` when Termi-nous starts or hosts are next saved |
 
 Names are trimmed of spaces. Profile, region, subscription, project and zone values may hold only letters, digits, `-`, `_` and `.` (and `:` for GCP), must start with a letter or digit, and are at most 64 characters (90 for Azure). User names are the same, may also start with `_`, and are at most 64 characters.
 
@@ -205,7 +207,7 @@ Each entry of `scopes`:
 | `production` | boolean | `false` | Mark everything found through it as Production |
 | `timezone` | string | none | Timezone for everything found through it |
 
-Each entry of `hosts`:
+Each saved host, in `hostLookup` under `plugins` and then `cloud` (or an entry of `hosts`):
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -234,16 +236,18 @@ Each entry of `hosts`:
         { "provider": "aws", "profile": "prod-admin", "region": "eu-west-2", "production": true, "timezone": "Europe/London" },
         { "provider": "aws", "profile": "dev", "region": "us-east-1" },
         { "provider": "gcp", "profile": "my-prod-project", "region": "us-central1", "production": true }
-    ],
-    "hosts": [
-        { "name": "payments-api", "provider": "aws", "target": "i-0123456789abcdef0", "profile": "prod-admin",
-          "region": "eu-west-2", "production": true },
-        { "name": "jump", "provider": "azure", "target": "jump-vm", "resourceGroup": "rg-ops", "user": "ops",
-          "timezone": "Australia/Sydney" },
-        { "provider": "hyperv", "target": "SQL-TEST" }
     ]
-}
+},
+"hostLookup": [
+    { "name": "payments-api", "production": true,
+      "plugins": { "cloud": { "provider": "aws", "target": "i-0123456789abcdef0", "profile": "prod-admin", "region": "eu-west-2" } } },
+    { "name": "jump", "timezone": "Australia/Sydney",
+      "plugins": { "cloud": { "provider": "azure", "target": "jump-vm", "resourceGroup": "rg-ops", "user": "ops" } } },
+    { "name": "SQL-TEST", "plugins": { "cloud": { "provider": "hyperv", "target": "SQL-TEST" } } }
+]
 ```
+
+A host's `name`, `production` and `timezone` belong to its record in `hostLookup`; an entry under `cloud` can have its own, which then goes before the record's.
 
 Use *Reload settings.json* in the command palette after editing the file by hand; the plugin then finds the tools and looks again.
 
@@ -267,7 +271,7 @@ Its buttons:
 
 ## Files and programs
 
-- **Reads and writes** only the `cloud` key of `settings.json`, through Termi-nous.
+- **Reads and writes** only the `cloud` key of `settings.json` and its own hosts in `hostLookup`, through Termi-nous.
 - **Runs, to look for machines:** `powershell.exe` (Hyper-V), `aws`, `az` and `gcloud`, each without a window, reading what they print (not their error output), and stopped after 15 seconds. They run in a job that ends them when the plugin unloads.
 - **Runs, for sessions:** the commands in [What a session runs](#what-a-session-runs), in a terminal session like any other profile's.
 - **Opens** `virtmgmt.msc` for *Hyper-V Manager...*.
@@ -363,7 +367,7 @@ The host and scope editors refuse a value with one of these:
 - [Containers](containers.md): shells in containers on this PC
 - [SSH](ssh.md): machines you reach by address
 - [Remote Desktop](rdp.md): the desktops of virtual machines
-- [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones): what the *Production* mark and a timezone do
-- [The host lookup list](../remote.md#the-host-lookup-list): computers that several plugins share
+- [Remote hosts and files](../remote.md): what the *Production* mark and a timezone do, and all your hosts in one window
+- [The host lookup list](scanner.md#the-host-lookup-list): the computers that the plugins share, and how they are saved
 - [Plugins](../plugins.md): all of them, and turning them on and off
 - [Plugin API](../plugin-api.md): how a plugin like this one is written

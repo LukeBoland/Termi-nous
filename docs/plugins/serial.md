@@ -129,7 +129,7 @@ The send commands open Windows' file picker, titled *Files to send* (several can
 
 ## Commands and shortcuts
 
-None of the commands has a default shortcut. Give them one in `keybindings` in `settings.json`, by their action names, which start with `serial.`. **Settings > Shortcuts** doesn't list them.
+None of the commands has a default shortcut. Give them one in `keybindings` in `settings.json`, by their action names, which start with `serial.`. You can also do it under **Settings > Shortcuts**.
 
 | Command palette | Action name | What it does |
 |---|---|---|
@@ -182,7 +182,7 @@ A configuration that breaks these rules, or has the same name as one before it, 
 
 **From earlier versions:** profiles in `profiles` with `"type": "serial"` and a `serial` object holding these fields are read too, named as the profile is, less any *Serial: * at the front (hidden ones are skipped; one without a `port` uses `COM1`). The next save from the *Serial Ports* window moves them into `serialPorts` and takes them out of `profiles`.
 
-Configurations can also come from shared connection books, which merge their `serialPorts` into yours.
+Configurations can also come from [shared connection books](../remote.md), which merge their `serialPorts` into yours. They aren't part of the host lookup list or *All Hosts...*, as they have no address.
 
 Serial configurations have no production warning and no remote timezone.
 
@@ -234,6 +234,7 @@ The *Serial* page, among the plugin pages on the left of the Settings dialog, sa
 - **ZMODEM commands are refused:** a sender that asks the receiver to run a command (ZCOMMAND) is cancelled with *The other side asked to run a command, which isn't allowed.*
 - **Automatic ZMODEM receiving** means that whatever is on the other end of the line can start writing files into your Downloads folder (with safe names, never replacing anything). Set `"autoZmodem": false` if you don't want that.
 - **Typing is held back** during a transfer, so keys don't corrupt it.
+- **Local echo shows passwords too.** With it on, a password you type, or that a password manager types for you, is shown in the session like any other typing.
 - The transfer code and the configuration reader are fuzz-tested (see [For developers](#for-developers)).
 
 ## Unloading
@@ -327,7 +328,6 @@ Live: [../../tests/live_connection_book_test.py](../../tests/live_connection_boo
 
 - [Telnet](telnet.md): the same file transfers, over a network
 - [TFTP Server](tftp.md): loading firmware over the network
-- [File transfers over serial and telnet](../remote.md#file-transfers-over-serial-and-telnet): an overview
-- [Shared connection books](../remote.md#shared-connection-books): sharing saved hosts with a team
+- [Remote hosts and files](../remote.md): sharing saved configurations with a team in a connection book
 - [Plugins](../plugins.md): all of them, and turning them on and off
 - [Plugin API](../plugin-api.md): how a plugin like this one is written

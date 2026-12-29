@@ -14,8 +14,8 @@ It can also turn a description into one command and type it at the prompt for yo
 - **For a local model:** a server running with at least one model loaded. No key is needed unless the server asks for one.
   - **Ollama:** listens on `http://127.0.0.1:11434`. `ollama pull llama3.2` (or another name) fetches a model.
   - **LM Studio:** turn on its server under *Developer*; it listens on `http://127.0.0.1:1234`.
-  - **Foundry Local:** run `python tools\foundry_local_server.py` from the Termi-nous source (Python 3.11 or later, and `pip install foundry-local-sdk`). It listens on `http://127.0.0.1:5272`. Give it a model's alias (default `qwen2.5-0.5b`), `--gpu` for a GPU or NPU variant, `--list` to see the catalog, or `--url` to listen elsewhere.
-  - **llama.cpp:** a model's server started from the [AI Agents](../../plugins/agents) tab, or `llama-server` yourself; it listens on `http://127.0.0.1:8080` by default.
+  - **Foundry Local** (Microsoft's runtime for ONNX Runtime models): run `python tools\foundry_local_server.py` from the Termi-nous source (Python 3.11 or later, and `pip install foundry-local-sdk`). It listens on `http://127.0.0.1:5272`. Give it a model's alias (default `qwen2.5-0.5b`), `--gpu` for a GPU or NPU variant, `--list` to see the catalog, or `--url` to listen elsewhere. See [The Foundry Local server script](#the-foundry-local-server-script).
+  - **llama.cpp:** a model's server started from the [AI Agents](agents.md#local-models) tab, or `llama-server` yourself; it listens on `http://127.0.0.1:8080` by default.
 - **Network access** to `api.anthropic.com` or `generativelanguage.googleapis.com` over HTTPS for Claude and Gemini. Windows' proxy settings are used for these.
 - **Running commands** works best in a shell that marks its prompts (shell integration); without it, the assistant goes by the screen instead (see [Commands the assistant runs](#commands-the-assistant-runs)).
 
@@ -49,7 +49,7 @@ Tick **Include the session's output (secrets masked)** to send part of the activ
 2. **The last command and its output**, from the line where it was typed, where the shell marks its commands (shell integration).
 3. **The screen.**
 
-Secrets in it are masked first (see [Security](#security)). Then only its end is kept: at most 24,000 characters for Claude and Gemini, and 8,000 for a local model. The status line says what was sent and how much, such as *Sent the last command and its output (1834 characters, 2 secrets masked). Waiting for the answer...*. Without the box ticked, only what you type is sent.
+Secrets in it are masked first (see [Security](#security)). Then only its end is kept: at most 24,000 characters for Claude and Gemini, and 8,000 for a local model, as Ollama's default context is small and cuts what doesn't fit from the front. The status line says what was sent and how much, such as *Sent the last command and its output (1834 characters, 2 secrets masked). Waiting for the answer...*. Without the box ticked, only what you type is sent.
 
 ### Explaining the last command's output
 
@@ -189,7 +189,7 @@ The *AI Assistant* window that asks before the assistant runs a command is descr
 
 ## Commands and shortcuts
 
-Commands appear in the command palette. Their ids, for `keybindings` in `settings.json`, are the plugin's id and the command's: `assistant.open` and so on. **Settings > Shortcuts** doesn't list them.
+Commands appear in the command palette. Their ids, for `keybindings` in `settings.json`, are the plugin's id and the command's: `assistant.open` and so on. You can also do it under **Settings > Shortcuts**.
 
 | Command (palette) | Id | Default shortcut | What it does |
 |---|---|---|---|
@@ -282,12 +282,13 @@ Commands refused by the checks before you are asked aren't logged. The log never
 - Each request holds the conversation so far (your questions as typed, the answers, and the commands the assistant ran with their masked output), instructions naming the active session (its profile name and folder masked, and its kind), and, when you include it, the session's output (masked).
 - Model lists are fetched from `/v1/models` (Claude, local) or `/v1beta/models` (Gemini).
 
-**Secrets masked:** everything taken from a session is masked before it is sent: the selection, the screen, the last command's output, the output of commands the assistant runs, and the session's folder and profile name. What looks like a secret becomes `[REDACTED]`: private key blocks; API keys and tokens of known forms (Anthropic, OpenAI, GitHub, GitLab, AWS, Google, Slack, Stripe, JSON web tokens); `Authorization` headers and bearer tokens; passwords in URLs (`https://user:[REDACTED]@host`); options such as `--password` and `--token`; and the values of settings named like password, secret, token or key (`DB_PASSWORD=...`, `"api_key": "..."`, `Password=...;` in connection strings). Text is masked before it is cut to length, so a secret's start can't be cut off and the rest sent. This is the same masking as *Save This Session as Text...*. It goes by the look of things: a password with nothing around it to say so can't be told from other text. What you type into the question box is sent as typed. Leave *Include the session's output* unticked for output you wouldn't share.
+**Secrets masked:** everything taken from a session is masked before it is sent: the selection, the screen, the last command's output, the output of commands the assistant runs, and the session's folder and profile name (a folder's name can hold a token, and a remote shell can report its folder as a URL with a password in it). What looks like a secret becomes `[REDACTED]`: private key blocks; API keys and tokens of known forms (Anthropic, OpenAI, GitHub, GitLab, AWS, Google, Slack, Stripe, JSON web tokens); `Authorization` headers and bearer tokens; passwords in URLs (`https://user:[REDACTED]@host`); options such as `--password` and `--token`; and the values of settings named like password, secret, token or key (`DB_PASSWORD=...`, `"api_key": "..."`, `Password=...;` in connection strings). Text is masked before it is cut to length, so a secret's start can't be cut off and the rest sent. This is the same masking as *Save This Session as Text...*. It goes by the look of things: a password with nothing around it to say so can't be told from other text. What you type into the question box is sent as typed. Leave *Include the session's output* unticked for output you wouldn't share.
 
 **API keys:**
 
 - A key you enter is saved in Windows Credential Manager, for your user on this computer, and never in `settings.json`. The dialog's key box is cleared once the key is saved, or when you cancel.
 - Keys are sent only to their provider: `x-api-key` for Anthropic, `x-goog-api-key` for Google, and, only when one is saved, `Authorization: Bearer` for a local server.
+- *Credentials and Secret Vault...* in the command palette lists the saved keys too, as kept in *Termi-nous* (see [Secret Vault](../passwords-and-logs.md#secret-vault)). They can't be chosen there as a host's password.
 - Copies of a key in memory are wiped once a request has used it.
 
 **Local servers:** a local model's server is always reached directly, never through a proxy, as a proxy would see the conversation and any key in the clear; and redirects aren't followed, as they could take the key elsewhere. Any server on `127.x.x.x`, `localhost` or `::1` is also reached directly. Plain `http://` is allowed for local servers; Claude and Gemini always use HTTPS.
@@ -397,6 +398,25 @@ To send more session output to Ollama than its default context holds, raise it w
 
 Host API functions it uses: `Setting` / `SetSetting`, `Theme`, `SetSidePanel`, `AddDialog` / `RemoveDialog`, `GetActiveSession`, `GetSessionText` and `GetSessionTextOf` (`TN_TEXT_SELECTION`, `TN_TEXT_LAST_COMMAND`, `TN_TEXT_SCREEN`), `GetSessionState` (alive, shell integration, prompt count, last exit code, at an empty prompt), `TypeIntoActiveSession`, `TypeIntoSession`, and banners. It provides `Commands`, `RunCommand`, `ShowSettings`, `SettingsChanged`, `GetSettingsTab` and `RunSettingsAction`.
 
+### The Foundry Local server script
+
+[../../tools/foundry_local_server.py](../../tools/foundry_local_server.py) serves one Foundry Local model through an OpenAI-compatible API, where the assistant looks for it. It needs Python 3.11 or later and `pip install foundry-local-sdk`.
+
+```bat
+python tools\foundry_local_server.py
+python tools\foundry_local_server.py phi-4-mini --gpu
+python tools\foundry_local_server.py --list
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| a model's alias | `qwen2.5-0.5b` | The model to serve. |
+| `--gpu` | off | The GPU or NPU variant, if the model has one, instead of the CPU one. The execution providers this PC can use (such as CUDA or QNN) are downloaded first. |
+| `--list` | | Lists the catalog's models and stops. |
+| `--url` | `http://127.0.0.1:5272` | Where to listen. With another address, enter it as the *Server* in *AI Assistant Settings*. |
+
+The model is downloaded the first time, loaded, and served until `Ctrl+C`. While it runs, the script keeps its address and the loaded model's id in `%APPDATA%\Termi-nous\foundry-local.json`, so that the assistant picks the loaded model rather than the first in Foundry Local's catalog. It removes the file when it stops.
+
 ### Tests
 
 **Unit tests** in [../../tests/core_tests.cpp](../../tests/core_tests.cpp):
@@ -429,6 +449,5 @@ What has been tested, and how, is recorded in `progress.MD` (kept locally, not i
 - [AI Agents](agents.md): coding agents in tabs of their own, and local models
 - [Output Inspector](inspector.md): reads JSON and tables without AI
 - [Shell integration](../using.md#shell-integration-and-folding-output): how the assistant knows a command has finished
-- [AI Assistant](../tools.md#ai-assistant): an overview
 - [Plugins](../plugins.md): all of them, and turning them on and off
 - [Plugin API](../plugin-api.md): how a plugin like this one is written

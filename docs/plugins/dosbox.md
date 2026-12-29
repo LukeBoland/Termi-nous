@@ -103,7 +103,7 @@ When you start a DOSBox (not a saved game), a list asks which folder becomes `C:
 | *Add a DOSBox Game...* | none | Opens [Add a DOSBox Game](#add-a-dosbox-game). |
 | *Pop Out or Put Back the Window in This Pane* (Termi-nous's own) | none | Makes DOSBox's window a window of its own, or puts it back in its pane. |
 
-The plugin's command can be given a shortcut in `keybindings` in `settings.json`, as `dosbox.addGame`. **Settings > Shortcuts** doesn't list it.
+The plugin's command can be given a shortcut in `keybindings` in `settings.json`, as `dosbox.addGame`. You can also do it under **Settings > Shortcuts**.
 
 Inside the pane:
 
@@ -247,6 +247,5 @@ It uses [../FolderKit.h](../../plugins/FolderKit.h) for the session's folder as 
 ## See also
 
 - [Serial](serial.md): real serial ports, for old hardware
-- [DOSBox](../tools.md#dosbox): an overview
 - [Plugins](../plugins.md): all of them, and turning them on and off
 - [Plugin API](../plugin-api.md): how a plugin like this one is written

@@ -1,39 +1,11 @@
 # Passwords and logs
 
-- [Password managers](#password-managers)
-- [Passwords for tunnels and files](#passwords-for-tunnels-and-files)
+Typing passwords from 1Password, Bitwarden, KeePass and others is in [Password Managers](plugins/vault.md), and how SSH tunnels and the files sidebar ask for theirs in [SSH](plugins/ssh.md#passwords-for-tunnels-the-files-sidebar-and-pr-uploads).
+
 - [Secret Vault](#secret-vault)
 - [Session recording and audit logging](#session-recording-and-audit-logging)
 - [Help on errors](#help-on-errors)
 - [Error log](#error-log)
-
-## Password managers
-
-*An overview. The full reference: [Password Managers](plugins/vault.md).*
-
-Press `Ctrl+Shift+U` at a password prompt, find the entry, and choose *Type password* (or *Password and Enter*, or *Type user name*). It is typed into the session you are in, as keystrokes. The entries come from:
-
-- **Windows Credential Manager:** its generic credentials, as other programs and `cmdkey` save them. Always there.
-- **1Password,** through its CLI, `op`, with *Integrate with 1Password CLI* turned on in the app, so that the app unlocks it, with Windows Hello for example.
-- **Bitwarden,** through its CLI, `bw`, logged in once with `bw login`. When the vault is locked, *Unlock...* asks for the master password and passes it to `bw unlock` in its environment. Termi-nous keeps the key it gets in memory only, until it exits or you choose *Lock the Password Managers Again*.
-- **KeePass databases,** through `keepassxc-cli`, which comes with KeePassXC. Add each database with *Add a KeePass Database to the Password Managers...* in the command palette, which lists it under `passwordManagers` in `settings.json` as `"keepassDatabases": ["C:\\Users\\me\\Passwords.kdbx"]`; for one with a key file or a YubiKey, write an object instead: `{"database": "...", "keyFile": "...", "yubikey": "2"}`, where `yubikey` is the challenge-response slot (`1` or `2`, or `2:12345678` to choose a key by its serial number), and add `"noPassword": true` for a database with no master password. With a YubiKey, Termi-nous says when to touch it, if it is set to need a touch: once to list the entries and once for each password typed. A database is locked until *Unlock...* is given its master password (or, with no password, until *Unlock...* is chosen), which goes to `keepassxc-cli` on its standard input, never on a command line. Termi-nous keeps it in memory only, until it exits or you choose *Lock the Password Managers Again*. The recycle bin's entries are left out.
-- **Dashlane,** through its CLI, `dcli`, logged in once in a terminal (`dcli sync`), with the master password kept by it as it offers to.
-- **Keeper,** through Keeper Commander's CLI (`keeper`), with persistent login turned on (`keeper shell`, then `this-device persistent_login on`). Set `"passwordManagers": { "keeperConfig": "C:\\path\\to\\config.json" }` if your Keeper config file isn't in the default location. Supports v2 records and v3 typed records: login, general, server, database, SSH key and PAM records, and records with no type.
-
-A saved SSH, RDP, VNC or RCON host or FTP site can also sign in with a password manager's entry (*Password from*, `keepass:...`, `bw:...` and so on; see [Remote Desktop](remote.md#remote-desktop)); for SSH, its tunnels' and files sidebar's password box offers to fill from it. You can also save new credentials directly into Windows Credential Manager (`cred:`), the built-in Secret Vault (`vault:`), or configured external password managers (1Password, Bitwarden, KeePassXC, Keeper) with **Add...** in [the window for credentials](#secret-vault).
-
-Choosing an entry is the approval for that one use. The password is typed into that session alone: not into other panes (it refuses while typing goes to all of them), not into the command history, not onto the clipboard, and never shown or saved. Buffers that held it are wiped. A program that shows what you type, such as a serial session with local echo, shows it as it would show your typing.
-
-## Passwords for tunnels and files
-
-Tunnels and the files sidebar run `ssh` without a terminal to type in. When `ssh` needs to ask something, it runs Termi-nous again as its *askpass* program, which shows a small box titled after what is asking, such as *Termi-nous: Tunnel Database* or *Termi-nous: Files on Web*:
-
-- **A password or a key's passphrase:** type it and press Enter. It goes straight to `ssh` and isn't kept or written anywhere.
-- **A saved password:** for a password (not a passphrase), *Fill from vault:...* uses the one the host names under *Password from* (in *Add Host* / *Edit Host*: a Secret Vault entry, `vault:<name>`, a generic Windows Credential Manager entry, `cred:<name>`, as `cmdkey /generic` saves them, or a password manager's entry, chosen with *...*). A password manager's entry is read by the Termi-nous that started ssh, which the box asks: it answers only a box given that entry, with a token made for it, and may ask there for a master password first. *Choose saved...* opens [the window for credentials](#secret-vault) to pick one. Nothing is filled until you choose, and `settings.json` holds only the name (`"passwordFrom"`).
-- **A new host key:** the box shows its fingerprint and asks whether to trust it. *Yes* adds it to `~/.ssh/known_hosts`, as `ssh` would in a terminal.
-- **Cancel** refuses the login, and the tunnel stops rather than asking again.
-
-Each new connection asks again: a tunnel that reconnects, or the sidebar for another host. A key loaded into the SSH agent avoids being asked at all.
 
 ## Secret Vault
 

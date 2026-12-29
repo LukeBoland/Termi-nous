@@ -24,7 +24,7 @@ Everything installed elsewhere, or a portable copy, still answers searches while
 3. Type part of a name. What you type goes to Everything as it is, so all of Everything's search syntax works: several words, `"quoted phrases"`, `*` and `?`, `ext:`, `folder:`, `file:`, `path:`, `size:`, `!` to leave out, and the rest.
 4. The results list up to 200 files and folders (folders end in `\`), with the folder each is in. The status line says, for example, *12 matches (Everything).*, *Nothing matches (Everything).*, or *The first 200 matches (Everything). Type more to narrow them down.*
 
-What you can do with a result is part of *Find Files* itself, not this plugin: put its path into the terminal (*Insert path*, quoted and translated as the session's shell needs), `cd` to its folder, *New session there*, *Open*, *Show in folder*, *Copy path*, and, in an SSH session, *Upload to SFTP*. See *File search* in the main [readme](../../readme.MD).
+What you can do with a result is part of *Find Files* itself, not this plugin: put its path into the terminal (*Insert path*, quoted and translated as the session's shell needs), `cd` to its folder, *New session there*, *Open*, *Show in folder*, *Copy path*, and, in an SSH session, *Upload to SFTP*. See *File search* in [Features](../features.md#files-and-transfers).
 
 ### When Everything isn't used
 
@@ -48,7 +48,7 @@ The plugin has no windows or dialogs of its own. It answers the host's *Find Fil
 | *Start Everything* | none | Starts Everything (`Everything.exe -startup`) if it is installed in one of the places above and not running. If it is running already, or isn't found, it says so. |
 | *Find Files...* (Termi-nous's own) | `Ctrl+Shift+J` | Opens *Find Files*, which searches with Everything while this plugin answers. |
 
-The plugin's command can be given a shortcut in `keybindings` in `settings.json`, as `everything.start`. **Settings > Shortcuts** doesn't list it.
+The plugin's command can be given a shortcut under **Settings > Shortcuts**, or in `keybindings` in `settings.json`, as `everything.start`.
 
 ## Settings
 

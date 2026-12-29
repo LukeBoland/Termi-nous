@@ -2,6 +2,8 @@
 
 The AI Agents plugin adds the *AI Agents* tab. It lists the AI coding agents and terminal harnesses installed on your PC, in Windows or inside WSL, and starts each one in a project folder you choose when it opens. It also lists the local models that [Ollama](https://ollama.com/) and [llama.cpp](https://github.com/ggml-org/llama.cpp) have, so you can chat with them in a terminal, offline, and it starts llama.cpp's server for a model, which the AI Assistant finds by itself. You can change the command line of anything it lists, add flags of your own, and add agents it doesn't know.
 
+This plugin starts agents. Letting an agent control Termi-nous itself (open tabs, run commands, change settings) is part of the program, not of this plugin: see [Letting AI agents control Termi-nous](../ai-agents.md).
+
 New to it? Its [help](../../plugins/agents/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
 
 It is the plugin `agents.dll`, listed as *AI Agents* in **Settings > Plugins**. It adds the *AI Agents* tab (purple), rows at the end of that tab's menu, four commands in the command palette, a page of its own in Settings, and the `aiAgents` key in `settings.json`.
@@ -105,6 +107,8 @@ It looks up to six folders down, doesn't follow links to folders, and looks at n
 - ***<model> (llama.cpp)***, a chat: `llama-cli -m "<file>"`, if `llama-cli.exe` was found;
 - ***<model> (llama.cpp server)***: `llama-server -m "<file>" --host 127.0.0.1 --port 8080`, if `llama-server.exe` was found. The AI Assistant tries port 8080 by itself.
 
+llama.cpp sizes the model's context, and how much of the model goes on the GPU, to fit the memory free. To set them yourself, add flags in [Command lines and flags](#command-lines-and-flags), such as `-c 16384`.
+
 With llama.cpp installed and no models found, the menu shows *llama.cpp: no models found*, which says where models are looked for.
 
 Models don't ask for a folder: they open at once.
@@ -151,7 +155,7 @@ Title: *AI Agents: Command Lines*. Before it opens, the plugin looks for what is
 
 - **List** (*Name*, *Command line*): every agent and model found, with the command line it runs now. Agents with broken installs and agents you added whose program is missing aren't listed. The first row is chosen when the window opens. With nothing installed, the window says *No agents or models are installed.* and its boxes are disabled.
 - ***Flags for every one of <kind>, added to each command line:*** (`Alt+F`): the flags for the chosen entry's kind, such as *Claude Code*, *Ollama models*, *llama.cpp chats*, *llama.cpp servers*, or an added agent's name. Changing them updates every row of that kind in the list as you type.
-- ***Command line for <name> (change it to give this one its own):*** (`Alt+C`): the command line the chosen entry runs. The box wraps and scrolls, so you can read a long command line to its end and select any part of it. Change it to give the entry its own command line. If you empty it, or make it the same as the default, the entry has no command line of its own and follows its kind's flags again.
+- ***Command line for <name> (change it to give this one its own):*** (`Alt+C`): the command line the chosen entry runs. The box wraps and scrolls, so you can read a long command line to its end, and select and copy any part of it. Change it to give the entry its own command line. If you empty it, or make it the same as the default, the entry has no command line of its own and follows its kind's flags again.
 - ***Use default*** (`Alt+D`): drops the chosen entry's own command line.
 - A note: changes apply to sessions opened from now on, and a llama.cpp server on another port than 8080 needs its address in the AI Assistant's settings.
 - ***OK*** saves to `settings.json` and updates the tab. `Enter` presses *OK*, even in the command line box (a line break pasted there becomes a space). ***Cancel*** (or `Esc`) leaves everything as it was.
@@ -188,7 +192,7 @@ Title: *AI Agents: Your Agents*.
 
 ## Commands and shortcuts
 
-None of these has a default shortcut. Give one a shortcut in `keybindings` in `settings.json`, by its action id (**Settings > Shortcuts** lists only Termi-nous's own actions).
+None of these has a default shortcut. Give one a shortcut in `keybindings` in `settings.json`, by its action id, or under **Settings > Shortcuts**.
 
 | Command palette | Action id | Tab menu | Settings page button |
 |---|---|---|---|
@@ -368,7 +372,7 @@ Plugin facts: id `agents`, section *AI Agents* (colour `0x7C3AED`). Entries are 
 
 Unit tests in [../../tests/core_tests.cpp](../../tests/core_tests.cpp):
 
-- `TestAgents`: the 16 known agents, the WSL check command and `ParseProbe`, and related cases.
+- `TestAgents`: the 17 known agents, the WSL check command and `ParseProbe`, and related cases.
 - `TestAgentStubsEdges`: `IsValidWindowsPe` at its edges in exact-size buffers, `StubHint`, and `ExtractCmdTargetExes` (`%dp0%`/`%~dp0`, UNC, duplicates, the hosts left out).
 - `TestAgentFiles`: `CheckPeExecutable` and `ValidateAgentCandidate` on real files in a temporary folder.
 - `TestCustomAgents`: tidying, every refusal in `CheckCustomAgent`, ids from names, and command lines with options before flags.
@@ -396,6 +400,6 @@ After changing the code, run `graphify update .` to keep the knowledge graph cur
 - [AI Assistant](assistant.md): a chat beside the terminal, which can use the same local models
 - [Output Inspector](inspector.md): reads the Markdown agents print
 - [Git Bash](gitbash.md): the shell some agents need on Windows
-- [AI agents](../tools.md#ai-agents): an overview
+- [Letting AI agents control Termi-nous](../ai-agents.md): for an agent to work in your tabs, wherever it runs on this PC
 - [Plugins](../plugins.md): all of them, and turning them on and off
 - [Plugin API](../plugin-api.md): how a plugin like this one is written

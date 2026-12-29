@@ -1,6 +1,6 @@
 # RCON
 
-The RCON plugin connects to game servers' remote consoles over Source RCON, the protocol Minecraft (Java Edition), Counter-Strike 2 and other Source games, Factorio, Ark, Palworld and many others use. Each console opens in a Termi-nous terminal pane, with its own client (no other program is needed): type a command, press Enter, and the server's answer appears, with Minecraft's colour codes shown as colours.
+The RCON plugin connects to game servers' remote consoles over Source RCON, the protocol Minecraft (Java Edition), Counter-Strike 2, Team Fortress 2 and other Source games, Factorio, Ark, Palworld and many others use. Each console opens in a Termi-nous terminal pane, with its own client (no other program is needed): type a command, press Enter, and the server's answer appears, with Minecraft's colour codes shown as colours.
 
 New to it? Its [help](../../plugins/rcon/HELP.MD) says how to do each thing, which values to give its settings and which not to, and what it is good for.
 
@@ -84,7 +84,7 @@ The RCON password is never written to `settings.json`. A saved server can name w
 - `cred:<name>`: a generic Windows Credential Manager entry, as `cmdkey /generic` saves them;
 - a password manager's entry, as the *...* button gives it: `op:`, `bw:`, `dashlane:`, `keeper:` or `keepass:` (KeePass needs the database's path, `|`, and the entry's path).
 
-Leave it empty to be asked each time. See [Passwords for tunnels and files](../passwords-and-logs.md#passwords-for-tunnels-and-files) and [Password managers](../passwords-and-logs.md#password-managers).
+Leave it empty to be asked each time. See [Secret Vault](../passwords-and-logs.md#secret-vault) and [Password Managers](vault.md#passwords-for-saved-hosts).
 
 ## Windows and dialogs
 
@@ -139,7 +139,7 @@ Asked for by *RCON Connection* > *Another game server...*.
 |---|---|---|---|
 | *RCON Servers...* | `rcon.servers` | none | Opens the *RCON Game Servers* list |
 
-Give it a shortcut in `keybindings` in `settings.json` (**Settings > Shortcuts** doesn't list it), such as `"keybindings": { "rcon.servers": "ctrl+alt+g" }`.
+Give it a shortcut in **Settings > Shortcuts**, or in `keybindings` in `settings.json`, such as `"keybindings": { "rcon.servers": "ctrl+alt+g" }`.
 
 Inside an RCON pane, see [Typing commands](#typing-commands) for the keys.
 
@@ -147,7 +147,7 @@ Inside an RCON pane, see [Typing commands](#typing-commands) for the keys.
 
 ### `rconServers`
 
-The plugin keeps one top-level key in `%APPDATA%\Termi-nous\settings.json`: `rconServers`, a list of saved servers. Each one is an object:
+A list of saved servers in `%APPDATA%\Termi-nous\settings.json`. Termi-nous keeps them in the host lookup list (see [Where the servers are kept](#where-the-servers-are-kept)), with the same fields. Each one is an object:
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -177,6 +177,24 @@ When the list is read (at start, and when `settings.json` is read again), a serv
 
 Use *Reload settings.json* in the command palette after editing the file by hand.
 
+The servers can also be shared with a team through a connection book, a file that *Export Connection Book to File...* in the command palette writes. `passwordFrom` is only a name, so it is shared too; the password itself never is.
+
+### Where the servers are kept
+
+Each computer is kept once in `settings.json`, in the [host lookup list](../../plugins/scanner/HELP.MD#the-host-lookup-list) (`hostLookup`), which all plugins with hosts share. What this plugin has for a computer is under `"rcon"` in the computer's `plugins`, with the fields above except `host`:
+
+```json
+"hostLookup": [
+  { "name": "Survival SMP", "host": "mc.example.com", "production": true, "timezone": "Australia/Sydney",
+    "plugins": { "rcon": { "port": 25575, "passwordFrom": "vault:mc_rcon" } } }
+]
+```
+
+- The address, *Production* mark and timezone are the computer's, so changing them here changes them for every plugin that has it. An entry has a `name`, `production` or `timezone` of its own only where it differs. A computer with two servers here has a list of entries under `"rcon"`.
+- Removing a server here leaves the computer in the other plugins.
+- *All Hosts...* in the command palette shows every computer, and can hide one from this plugin (`"hiddenFrom": ["rcon"]`). What the plugin has for it is kept.
+- Up to version 0.1.23 the servers were kept in a list of their own, `rconServers`. That list is still read, so you can write it by hand: Termi-nous moves it to `hostLookup` when it next starts, or when hosts are next saved. When it moves hosts at the start, it first keeps a copy of the settings next to `settings.json`, as `settings.before-one-host-list-` with the date and time.
+
 ### The Settings page
 
 **Settings** (`Ctrl+Alt+Space`) has an *RCON* tab on the left while the plugin is loaded. It shows:
@@ -192,7 +210,7 @@ Its buttons are *Manage RCON Servers...*, which opens the *RCON Game Servers* li
 
 | Path | What it is |
 |---|---|
-| `%APPDATA%\Termi-nous\settings.json` | `rconServers`, written by the *RCON Game Servers* list |
+| `%APPDATA%\Termi-nous\settings.json` | The saved servers, in `hostLookup` (and `rconServers` if it is there), written by the *RCON Game Servers* list |
 
 The plugin writes no other file and starts no program. It reads the Secret Vault and Windows Credential Manager (to list entries in *Password from*, and to read the one named when connecting) through Termi-nous, and asks a password manager plugin for its entries the same way.
 
@@ -260,10 +278,10 @@ The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: 
 |---|---|
 | [RconPlugin.cpp](../../plugins/rcon/RconPlugin.cpp) | The plugin table (`TnGetPlugin`): the section, its profiles (`server:<name>` for each saved server and `connect` for *RCON Connection*), the section menu, variants, `OpenSession` (reading the saved password or asking for it), the command, the Settings tab (`GetSettingsTab`, `RunSettingsAction`), saving the settings, and `Unload` |
 | [RconCore.h](../../plugins/rcon/RconCore.h), [RconCore.cpp](../../plugins/rcon/RconCore.cpp) | No Windows code: the packet encoder (`EncodePacket`) and streaming decoder (`PacketDecoder`, 1 MiB per packet), `TranslateGameColors` (`§` codes to ANSI), `DefaultPortForGame`, `ValidateRconServer`, and `LoadRconServers` / `RconServerToJson`. Built into the static library `tn_rcon`, which the tests link |
-| [RconClient.h](../../plugins/rcon/RconClient.h), [RconClient.cpp](../../plugins/rcon/RconClient.cpp) | `RconClient`: one Winsock connection on its own thread. Resolves and connects, sends the auth packet (id 1, type 3) and wipes the password, waits for the auth reply (id -1 means refused; a type 0 packet before it is skipped), then sends each line as an exec packet (type 2) with increasing ids and writes answers to the pane. Also the line editing and history |
+| [RconClient.h](../../plugins/rcon/RconClient.h), [RconClient.cpp](../../plugins/rcon/RconClient.cpp) | `RconClient`: one Winsock connection on its own thread. Resolves and connects, sends the auth packet (id 1, type 3) and wipes the password, waits for the auth reply (type 2 with id 1; id -1 means refused, and any other packet before it is skipped), then sends each line as an exec packet (type 2) with increasing ids and writes answers to the pane. Also the line editing and history |
 | [RconDialog.h](../../plugins/rcon/RconDialog.h), [RconDialog.cpp](../../plugins/rcon/RconDialog.cpp) | The *RCON Game Servers* list, the server editor, the *RCON Connection* box and the *RCON Password* box, built at run time with `TemplateBuilder` |
 
-The plugin is built by CMake as `plugin_rcon` (`rcon.dll`), from `RconPlugin.cpp`, `RconClient.cpp` and `RconDialog.cpp` linked with `tn_rcon` and `ws2_32` (see [../../CMakeLists.txt](../../CMakeLists.txt)). It uses plugin API 7 (`ReadSavedPassword`, `ChooseSavedPassword`), API 8 (production and timezone) and API 9 (the Settings tab).
+The plugin is built by CMake as `plugin_rcon` (`rcon.dll`), from `RconPlugin.cpp`, `RconClient.cpp` and `RconDialog.cpp` linked with `tn_rcon` and `ws2_32` (see [../../CMakeLists.txt](../../CMakeLists.txt)). It is in `Termi-nous.sln` too, as [rcon.vcxproj](../../plugins/rcon/rcon.vcxproj). It uses plugin API 7 (`ReadSavedPassword`, `ChooseSavedPassword`), API 8 (production and timezone) and API 9 (the Settings tab).
 
 A session's `Close` sets `stopping_`, shuts the socket and joins the thread, so no output arrives after it; `Unload` does the same for every session still open.
 
@@ -272,7 +290,10 @@ A session's `Close` sets `stopping_`, shuts the socket and joins the thread, so 
 - **Unit tests:** `TestRcon` in [../../tests/core_tests.cpp](../../tests/core_tests.cpp): packets encoded and decoded one byte at a time and several in a row, lengths too short or over 1 MiB refused, `§` colours, bold and 24-bit hex codes, default ports, validation (bad port, host and timezone), and a server saved and loaded unchanged.
 - **Fuzz target:** `rcon` in [../../tests/fuzz_targets.h](../../tests/fuzz_targets.h): the packet decoder (fed in two pieces), `TranslateGameColors` and `LoadRconServers` on any input. Run by `robustness_tests`, or with libFuzzer through [../../tests/run_fuzz.py](../../tests/run_fuzz.py).
 - **Plugin contract:** [../../tests/plugin_contract_tests.cpp](../../tests/plugin_contract_tests.cpp) loads and unloads every plugin DLL, this one included, against a stand-in host with bad and long inputs.
-- **Live tests:** none.
+- **Live tests** (the running program, see `live_harness.py`):
+  - [../../tests/live_rcon_test.py](../../tests/live_rcon_test.py), against stand-in servers: see the end of [Limitations](#limitations).
+  - [../../tests/live_errors_test.py](../../tests/live_errors_test.py) (`sessions`): a session to a port where nothing listens, written to the error log with the reason.
+  - [../../tests/live_scanner_test.py](../../tests/live_scanner_test.py) (`every_plugin`): a computer of the host lookup list shown in *RCON Game Servers* and removed there, while the other plugins keep it.
 
 ## See also
 
@@ -281,6 +302,6 @@ A session's `Close` sets `stopping_`, shuts the socket and joins the thread, so 
 - [Network Scanner](scanner.md): finds computers on the network and adds them here
 - [Password Managers](vault.md): signs in with a password from your password manager
 - [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones): what the *Production* mark and a timezone do
-- [The host lookup list](../remote.md#the-host-lookup-list): computers that several plugins share
+- [The host lookup list](../../plugins/scanner/HELP.MD#the-host-lookup-list): computers that several plugins share
 - [Plugins](../plugins.md): all of them, and turning them on and off
 - [Plugin API](../plugin-api.md): how a plugin like this one is written

@@ -39,7 +39,7 @@ Choosing a host opens a new session that runs `ssh.exe` in the terminal, so `ssh
 - **A production host** gets Termi-nous's red **⚠ PRODUCTION** banner and border.
 - **A host with a timezone** shows the host's local time at the top right of the session. The session also gets a `TZ` variable, which `ssh` is told to send (`-o SendEnv=TZ`); the server uses it only if its `sshd_config` accepts `TZ` (`AcceptEnv TZ`).
 
-Closing the session ends its `ssh`. Saved hosts can also be opened from the Jump List and PowerToys Run, like other profiles.
+Passwords in the session are asked for by the OpenSSH client, not by Termi-nous, also when the host names a saved one. Closing the session ends its `ssh`. Saved hosts can also be opened from the Jump List and PowerToys Run, like other profiles.
 
 ### Adding and changing hosts
 
@@ -48,6 +48,14 @@ Closing the session ends its `ssh`. Saved hosts can also be opened from the Jump
 3. Press *OK* in the box, then *OK* in the *SSH Hosts and Tunnels* window. The hosts and tunnels are saved to `settings.json` only when that window's *OK* is pressed; *Cancel* there throws away everything changed in it.
 
 To change a host, select it and press *Edit...*, or double-click it. To remove one, select it and press *Remove* or the `Delete` key. Renaming a host moves its tunnels to the new name; removing a host that tunnels go through lists them and asks whether to remove them too.
+
+**Shared with the other plugins.** Each computer is saved once, in the host lookup list that the plugins share. Its address, *Production* mark and timezone are the computer's: change them here and they change for the other plugins that have it. The user, port, key and the rest below are SSH's alone. Removing a host here leaves it in the other plugins that use it.
+
+**In *All Hosts...*** (command palette), which edits that list for all plugins:
+
+- Renaming a computer keeps its tunnels: they go on finding it.
+- A computer that a tunnel goes through can't be removed there, nor hidden from SSH: *An SSH tunnel goes through X. Change or remove the tunnel first, in SSH Hosts and Tunnels.*
+- *Plugins that can see this host* hides a host from the SSH tab and this window, and keeps its settings. Ticked for a computer SSH has nothing for, SSH gets it with port 22.
 
 ### Tunnels
 
@@ -74,8 +82,8 @@ Tunnels keep running whether or not a session of their host is open, and stop wh
 Tunnels, the files sidebar and the PR window run `ssh` with no terminal to type in. When `ssh` needs to ask something, it runs Termi-nous again as its *askpass* program, which shows a small box titled after what is asking: *Termi-nous: Tunnel Database*, *Termi-nous: Files on Web*, *Termi-nous: PR Sync on Web* or *Termi-nous: PR Upload to Web*.
 
 - **A password or a key's passphrase:** type it and press `Enter`. It goes straight to `ssh` and isn't kept or written anywhere.
-- **The host's saved password:** for a prompt that asks for a password (not a passphrase), *Fill from vault:name* (or `cred:` or a password manager's entry, whatever the host's *Password from* names) fills it. A password manager's entry is read by the Termi-nous that started `ssh`, which the box asks (see [Security](#security)); it may ask there for a master password first.
-- ***Choose saved...*** lists the Secret Vault and Windows Credential Manager entries by name; choose one to fill it.
+- **The host's saved password:** nothing is filled until you choose it. For a prompt that asks for a password (not a passphrase), *Fill from vault:name* (or `cred:` or a password manager's entry, whatever the host's *Password from* names) fills it. A password manager's entry is read by the Termi-nous that started `ssh`, which the box asks (see [Security](#security)); it may ask there for a master password first.
+- ***Choose saved...*** opens the window for credentials with the Secret Vault's and Windows Credential Manager's entries; select one and choose *Use* to fill it. Password managers can't be looked in from there: name their entry in the host's *Password from* instead.
 - **A new host key:** the box shows `ssh`'s question with the key's fingerprint, and *Yes* / *No* buttons. *Yes* lets `ssh` add the key to `~/.ssh/known_hosts`, as it would in a terminal.
 - **Cancel** refuses the login. A tunnel then stops rather than asking again.
 
@@ -88,6 +96,8 @@ Press `Ctrl+Shift+L` in an SSH session, or choose *Toggle Remote Files Sidebar (
 **What it follows.** The sidebar shows the host of the session in use. Switch to another SSH session and it shows that host's files; switch to a session that isn't SSH and it hides, coming back when you return to an SSH session. It starts in the login's own folder, then follows the shell: it knows where the shell is from OSC 7, or from the `user@host: ~/folder` title most Linux prompts set. You can browse elsewhere meanwhile; the next `cd` brings it back.
 
 **Its own connection.** The sidebar opens its own SSH connection with the same command as the session (same host, user, port, key, jump hosts and options) and asks for a password through the box above if it needs one. Sessions that run a command of their own, such as `ssh host -t tmux`, can't show their files. A connection that hasn't been looked at for a minute is closed; hiding the sidebar closes those that aren't busy (a transfer carries on).
+
+**Its place.** The [Output Inspector](inspector.md) uses the same place at the right of the window. The one opened last is shown, and closing it brings back the one under it.
 
 **The panel:**
 
@@ -146,7 +156,7 @@ Opened by *SSH Hosts and Tunnels...* in the command palette, *Add a host...* and
 
 - ***SSH hosts:*** each saved host's *Name* and *Address* (`user@host`, `port N` when it isn't 22, and `via` its jump hosts). *Add...*, *Edit...* and *Remove* beside it; double-click edits, `Delete` removes. A line below says *Hosts in ~/.ssh/config are listed under SSH automatically.*
 - ***SSH tunnels (port forwards):*** each tunnel's *Name*, the host it goes *Through*, and the *Forward* it makes. *Add...*, *Edit...* and *Remove*; double-click edits, `Delete` removes (without asking).
-- ***OK*** saves the hosts and tunnels to `settings.json` and applies them at once: changed or removed tunnels are stopped, unchanged ones keep running. ***Cancel*** keeps nothing.
+- ***OK*** saves the hosts and tunnels to `settings.json` and applies them at once: changed or removed tunnels are stopped, unchanged ones keep running. The same goes for any other change to the settings, such as *Reload settings.json* or a restore from a git repository; changed tunnels with *Start when Termi-nous starts* then start again, and open sessions stay open. ***Cancel*** keeps nothing.
 
 Adding a tunnel with no saved hosts says *Tunnels go through a saved SSH host. Add one first.*
 
@@ -162,7 +172,7 @@ Adding a tunnel with no saved hosts says *Tunnels go through a saved SSH host. A
 | *Jump via* | Optional hosts to go through first, as `ssh -J` takes them: `[user@]host[:port]`, several separated by commas, without spaces. IPv6 addresses in brackets. The jump hosts' keys come from `~/.ssh/config`, the SSH agent or the usual key files (`~/.ssh/id_*`), as `-i` is for the destination only. Tunnels, the sidebar and PR uploads go through them too. |
 | *SSH options* | More of `ssh`'s settings, as `-o` takes them: `Key=Value`, separated by spaces (such as `MACs=hmac-sha2-256-etm@openssh.com ServerAliveInterval=30`). A pasted `-o` before one, or `-oKey=Value`, is taken too. Used by the session, its tunnels, its sidebar and PR uploads. See [Security](#security) for those refused. Up to 32. |
 | *Forward my SSH agent (only to hosts you trust)* | `ssh -A`, for the terminal session only (not tunnels). |
-| *Password from* | Optional saved password, offered in the password box of tunnels, the sidebar and PR uploads: `vault:<name>`, `cred:<name>` or a password manager's entry. The list offers your Secret Vault and Credential Manager entries; *...* opens the password chooser (including password managers' entries). Only the name is saved, never the password. The terminal session doesn't use it: `ssh` asks there as usual. |
+| *Password from* | Optional saved password, offered in the password box of tunnels, the sidebar and PR uploads: a Secret Vault entry (`vault:<name>`), a generic Windows Credential Manager entry (`cred:<name>`, as `cmdkey /generic` saves them) or a password manager's entry (`op:<id>`, `bw:<id>`, `dashlane:<id>`, `keeper:<uid>` or `keepass:<database>\|<entry path>`). The list offers your Secret Vault and Credential Manager entries; *...* opens the window for credentials, where *Look in password managers* adds theirs. Only the name is saved, never the password. The terminal session doesn't use it: `ssh` asks there as usual. |
 | *Timezone* | Optional: an IANA name (`America/New_York`, `UTC`), a Windows time zone name, or a UTC offset (`UTC+9`, `UTC-05:30`). The list offers over 200. |
 | *Production system (show warning banner)* | Marks the host as production. |
 
@@ -196,7 +206,7 @@ Messages on *OK*: *Enter a name.*, *The name is too long or has characters that 
 
 ### The password box (askpass)
 
-Shown by Termi-nous run again as `ssh`'s askpass program (described in [Passwords for tunnels, the files sidebar and PR uploads](#passwords-for-tunnels-the-files-sidebar-and-pr-uploads)). It shows `ssh`'s question, a hidden text box, *Fill from ...* (only for a password prompt, when the host names a saved password; for a password manager's entry, only when the plugin's broker is there to ask), *Choose saved...*, *OK* and *Cancel*. For a yes/no question the buttons are *Yes* and *No*. *Choose saved...* with nothing saved says *There are no saved passwords: none in the Secret Vault, and no generic entries in Windows Credential Manager.*
+Shown by Termi-nous run again as `ssh`'s askpass program (described in [Passwords for tunnels, the files sidebar and PR uploads](#passwords-for-tunnels-the-files-sidebar-and-pr-uploads)). It shows `ssh`'s question, a hidden text box, *Fill from ...* (only for a password prompt, when the host names a saved password; for a password manager's entry, only when the plugin's broker is there to ask), *Choose saved...*, *OK* and *Cancel*. For a yes/no question the buttons are *Yes* and *No*.
 
 ### The files sidebar's boxes
 
@@ -247,7 +257,7 @@ Messages: *Select an SSH host first.*, *Choose an existing local repository fold
 
 ## Commands and shortcuts
 
-Command palette entries. Their ids, for `keybindings` in `settings.json`, start with `ssh.`. *Settings > Shortcuts* doesn't list them.
+Command palette entries. Their ids, for `keybindings` in `settings.json`, start with `ssh.`. You can also do it under *Settings > Shortcuts*.
 
 | Command | Id | Default shortcut | What it does |
 |---|---|---|---|
@@ -257,15 +267,42 @@ Command palette entries. Their ids, for `keybindings` in `settings.json`, start 
 | *Toggle Remote Files Sidebar (SFTP)* | `ssh.toggleFileSidebar` | `Ctrl+Shift+L` | Shows or hides the files sidebar. |
 | *SSH: Diff PR with Host & Upload Changed Files...* | `ssh.prSync` | none | Opens the PR window. |
 
+To give a command a shortcut, or take one away:
+
+```jsonc
+"keybindings": {
+  "ssh.hosts": "ctrl+alt+h",
+  "ssh.toggleFileSidebar": "none"
+}
+```
+
+[Writing a shortcut](../keyboard-shortcuts.md#writing-a-shortcut-in-settingsjson) has the names of the keys.
+
 Other plugins can ask this one for the action `upload` (plugin API 5): its payload is local paths, one a line, uploaded to the folder the sidebar shows for the SSH session in use. Find Files' *Upload to SFTP* uses it.
 
 ## Settings
 
-The plugin keeps three keys in `settings.json`. `hosts` and `tunnels` are written by the *SSH Hosts and Tunnels* window; you can also edit them by hand. A host or tunnel that can't be used is skipped, and a banner shows the first reason (*Host X was skipped: ...*, *Tunnel X was skipped: ...*) when the plugin loads or the settings change.
+The plugin's settings in `settings.json` are its hosts (in `hostLookup`), `tunnels` and `sshDirectory`. The hosts and tunnels are written by the *SSH Hosts and Tunnels* window; you can also edit them by hand, then choose *Reload settings.json* in the command palette. A host or tunnel that can't be used is skipped, and a banner shows the first reason (*Host X was skipped: ...*, *Tunnel X was skipped: ...*) when the plugin loads or the settings change.
 
 ### `hosts`
 
-A list of objects:
+Saved hosts are in `hostLookup`, the list of computers that all plugins share. A computer's `name`, `host`, `production` and `timezone` are in its record, and the other fields below are under `ssh` in its `plugins`:
+
+```jsonc
+"hostLookup": [
+  { "name": "Web", "host": "web.example.com", "production": true,
+    "plugins": { "ssh": { "port": 2222, "user": "deploy" } } }
+]
+```
+
+- For two entries on one computer, such as two ports or users, make `ssh` a list: `"ssh": [ {}, { "name": "Web 2", "port": 2222 } ]`. The second needs a `name` of its own.
+- An entry can have its own `production` or `timezone`, which goes before the computer's.
+- `"hiddenFrom": [ "ssh" ]` in the record hides the computer from SSH.
+- Up to version 0.1.23 the hosts were in a list of SSH's own, `"hosts": [ { "name": ..., "host": ..., ... } ]`, with all the fields in each. Such a list is still read, and is moved into `hostLookup` when Termi-nous starts or the hosts are next saved. At the start, the settings are first copied to `settings.before-one-host-list-<date>-<time>.json` beside `settings.json`. An entry without an address stays where it is.
+
+[The whole format](../../plugins/scanner/HELP.MD#the-host-lookup-list) is in the Network Scanner's help.
+
+The fields:
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -276,11 +313,11 @@ A list of objects:
 | `identityFile` | string | none | Private key file (`-i`). |
 | `jumpHost` | string | none | Hosts to go through first (`-J`), comma-separated. |
 | `forwardAgent` | boolean | `false` | Agent forwarding (`-A`) for the session. |
-| `passwordFrom` | string | none | Where the saved password is: `vault:<name>`, `cred:<name>`, or a password manager's entry (`op:`, `bw:`, `dashlane:`, `keeper:`, `keepass:<database>|<entry path>`). |
+| `passwordFrom` | string | none | Where the saved password is: `vault:<name>`, `cred:<name>`, or a password manager's entry (`op:`, `bw:`, `dashlane:`, `keeper:`, `keepass:<database>\|<entry path>`). |
 | `production` | boolean | `false` | Production warning. |
 | `timezone` | string | none | The host's timezone. |
 | `options` | list of strings, or one string | none | Extra `-o` options, `Key=Value` each. A single string is split at spaces. Up to 32. |
-| `protocol` | string | `"ssh"` | `"telnet"` entries, from before Telnet was a plugin, are left for the Telnet plugin and kept when the window saves; anything else but `"ssh"` is skipped. |
+| `protocol` | string | `"ssh"` | Only in an old `hosts` list: `"telnet"` entries, from before Telnet was a plugin, are moved to the Telnet plugin's hosts. Anything else but `"ssh"` is skipped. |
 
 The rules are the same as in the *Add Host* box. A host is also skipped if its `options` aren't a list or a string, if an option isn't a string, or if its name is used twice.
 
@@ -304,11 +341,13 @@ A string: the folder the *SSH Keys & Known Hosts* window works in. Empty or miss
 ### Example
 
 ```jsonc
-"hosts": [
-  { "name": "Web", "host": "web.example.com", "port": 2222, "user": "deploy",
-    "identityFile": "C:\\Users\\me\\.ssh\\id_ed25519", "jumpHost": "me@bastion.example.com",
-    "passwordFrom": "vault:web", "production": true, "timezone": "Europe/London",
-    "options": ["ServerAliveInterval=30", "MACs=hmac-sha2-256-etm@openssh.com"] }
+"hostLookup": [
+  { "name": "Web", "host": "web.example.com", "production": true, "timezone": "Europe/London",
+    "plugins": {
+      "ssh": { "port": 2222, "user": "deploy",
+               "identityFile": "C:\\Users\\me\\.ssh\\id_ed25519", "jumpHost": "me@bastion.example.com",
+               "passwordFrom": "vault:web",
+               "options": ["ServerAliveInterval=30", "MACs=hmac-sha2-256-etm@openssh.com"] } } }
 ],
 "tunnels": [
   { "name": "Database", "host": "Web", "type": "local", "listenPort": 15432, "targetHost": "db", "targetPort": 5432, "autoStart": true },
@@ -318,7 +357,7 @@ A string: the folder the *SSH Keys & Known Hosts* window works in. Empty or miss
 "sshDirectory": "D:\\keys\\.ssh"
 ```
 
-Hosts and tunnels can also come from a shared connection book (*Import Connection Book from File...*, `"connectionBooks"`); they are checked by the same rules when loaded.
+Hosts and tunnels can also come from a shared connection book (*Import Connection Book from File...*, `"connectionBooks"`); they are checked by the same rules when loaded, so an option that would run a program here is refused from a book too.
 
 ### The SSH page in Settings
 
@@ -339,7 +378,7 @@ Buttons: *Manage Hosts & Tunnels...*, *Add Host...*, *Add Tunnel...*, *SSH Keys.
 
 ### Files it reads and writes
 
-- **`settings.json`** (`%APPDATA%\Termi-nous`): `hosts`, `tunnels` and `sshDirectory`, read when the plugin loads and whenever settings change; `hosts` and `tunnels` written by the *SSH Hosts and Tunnels* window.
+- **`settings.json`** (`%APPDATA%\Termi-nous`): the hosts (`hostLookup`, and an old `hosts`), `tunnels` and `sshDirectory`, read when the plugin loads and whenever settings change; the hosts and `tunnels` written by the *SSH Hosts and Tunnels* window.
 - **`%USERPROFILE%\.ssh\config`**: read for its `Host` names when the plugin loads, and again every few seconds. Names with `*`, `?` or `!` (patterns) are left out. The files its `Include` lines name are read too (up to 64 files, 8 deep).
 - **The keys folder** (`%USERPROFILE%\.ssh`, or `"sshDirectory"`): private keys and `.pub` files listed, generated, imported and deleted by the keys window; `known_hosts` read and, to remove an entry, rewritten through `known_hosts.tmp`.
 - **`known_hosts`** is also added to by `ssh` itself when you accept a new host key.
@@ -404,7 +443,7 @@ Ticking it again loads the settings again, and starts the tunnels marked *Start 
 
 ## Troubleshooting
 
-The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../passwords-and-logs.md#error-log)).
+The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: *Open Error Log* in the command palette (see [Error log](../passwords-and-logs.md#error-log)). The *Help* button on an error, in the keys window and in the PR window opens the plugin's [help](../../plugins/ssh/HELP.MD) at the section about it.
 
 | Message | What it means | What to do |
 |---|---|---|
@@ -417,6 +456,7 @@ The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: 
 | *The server couldn't listen on port N: it may be in use, or not allowed.* | A remote tunnel's port on the server is taken or not allowed. | Choose another port, or check the server's `AllowTcpForwarding` / `GatewayPorts`. |
 | *Tunnel X dropped. ... Trying again.* / *Tunnel X couldn't open. ... Trying again.* | The connection ended; it will be retried. | Usually nothing; it reconnects when it can. |
 | *Host X was skipped: ...* / *Tunnel X was skipped: ...* | Something in `settings.json` can't be used. | Fix that entry; the reason is given. |
+| *An SSH tunnel goes through X. ...* | In *All Hosts...*, you removed a host that a tunnel uses, or hid it from SSH. | Change or remove the tunnel first, in *SSH Hosts and Tunnels...*. |
 | *The SSH hosts and tunnels couldn't be saved: ...* | `settings.json` couldn't be written. | Check the file isn't read-only or locked. |
 | *The files sidebar shows the files of an SSH session's host. Switch to one to see them.* | The session in use isn't SSH. | Switch to an SSH session. |
 | *This SSH session runs a command of its own, so its files can't be shown.* | The session's command has something after the host. | Open the host without a command. |
@@ -439,6 +479,7 @@ The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: 
 - **Hosts from `~/.ssh/config`** are listed by name only, and can't carry tunnels or saved passwords. Host patterns (`*`, `?`, `!`) aren't listed, nor names starting with `-` or holding quotes or spaces.
 - **Tunnels** go only through saved hosts, don't use agent forwarding, and ask for a password again each time they reconnect unless the key is in the agent.
 - **The remote timezone's `TZ`** reaches the remote shell only if the server accepts it (`AcceptEnv TZ`); the clock in Termi-nous shows either way.
+- **Images in a session:** Sixel and Kitty graphics don't get through Windows' pseudoconsole, so they don't show in SSH sessions. Images sent with iTerm2's `OSC 1337 File=` do.
 - **The files sidebar** is mouse-only; it follows the shell only with OSC 7 or a `user@host: folder` title; it skips links in folders; it can't show sessions that run a command of their own; folders of more than 200,000 files and folders aren't copied whole.
 - **The PR window:** `gh pr view --json files` gives no status, so a pull request's files all show as *Modified*, and files it deletes are looked for locally and show as *Missing locally*. Files deleted in a PR are never deleted on the host. A comparison must finish within 1 minute and an upload within 5. The window is modal.
 - **Importing a key** keeps its file name, and is refused if a key of that name is already in the folder.
@@ -446,6 +487,7 @@ The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: 
   - FIDO2 keys (`ed25519-sk`, `ecdsa-sk`) generated with a real security key.
   - Agent forwarding with an agent other than Windows' own (1Password's, Pageant's), and a jump host that asks for a password.
   - A real mouse drag from Explorer onto the sidebar (tested by posting the drop), and out of it.
+  - Editing a host that other plugins have too, in the *SSH Hosts and Tunnels* window (unit-tested; listing and removing one are tested live).
   - A locked password manager asking for its master password over the askpass box, and 1Password, Bitwarden, Dashlane and Keeper entries for SSH.
 - **The PR window** has unit tests for its parsing and comparison, but no live test.
 
@@ -484,10 +526,11 @@ In the CMake build, the parts without windows (`SshConfig`, `Tunnels`, `SshCommo
 - `TestSshKeys`: fingerprints, Base64, key parsing, name rules, `ssh-keygen` quoting, `known_hosts`; real `ssh-keygen` generation, import and deletion in temporary folders.
 - `TestPrSshSync`: path normalisation, PR source checks, every file list format, `sha256sum` output, remote paths and the comparison.
 - `TestProductionAndRemoteTimezones`: a host's production flag and timezone, and `-o SendEnv=TZ` only with a timezone.
+- `TestHostLookup` and `TestHostRecords`: hosts moved from the old `hosts` list to `hostLookup`, saved by a plugin's window, and tunnels following a renamed host.
 
 **Fuzz targets** in [../../tests/fuzz_targets.h](../../tests/fuzz_targets.h), run by `robustness_tests`: `json` (SSH hosts, tunnels and options in `settings.json`, and each accepted host's command line), `sftp` (server replies), `ssh-files` (`known_hosts`, public and private keys), `ssh-config` (`~/.ssh/config`) and `pr-sync` (file lists, `sha256sum` output, paths and refs).
 
-**Live tests** in [../../tests](../../tests), run against the running program:
+**Live tests** in [../../tests](../../tests), run against the running program. [How to run them](../development.md#live-tests) is in the development notes. `live_ssh_options_test.py`, `live_jump_test.py` and `live_ssh_sidebar_tunnel_test.py` use a test `sshd` in WSL's Ubuntu ([wsl_test_servers.sh](../../tests/wsl_test_servers.sh)). `live_ssh_password_test.py`, `live_ssh_manager_password_test.py` and `live_ssh_flood_test.py` run a small server with paramiko (in `out\pydeps`), and the first two of these need KeePassXC.
 
 - [live_ssh_options_test.py](../../tests/live_ssh_options_test.py): the *Add Host* box refusing `ProxyCommand` and saving allowed options; a session's `ssh.exe` getting each option; a host with `ProxyCommand` in `settings.json` never started.
 - [live_jump_test.py](../../tests/live_jump_test.py): *Jump via* and agent forwarding on a session, two logins seen by the server.
@@ -495,10 +538,9 @@ In the CMake build, the parts without windows (`SshConfig`, `Tunnels`, `SshCommo
 - [live_ssh_manager_password_test.py](../../tests/live_ssh_manager_password_test.py): an autostart tunnel signing in with a KeePass entry through the broker, and a made-up token getting nothing.
 - [live_askpass_saved_test.py](../../tests/live_askpass_saved_test.py): the askpass box's *Fill from vault:...* and *Choose saved...*, and no *Fill from* for a passphrase.
 - [live_ssh_keys_test.py](../../tests/live_ssh_keys_test.py): the keys window with a temporary `sshDirectory`: generating, copying, removing a `known_hosts` entry and deleting a key.
-- [live_ssh_flood_test.py](../../tests/live_ssh_flood_test.py): SSH sessions closed under a flood of output, with no `ssh.exe` or handles left behind.
+- [live_ssh_flood_test.py](../../tests/live_ssh_flood_test.py): `python tests\live_ssh_flood_test.py [rounds]`. A local server floods every shell, and a duplicated SSH pane is closed while connecting, as the flood begins and after seconds of it. Each pane's `ssh.exe` must end, the server must see it go, and Termi-nous's GDI objects, USER objects, kernel handles and windows must not grow.
 - [live_everything_upload_test.py](../../tests/live_everything_upload_test.py): *Upload to SFTP* from Everything Search through the `upload` action.
-- [live_timezones_test.py](../../tests/live_timezones_test.py) and [live_connection_book_test.py](../../tests/live_connection_book_test.py) also cover the host box's *Timezone* list and SSH hosts from connection books.
-
+- [live_timezones_test.py](../../tests/live_timezones_test.py) and [live_connection_book_test.py](../../tests/live_connection_book_test.py) also cover the host box's *Timezone* list and SSH hosts from connection books. [live_all_hosts_test.py](../../tests/live_all_hosts_test.py) covers an old `hosts` list moved to `hostLookup`, and [live_assistant_keys_ssh_test.py](../../tests/live_assistant_keys_ssh_test.py) the AI Assistant's keys in an SSH session (needs Docker).
 - [live_ssh_sidebar_tunnel_test.py](../../tests/live_ssh_sidebar_tunnel_test.py): a host's own options on its tunnel and in the sidebar, files dropped on the sidebar, the Output Inspector taking its place and giving it back, and Windows' SSH agent forwarded; in the light theme.
 - [live_ssh_config_test.py](../../tests/live_ssh_config_test.py): hosts added to `~/.ssh/config`, and to a file it includes, listed within a few seconds.
 
@@ -513,9 +555,8 @@ What has been tested by hand, and how, is in `progress.MD` (kept locally, not in
 - [VNC](vnc.md): and [Remote Desktop](rdp.md), which can go through a tunnel
 - [Network Scanner](scanner.md): finds computers on the network and adds them here
 - [Password Managers](vault.md): signs in with a password from your password manager
-- [Remote files](../remote.md#remote-files-sftp): and [tunnels](../remote.md#ssh-tunnels), in short
-- [Production warnings and remote timezones](../remote.md#production-warnings-and-remote-timezones): what the *Production* mark and a timezone do
-- [The host lookup list](../remote.md#the-host-lookup-list): computers that several plugins share
-- [Shared connection books](../remote.md#shared-connection-books): sharing saved hosts with a team
+- [Output Inspector](inspector.md): shares the sidebar's place
+- [Everything Search](everything.md): sends found files to the sidebar
+- [The host lookup list](../../plugins/scanner/HELP.MD#the-host-lookup-list): computers that several plugins share
 - [Plugins](../plugins.md): all of them, and turning them on and off
 - [Plugin API](../plugin-api.md): how a plugin like this one is written

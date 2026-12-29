@@ -99,13 +99,12 @@ Copy-Item 'C:\Program Files\Termi-nous\SKILL.md' (New-Item -ItemType Directory -
 | Read this | For |
 |---|---|
 | [Using Termi-nous](docs/using.md) | The panel, sessions, selecting and pasting, workspaces, folding output, the command line, and updates |
-| [Keyboard shortcuts](docs/keyboard-shortcuts.md) | Every shortcut |
+| [Keyboard shortcuts](docs/keyboard-shortcuts.md) | Every shortcut of Termi-nous itself, and how to change them |
 | [Settings](docs/settings.md) | The Settings window, every setting in `settings.json`, colours, pictures and icons |
-| [Remote hosts and files](docs/remote.md) | SSH, tunnels, SFTP, Remote Desktop, VNC, RCON, Web Consoles, FTP, TFTP and serial transfers; production warnings; sharing hosts with a team |
-| [Passwords and logs](docs/passwords-and-logs.md) | Password managers, the Secret Vault, session recording, audit logs, and the error log |
-| [AI, Output Inspector and DOSBox](docs/tools.md) | AI agents, the AI Assistant, reading JSON and tables, and running DOS games |
+| [Remote hosts](docs/remote.md) | What all hosts share: production warnings, the host lookup list, and sharing hosts with a team |
+| [Passwords and logs](docs/passwords-and-logs.md) | The Secret Vault, session recording, audit logs, and the error log |
 | [Letting AI agents control Termi-nous](docs/ai-agents.md) | Turning it on, letting an agent in with a code, what it asks, and stopping it; and the [guide the agents follow](docs/agent-guide.md) |
-| [Plugins](docs/plugins.md) | How plugins load and unload, and each one's help |
+| [Plugins](docs/plugins.md) | Every plugin, each with a page for everything about it, and turning them on and off |
 | [Plugin API](docs/plugin-api.md) | Writing a plugin: a first one to try, the rules, and every function |
 | [Building and development](docs/development.md) | Building, packaging, tests, and what is in each source file |
 

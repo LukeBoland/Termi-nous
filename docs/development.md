@@ -19,7 +19,7 @@ Prebuilt Windows x64 MSI installers are available on the [GitHub Releases](https
 
 ### Visual Studio
 
-Open `Termi-nous.sln`, choose `Release | x64` and build. The program is written to `x64\Release\Termi-nous.exe`, and its plugins to `x64\Release\plugins`. The RCON and Web Consoles plugins and the test programs aren't in the solution; build them with CMake. Releases are built with CMake too, which also turns on the compiler's protections against memory bugs (`/guard:cf`, `/sdl`, `/CETCOMPAT`) and gives the program its version number.
+Open `Termi-nous.sln`, choose `Release | x64` and build. The program is written to `x64\Release\Termi-nous.exe`, and its plugins to `x64\Release\plugins`. The test programs aren't in the solution; build them with CMake. Releases are built with CMake too, which also turns on the compiler's protections against memory bugs (`/guard:cf`, `/sdl`, `/CETCOMPAT`) and gives the program its version number.
 
 ### CMake
 
@@ -49,7 +49,7 @@ Three test programs look for buffer overruns, leaks, use after free and null poi
   - null, empty, unknown, invalid UTF-8 and 70,000-character strings;
   - error buffers of 0 to 7 bytes, with guard bytes after them.
 
-  It checks for crashes, writes past the buffer, a missing NUL, heap leaks, and windows whose procedure is in the unloaded DLL. It also checks for threads left running, and for growth in handles, GDI objects and USER objects. Telnet sessions are opened against a local server that floods them with output. They are closed while connecting and while output is arriving, and some are left open for Unload to close. No callback may arrive after a session is closed. Termi-nous's own side of the API is called the same way, through a probe plugin.
+  It checks for crashes, writes past the buffer, a missing NUL, heap leaks, and windows whose procedure is in the unloaded DLL. It also checks for threads left running, and for growth in handles, GDI objects and USER objects. No callback may arrive after a session is closed. Termi-nous's own side of the API is called the same way, through a probe plugin.
 - `core_tests` has the rest of AI agent access: wrong codes, also from several programs at once; the pipe against programs that send wrong lengths, pieces or nothing, or hang up; `termi-nous-agent.exe` given junk; and the windows that show the code and ask, opened and closed over and over. Handles, GDI objects and USER objects must not grow.
 - `plugin_contract_tests --self-test` shows that each check works. It runs the probe plugin with seven deliberate faults (`TN_PROBE_FAULT`) and expects each one to be reported.
 
@@ -63,9 +63,9 @@ ctest --test-dir out/build/windows-x64-asan --output-on-failure
 
 To fuzz with libFuzzer, configure with the `windows-x64-fuzz` preset and build `fuzz_targets`. `python tests\run_fuzz.py --seconds 300 --jobs 5` then runs every target, or those named after the options, and lists what it found. It starts each corpus from the samples if `robustness_tests` has been built with `windows-x64-debug`. Findings are saved in `out\build\windows-x64-fuzz\findings\<target>`; delete them once fixed, or they are counted again. To run one target yourself, choose it with `TN_FUZZ_TARGET`, for example `set TN_FUZZ_TARGET=terminal` and then `fuzz_targets corpus\terminal -max_total_time=600`.
 
-The program's own windows are checked live by `python tests\live_window_leaks_test.py [rounds] [parts]`. It opens and closes tabs, split panes, the settings dialog, the palette and find overlay, and detached panes and tabs, 15 rounds by default. The program's GDI objects, USER objects, kernel handles and top-level windows must not grow. When handles grow, it names the types and named objects there are more of ([tests/handle_types.py](../tests/handle_types.py)). Handles that NVIDIA's capture module (`nvspcap64.dll`) opens for each Direct3D device and never closes aren't counted. `python tests\live_ssh_flood_test.py [rounds]` does the same for SSH sessions: a local server floods every shell, and a duplicated SSH pane is closed while connecting, as the flood begins and after seconds of it. Each pane's `ssh.exe` must end and the server must see it go.
+The program's own windows are checked live by `python tests\live_window_leaks_test.py [rounds] [parts]`. It opens and closes tabs, split panes, the settings dialog, the palette and find overlay, and detached panes and tabs, 15 rounds by default. The program's GDI objects, USER objects, kernel handles and top-level windows must not grow. When handles grow, it names the types and named objects there are more of ([tests/handle_types.py](../tests/handle_types.py)). Handles that NVIDIA's capture module (`nvspcap64.dll`) opens for each Direct3D device and never closes aren't counted.
 
-`python tests\live_lifetimes_test.py [parts]` does things at the moment something they use goes away: a click where a pane has just closed, a detached window closed while it asks about a paste, a plugin unloaded with a session in a detached window, Termi-nous closed with a plugin's dialog open. Run it on the AddressSanitizer build, by setting `TN_LIVE_EXE` to that `Termi-nous.exe`. The FTP part needs pyftpdlib (see [tests/ftp_test_server.py](../tests/ftp_test_server.py)).
+`python tests\live_lifetimes_test.py [parts]` does things at the moment something they use goes away: a click where a pane has just closed, a detached window closed while it asks about a paste, a plugin unloaded with a session in a detached window, Termi-nous closed with a plugin's dialog open. Run it on the AddressSanitizer build, by setting `TN_LIVE_EXE` to that `Termi-nous.exe`.
 
 For MSVC's static analysis, build everything in a folder of its own, from a Visual Studio developer prompt:
 
@@ -117,30 +117,8 @@ cpack --config out/build/windows-x64-release/CPackConfig.cmake -G WIX -B out/pac
 | `src/Plugins`, `src/PluginHost` | Loading plugins, and what Termi-nous does for them |
 | `include/TermiNousPlugin.h` | The [plugin interface](plugin-api.md) (API v13) |
 | `plugins/PluginKit.h` | C++ helpers for plugins |
-| `plugins/agents` | AI agents: finding them, natively and in WSL, and choosing a folder; Ollama's and llama.cpp's local models |
-| `plugins/cloud` | Cloud & VMs: Hyper-V VMs, AWS SSM, Azure Bastion / Azure CLI, GCP IAP discovery, named scopes and saved cloud hosts |
-| `plugins/containers` | Docker and Podman containers |
-| `plugins/inspector` | The Output Inspector: reading JSON, YAML, CSV, column tables and Markdown (`Structured`), and its panel |
-| `plugins/dosbox` | DOSBox: finding it, games, and its command line |
+| `plugins/<id>` | Each plugin. Its files and tests are listed under *For developers* on [its page](plugins.md#the-plugins) |
 | `plugins/FolderKit` | Folders for plugins: a terminal's folder as a Windows one, and recent folders |
-| `tests/fake_dosbox.cpp` | A stand-in for DOSBox, for testing the plugin where DOSBox isn't installed |
-| `tests/xfer_peer.cpp` | A telnet server on loopback that sends and receives files, for testing transfers without a device |
-| `plugins/everything` | Searching with Everything (its IPC), answering Find Files through `SearchFiles` |
-| `plugins/gitbash` | Git Bash |
-| `plugins/python` | Python: finding every version, in Windows and in WSL |
-| `plugins/webconsoles` | Web Consoles: saved web pages in WebView2 panes, and which untrusted certificates are accepted (local network, or a page's opt-in) |
-| `plugins/scanner` | The Network Scanner: reading ranges and ports, the scan, its window, and adding hosts |
-| `plugins/netmap` | The Network Map: the map and what is reported onto it, SNMP, UniFi and Omada controllers, its window and dialogs |
-| `plugins/rcon` | RCON: Source/Minecraft/Factorio/CS2/Ark game server RCON protocol, sessions, and server manager |
-| `plugins/vault` | Password managers: reading and saving across Credential Manager, 1Password, Bitwarden, KeePassXC, Dashlane and Keeper |
-| `plugins/serial` | Serial ports: finding them, configurations, sessions and their window |
-| `plugins/ssh` | SSH hosts, keys and `known_hosts`, tunnels, SFTP, the files sidebar, and PR diff selective upload (`PrSync`) |
-| `plugins/telnet` | Telnet protocol, sessions and hosts |
-| `plugins/ftp` | The FTP client (TLS through SChannel) and its window |
-| `plugins/tftp` | The TFTP server and its window |
-| `plugins/assistant` | AI Assistant: secrets masked, Claude's, Gemini's and local models' requests and streamed answers, HTTP(S), and the panel |
-| `plugins/vnc` | VNC: the RFB protocol (sign-in, screen updates including ZRLE, keys), zlib decompression, hosts and addresses, and the session's window |
-| `plugins/rdp` | Remote Desktop: hosts and addresses, and the Remote Desktop control hosted in a window of its own, shown in the pane |
 | `plugins/transfer` | XMODEM, YMODEM and ZMODEM, running a transfer over a line, and the commands the Serial and Telnet plugins share |
 | `tools/powertoys-run` | The PowerToys Run plugin (C#, .NET 10): reading `launchers.json`, searching it, and starting Termi-nous with `--profile` or `--workspace`; `install.py` builds and installs it |
 | `src/Help.h`, `src/HelpWindow.cpp`, `HELP.MD` | The Help button on errors, the window it opens, and Termi-nous' own help file (each plugin's is `plugins/<id>/HELP.MD`) |
@@ -149,8 +127,6 @@ cpack --config out/build/windows-x64-release/CPackConfig.cmake -G WIX -B out/pac
 | `src/plugin.rc.in` | The version information of each plugin's DLL |
 | `tests/core_tests.cpp` | Unit tests |
 | `tests/visual_tests.cpp` | What a pane shows, checked without a window |
-| `tests/markdown_spec.cpp` | The Markdown reader against the CommonMark specification's examples (run by hand) |
-| `tests/ftp_client_test.py`, `tests/ftp_client_test.cpp` | The FTP client against a local pyftpdlib server (run by hand) |
 | `tests/live_*.py` | [Live tests](#live-tests), in the running program |
 | `tests/robustness_tests.cpp`, `tests/fuzz_targets.h` | Every input parser given edge cases and seeded mutations, with heap checks (and libFuzzer's entry, `tests/fuzz_main.cpp`) |
 | `tests/plugin_contract_tests.cpp`, `tests/probe_plugin.cpp` | The plugin API on both sides: null pointers, guarded buffers, leaks, sessions closed under load, and a self-test with deliberate faults |
@@ -176,9 +152,8 @@ python tests\live_folding_test.py
 | Errors, logs and help | `audit_recording`, `errors`, `help`, `help_scaling` |
 | Updates | `update`, `update_check_fail`, `update_failures`, `update_install` (these last three change the installed copy or the firewall: read them first) |
 | Passwords | `askpass_saved`, `keepass`, `keeper`, `manager_passwords`, `password_chooser`, `saved_passwords`, `secret_vault`, `vault` |
-| SSH | `jump`, `ssh_config`, `ssh_flood`, `ssh_keys`, `ssh_manager_password`, `ssh_options`, `ssh_password`, `ssh_sidebar_tunnel` |
-| Other plugins | `cloud`, `containers`, `editors`, `everything`, `everything_fallback`, `everything_upload`, `ftp`, `ftp_unread_site`, `gitbash_shortcut_row`, `host_clock`, `netmap`, `plugins_reload`, `podman`, `python`, `rcon`, `rdp_saved_password`, `scanner`, `transfers`, `web_consoles` |
-| AI | `agent_access`, `agents_broken`, `custom_agents`, `foundry`, `local_models`, `ollama`, `omniroute`, and those starting with `assistant_` and `inspector_` |
+| AI Agent Access | `agent_access` |
+| Plugins in general | `editors`, `host_clock`, `plugins_reload`. Each plugin's own tests are on [its page](plugins.md#the-plugins) |
 
 Setting `TN_DEBUG_LOG` to a file name makes Termi-nous write to it what it does with windows shown in panes.
 
