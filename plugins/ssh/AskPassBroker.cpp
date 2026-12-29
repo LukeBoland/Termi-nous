@@ -1,5 +1,6 @@
 #include "AskPassBroker.h"
 
+#include <atomic>
 #include <map>
 #include <mutex>
 
@@ -18,7 +19,7 @@ namespace {
 
 constexpr const wchar_t* kClass = L"TermiNousAskPassBroker";
 
-HWND g_broker = nullptr;
+std::atomic<HWND> g_broker{nullptr};  // read from the SFTP connections' threads too
 std::mutex g_lock;
 std::map<std::string, std::string> g_grants;  // reference -> its token, for as long as the plugin is loaded
 struct Secret {
@@ -58,7 +59,7 @@ bool IsOurProgram(HWND window) {
 void Reply(HWND to, const std::string& answer) {
     COPYDATASTRUCT data{kAskPassReply, static_cast<DWORD>(answer.size()), const_cast<char*>(answer.data())};
     DWORD_PTR result = 0;
-    SendMessageTimeoutW(to, WM_COPYDATA, reinterpret_cast<WPARAM>(g_broker), reinterpret_cast<LPARAM>(&data),
+    SendMessageTimeoutW(to, WM_COPYDATA, reinterpret_cast<WPARAM>(g_broker.load()), reinterpret_cast<LPARAM>(&data),
                         SMTO_ABORTIFHUNG, 5000, &result);
 }
 
@@ -140,7 +141,7 @@ bool GrantSecret(const std::string& secret, std::string& ref, std::wstring& brok
         std::lock_guard<std::mutex> lock(g_lock);
         g_secrets[ref] = {token, secret};
     }
-    broker = std::to_wstring(reinterpret_cast<uintptr_t>(g_broker)) + L":" + Utf8ToWide(token);
+    broker = std::to_wstring(reinterpret_cast<uintptr_t>(g_broker.load())) + L":" + Utf8ToWide(token);
     return true;
 }
 
@@ -161,7 +162,7 @@ std::wstring Grant(const std::string& ref) {
         g_grants.erase(ref);
         return {};
     }
-    return std::to_wstring(reinterpret_cast<uintptr_t>(g_broker)) + L":" + Utf8ToWide(token);
+    return std::to_wstring(reinterpret_cast<uintptr_t>(g_broker.load())) + L":" + Utf8ToWide(token);
 }
 
 }  // namespace tn::askpass

@@ -946,6 +946,12 @@ int RunSettingsAction(const char* actionId, void* owner) {
     return 1;
 }
 
+int CanUnload(char* why, size_t size) {
+    if (g_boxes == 0) return 1;
+    plugin::CopyOut("Close the Network Map's box that is open, then try again.", why, size);
+    return 0;
+}
+
 const TnPlugin kPlugin = {
     TN_PLUGIN_API_VERSION,
     "netmap",
@@ -954,7 +960,7 @@ const TnPlugin kPlugin = {
     "controllers, and opens their ports in the right tabs.",
     "1.0",
     LoadPlugin,
-    nullptr,
+    CanUnload,
     Unload,
     Sections,
     Profiles,

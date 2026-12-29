@@ -32,13 +32,12 @@ std::string LowerAscii(std::string s) {
 }
 
 #ifdef _WIN32
-// Programs save them either as UTF-16 (cmdkey, most Windows programs) or as bytes: UTF-16 when it is an even number of
-// bytes with a zero in every other one.
+// Programs save them either as UTF-16 (cmdkey, most Windows programs) or as bytes. UTF-16 has zeros or other control
+// characters in it, or isn't UTF-8, unless every letter is one such as a Chinese one whose bytes look like two others.
 bool IsUtf16(const BYTE* blob, DWORD size) {
-    bool utf16 = size % 2 == 0;
-    for (DWORD i = 1; utf16 && i < size; i += 2)
-        if (blob[i] != 0) utf16 = false;
-    return utf16;
+    if (size % 2 != 0) return false;
+    if (std::any_of(blob, blob + size, [](BYTE b) { return b < 0x20; })) return true;
+    return size > 0 && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, reinterpret_cast<const char*>(blob), static_cast<int>(size), nullptr, 0) == 0;
 }
 #endif
 

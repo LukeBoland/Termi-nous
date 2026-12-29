@@ -111,22 +111,24 @@ bool Inflater::Block(std::vector<uint8_t>& out, std::string& error) {
     }
     Huffman lengthCodes, distanceCodes;
     if (type == 1) {  // fixed codes
-        static Huffman fixedLengths, fixedDistances;
-        static bool built = false;
-        if (!built) {
+        struct Fixed {
+            Huffman lengths, distances;
+        };
+        static const Fixed fixed = [] {  // once, whichever thread is first
+            Fixed f;
             uint8_t l[288];
             for (int i = 0; i < 144; ++i) l[i] = 8;
             for (int i = 144; i < 256; ++i) l[i] = 9;
             for (int i = 256; i < 280; ++i) l[i] = 7;
             for (int i = 280; i < 288; ++i) l[i] = 8;
-            Build(fixedLengths, l, 288);
+            Build(f.lengths, l, 288);
             uint8_t d[30];
             for (uint8_t& x : d) x = 5;
-            Build(fixedDistances, d, 30);
-            built = true;
-        }
-        lengthCodes = fixedLengths;
-        distanceCodes = fixedDistances;
+            Build(f.distances, d, 30);
+            return f;
+        }();
+        lengthCodes = fixed.lengths;
+        distanceCodes = fixed.distances;
     } else if (type == 2) {  // codes given in the block
         uint32_t hlit = 0, hdist = 0, hclen = 0;
         if (!Bits(5, hlit) || !Bits(5, hdist) || !Bits(4, hclen)) {

@@ -182,10 +182,15 @@ std::string RenderDiff(const std::vector<DiffLine>& diff, const std::string& nam
     const char* kBold = "\x1b[1m";
     const char* kReset = "\x1b[0m";
     const DiffCounts c = CountDiff(diff);
+    // A program can set a title, and this goes to a terminal.
+    const auto plain = [](std::string name) {
+        std::erase_if(name, [](char ch) { return static_cast<unsigned char>(ch) < 0x20 || ch == 0x7F; });
+        return name;
+    };
     std::string out;
     out += std::string(kBold) + heading + kReset + "\r\n";
-    out += std::string(kRed) + "--- " + nameA + " (" + Plural(c.removed + c.same, "line", "lines") + ")" + kReset + "\r\n";
-    out += std::string(kGreen) + "+++ " + nameB + " (" + Plural(c.added + c.same, "line", "lines") + ")" + kReset + "\r\n";
+    out += std::string(kRed) + "--- " + plain(nameA) + " (" + Plural(c.removed + c.same, "line", "lines") + ")" + kReset + "\r\n";
+    out += std::string(kGreen) + "+++ " + plain(nameB) + " (" + Plural(c.added + c.same, "line", "lines") + ")" + kReset + "\r\n";
     if (c.removed == 0 && c.added == 0) {
         out += "\r\nThey are the same.\r\n";
         return out;

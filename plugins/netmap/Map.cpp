@@ -184,7 +184,7 @@ std::string CleanText(const std::string& text, size_t most) {
     bool space = false;
     for (size_t i = 0; i < in.size(); ++i) {
         const wchar_t c = in[i];
-        if ((high(c) && !(i + 1 < in.size() && low(in[i + 1]))) || (low(c) && !(i > 0 && high(in[i - 1])))) continue;  // half a character
+        if (c == 0xFFFD || (high(c) && !(i + 1 < in.size() && low(in[i + 1]))) || (low(c) && !(i > 0 && high(in[i - 1])))) continue;  // not a character, or half of one
         // Marks that turn the direction of the text round could make a name read as another one.
         const bool direction = (c >= 0x200B && c <= 0x200F) || (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F);
         if (c <= L' ' || (c >= 0x7F && c < 0xA0) || direction || c == 0x2028 || c == 0x2029) {

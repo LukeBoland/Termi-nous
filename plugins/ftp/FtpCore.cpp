@@ -332,7 +332,10 @@ std::vector<Entry> ParseListing(const std::string& text, bool mlsd, int64_t now)
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         Entry e;
-        if (mlsd ? ParseMlsdLine(line, e) : ParseListLine(line, now, e)) out.push_back(std::move(e));
+        if (mlsd ? ParseMlsdLine(line, e) : ParseListLine(line, now, e)) {
+            // A name is one of this folder's: with a slash, it could lead out of it (deleting the folder would follow it).
+            if (e.name.find_first_of("/\\") == std::string::npos) out.push_back(std::move(e));
+        }
     }
     std::stable_sort(out.begin(), out.end(), [](const Entry& a, const Entry& b) {
         if (a.folder != b.folder) return a.folder;

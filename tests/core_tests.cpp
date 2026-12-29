@@ -22,6 +22,7 @@
 #include <thread>
 
 #include "ErrorLog.h"
+#include "FileNames.h"
 #include "../src/Config.h"
 #include "../src/MoreSettings.h"
 #ifdef _WIN32
@@ -638,6 +639,11 @@ static void TestRedactedSessionText() {
     CHECK(folder.find("ghp_9876") == std::string::npos && folder.find("C:\\work-") == 0 && folder.find("\\src") != std::string::npos);
     CHECK(RedactSecrets("sftp://me:pa55word@example.com/home").find("pa55word") == std::string::npos);
     CHECK(RedactSecrets("C:\\Users\\me\\Documents") == "C:\\Users\\me\\Documents");
+    for (const char* hidden : {R"(curl -u me:pa55word https://x)", R"(curl -s --user "me:pa55word" https://x)", R"(sshpass -p pa55word ssh h)",
+                               R"({"Authorization": "Basic pa55word"})", R"(Authorization: Digest username="me", response="pa55word")",
+                               R"("password": "a\"pa55word")", "-----BEGIN PGP PRIVATE KEY BLOCK-----\npa55word\n-----END PGP PRIVATE KEY BLOCK-----"})
+        CHECK(RedactSecrets(hidden).find("pa55word") == std::string::npos);
+    CHECK(RedactSecrets("curl https://example.com:8080/x -o y") == "curl https://example.com:8080/x -o y");
 }
 
 // The name a saved session is offered: <tab name>_<section>_<YYYY-MM-DD>_<HH-MM-SS>.txt.
@@ -820,6 +826,10 @@ static void TestJson() {
     })", j, &err);
     CHECK(ok);
     CHECK(j["name"].asString() == "x");
+    Json odd;
+    CHECK(Json::Parse(R"(["\ud800", "\ud83d\ude00", "\udc00x"])", odd, &err) && odd.at(0).asString() == "\xEF\xBF\xBD" &&
+          odd.at(1).asString() == "\xF0\x9F\x98\x80" && odd.at(2).asString() == "\xEF\xBF\xBDx");
+    CHECK(DecodeUtf8("\xC0\xAF").find(U'/') == std::u32string::npos && DecodeUtf8("\xED\xA0\x80").find(char32_t{0xD800}) == std::u32string::npos);
     CHECK(j["n"].asInt() == 3);
     CHECK(j["arr"].size() == 4);
     CHECK(j["arr"].at(3).asString() == "s\xC3\xA9");
@@ -1002,6 +1012,9 @@ static void TestShellIntegration() {
     const LaunchRequest wBack = DecodeLaunchRequest(EncodeLaunchRequest(w));
     CHECK(wBack.workspace == "Morning checks" && wBack.dir.empty() && wBack.profile.empty());
     CHECK(EncodeLaunchRequest(r) == "C:\\Users\\me\\src\nUbuntu" && DecodeLaunchRequest("d\np").workspace.empty());
+    LaunchRequest twoLines = r;
+    twoLines.profile = "Ubuntu\nMorning checks";  // would be read as a workspace
+    CHECK(DecodeLaunchRequest(EncodeLaunchRequest(twoLines)).workspace.empty());
 
     const wchar_t* verb = L"TermiNousCoreTests";
     auto command = [&](const wchar_t* place) {
@@ -3679,7 +3692,7 @@ static void TestHosts() {
     // Jump hosts (-J) and agent forwarding (-A); a tunnel goes through the jump hosts but doesn't forward the agent.
     for (const char* v : {"bastion", "me@bastion:2200", "a@b,c@d:22", "[fe80::1]:22", "CORP+me@j"})
         CHECK(!bad([&](Host& b) { b.jumpHost = v; }));
-    for (const char* v : {"-oProxyCommand=calc", "a b", "a;b", ",a", "a,", "a,,b", "a,-x", "a\"b", "a/b", "a\nb"})
+    for (const char* v : {"me@-oProxyCommand=x", "-oProxyCommand=calc", "a b", "a;b", ",a", "a,", "a,,b", "a,-x", "a\"b", "a/b", "a\nb"})
         CHECK(bad([&](Host& b) { b.jumpHost = v; }));
     Host j = h;
     j.jumpHost = "me@bastion:2200,inner";
@@ -4051,6 +4064,8 @@ static void TestLocalModelNames() {
 
     // Flags of your own, put where they go: after a program's default arguments, inside cmd's or bash's quotes.
     CHECK(CleanFlags("  -c 16384\t--jinja\r\n") == "-c 16384 --jinja" && CleanFlags(" \t\r\n").empty() && CleanFlags("").empty());
+    CHECK(ComposeCommandLine("wsl.exe -d Ubuntu -- bash -lic \"exec claude", "--name \"a b\"", "\"") ==
+          "wsl.exe -d Ubuntu -- bash -lic \"exec claude --name \\\"a b\\\"\"");
     CHECK(ComposeCommandLine("\"C:\\l\\llama-server.exe\" -m \"m.gguf\" --port 8080", "--port 9000 -c 8192", "") ==
           "\"C:\\l\\llama-server.exe\" -m \"m.gguf\" --port 8080 --port 9000 -c 8192");  // the last --port wins
     CHECK(ComposeCommandLine("cmd.exe /d /s /c \"\"C:\\npm\\claude.cmd\"", "--model opus", "\"") ==
@@ -4493,6 +4508,9 @@ static void TestFtpParsing() {
     CHECK(mlsd.size() == 3 && mlsd[2].name == "notes.txt" && mlsd[2].hasSize && mlsd[2].size == 12 &&
           mlsd[2].modified == 1704164645 && mlsd[2].modifiedUtc);
     CHECK(ParseMlsdTime("2024010203040") == -1 && ParseMlsdTime("20241302030405") == -1);
+
+    // A name with a slash would lead out of the folder.
+    CHECK(ParseListing("type=file;size=1; ../../x\r\ntype=dir; a/b\r\ntype=file;size=1; ok\r\n", true, 0).size() == 1);
 
     // LIST, as Unix servers print it (with and without a group, a year or a time) and as IIS does.
     const int64_t now = 1704164645 + 30 * 86400;  // early February 2024
@@ -4964,7 +4982,7 @@ static void TestInspectorText() {
             style);
         CHECK(r.rfind("{\\rtf1", 0) == 0 && r.back() == '}');
         CHECK(r.find("\\b Title") != npos && r.find("{\\b bold}") != npos);
-        CHECK(r.find(R"(HYPERLINK "https://x.y/\\"q\\" ")") != npos);
+        CHECK(r.find(R"(HYPERLINK "https://x.y/%22q%22 ")") != npos);
         CHECK(r.find("\\trowd") != npos && r.find("\\cell") != npos && r.find("\\row") != npos);
         CHECK(r.find("{\\cf") != npos && r.find("\\highlight") != npos);
         auto balanced = [](const std::string& t) {
@@ -5330,6 +5348,7 @@ static void TestFileTransfer() {
     CHECK(xfer::SafeFileName("../../etc/passwd") == "passwd" && xfer::SafeFileName("C:\\x\\con.txt") == "_con.txt");
     CHECK(xfer::SafeFileName("a<b>c?.txt") == "abc.txt" && xfer::SafeFileName("...") == "received.bin" &&
           xfer::SafeFileName("") == "received.bin" && xfer::SafeFileName("LPT1") == "_LPT1");
+    CHECK(IsDeviceName("con") && IsDeviceName("NUL.txt") && IsDeviceName("com1 .log") && !IsDeviceName("console") && !IsDeviceName("com10"));
     CHECK(xfer::HexLines("Hello\r\n", 7) == "48 65 6C 6C 6F 0D 0A " + std::string(27, ' ') + " Hello..\r\n");
     CHECK(xfer::LooksLikeZmodemSend("rz\r**\x18" "B00000000000000\r\x8a\x11") && !xfer::LooksLikeZmodemSend("hello"));
     CHECK(xfer::LooksLikeZmodemReceive("**\x18" "B0100000023be50\r\x8a\x11"));
@@ -9000,6 +9019,7 @@ void TestAgentPermissions() {
     CHECK(KeepsProductionMarks(marked, ParsedJson(R"([{"name":"b","production":true},{"name":"a","production":true,"x":1}])")));
     CHECK(!KeepsProductionMarks(marked, ParsedJson(R"([{"name":"a"},{"name":"b","production":true}])")));  // moved to another
     CHECK(!KeepsProductionMarks(ParsedJson(R"({"x":[{"host":"h","production":true}]})"), ParsedJson(R"({"x":[{"host":"h","production":"true"}]})")));
+    CHECK(!KeepsProductionMarks(ParsedJson(R"({"a":[{"host":"h","production":true}]})"), ParsedJson(R"({"a":[{"host":"h"}],"b":[{"host":"h","production":true}]})")));
 
     const Json shown = WithoutSecrets(ParsedJson(
         R"({"a":{"password":"p1","passwordFrom":"","API_Key":"p2","environment":{"HOME":"p3"},"secretKey":{"x":"p4"}},"b":["ssh -p p5","tnat_)" + std::string(64, 'a') +
@@ -9606,9 +9626,9 @@ static void TestSettingsRepositoryChecks() {
     CHECK(RedactGitOutput("fatal: https://me:hunter2@example.com/a and https://sometoken@example.com/b").find("hunter2") == std::string::npos);
     CHECK(RedactGitOutput("fatal: https://me:hunter2@example.com/a and https://sometoken@example.com/b").find("sometoken") == std::string::npos);
     CHECK(RedactGitOutput("remote: \x1b[31mno\x1b[0m\x07\r\n") == "remote: no");
-    // Characters written in more bytes than they need: seen for what they are.
+    // Characters written in more bytes than they need: not read as what they stand for, which would only show after the search.
     CHECK(RedactGitOutput(std::string(1300, 'x') + "\xC0\x83").find('\x03') == std::string::npos);
-    CHECK(RedactGitOutput("pass\xC1\xB7ord=hunter2hunter2").find("hunter2") == std::string::npos);
+    CHECK(RedactGitOutput("pass\xC1\xB7ord=hunter2hunter2").find("password") == std::string::npos);
     CHECK(RedactGitOutput(std::string(100000, 'x')).size() < 1300);
     CHECK(ExplainGitOutput("fatal: could not read Username for 'https://github.com': terminal prompts disabled").find("signed in") != std::string::npos);
     CHECK(ExplainGitOutput("remote: Repository not found.").find("no repository") != std::string::npos && ExplainGitOutput("fatal: other").empty());

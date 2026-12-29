@@ -1,0 +1,28 @@
+# Runs the tests on the AddressSanitizer build: once a week, and when started by hand. It takes too long for every push.
+name: Memory safety
+
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  asan:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # In one step, as the tests need the developer prompt's PATH to find AddressSanitizer's DLL.
+      - name: Build and test
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake --preset windows-x64-asan || exit /b 1
+          cmake --build out/build/windows-x64-asan || exit /b 1
+          ctest --test-dir out/build/windows-x64-asan --output-on-failure || exit /b 1

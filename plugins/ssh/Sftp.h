@@ -191,6 +191,8 @@ public:
     void Poll();
     // Asks a running transfer to stop.
     void Cancel() { cancel_ = true; }
+    // Ends ssh, and so whatever is being waited for: nothing more can be done with it.
+    void Abort();
     bool cancelled() const { return cancel_; }
     bool busy() const { return busy_; }
     const std::string& home() const { return home_; }  // the folder the login starts in, once connected

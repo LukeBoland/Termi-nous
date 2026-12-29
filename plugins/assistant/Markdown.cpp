@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <regex>
+#include <set>
 
 namespace tn::ai {
 namespace {
@@ -146,6 +147,14 @@ std::vector<MdSpan> ParseInline(const std::string& text) {
         if (!cur.text.empty()) out.push_back(cur);
         cur.text.clear();
     };
+    // What nothing closes from some point on, nothing closes from later on either: not looked for again.
+    std::set<std::string> unclosed;
+    const auto closes = [&](size_t from, const std::string& delimiter) {
+        if (unclosed.count(delimiter)) return false;
+        if (Closes(text, from, delimiter)) return true;
+        unclosed.insert(delimiter);
+        return false;
+    };
     const size_t n = text.size();
     size_t i = 0;
     while (i < n) {
@@ -160,13 +169,14 @@ std::vector<MdSpan> ParseInline(const std::string& text) {
             while (i + k < n && text[i + k] == '`') ++k;
             const std::string ticks(k, '`');
             size_t close = std::string::npos;
-            for (size_t p = text.find(ticks, i + k); p != std::string::npos; p = text.find(ticks, p + 1)) {
+            for (size_t p = unclosed.count(ticks) ? std::string::npos : text.find(ticks, i + k); p != std::string::npos; p = text.find(ticks, p + 1)) {
                 if ((p + k >= n || text[p + k] != '`') && text[p - 1] != '`') {
                     close = p;
                     break;
                 }
             }
             if (close == std::string::npos) {
+                unclosed.insert(ticks);
                 cur.text += ticks;
                 i += k;
                 continue;
@@ -195,12 +205,12 @@ std::vector<MdSpan> ParseInline(const std::string& text) {
             size_t at = i;
             while (k > 0) {
                 const bool canOpen = !Space(after) && !(c == '_' && Word(before));
-                if (k >= 2 && (cur.bold || (canOpen && Closes(text, at + k, std::string(2, c))))) {
+                if (k >= 2 && (cur.bold || (canOpen && closes(at + k, std::string(2, c))))) {
                     emit();
                     cur.bold = !cur.bold;
                     k -= 2;
                     at += 2;
-                } else if (cur.italic || (canOpen && Closes(text, at + k, std::string(1, c)))) {
+                } else if (cur.italic || (canOpen && closes(at + k, std::string(1, c)))) {
                     emit();
                     cur.italic = !cur.italic;
                     k -= 1;

@@ -883,7 +883,7 @@ void Layout() {
 
 void CloseWindow() {
     if (!g_window) return;
-    if (g_connected) Disconnect();
+    if (g_connected || g_busy) Disconnect();  // or still connecting
     if (plugin::Host()) plugin::Host()->RemoveDialog(plugin::Host()->host, g_window);
     DestroyWindow(g_window);
     g_window = nullptr;

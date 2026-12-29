@@ -11,6 +11,8 @@ namespace tn::everything {
 using filesearch::Hit;
 
 // Whether Everything is running and can be asked.
+// The window class that gets the answers: its code goes with the plugin.
+void ForgetReplyClass();
 bool EverythingRunning();
 
 // Asks Everything for up to `maxResults` matches of `query`, in its own search syntax. Call it on a thread with a

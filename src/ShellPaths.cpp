@@ -60,18 +60,18 @@ std::string PathForShell(const std::string& windowsPath, ShellKind shell) {
             const bool plain = std::all_of(p.begin(), p.end(), [](char c) {
                 return std::isalnum(static_cast<unsigned char>(c)) || std::string("/._-+:@%").find(c) != std::string::npos;
             });
-            return plain ? p : SingleQuoted(p, false);
+            return plain && !p.empty() ? p : SingleQuoted(p, false);
         }
         case ShellKind::PowerShell: {
             const bool plain = std::all_of(windowsPath.begin(), windowsPath.end(), [](char c) {
                 return std::isalnum(static_cast<unsigned char>(c)) || std::string("\\/._-:").find(c) != std::string::npos;
             });
-            return plain ? windowsPath : SingleQuoted(windowsPath, true);
+            return plain && !windowsPath.empty() ? windowsPath : SingleQuoted(windowsPath, true);
         }
         default: {
             // cmd, and anything else: double quotes when there is a space or something cmd would act on.
             const bool plain = windowsPath.find_first_of(" &()[]{}^=;!'+,`~%<>|") == std::string::npos;
-            return plain ? windowsPath : "\"" + windowsPath + "\"";
+            return plain && !windowsPath.empty() ? windowsPath : "\"" + windowsPath + "\"";
         }
     }
 }

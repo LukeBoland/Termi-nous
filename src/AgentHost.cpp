@@ -354,7 +354,9 @@ Outcome AppWindow::DoForAgent(const Agent& by, const Op& op, const std::string& 
             text = RedactSecrets(text);
             std::erase(text, '\r');
             if (text.size() > agent::kMaxRead) {
-                text = text.substr(text.find('\n', text.size() - agent::kMaxRead) + 1);
+                text.erase(0, text.size() - agent::kMaxRead);
+                if (const size_t line = text.find('\n'); line != std::string::npos) text.erase(0, line + 1);
+                else while (!text.empty() && (static_cast<unsigned char>(text[0]) & 0xC0) == 0x80) text.erase(0, 1);
                 out.result.set("cut", true);
             }
             out.result.set("text", text);
@@ -810,8 +812,21 @@ Outcome AppWindow::AgentAction(const Agent&, const Op& op, const std::string& al
         return Fail("refused", "Use split for that pane: the user is asked.");
     if (name == "newDefaultTab" && settings_.DefaultProfile().production) return Fail("refused", "Use open: the user is asked.");
     if (risk == agent::Risk::Ask) {
-        const std::string where = !pane ? "" : std::string(" in the ") + (pane->profile().production ? "PRODUCTION " : "") + "session " + agent::Spelled(pane->DisplayTitle());
-        if (auto ask = Leave(allowed, "action:" + name + ":" + std::to_string(id), "Allow This Action", "choose \"" + agent::Spelled(at->second) + "\"" + where)) return *ask;
+        // What is typed in a tab that types to all its panes reaches the others too.
+        std::vector<PaneSession*> reached;
+        if (pane) reached.push_back(pane);
+        for (const auto& tab : tabs_) {
+            std::vector<PaneSession*> panes;
+            CollectPanes(tab->root.get(), panes);
+            if (tab->broadcastInput && std::find(panes.begin(), panes.end(), pane) != panes.end()) reached = panes;
+        }
+        const bool production = std::any_of(reached.begin(), reached.end(), [](const PaneSession* p) { return p->profile().production; });
+        const bool elevated = pane && (IsProcessElevated() || std::any_of(reached.begin(), reached.end(), [](const PaneSession* p) {
+                                           return p->isElevated() || p->profile().elevated != ElevatedShell::None;
+                                       }));
+        std::string where = !pane ? "" : std::string(" in the ") + (production ? "PRODUCTION " : "") + (elevated ? "ADMINISTRATOR " : "") + "session " + agent::Spelled(pane->DisplayTitle());
+        if (reached.size() > 1) where += ", whose tab types to all " + std::to_string(reached.size()) + " of its sessions";
+        if (auto ask = Leave(allowed, "action:" + name + ":" + std::to_string(id) + (reached.size() > 1 ? ":all" : ""), "Allow This Action", "choose \"" + agent::Spelled(at->second) + "\"" + where)) return *ask;
     }
     const std::string before = renderState_.statusBanner;
     renderState_.statusBanner.clear();

@@ -1156,7 +1156,8 @@ bool FetchModels(HttpCall& call, const Server& server, Provider p, const std::st
     call.SetDirect(p == Provider::Local);
     return call.Run(server.host, server.port, server.secure, "GET", ModelsPath(p, server.base), ModelsHeaders(p, key), "",
                     [&](const char* d, size_t n) {
-                        if (body.size() < (4u << 20)) body.append(d, n);
+                        if (body.size() + n > (4u << 20)) return false;  // no list of models is that long
+                        body.append(d, n);
                         return true;
                     },
                     status, error);
@@ -1258,6 +1259,7 @@ void RunJob(Job* job) {
     SseParser parser;
     StreamReader reader(provider);
     std::string errorBody, error;
+    size_t received = 0;
     int status = 0;
     const std::string headers = RequestHeaders(job->request, job->key);
     job->http.SetDirect(provider == Provider::Local);
@@ -1268,6 +1270,8 @@ void RunJob(Job* job) {
                                             if (errorBody.size() < 65536) errorBody.append(d, n);
                                             return true;
                                         }
+                                        // Far more than an answer can be, thinking and all.
+                                        if ((received += n) > (64u << 20)) return false;
                                         std::vector<SseParser::Event> events;
                                         parser.Feed(d, n, events);
                                         std::string delta;

@@ -262,7 +262,7 @@ private:
 
     std::string logDir_;
     bool auditEnabled_ = false;
-    bool auditStarted_ = false;
+    std::atomic<bool> auditStarted_{false};
     std::atomic<bool> auditEnded_{false};
     std::string auditInputLine_;
     bool hiddenPrompt_ = false;    // a password was asked for when the line was begun

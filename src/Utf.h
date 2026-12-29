@@ -23,6 +23,12 @@ inline void AppendUtf8(std::string& out, char32_t cp) {
     }
 }
 
+// Whether a character read from `more` bytes after the first is one UTF-8 can have: not one written longer than it needs
+// to be (which could hide, say, an escape character), half of a UTF-16 pair, or past the last there is.
+inline bool IsUtf8Codepoint(char32_t cp, int more) {
+    return cp >= (more == 1 ? 0x80u : more == 2 ? 0x800u : more == 3 ? 0x10000u : 0u) && (cp < 0xD800 || cp > 0xDFFF) && cp <= 0x10FFFF;
+}
+
 inline void AppendWide(std::wstring& out, char32_t cp) {
     if constexpr (sizeof(wchar_t) == 2) {
         if (cp >= 0x10000) {
@@ -51,7 +57,7 @@ inline std::u32string DecodeUtf8(const std::string& s) {
             if (i >= s.size() || (static_cast<unsigned char>(s[i]) & 0xC0) != 0x80) { cp = 0xFFFD; break; }
             cp = (cp << 6) | (static_cast<unsigned char>(s[i]) & 0x3F);
         }
-        out += cp;
+        out += IsUtf8Codepoint(cp, need) ? cp : 0xFFFD;
     }
     return out;
 }

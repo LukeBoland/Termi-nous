@@ -164,6 +164,17 @@ inline void CopyOut(const std::string& text, char* buffer, size_t size) {
     buffer[n] = '\0';
 }
 
+// Ends a thread that reads what a program writes. It ends once nothing holds the pipe open, but a program that one
+// started may keep it open: that is waited for until `until` (as GetTickCount64 counts), and then given up on.
+inline void JoinReader(std::thread& reader, ULONGLONG until) {
+    for (;;) {
+        const ULONGLONG now = GetTickCount64();
+        if (WaitForSingleObject(reader.native_handle(), now < until ? static_cast<DWORD>(until - now) : 100) == WAIT_OBJECT_0) break;
+        CancelSynchronousIo(reader.native_handle());
+    }
+    reader.join();
+}
+
 // Runs a command without a window and collects what it prints to standard output, giving up (and ending it) after
 // `timeoutMs`. With a `job`, the process is put in it, so that closing the job ends it early. True if it finished in
 // time; `exitCode` says how. With `withErrors`, what it prints to standard error is collected too (for a reason to show).
@@ -219,9 +230,10 @@ inline bool RunAndRead(const std::wstring& commandLine, unsigned long timeoutMs,
         while (errorsRead && ReadFile(errorsRead, buf, sizeof(buf), &got, nullptr) && got > 0)
             if (errors.size() < 4096) errors.append(buf, got);
     });
+    const ULONGLONG started = GetTickCount64();
     const bool finished = WaitForSingleObject(pi.hProcess, timeoutMs) == WAIT_OBJECT_0;
     if (!finished) TerminateProcess(pi.hProcess, 1);
-    reader.join();  // ends once nothing holds the pipe open
+    JoinReader(reader, finished ? started + timeoutMs : 0);
     // Unlike standard output, a service that the program started may keep this one: not waited for.
     while (WaitForSingleObject(errorReader.native_handle(), 500) == WAIT_TIMEOUT)
         CancelSynchronousIo(errorReader.native_handle());

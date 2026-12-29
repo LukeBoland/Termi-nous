@@ -424,6 +424,8 @@ void MenuItemChosen(const char* chosen) {
                                               L" too, and shells open in them end.";
                 if (MessageBoxW(plugin::MainWindow(), question.c_str(), L"Termi-nous", MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) != IDYES)
                     return;
+                e = EngineById(rest);  // the engines may have been looked for again meanwhile
+                if (!e) return;
             }
         }
         std::wstring fallback;

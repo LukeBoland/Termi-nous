@@ -277,7 +277,7 @@ private:
     std::string oscBuffer_;
     // UTF-8 decoder state.
     char32_t utfCp_ = 0;
-    int utfNeed_ = 0;
+    int utfNeed_ = 0, utfMore_ = 0;
 
     std::string title_;
     std::string cwd_;

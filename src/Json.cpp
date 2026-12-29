@@ -72,10 +72,11 @@ private:
         if (s_.compare(pos_, 5, "false") == 0) { pos_ += 5; out = Json(false); return true; }
         if (s_.compare(pos_, 4, "null") == 0) { pos_ += 4; out = Json(); return true; }
         if (c == '-' || (c >= '0' && c <= '9')) {
-            const char* start = s_.c_str() + pos_;
-            char* end = nullptr;
-            double d = std::strtod(start, &end);
-            if (end == start) return Fail("invalid number");
+            const char* start = s_.data() + pos_;
+            double d = 0;
+            const auto [end, ec] = std::from_chars(start, s_.data() + s_.size(), d);  // whatever the locale
+            if (end == start || ec == std::errc::invalid_argument) return Fail("invalid number");
+            if (ec != std::errc() || !std::isfinite(d)) return Fail("the number is too large or too small");
             pos_ += static_cast<size_t>(end - start);
             out = Json(d);
             return true;
@@ -125,9 +126,13 @@ private:
                         pos_ += 2;
                         unsigned lo = 0;
                         if (!ParseHex4(lo)) return false;
-                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                        if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                        } else {
+                            pos_ -= 6;  // a character of its own, after half of one
+                        }
                     }
-                    AppendUtf8(out, static_cast<char32_t>(cp));
+                    AppendUtf8(out, cp >= 0xD800 && cp <= 0xDFFF ? U'\uFFFD' : static_cast<char32_t>(cp));
                     break;
                 }
                 default: return Fail("bad escape");

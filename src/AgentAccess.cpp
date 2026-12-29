@@ -414,17 +414,22 @@ Risk SettingRisk(const std::string& key) {
 }
 
 namespace {
-void AddProductionMarks(const Json& value, std::multiset<std::string>& names) {
-    if (value.isObject() && value["production"].asBool()) names.insert((value.has("name") ? value["name"] : value["host"]).asString());
-    for (size_t i = 0; i < value.size(); ++i) AddProductionMarks(value.isObject() ? value.valueAt(i) : value.at(i), names);
+// Each named object, with where it is (the keys it is under), so that a mark elsewhere, or on a second one by the same
+// name, doesn't stand in for the one taken away.
+void AddProductionMarks(const Json& value, const std::string& where, std::multiset<std::string>& marked, std::multiset<std::string>& plain) {
+    if (value.isObject() && (value["production"].asBool() || value.has("name") || value.has("host")))
+        (value["production"].asBool() ? marked : plain).insert(where + '\n' + (value.has("name") ? value["name"] : value["host"]).asString());
+    for (size_t i = 0; i < value.size(); ++i)
+        AddProductionMarks(value.isObject() ? value.valueAt(i) : value.at(i), value.isObject() ? where + '/' + value.keyAt(i) : where, marked, plain);
 }
 }  // namespace
 
 bool KeepsProductionMarks(const Json& before, const Json& after) {
-    std::multiset<std::string> was, is;
-    AddProductionMarks(before, was);
-    AddProductionMarks(after, is);
-    return std::includes(is.begin(), is.end(), was.begin(), was.end());
+    std::multiset<std::string> was, is, wasPlain, isPlain;
+    AddProductionMarks(before, "", was, wasPlain);
+    AddProductionMarks(after, "", is, isPlain);
+    return std::includes(is.begin(), is.end(), was.begin(), was.end()) &&
+           std::all_of(was.begin(), was.end(), [&](const std::string& one) { return isPlain.count(one) <= wasPlain.count(one); });
 }
 
 Json WithoutSecrets(const Json& value) {
@@ -442,7 +447,8 @@ Json WithoutSecrets(const Json& value) {
         std::string lower;
         for (char c : key) lower += c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
         bool secret = false;
-        for (const char* word : {"password", "passwd", "passphrase", "secret", "token", "apikey", "api_key", "api-key", "accesskey", "privatekey", "community", "credential"})
+        for (const char* word : {"password", "passwd", "passphrase", "secret", "token", "apikey", "api_key", "api-key", "accesskey", "access_key", "access-key", "privatekey",
+                                 "private_key", "private-key", "pwd", "authorization", "community", "credential"})
             secret = secret || lower.find(word) != std::string::npos;
         if (lower == "environment" || lower == "env") {
             Json names = Json::MakeObject();

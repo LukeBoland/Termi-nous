@@ -119,7 +119,7 @@ void Terminal::ShowImage(std::shared_ptr<InlineImage> image, float width, float 
 void Terminal::DcsDispatch() {
     if (!dcsBuffer_.empty() && dcsBuffer_[0] == '\x02') {
         if (dcsBuffer_.size() > 1 && dcsBuffer_[1] == 'G') KittyGraphics(dcsBuffer_.substr(2));
-        dcsBuffer_.clear();
+        std::string().swap(dcsBuffer_);  // a picture's, up to 32 MB
         return;
     }
     // Sixel: DCS P1 ; P2 ; P3 q data. P2 = 1 leaves what isn't drawn clear.
@@ -143,7 +143,7 @@ void Terminal::DcsDispatch() {
             ShowImage(image, dw, dh);
         }
     }
-    dcsBuffer_.clear();
+    std::string().swap(dcsBuffer_);
 }
 
 // The Kitty graphics protocol: APC G key=value,... ; base64 payload. Images sent directly (t=d), as PNG (f=100) or raw
@@ -379,7 +379,7 @@ void Terminal::Feed(const char* data, size_t len) {
         if (utfNeed_ > 0) {
             if ((b & 0xC0) == 0x80) {
                 utfCp_ = (utfCp_ << 6) | (b & 0x3F);
-                if (--utfNeed_ == 0) ProcessCodepoint(utfCp_);
+                if (--utfNeed_ == 0) ProcessCodepoint(IsUtf8Codepoint(utfCp_, utfMore_) ? utfCp_ : 0xFFFD);
                 continue;
             }
             utfNeed_ = 0;
@@ -388,11 +388,11 @@ void Terminal::Feed(const char* data, size_t len) {
         if (b < 0x80) {
             ProcessCodepoint(b);
         } else if ((b & 0xE0) == 0xC0) {
-            utfCp_ = b & 0x1F; utfNeed_ = 1;
+            utfCp_ = b & 0x1F; utfNeed_ = utfMore_ = 1;
         } else if ((b & 0xF0) == 0xE0) {
-            utfCp_ = b & 0x0F; utfNeed_ = 2;
+            utfCp_ = b & 0x0F; utfNeed_ = utfMore_ = 2;
         } else if ((b & 0xF8) == 0xF0) {
-            utfCp_ = b & 0x07; utfNeed_ = 3;
+            utfCp_ = b & 0x07; utfNeed_ = utfMore_ = 3;
         } else {
             ProcessCodepoint(0xFFFD);
         }

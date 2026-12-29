@@ -139,7 +139,11 @@ void SerialSession::ReaderLoop() {
             const std::string text = "\r\n\x1b[91m[" + cfg_.port + " stopped: " + why + " Was the device unplugged?]\x1b[0m\r\n";
             if (onData_) onData_(text.data(), text.size());
         });
-        if (onExit_) onExit_(1);
+        // Last, as this can be deleted in it.
+        const auto exit = onExit_;
+        reading_ = false;
+        if (exit) exit(1);
+        return;
     }
     reading_ = false;
 }

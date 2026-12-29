@@ -37,7 +37,8 @@ std::string ValidateHost(const Host& h) {
     };
     if (!h.jumpHost.empty() && (h.jumpHost.size() > 1000 || h.jumpHost[0] == '-' || h.jumpHost.front() == ',' ||
                                 h.jumpHost.back() == ',' || h.jumpHost.find(",,") != std::string::npos ||
-                                h.jumpHost.find(",-") != std::string::npos || has(h.jumpHost, notJump)))
+                                h.jumpHost.find(",-") != std::string::npos ||
+                                h.jumpHost.find("@-") != std::string::npos || has(h.jumpHost, notJump)))
         return "The jump hosts must be [user@]host[:port], separated by commas, without spaces.";
     if (std::string bad = ValidateCredentialRef(h.passwordFrom); !bad.empty()) return bad;
     if (!ValidateTimezone(h.timezone)) return "The timezone must be an IANA name (such as America/New_York or UTC) or a UTC offset.";

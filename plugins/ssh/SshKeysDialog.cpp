@@ -140,8 +140,8 @@ struct GenerateKeyDialog {
         spec.type = SelectedType();
         spec.name = GetText(hwnd, kIdGenName);
         spec.comment = GetText(hwnd, kIdGenComment);
-        std::string pass = GetText(hwnd, kIdGenPass);
-        std::string confirm = GetText(hwnd, kIdGenConfirm);
+        std::string pass = GetSecretText(hwnd, kIdGenPass);
+        std::string confirm = GetSecretText(hwnd, kIdGenConfirm);
         auto wipe = [&] {
             if (!pass.empty()) SecureZeroMemory(pass.data(), pass.size());
             if (!confirm.empty()) SecureZeroMemory(confirm.data(), confirm.size());

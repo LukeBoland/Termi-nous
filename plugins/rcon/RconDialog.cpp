@@ -72,7 +72,7 @@ bool ParseAddress(const std::string& raw, std::string& host, int& port) {
     if (s.front() == '[') {
         const size_t close = s.find(']');
         if (close == std::string::npos || close == 1) return false;
-        host = s.substr(1, close - 1);
+        host = s.substr(0, close + 1);  // with its brackets, as a host is kept
         if (close + 1 < s.size()) {
             if (s[close + 1] != ':') return false;
             const std::string p = s.substr(close + 2);

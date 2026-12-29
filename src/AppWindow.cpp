@@ -257,7 +257,8 @@ int AppWindow::MessageLoop() {
             if (PluginPaneShortcut(msg)) return;
             if (plugins_) {
                 bool handled = false;
-                for (HWND dialog : plugins_->dialogs())
+                const auto dialogs = plugins_->dialogs();  // a copy: a key may close one
+                for (HWND dialog : dialogs)
                     if (IsDialogMessageW(dialog, &msg)) {
                         handled = true;
                         break;
@@ -2220,7 +2221,9 @@ bool AppWindow::HandleKeyDown(UINT vk, LPARAM lParam) {
         }
         if (vk == VK_BACK) {
             if (!renderState_.overlayQuery.empty()) {
-                renderState_.overlayQuery.pop_back();
+                std::string& query = renderState_.overlayQuery;
+                while (query.size() > 1 && (static_cast<unsigned char>(query.back()) & 0xC0) == 0x80) query.pop_back();
+                query.pop_back();
                 if (renderState_.overlay == OverlayMode::SearchBar && ActivePane()) {
                     ActivePane()->SetSearch(DecodeUtf8(renderState_.overlayQuery), false);
                 } else {
@@ -2276,6 +2279,17 @@ std::string AppWindow::KeyBytesFor(PaneSession& pane, UINT vk, uint8_t mods) con
 }
 
 bool AppWindow::HandleChar(wchar_t ch) {
+    // The two halves of a character such as an emoji come one after the other: sent together, once both are here.
+    if (ch >= 0xD800 && ch <= 0xDBFF) {
+        highSurrogate_ = ch;
+        return true;
+    }
+    std::wstring w(1, ch);
+    if (ch >= 0xDC00 && ch <= 0xDFFF) {
+        if (!highSurrogate_) return true;
+        w.insert(w.begin(), highSurrogate_);
+    }
+    highSurrogate_ = 0;
     if (renderState_.overlay == OverlayMode::SectionMenu) {
         // Digits pick a numbered row.
         int row = ch - L'1';
@@ -2287,7 +2301,6 @@ bool AppWindow::HandleChar(wchar_t ch) {
     }
     if (renderState_.overlay != OverlayMode::None) {
         if (ch >= 0x20 && ch != 0x7F) {
-            std::wstring w(1, ch);
             renderState_.overlayQuery += WideToUtf8(w);
             if (renderState_.overlay == OverlayMode::SearchBar && ActivePane()) {
                 ActivePane()->SetSearch(DecodeUtf8(renderState_.overlayQuery), false);
@@ -2303,7 +2316,6 @@ bool AppWindow::HandleChar(wchar_t ch) {
     // Ignore control chars already handled by keybindings.
     if ((mods & kModCtrl) && (mods & kModShift)) return true;
 
-    std::wstring w(1, ch);
     std::string utf8 = WideToUtf8(w);
     if ((mods & kModAlt) && !(mods & kModCtrl)) {
         utf8 = "\x1b" + utf8;
@@ -2386,8 +2398,9 @@ void AppWindow::SetClipboardText(const std::wstring& text) {
             if (ptr) {
                 memcpy(ptr, text.c_str(), bytes);
                 GlobalUnlock(hMem);
-                SetClipboardData(CF_UNICODETEXT, hMem);
+                if (SetClipboardData(CF_UNICODETEXT, hMem)) hMem = nullptr;  // the clipboard's now
             }
+            if (hMem) GlobalFree(hMem);
         }
         CloseClipboard();
     }
@@ -3412,7 +3425,7 @@ void AppWindow::EnsureTrayIcon() {
     nid_.uCallbackMessage = WM_APP_TRAY;
     nid_.hIcon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON,
                                                GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
-                                               LR_DEFAULTCOLOR));
+                                               LR_SHARED));
     if (!nid_.hIcon) nid_.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
     wcscpy_s(nid_.szTip, L"Termi-nous");
     trayAdded_ = Shell_NotifyIconW(NIM_ADD, &nid_) != FALSE;

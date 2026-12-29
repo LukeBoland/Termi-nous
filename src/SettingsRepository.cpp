@@ -437,7 +437,8 @@ std::vector<std::string> RestoredDifferences(const std::string& name, const std:
         return out;
     }
     static const std::vector<std::string> kFirst = {"profiles", "defaults", "commands", "editorCommand", "connectionBooks", "hosts", "tunnels",
-                                                    "hostLookup", "defaultProfile"};
+                                                    "hostLookup", "defaultProfile", "checkForUpdates", "auditLogging", "logDirectory",
+                                                    "disabledPlugins"};
     static const std::vector<std::string> kLooks = {
         "fontFace", "fontSize", "scrollback", "padding", "cursorBlink", "theme", "iconPack", "iconPacks", "backdrop", "opacity",
         "backgroundImageOpacity", "backgroundImageStretch", "copyOnSelect", "notifications", "tabBarAutoHide", "tabBarMonitor", "panelWidthPercent",
@@ -547,9 +548,11 @@ bool KeepOwnSettings(const SettingsRepository& own, const std::string& now, std:
     Json::Parse(now, mine);  // one that can't be read has nothing to keep
     if (!Json::Parse(text, theirs, &error)) return false;
     const std::pair<std::string, Json> kept[] = {{"settingsRepository", SettingsRepositoryToJson(own)},
-                                                 {"lastUpdateCheck", mine["lastUpdateCheck"].asString()}};
+                                                 {"lastUpdateCheck", mine["lastUpdateCheck"].asString()},
+                                                 // Whether agents may control this computer isn't for a file from elsewhere to say.
+                                                 {"agentAccess", mine["agentAccess"].asBool()}};
     for (const auto& [key, value] : kept) {
-        const bool none = value.isString() && value.asString().empty();
+        const bool none = (value.isString() && value.asString().empty()) || (value.isBool() && !value.asBool());
         if (theirs[key].Dump(0) == value.Dump(0) || (none && !theirs.has(key))) continue;
         text = SetTopLevelJson(text, key, value);
         if (Json::Parse(text, theirs, &error) && theirs[key].Dump(0) == value.Dump(0)) continue;
@@ -938,7 +941,7 @@ bool SettingsGit::Fetch(const SettingsRepository& from, RestoredSettings& got, s
         }
         std::string size, text;
         if (!Line({"cat-file", "-s", there->id}, {}, size, error)) return false;
-        if (size.size() > 9 || std::stoul(size) > kMostRestored) error = RestoredFileProblem(f.name, std::string(kMostRestored + 1, ' '));
+        if (size.empty() || size.size() > 9 || size.find_first_not_of("0123456789") != std::string::npos || std::stoul(size) > kMostRestored) error = RestoredFileProblem(f.name, std::string(kMostRestored + 1, ' '));
         else if (!Git({"--git-dir=repository", "cat-file", "blob", there->id}, {}, text, error)) return false;
         else error = RestoredFileProblem(f.name, text);
         if (!error.empty()) return false;

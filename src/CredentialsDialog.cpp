@@ -142,7 +142,7 @@ struct EditCredential {
     }
 
     void OnOk() {
-        std::string secret = GetText(hwnd, kIdSecret), error;
+        std::string secret = GetSecretText(hwnd, kIdSecret), error;
         const bool ok = Save(secret, error);
         WipeString(secret);
         if (!ok) {

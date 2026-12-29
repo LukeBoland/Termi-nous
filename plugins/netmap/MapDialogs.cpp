@@ -536,6 +536,7 @@ void InitControls() {
 }  // namespace
 
 bool ShowControllersDialog(HWND owner, std::vector<Controller>& controllers) {
+    const InBox open;
     InitControls();
     ControllersBox box;
     box.controllers = controllers;
@@ -545,6 +546,7 @@ bool ShowControllersDialog(HWND owner, std::vector<Controller>& controllers) {
 }
 
 bool ShowSnmpDialog(HWND owner, SnmpSettings& settings) {
+    const InBox open;
     InitControls();
     SnmpBox box;
     box.settings = settings;
@@ -554,6 +556,7 @@ bool ShowSnmpDialog(HWND owner, SnmpSettings& settings) {
 }
 
 bool ShowDeviceDialog(HWND owner, Device& device, bool isNew) {
+    const InBox open;
     InitControls();
     DeviceBox box;
     box.device = device;
@@ -563,6 +566,7 @@ bool ShowDeviceDialog(HWND owner, Device& device, bool isNew) {
 }
 
 bool ShowPortNamesDialog(HWND owner, const std::string& device, const std::map<int, std::string>& found, std::map<int, std::string>& names) {
+    const InBox open;
     InitControls();
     PortNamesBox box;
     box.device = device;
@@ -574,6 +578,7 @@ bool ShowPortNamesDialog(HWND owner, const std::string& device, const std::map<i
 }
 
 bool ShowConnectionDialog(HWND owner, const std::string& a, const std::string& b, const Link& reported, Link& mine) {
+    const InBox open;
     InitControls();
     ConnectionBox box;
     box.a = a;

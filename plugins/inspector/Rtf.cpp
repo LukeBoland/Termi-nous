@@ -69,14 +69,14 @@ std::string EscapeText(std::string_view s, const char* lineBreak) {
     return out;
 }
 
-// A link's address in a field instruction: quotes and backslashes escaped, and a space after it. (The control draws a
+// A link's address in a field instruction: quotes and backslashes as %22 and %5C, and a space after it. (The control draws a
 // link whose text is its address as an automatic link, in the text's colour; the space makes them differ. The panel
 // trims it when the link is clicked.)
 std::string FieldUrl(std::string_view url) {
     std::string code;
     for (char c : url) {
-        if (c == '"') code += "\\\"";
-        else if (c == '\\') code += "\\\\";
+        if (c == '"') code += "%22";
+        else if (c == '\\') code += "%5C";
         else if (static_cast<unsigned char>(c) >= 0x20) code += c;
     }
     return EscapeText(code + " ", " ");

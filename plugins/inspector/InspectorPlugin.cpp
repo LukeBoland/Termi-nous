@@ -488,14 +488,17 @@ std::wstring LinkAt(const CHARRANGE& range) {
     tr.lpstrText = buf.data();
     SendMessageW(g_text_, EM_GETTEXTRANGE, 0, reinterpret_cast<LPARAM>(&tr));
     buf.resize(wcslen(buf.c_str()));
-    const size_t at = buf.rfind(L"HYPERLINK \"");
+    // Only one that ends just before the link, or begins it: elsewhere it is text, which anything can have printed.
+    const size_t link = std::min(static_cast<size_t>(range.cpMin - from), buf.size());
     std::wstring url;
-    if (at != std::wstring::npos) {
+    for (const size_t at : {link ? buf.rfind(L"HYPERLINK \"", link - 1) : std::wstring::npos, link}) {
+        if (at == std::wstring::npos || buf.compare(at, 11, L"HYPERLINK \"") != 0) continue;
         const size_t start = at + 11, end = buf.find(L'"', start);
-        url = buf.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
-    } else {
-        url = buf.substr(static_cast<size_t>(range.cpMin - from));
+        if (end == std::wstring::npos || (at < link && buf.find_first_not_of(L' ', end + 1) < link)) continue;
+        url = buf.substr(start, end - start);
+        break;
     }
+    if (url.empty()) url = buf.substr(link);
     while (!url.empty() && (url.back() == L' ' || url.back() == L'\r' || url.back() == L'\n')) url.pop_back();
     return url;
 }

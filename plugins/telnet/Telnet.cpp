@@ -325,6 +325,11 @@ int Relay(Connection& c, SOCKET s) {
                 break;  // FD_WRITE follows when there is room again.
             }
         }
+        // It asks for answers without taking them: they would pile up until memory ran out.
+        if (sending.size() > (16u << 20)) {
+            c.Failure("Connection ended: " + c.host + " doesn't take what is sent to it");
+            return 1;
+        }
         if (error) {
             c.Failure("Connection lost: " + SocketError(error));
             return 1;

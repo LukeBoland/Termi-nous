@@ -107,7 +107,7 @@ struct Active {
 
 std::function<void()> g_wake;
 std::function<std::string(const std::string&)> g_savedPassword;
-std::map<std::string, std::unique_ptr<RemoteBrowser>> g_browsers;  // by SFTP command line
+std::map<std::string, std::shared_ptr<RemoteBrowser>> g_browsers;  // by SFTP command line
 // While one is used across a menu, a box or a drag, which run messages, none is let go of.
 int g_inUse = 0;
 struct InUse {
@@ -453,7 +453,8 @@ void ConfirmUpload(RemoteBrowser& b, std::vector<std::filesystem::path> items, i
                 if (fs::is_directory(item, ec)) {
                     for (fs::recursive_directory_iterator it(item, fs::directory_options::skip_permission_denied, ec), end;
                          !ec && it != end; it.increment(ec))
-                        if (!it->is_symlink(ec) && it->is_regular_file(ec)) size += it->file_size(ec);
+                        if (it->is_symlink(ec) || it->symlink_status(ec).type() == fs::file_type::junction) it.disable_recursion_pending();
+                        else if (it->is_regular_file(ec)) size += it->file_size(ec);
                 } else {
                     size = fs::file_size(item, ec);
                 }
@@ -533,7 +534,7 @@ void UploadFiles(RemoteBrowser& b, std::vector<std::filesystem::path> items) {
                 }
                 for (fs::recursive_directory_iterator it(item, fs::directory_options::skip_permission_denied, ec), end;
                      !ec && it != end; it.increment(ec)) {
-                    if (it->is_symlink(ec)) {
+                    if (it->is_symlink(ec) || it->symlink_status(ec).type() == fs::file_type::junction) {
                         it.disable_recursion_pending();
                     } else if (it->is_regular_file(ec)) {
                         ++counted->files;
@@ -1199,7 +1200,9 @@ bool UploadToActive(std::vector<std::filesystem::path> items, std::string& error
 void Poll() {
     {
         const InUse hold;  // what has finished may ask something
-        for (auto& [command, b] : g_browsers) b->connection->Poll();
+        std::vector<std::shared_ptr<RemoteBrowser>> all;  // kept meanwhile: the sidebar can be closed while it asks
+        for (auto& [command, b] : g_browsers) all.push_back(b);
+        for (const auto& b : all) b->connection->Poll();
     }
     Update();
     Redraw();

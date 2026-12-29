@@ -41,6 +41,9 @@ LaunchRequest ParseLaunchArgs(const std::vector<std::string>& args) {
 }
 
 std::string EncodeLaunchRequest(const LaunchRequest& r) {
+    // None of them can have a line break in it: that would be read as the start of the next.
+    for (const std::string* one : {&r.dir, &r.profile, &r.workspace})
+        if (one->find('\n') != std::string::npos) return "\n";
     return r.dir + '\n' + r.profile + (r.workspace.empty() ? std::string() : '\n' + r.workspace);
 }
 

@@ -200,6 +200,7 @@ bool TunnelManager::Launch(Entry& e) {
             std::vector<std::string> lines;
             for (size_t nl; (nl = pending.find('\n')) != std::string::npos; pending.erase(0, nl + 1))
                 lines.push_back(pending.substr(0, nl));
+            if (pending.size() > 64 * 1024) pending.clear();  // not a message of ssh's
             if (lines.empty()) return;
             {
                 std::lock_guard<std::mutex> lock(channel->mutex);

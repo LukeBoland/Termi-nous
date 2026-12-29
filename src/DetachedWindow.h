@@ -73,6 +73,7 @@ private:
 
     bool HandleKeyDown(UINT vk, LPARAM lParam);
     bool HandleChar(wchar_t ch);
+    wchar_t highSurrogate_ = 0;  // the first half of a character WM_CHAR brings in two
     void SendToActiveOrBroadcast(const std::string& bytes);
     void CopySelectionToClipboard();
     void PasteFromClipboard();

@@ -33,7 +33,7 @@ public sealed class Main : IPlugin
         if (written != _loadedAt || written == DateTime.MinValue)
         {
             _index = LaunchIndex.Load(_path);
-            _loadedAt = written;
+            _loadedAt = _index.TryAgain ? DateTime.MinValue : written;
         }
         return _index;
     }

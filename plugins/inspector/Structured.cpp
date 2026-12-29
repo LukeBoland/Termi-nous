@@ -384,7 +384,7 @@ private:
                 inner.indent = indent + static_cast<int>(start) + static_cast<int>(rest.size() - bare.size());
                 inner.text = bare;
                 inner.raw = std::string(static_cast<size_t>(inner.indent), ' ') + bare;
-                lines_.insert(lines_.begin() + static_cast<std::ptrdiff_t>(i_), inner);
+                lines_[--i_] = inner;  // in place of the item's own, which is done with
                 if (!Block(inner.indent, item)) return false;
             } else if (!Value(rest, indent, item, false)) {
                 return false;
@@ -1482,13 +1482,10 @@ Parsed Detect(std::string_view text, Format forced) {
         if (!among) return false;
         // JSON found among other text, such as a prompt before it: the biggest value starting a line.
         const auto lines = SplitLines(trimmed);
-        size_t offset = 0, bestStart = 0, bestEnd = 0, coveredTo = 0;
+        size_t bestStart = 0, bestEnd = 0, coveredTo = 0;
         Node best;
         std::vector<size_t> lineStarts;
-        for (std::string_view l : lines) {
-            lineStarts.push_back(offset);
-            offset += l.size() + 1;
-        }
+        for (std::string_view l : lines) lineStarts.push_back(static_cast<size_t>(l.data() - trimmed.data()));  // \n or \r\n between them
         int tried = 0;
         for (size_t k = 0; k < lines.size() && tried < 2000; ++k) {
             const size_t first = lines[k].find_first_not_of(" \t");

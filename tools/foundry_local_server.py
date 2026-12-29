@@ -17,6 +17,7 @@ import os
 import signal
 import sys
 import time
+from urllib.parse import urlsplit
 
 URL = 'http://127.0.0.1:5272'
 
@@ -65,6 +66,8 @@ def main():
     parser.add_argument('--list', action='store_true', help='list the catalog\'s models and stop')
     parser.add_argument('--url', default=URL, help='where to listen (default %s)' % URL)
     args = parser.parse_args()
+    if urlsplit(args.url).hostname not in ('localhost', '127.0.0.1', '::1'):
+        print('Careful: other computers can use this server too, and it asks for no password.', flush=True)
 
     try:
         from foundry_local_sdk import Configuration, FoundryLocalManager
@@ -126,7 +129,10 @@ def main():
                 model.unload()
             except Exception:
                 pass
-        manager.close()
+        try:
+            manager.close()
+        except Exception:
+            pass
 
 
 if __name__ == '__main__':

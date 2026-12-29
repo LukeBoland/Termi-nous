@@ -202,8 +202,8 @@ bool ResolvePath(const std::filesystem::path& root, const std::string& requested
         }
     }
     // Links inside the folder mustn't lead out of it.
-    std::error_code ec;
-    const std::filesystem::path realRoot = std::filesystem::weakly_canonical(root, ec);
+    std::error_code ec, rootError;
+    const std::filesystem::path realRoot = std::filesystem::weakly_canonical(root, rootError);
     const std::filesystem::path real = std::filesystem::weakly_canonical(path, ec);
     auto key = [](const std::filesystem::path& p) {
         std::wstring s = p.wstring();
@@ -211,7 +211,7 @@ bool ResolvePath(const std::filesystem::path& root, const std::string& requested
         if (!s.empty() && s.back() != L'\\' && s.back() != L'/') s.push_back(std::filesystem::path::preferred_separator);
         return s;
     };
-    if (ec || key(real).rfind(key(realRoot), 0) != 0) {
+    if (ec || rootError || key(real).rfind(key(realRoot), 0) != 0) {
         why = "Only files in the TFTP folder can be used.";
         return false;
     }

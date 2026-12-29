@@ -371,6 +371,7 @@ public:
             std::lock_guard<std::mutex> lock(lock_);
             detached_ = true;
             readSnapshot_ = nullptr;
+            hwnd_ = nullptr;
         }
         UiaDisconnectProvider(static_cast<IRawElementProviderSimple*>(this));
     }
@@ -460,7 +461,7 @@ public:
                 return S_OK;
             case UIA_HasKeyboardFocusPropertyId:
                 pRetVal->vt = VT_BOOL;
-                pRetVal->boolVal = (GetFocus() == hwnd_) ? VARIANT_TRUE : VARIANT_FALSE;
+                pRetVal->boolVal = (hwnd_ && GetFocus() == hwnd_) ? VARIANT_TRUE : VARIANT_FALSE;
                 return S_OK;
             case UIA_LiveSettingPropertyId:
                 pRetVal->vt = VT_I4;
@@ -471,6 +472,7 @@ public:
         }
     }
     IFACEMETHODIMP get_HostRawElementProvider(IRawElementProviderSimple** pRetVal) override {
+        if (!hwnd_) return UIA_E_ELEMENTNOTAVAILABLE;
         return UiaHostProviderFromHwnd(hwnd_, pRetVal);
     }
 

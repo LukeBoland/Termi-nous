@@ -1,5 +1,6 @@
 #include "FileTransfer.h"
 #include "ErrorLog.h"
+#include "FileNames.h"
 
 #include <algorithm>
 #include <cctype>
@@ -366,8 +367,7 @@ private:
                 out_ += ACK;
                 return Finish(true, "Received " + FilesText(status_.files, total_) + ".");
             }
-            const size_t sizeAt = data.find('\0') + 1;
-            const uint64_t size = std::strtoull(data.c_str() + sizeAt, nullptr, 10);
+            const uint64_t size = name.size() < data.size() ? std::strtoull(data.c_str() + name.size() + 1, nullptr, 10) : 0;
             if (!OpenFile(name, size)) return;
             expectHeader_ = false;
             expect_ = 1;
@@ -1051,18 +1051,15 @@ std::string SafeFileName(const std::string& name) {
         if (static_cast<unsigned char>(c) < 0x20 || std::string_view("<>:\"|?*").find(c) != std::string_view::npos) continue;
         clean += c;
     }
-    while (!clean.empty() && (clean.back() == '.' || clean.back() == ' ')) clean.pop_back();
     while (!clean.empty() && clean.front() == ' ') clean.erase(0, 1);
-    if (clean.size() > 200) clean = clean.substr(0, 200);
+    if (clean.size() > 200) {
+        size_t end = 200;  // not in the middle of a character
+        while (end > 0 && (static_cast<unsigned char>(clean[end]) & 0xC0) == 0x80) --end;
+        clean.resize(end);
+    }
+    while (!clean.empty() && (clean.back() == '.' || clean.back() == ' ')) clean.pop_back();
     if (clean.empty()) return "received.bin";
-    std::string stem = clean.substr(0, clean.find('.'));
-    for (char& c : stem) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    static const char* const reserved[] = {"CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6",
-                                           "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6",
-                                           "LPT7", "LPT8", "LPT9"};
-    for (const char* r : reserved)
-        if (stem == r) return "_" + clean;
-    return clean;
+    return tn::IsDeviceName(clean) ? "_" + clean : clean;
 }
 
 std::filesystem::path FreePath(const std::filesystem::path& folder, const std::string& name) {

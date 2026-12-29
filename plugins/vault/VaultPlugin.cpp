@@ -202,12 +202,22 @@ bool RunTool(const std::wstring& tool, const std::wstring& args, const std::vect
     std::thread reader([&] {
         char buf[4096];
         DWORD got = 0;
-        while (ReadFile(readEnd, buf, sizeof(buf), &got, nullptr) && got > 0) output.append(buf, got);
+        while (ReadFile(readEnd, buf, sizeof(buf), &got, nullptr) && got > 0) {
+            if (output.size() + got > output.capacity()) {  // the smaller buffer isn't left behind with passwords in it
+                std::string larger;
+                larger.reserve((output.size() + got) * 2);
+                larger = output;
+                Wipe(output);
+                output.swap(larger);
+            }
+            output.append(buf, got);
+        }
         SecureZeroMemory(buf, sizeof(buf));
     });
+    const ULONGLONG started = GetTickCount64();
     const bool finished = WaitForSingleObject(pi.hProcess, timeoutMs) == WAIT_OBJECT_0;
     if (!finished) TerminateProcess(pi.hProcess, 1);
-    reader.join();
+    plugin::JoinReader(reader, finished ? started + timeoutMs : 0);
     DWORD code = 1;
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(readEnd);
@@ -600,7 +610,7 @@ bool AskMasterPassword(const std::wstring& title, const std::wstring& label, std
             auto* self = reinterpret_cast<Box*>(GetWindowLongPtrW(hwnd, DWLP_USER));
             if (!self || msg != WM_COMMAND) return FALSE;
             if (LOWORD(wParam) == IDOK) {
-                self->value = GetText(hwnd, kIdPassword);
+                self->value = GetSecretText(hwnd, kIdPassword);
                 SetDlgItemTextW(hwnd, kIdPassword, L"");
                 EndDialog(hwnd, IDOK);
                 return TRUE;

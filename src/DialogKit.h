@@ -83,6 +83,16 @@ inline std::string GetText(HWND hwnd, int id) {
     return first == std::wstring::npos ? std::string() : WideToUtf8(text.substr(first, last - first + 1));
 }
 
+// A password box's: spaces round it are part of it, and no copy is left behind.
+inline std::string GetSecretText(HWND hwnd, int id) {
+    HWND control = GetDlgItem(hwnd, id);
+    std::wstring text(static_cast<size_t>(GetWindowTextLengthW(control)) + 1, L'\0');
+    const int length = GetWindowTextW(control, text.data(), static_cast<int>(text.size()));
+    std::string secret = WideToUtf8(text.substr(0, 0).append(text.data(), static_cast<size_t>(length)));
+    SecureZeroMemory(text.data(), text.size() * sizeof(wchar_t));
+    return secret;
+}
+
 inline void SetText(HWND hwnd, int id, const std::string& text) { SetDlgItemTextW(hwnd, id, Utf8ToWide(text).c_str()); }
 
 inline void CenterOnOwner(HWND hwnd) {

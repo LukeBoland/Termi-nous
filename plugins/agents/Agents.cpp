@@ -258,7 +258,10 @@ std::string CleanFlags(const std::string& flags) {
 }
 
 std::string ComposeCommandLine(const std::string& head, const std::string& flags, const std::string& tail) {
-    const std::string clean = CleanFlags(flags);
+    std::string clean = CleanFlags(flags);
+    // Inside the quotation marks of WSL's bash -lic "...", those in the flags must not end them.
+    if (head.find(" -- bash -lic \"") != std::string::npos)
+        for (size_t at = 0; (at = clean.find('"', at)) != std::string::npos; at += 2) clean.insert(at, 1, '\\');
     return head + (clean.empty() ? std::string() : " " + clean) + tail;
 }
 

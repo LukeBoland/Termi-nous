@@ -96,9 +96,15 @@ public:
     // Bytes from the line: true if a transfer took them, rather than the terminal. With `autoReceive` set, a ZMODEM
     // send that begins starts receiving into that folder.
     bool Incoming(const char* data, size_t size);
-    void SetAutoReceive(const std::filesystem::path& folder) { autoFolder_ = folder; }
+    void SetAutoReceive(const std::filesystem::path& folder) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        autoFolder_ = folder;
+    }
     // Told why when a transfer fails (not when the user cancels it), on whichever thread finds out, which mustn't wait.
-    void SetOnFailure(std::function<void(const std::string&)> tell) { onFailure_ = std::move(tell); }
+    void SetOnFailure(std::function<void(const std::string&)> tell) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        onFailure_ = std::move(tell);
+    }
     void Cancel(const std::string& why);
     void Stop();  // ends any transfer and the thread, for closing
 

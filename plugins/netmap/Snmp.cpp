@@ -446,7 +446,8 @@ V3 DecodeV3(std::string_view message, const SnmpLogin& login, const Engine& engi
     from.id = std::string(id);
     const bool isSigned = (flags[0] & 1) != 0, hidden = (flags[0] & 2) != 0;
     if (isSigned) {
-        if (engine.authKey.empty() || from.id != engine.id || signature.size() != SignatureSize(login.auth)) return V3::NotAuthentic;
+        if (engine.authKey.empty() || from.id != engine.id || signature.size() != SignatureSize(login.auth) || user != login.user)
+            return V3::NotAuthentic;
         std::string copy(all);
         std::fill_n(copy.begin() + (signature.data() - all.data()), signature.size(), '\0');
         if (!SameBytes(Signature(login.auth, engine.authKey, copy), std::string(signature))) return V3::NotAuthentic;

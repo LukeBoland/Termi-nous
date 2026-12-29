@@ -530,7 +530,18 @@ bool DetachedWindow::HandleChar(wchar_t ch) {
     if (ch < 0x20 && ch != L'\r' && ch != L'\n' && ch != L'\t' && ch != 0x1B) return true;
     PaneSession* pane = activePane();
     if (!pane) return false;
-    std::string utf8 = WideToUtf8(std::wstring(1, ch));
+    // The two halves of a character such as an emoji come one after the other: sent together, once both are here.
+    if (ch >= 0xD800 && ch <= 0xDBFF) {
+        highSurrogate_ = ch;
+        return true;
+    }
+    std::wstring w(1, ch);
+    if (ch >= 0xDC00 && ch <= 0xDFFF) {
+        if (!highSurrogate_) return true;
+        w.insert(w.begin(), highSurrogate_);
+    }
+    highSurrogate_ = 0;
+    std::string utf8 = WideToUtf8(w);
     if (ch == L'\r') utf8 = "\r";
     pane->ScrollToBottom();
     pane->ClearSelection();

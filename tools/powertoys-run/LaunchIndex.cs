@@ -37,6 +37,7 @@ public sealed class LaunchIndex
     public string Exe { get; private set; } = "";
     public List<Launchable> Items { get; } = new();
     public string? Problem { get; private set; }  // why there is nothing, if so
+    public bool TryAgain { get; private set; }     // it was in use: not a problem to remember
 
     public static string DefaultPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Termi-nous", "launchers.json");
@@ -48,11 +49,13 @@ public sealed class LaunchIndex
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return new LaunchIndex { Problem = "launchers.json couldn't be read." };
             index.Exe = root.TryGetProperty("exe", out var exe) && exe.ValueKind == JsonValueKind.String ? exe.GetString() ?? "" : "";
             if (root.TryGetProperty("profiles", out var profiles) && profiles.ValueKind == JsonValueKind.Array)
             {
                 foreach (var p in profiles.EnumerateArray())
                 {
+                    if (p.ValueKind != JsonValueKind.Object) continue;
                     var name = p.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
                     var section = p.TryGetProperty("section", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null;
                     var folder = p.TryGetProperty("folder", out var f) && f.ValueKind == JsonValueKind.True;
@@ -82,9 +85,9 @@ public sealed class LaunchIndex
         {
             return Parse(File.ReadAllText(path));
         }
-        catch (IOException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            return new LaunchIndex { Problem = "launchers.json couldn't be read." };
+            return new LaunchIndex { Problem = "launchers.json couldn't be read.", TryAgain = true };
         }
     }
 
@@ -136,6 +139,12 @@ public sealed class LaunchIndex
         return t.Replace('/', '\\');
     }
 
+    private static bool IsHidden(string folder)
+    {
+        try { return (File.GetAttributes(folder) & FileAttributes.Hidden) != 0; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
+    }
+
     // A folder as it goes on Termi-nous's command line: whole, without a \ at the end unless it is a drive's.
     private static string Tidy(string folder)
     {
@@ -183,7 +192,7 @@ public sealed class LaunchIndex
                 int order = 0;
                 foreach (var dir in Directory.EnumerateDirectories(parent)
                              .Where(d => Path.GetFileName(d).StartsWith(start, StringComparison.OrdinalIgnoreCase) &&
-                                         (File.GetAttributes(d) & FileAttributes.Hidden) == 0)
+                                         !IsHidden(d))
                              .OrderBy(d => d, StringComparer.OrdinalIgnoreCase).Take(12))
                     found.Add((new Launchable("", "", false, true, Tidy(dir)), 1000 - ++order));
             }

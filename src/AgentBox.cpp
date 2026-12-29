@@ -174,7 +174,7 @@ AgentBox::~AgentBox() {
     if (hwnd_) DestroyWindow(hwnd_);
     if (font_) DeleteObject(font_);
     if (codeFont_) DeleteObject(codeFont_);
-    std::fill(contents_.code.begin(), contents_.code.end(), '\0');
+    SecureZeroMemory(contents_.code.data(), contents_.code.size());
 }
 
 void AgentBox::TestAnswer() {

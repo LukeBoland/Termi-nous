@@ -8,6 +8,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "FileNames.h"
 #include "Utf.h"
 
 #ifdef _WIN32
@@ -233,9 +234,10 @@ std::wstring QuoteWinArg(const std::wstring& arg) {
 
 #ifdef _WIN32
 // Gives the private key file a protected DACL readable/writable only by the current user, as OpenSSH expects.
-void RestrictKeyPermissions(const std::wstring& path) {
+bool RestrictKeyPermissions(const std::wstring& path) {
+    bool done = false;
     HANDLE token = nullptr;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
     DWORD needed = 0;
     GetTokenInformation(token, TokenUser, nullptr, 0, &needed);
     std::vector<unsigned char> buf(needed);
@@ -251,12 +253,13 @@ void RestrictKeyPermissions(const std::wstring& path) {
         PACL acl = nullptr;
         if (SetEntriesInAclW(1, &ea, nullptr, &acl) == ERROR_SUCCESS && acl) {
             std::wstring mutablePath = path;
-            SetNamedSecurityInfoW(mutablePath.data(), SE_FILE_OBJECT,
-                                  DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, acl, nullptr);
+            done = SetNamedSecurityInfoW(mutablePath.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                         nullptr, nullptr, acl, nullptr) == ERROR_SUCCESS;
             LocalFree(acl);
         }
     }
     CloseHandle(token);
+    return done;
 }
 
 // `environment`: "NAME=value" entries to set (over this process's own), or none.
@@ -264,7 +267,7 @@ bool RunHiddenProcess(std::wstring commandLine, std::string& output, DWORD& exit
                       const std::vector<std::wstring>& environment = {}) {
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE readPipe = nullptr, writePipe = nullptr;
-    if (!CreatePipe(&readPipe, &writePipe, &sa, 0)) {
+    if (!CreatePipe(&readPipe, &writePipe, &sa, 1 << 16)) {  // room for all it writes: it is read once it has ended
         error = "Couldn't create a pipe for ssh-keygen.";
         return false;
     }
@@ -305,6 +308,7 @@ bool RunHiddenProcess(std::wstring commandLine, std::string& output, DWORD& exit
                                    block.empty() ? nullptr : block.data(), nullptr, &si, &pi);
     SecureZeroMemory(commandLine.data(), commandLine.size() * sizeof(wchar_t));
     CloseHandle(writePipe);
+    if (!block.empty()) SecureZeroMemory(block.data(), block.size() * sizeof(wchar_t));  // it can hold what askpass is let in with
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
     if (!ok) {
         CloseHandle(readPipe);
@@ -465,13 +469,7 @@ std::string ValidateKeyName(const std::string& name) {
         return "Give the private key's name, without \".pub\".";
     if (lower == "config" || lower == "known_hosts" || lower == "authorized_keys")
         return "That name is reserved by OpenSSH.";
-    std::string stem = lower;
-    const size_t dot = stem.find('.');
-    if (dot != std::string::npos) stem.erase(dot);
-    for (const char* reserved : {"con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7",
-                                 "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"}) {
-        if (stem == reserved) return "That name is reserved by Windows.";
-    }
+    if (tn::IsDeviceName(lower)) return "That name is reserved by Windows.";
     return {};
 }
 
@@ -753,14 +751,23 @@ bool ImportSshKey(const std::wstring& sshDir, const std::wstring& sourcePrivateP
         error = "A key named \"" + destName + "\" already exists in .ssh.";
         return false;
     }
-    fs::copy_file(src, dest, fs::copy_options::none, ec);
-    if (ec) {
-        error = "Couldn't copy the key file into .ssh.";
+#ifdef _WIN32
+    // Only this user can read it from before the key is in it.
+    const HANDLE made = CreateFileW(dest.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (made != INVALID_HANDLE_VALUE) CloseHandle(made);
+    bool copied = made != INVALID_HANDLE_VALUE && RestrictKeyPermissions(dest.wstring());
+    if (copied) {
+        std::ofstream out(dest, std::ios::binary | std::ios::trunc);
+        copied = out.write(content.data(), static_cast<std::streamsize>(content.size())) && out.flush();
+    }
+    if (!copied && made != INVALID_HANDLE_VALUE) fs::remove(dest, ec);
+#else
+    const bool copied = fs::copy_file(src, dest, fs::copy_options::none, ec);
+#endif
+    if (!copied) {
+        error = "Couldn't copy the key file into .ssh, readable only by you.";
         return false;
     }
-#ifdef _WIN32
-    RestrictKeyPermissions(dest.wstring());
-#endif
     // Copy a matching .pub file if present beside the imported private key.
     const fs::path srcPub(src.wstring() + L".pub");
     const fs::path destPub(dest.wstring() + L".pub");

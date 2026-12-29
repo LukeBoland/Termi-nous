@@ -293,7 +293,7 @@ struct PrSyncDialogState {
         cancel.store(true);
         {
             std::lock_guard<std::mutex> g(activeSftpLock);
-            if (activeSftp) activeSftp->Cancel();
+            if (activeSftp) activeSftp->Abort();
         }
         if (worker.joinable()) worker.join();
     }
@@ -594,6 +594,12 @@ struct PrSyncDialogState {
                         LocalFileInfo info;
                         std::error_code ec;
                         if (std::filesystem::is_regular_file(full, ec)) {
+                            // A link in the branch mustn't have a file from elsewhere on this computer sent.
+                            const std::filesystem::path inside = std::filesystem::canonical(full, ec).lexically_relative(std::filesystem::canonical(baseLocal, ec));
+                            if (ec || inside.empty() || *inside.begin() == "..") {
+                                error = e.path + " is a link to a file outside the repository's folder, so nothing was compared.";
+                                break;
+                            }
                             info.exists = true;
                             info.size = std::filesystem::file_size(full, ec);
                             info.mtime = FileWriteUnixSeconds(full);
@@ -605,13 +611,14 @@ struct PrSyncDialogState {
                         localMap[e.path] = std::move(info);
                     }
 
-                    if (!cancel.load()) {
+                    if (error.empty() && !cancel.load()) {
                         PostStatus("Connecting via SFTP to " + target.name + "...");
                         auto conn = std::make_shared<SftpConnection>(sftpCmd, [] {}, "PR Sync on " + target.name,
                                                                      target.passwordFrom);
                         {
                             std::lock_guard<std::mutex> g(activeSftpLock);
                             activeSftp = conn;
+                            if (cancel.load()) conn->Abort();  // closed just before
                         }
 
                         std::map<std::string, RemoteFileInfo> remoteMap;

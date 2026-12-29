@@ -58,7 +58,10 @@ int Load(const TnHostApi* host, char*, size_t) {
     return 1;
 }
 
-void Unload() { plugin::Host() = nullptr; }
+void Unload() {
+    ForgetReplyClass();
+    plugin::Host() = nullptr;
+}
 
 void Commands(void* context, void (*add)(void*, const TnCommand*)) {
     const TnCommand start{"start", "Start Everything", nullptr};

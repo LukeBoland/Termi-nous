@@ -61,7 +61,7 @@ def main():
     if '--remove' in sys.argv:
         print('Removed %s.' % TARGET)
     else:
-        os.makedirs(os.path.join(TARGET, 'Images'))
+        os.makedirs(os.path.join(TARGET, 'Images'), exist_ok=True)
         for name in FILES:
             shutil.copy2(os.path.join(OUT, name), os.path.join(TARGET, name))
         print('Installed in %s. In PowerToys Run (Alt+Space), type "tn" and part of a profile\'s or workspace\'s name.'

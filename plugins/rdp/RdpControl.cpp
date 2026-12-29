@@ -253,6 +253,7 @@ void CALLBACK RdpControl::LeftoverTimer(HWND hwnd, UINT, UINT_PTR id, DWORD) {
 
 RdpControl::~RdpControl() {
     --g_alive;
+    SecureZeroMemory(connection_.password.data(), connection_.password.size());  // if it never got to connect
     const std::vector<HWND> questions = RemoteDesktopQuestions();
     if (inConnect_ || !questions.empty()) {
         // Closed while one of Remote Desktop's questions is up (the computer's certificate): Remote Desktop is in a

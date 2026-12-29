@@ -100,6 +100,8 @@ bool ParseEverythingReply(const void* data, size_t size, std::vector<Hit>& out) 
     return true;
 }
 
+void ForgetReplyClass() { UnregisterClassW(kReplyClass, ThisModule()); }
+
 bool EverythingRunning() { return FindWindowW(kEverythingClass, nullptr) != nullptr; }
 
 bool EverythingSearch(const std::wstring& query, unsigned maxResults, std::vector<Hit>& out, std::wstring& error) {

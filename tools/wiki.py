@@ -47,6 +47,8 @@ def with_index(text):
 def main(out):
     if not os.path.isdir(os.path.join(out, '.git')):
         sys.exit(out + ' is not a clone of the wiki')
+    if os.path.samefile(out, ROOT):  # its own .md files would be deleted
+        sys.exit(out + ' is this repository, not a clone of its wiki')
     tracked = subprocess.run(['git', 'ls-files'], cwd=ROOT, capture_output=True, encoding='utf-8', check=True).stdout.split('\n')
     docs = ['docs/%s.md' % n for n in ORDER] + sorted(f for f in tracked if f.startswith('docs/plugins/'))
     helps = ['HELP.MD'] + sorted(f for f in tracked if re.fullmatch(r'plugins/\w+/HELP\.MD', f))
@@ -75,7 +77,7 @@ def main(out):
             heading = '#' + heading if heading else ''
             if target in names:
                 return '](%s/wiki/%s%s)' % (REPO, names[target], heading)
-            if not os.path.exists(os.path.join(ROOT, target)):
+            if target.startswith('../') or not os.path.exists(os.path.join(ROOT, target)):
                 sys.exit('%s links to %s, which is not there' % (source, m[1]))
             return '](%s/blob/main/%s%s)' % (REPO, target, heading)
         # Not in code, where it is an example. A code block's fences are at the start of a line.

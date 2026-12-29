@@ -187,6 +187,8 @@ bool LogError(const std::string& doing, const std::string& why) noexcept {
 
 void LogCrashes() {
     g_crashLog = ErrorLogPath();
+    ULONG room = 32 * 1024;  // left for OnCrash when it is the stack that ran out (this thread only)
+    SetThreadStackGuarantee(&room);
     g_nextFilter = SetUnhandledExceptionFilter(OnCrash);
     // An exception that nothing handles, on any thread and in any plugin, ends in abort().
     std::signal(SIGABRT, [](int) {

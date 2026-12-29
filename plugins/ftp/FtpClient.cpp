@@ -1,5 +1,7 @@
 #include "FtpClient.h"
 
+#define CERT_CHAIN_PARA_HAS_EXTRA_FIELDS  // dwUrlRetrievalTimeout
+
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -169,7 +171,13 @@ struct Client::Channel {
         secure = true;  // the context exists, to be deleted
         SendToken(out);
         bool needMore = true;
+        int rounds = 0;
         for (;;) {
+            // Far more than any handshake takes: a server could go on for ever.
+            if (++rounds > 1000 || encrypted.size() > (1u << 20)) {
+                error = "The server didn't finish the TLS handshake";
+                return false;
+            }
             if (needMore && !ReceiveRaw()) {
                 error = "The server closed the connection during the TLS handshake";
                 return false;
@@ -330,12 +338,13 @@ struct Client::Channel {
         LPSTR usages[] = {serverAuth};
         CERT_CHAIN_PARA para{};
         para.cbSize = sizeof(para);
+        para.dwUrlRetrievalTimeout = 5000;
         para.RequestedUsage.dwType = USAGE_MATCH_TYPE_OR;
         para.RequestedUsage.Usage.cUsageIdentifier = 1;
         para.RequestedUsage.Usage.rgpszUsageIdentifier = usages;
         PCCERT_CHAIN_CONTEXT chain = nullptr;
         bool trusted = false;
-        if (CertGetCertificateChain(nullptr, cert, nullptr, cert->hCertStore, &para, 0, nullptr, &chain)) {
+        if (CertGetCertificateChain(nullptr, cert, nullptr, cert->hCertStore, &para, CERT_CHAIN_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT, nullptr, &chain)) {
             HTTPSPolicyCallbackData https{};
             https.cbStruct = sizeof(https);
             https.dwAuthType = AUTHTYPE_SERVER;
@@ -343,6 +352,8 @@ struct Client::Channel {
             CERT_CHAIN_POLICY_PARA policy{};
             policy.cbSize = sizeof(policy);
             policy.pvExtraPolicyPara = &https;
+            // One that was revoked is refused; not being able to find out (offline, or a server's own authority) isn't.
+            policy.dwFlags = CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS;
             CERT_CHAIN_POLICY_STATUS status{};
             status.cbSize = sizeof(status);
             if (CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain, &policy, &status)) {
@@ -363,6 +374,11 @@ WinsockStarted& Winsock() {
     static WinsockStarted w;
     return w;
 }
+}  // namespace
+
+namespace {
+// Folders within folders without end, as a server could make up.
+bool TooDeep(const std::string& path) { return std::count(path.begin(), path.end(), '/') > 200; }
 }  // namespace
 
 Client::Client() = default;
@@ -530,7 +546,9 @@ bool Client::Connect(const Site& site, const std::string& password, std::string&
     if (!Command("USER " + user, r, error)) return false;
     if (r.code == 331 || r.code == 332) {
         std::string pass = password.empty() && site.user.empty() ? "anonymous@" : password;
-        const bool sent = Command("PASS " + pass, r, error);
+        std::string line = "PASS " + pass;
+        const bool sent = Command(line, r, error);
+        SecureZeroMemory(line.data(), line.size());
         SecureZeroMemory(pass.data(), pass.size());
         if (!sent) return false;
     }
@@ -694,6 +712,7 @@ bool Client::RemoveFolder(const std::string& path, std::string& error) {
 }
 
 bool Client::RemoveTree(const std::string& path, std::string& error) {
+    if (TooDeep(path)) return Fail("The folders are nested too deeply", error);
     std::vector<Entry> entries;
     if (!List(path, entries, error)) return false;
     for (const Entry& e : entries) {
@@ -821,6 +840,7 @@ bool Client::DownloadFolder(const std::string& remote, const std::filesystem::pa
     uint64_t total = 0;
     for (size_t i = 0; i < items.size(); ++i) {
         if (!items[i].folder) continue;
+        if (TooDeep(items[i].remote) || items.size() > 1000000) return Fail("The folder holds too much, or folders nested too deeply", error);
         std::vector<Entry> entries;
         if (!List(items[i].remote, entries, error)) return false;
         for (const Entry& e : entries) {

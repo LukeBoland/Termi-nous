@@ -767,6 +767,7 @@ struct MapView::State {
         const Device* d = TheApp().map.Find(id);
         if (!d) return;
         Device edited = *d;
+        const HWND me = canvas;  // the tab can be closed while the dialog is open, and this with it
         if (!ShowDeviceDialog(plugin::MainWindow(), edited, false)) return;
         Map& map = TheApp().map;
         Device* now = map.Find(id);
@@ -780,6 +781,7 @@ struct MapView::State {
                     break;
                 }
         const Device* united = UniteAt(id, edited.host);
+        if (united && IsWindow(me) && selected == id) selected = united->id;
         SaveDetails(united ? united->id : id);
     }
     // A device may have been given the address of another, and is that one then. The one that is there now.
@@ -788,7 +790,6 @@ struct MapView::State {
         Unite(map);
         const auto it = std::find_if(map.devices.begin(), map.devices.end(), [&](const Device& d) { return d.id == id || (!map.Find(id) && !host.empty() && _stricmp(d.host.c_str(), host.c_str()) == 0); });
         if (it == map.devices.end()) return nullptr;
-        if (selected == id) selected = it->id;
         return &*it;
     }
     void NamePorts(int id) const {
@@ -850,7 +851,7 @@ struct MapView::State {
     void ArrangeAll() const {
         Map& map = TheApp().map;
         const auto placed = std::count_if(map.devices.begin(), map.devices.end(), [](const Device& d) { return d.placed; });
-        if (placed && MessageBoxW(plugin::MainWindow(),
+        if (const InBox open; placed && MessageBoxW(plugin::MainWindow(),
                                   Utf8ToWide("Arrange the whole map? " + std::string(placed == 1 ? "The device" : "The " + std::to_string(placed) + " devices") +
                                              " you placed yourself will be moved too. Connections and kinds stay as they are.")
                                       .c_str(),
@@ -866,7 +867,7 @@ struct MapView::State {
         if (!app.snmp.Set()) return SetStatus("Set up the SNMP sign-in first, with SNMP...");
         const std::string what = app.snmp.version == 3 ? "They will all be asked with the SNMP user " + app.snmp.user + "."
                                                        : "The SNMP community will be sent, unprotected, to every one of them.";
-        if (MessageBoxW(plugin::MainWindow(),
+        if (const InBox open; MessageBoxW(plugin::MainWindow(),
                         Utf8ToWide("Ask all " + std::to_string(count) + " hosts of the lookup list with SNMP at each refresh? " + what).c_str(), L"Network Map",
                         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
             return;

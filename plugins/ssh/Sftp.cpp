@@ -1033,7 +1033,7 @@ SftpConnection::SftpConnection(std::string commandLine, std::function<void()> wa
     });
 }
 
-SftpConnection::~SftpConnection() {
+void SftpConnection::Abort() {
     Impl& m = *impl_;
     {
         // Under the lock that Launch publishes ssh with: either ssh is seen here, or Launch sees `stopping`.
@@ -1045,6 +1045,11 @@ SftpConnection::~SftpConnection() {
     }
     cancel_ = true;
     m.ready.notify_all();
+}
+
+SftpConnection::~SftpConnection() {
+    Abort();
+    Impl& m = *impl_;
     if (m.worker.joinable()) m.worker.join();
     if (m.errorReader.joinable()) m.errorReader.join();
     for (HANDLE h : {m.process, m.job, m.toSsh, m.fromSsh, m.errors})

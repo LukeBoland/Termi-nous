@@ -68,6 +68,15 @@ void CopyAddress(int device);
 void OpenPort(int device, const scan::Choice& choice, const std::string& host = std::string());
 
 // --- Dialogs. False if cancelled.
+// How many of the plugin's boxes are open: its code can't be unloaded from under them.
+inline int g_boxes = 0;
+struct InBox {
+    InBox() { ++g_boxes; }
+    ~InBox() { --g_boxes; }
+    InBox(const InBox&) = delete;
+    InBox& operator=(const InBox&) = delete;
+};
+
 bool ShowControllersDialog(HWND owner, std::vector<Controller>& controllers);
 bool ShowSnmpDialog(HWND owner, SnmpSettings& settings);
 bool ShowDeviceDialog(HWND owner, Device& device, bool isNew);

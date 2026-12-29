@@ -526,7 +526,7 @@ Settings ParseSettings(const Json& root) {
     s.fontFace = root["fontFace"].asString(s.fontFace);
     s.fontSize = std::clamp(root["fontSize"].asNumber(s.fontSize), 6.0, 72.0);
     s.scrollback = std::clamp(root["scrollback"].asInt(s.scrollback), 0, 1000000);
-    s.padding = root["padding"].asNumber(s.padding);
+    s.padding = std::clamp(root["padding"].asNumber(s.padding), 0.0, 200.0);
     s.cursorBlink = root["cursorBlink"].asBool(s.cursorBlink);
     s.copyOnSelect = root["copyOnSelect"].asBool(s.copyOnSelect);
     s.shellIntegration = root["shellIntegration"].asBool(s.shellIntegration);

@@ -369,6 +369,17 @@ size_t ParseReference(std::string_view s, RefMap& refs) {
     return end;
 }
 
+// Takes the link definitions off the start of a paragraph.
+void TakeReferences(std::string& content, RefMap& refs) {
+    size_t at = 0;
+    while (at < content.size() && content[at] == '[') {
+        const size_t used = ParseReference(std::string_view(content).substr(at), refs);
+        if (!used) break;
+        at += used;
+    }
+    content.erase(0, at);
+}
+
 // --- Raw HTML
 
 size_t SkipHtmlSpace(std::string_view s, size_t p) {
@@ -426,7 +437,7 @@ size_t MatchCloseTag(std::string_view s, size_t pos) {
 size_t MatchHtmlInline(std::string_view s, size_t pos) {
     if (size_t n = MatchOpenTag(s, pos)) return n;
     if (size_t n = MatchCloseTag(s, pos)) return n;
-    const std::string_view rest = s.substr(pos);
+    const std::string_view rest = s.substr(pos, 1 << 16);  // many that never end would each look through all the rest
     auto until = [&](size_t from, std::string_view end) -> size_t {
         const size_t at = rest.find(end, from);
         return at == npos ? 0 : at + end.size();
@@ -1520,11 +1531,7 @@ private:
             if (p == rest.size()) {
                 CloseUnmatched();
                 BNode& para = nodes_[container];
-                while (!para.content.empty() && para.content[0] == '[') {
-                    const size_t used = ParseReference(para.content, refs_);
-                    if (!used) break;
-                    para.content.erase(0, used);
-                }
+                TakeReferences(para.content, refs_);
                 if (!IsBlankString(nodes_[container].content)) {
                     nodes_[container].kind = Block::Heading;
                     nodes_[container].level = c == '=' ? 1 : 2;
@@ -1690,11 +1697,7 @@ private:
         b.endLine = line;
         switch (b.kind) {
             case Block::Paragraph: {
-                while (!b.content.empty() && b.content[0] == '[') {
-                    const size_t used = ParseReference(b.content, refs_);
-                    if (!used) break;
-                    b.content.erase(0, used);
-                }
+                TakeReferences(b.content, refs_);
                 if (IsBlankString(b.content) && above != -1) {
                     auto& siblings = nodes_[above].children;
                     siblings.erase(std::remove(siblings.begin(), siblings.end(), n), siblings.end());
