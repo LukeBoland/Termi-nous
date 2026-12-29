@@ -1668,6 +1668,7 @@ void NextCall() {
             const std::string warning = st.atPrompt < 0 ? "This shell doesn't mark its prompt: check that nothing is running "
                                                           "or typed at it before running this."
                                                         : std::string();
+            const bool unasked = g_noAsk && RiskyCommand(command).empty() && OnlyLooks(command);  // before the box can change it
             const bool approved = Approve(command, why, RiskyCommand(command), warning);
             // As it is now, after the question: the session may have closed, moved on or been taken back meanwhile.
             st = SessionStateOf(g_grant);
@@ -1685,7 +1686,7 @@ void NextCall() {
                 LogAction(name, "failed", command);
                 result.content = "It couldn't be typed into the session.";
             } else {
-                LogAction(name, g_noAsk && RiskyCommand(command).empty() && OnlyLooks(command) ? "ran (not asked)" : "ran", command);
+                LogAction(name, unasked ? "ran (not asked)" : "ran", command);
                 ++g_steps;
                 g_ranAny = true;
                 g_running = Running();

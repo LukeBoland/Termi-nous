@@ -209,6 +209,8 @@ def main():
                         'PowerShell: exit() left python', ascii(got[-200:]))
                 # 4: ping -t with a 30-second wait: Stop ends it at once.
                 stop = user32.GetDlgItem(panel, ID_STOP)
+                wait_until(lambda: [d for d in dlg.dialogs_of(t.proc.pid) if d[1] == 'AI Assistant'], 20.0)
+                press_when_asked(t)
                 t.check(wait_until(lambda: 'Pressed keys in' in transcript(panel) or user32.IsWindowEnabled(stop), 20.0)
                         and wait_until(lambda: 'ping -t' in transcript(panel), 20.0), 'PowerShell: the ping started')
                 time.sleep(3)

@@ -172,6 +172,7 @@ def powershell(settings, long):
         t.check(idle(panel), 'and the turn ended')
 
         send(panel, 'STOP-TEST')
+        answer(question(t), RUN)  # python does more than look
         t.check(wait_until(lambda: 'tick' in transcript(panel) or 'tick' in base.dlg.text_of(panel) or
                            COUNTING[:20] in transcript(panel), 20.0), 'a long command started')
         time.sleep(4)
@@ -190,6 +191,7 @@ def powershell(settings, long):
 
         if long:
             send(panel, 'LONG-TEST')
+            answer(question(t), RUN)
             got = result(1, 150.0)
             t.check('still running after 2 minutes' in got and 'tick' in got, 'a command still running after 2 minutes',
                     ascii(got[:200]))
@@ -199,6 +201,7 @@ def powershell(settings, long):
         with lock:
             posts.clear()  # so that the last message's results aren't taken for this one's
         send(panel, 'CLOSE-TEST')
+        answer(question(t), RUN)
         got = result(1, 30.0)
         t.check('session' in got and ('ended' in got or 'closed' in got), 'the session closing is told to the model',
                 ascii(got[:200]))
@@ -228,6 +231,8 @@ def other(settings, profile, word, integration, wait, checks):
         if box:
             answer(box, RUN, dont_ask=True)
         for n, (ok, what) in enumerate(checks, 1):
+            if n > 1:
+                answer(question(t), RUN)
             got = result(n)
             t.check(ok(got), profile + ': ' + what, ascii(got[:300]))
         t.check(idle(panel), profile + ': the turn ended')
