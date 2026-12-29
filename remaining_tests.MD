@@ -11,7 +11,7 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 ## Next live run
 
 - [ ] **Long names in menus:** the AI Agents and DOSBox folder menus and the launcher, and any menu in a narrow window. (The Telnet menu shows a 78-character path in full.)
-- [ ] **Audit fixes:** links a program prints (a folder opens, a file is only shown in its folder, a share is refused), the web consoles' *Certificate not checked* note, the TFTP firewall rule through Windows' approval, and installing an update with the held file.
+- [ ] **Audit fixes:** links a program prints (a folder opens, a file is only shown in its folder, a share is refused), the web consoles' *Certificate not checked* note, and the TFTP firewall rule through Windows' approval.
 - [ ] **The AI Assistant pressing keys over SSH:** `live_assistant_keys_ssh_test.py`, changed for the questions it now asks. It needs Docker Desktop running.
 - [ ] **A password typed in a session with audit logging:** at `sudo` and `ssh` prompts it is written as `[REDACTED]` and isn't in the command history (a unit test covers PowerShell's hidden prompt).
 - [ ] **Audit fixes, part 3:** typing an emoji and deleting it with Backspace, links in the Output Inspector, closing the PR window and the files sidebar while they connect, unloading Network Map and Everything Search while in use, and a serial adapter unplugged during a session.
