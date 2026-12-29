@@ -250,6 +250,7 @@ The *Telnet* page, among the plugin pages on the left of the Settings dialog, sa
 - **Telnet isn't encrypted.** Anyone on the network path can read the session, including passwords, and can change it. The host box and the *Connecting* message both say so. Use it only on networks you trust, or for equipment that has nothing better; use SSH where you can.
 - **No passwords are saved.** You sign in as the server asks, each time.
 - **Host names are checked:** only letters, digits and `.`, `-`, `_`, `:` and `%`, and never starting with `-`.
+- **What the server doesn't take is bounded:** if it stops reading and 16 MB are waiting for it, the session ends with *Connection ended: &lt;host&gt; doesn't take what is sent to it*.
 - **What the server sends is bounded:** an option's subnegotiation is cut at 512 bytes, options the plugin doesn't know are refused, and the telnet parser is fuzz-tested.
 - **Names from the other side can't escape the folder:** a received file keeps only the last part of its name. Characters Windows forbids and control characters are dropped, trailing dots and spaces are removed, names are cut to 200 characters, Windows' reserved names (`CON`, `NUL`, `COM1` and so on) get a `_` in front, and an empty name becomes *received.bin*. Nothing is ever written over an existing file.
 - **ZMODEM commands are refused:** a sender that asks the receiver to run a command (ZCOMMAND) is cancelled with *The other side asked to run a command, which isn't allowed.*

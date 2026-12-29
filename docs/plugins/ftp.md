@@ -287,6 +287,8 @@ The whole format is in the [Network Scanner's help](../../plugins/scanner/HELP.M
 
 A certificate Windows trusts for the host's name is accepted. For any other, such as a device's self-signed one, Termi-nous shows why it isn't trusted (*it isn't from an authority Windows trusts*, *it is for another name*, *it has expired, or isn't valid yet*, *it has been revoked*) and its SHA-256 fingerprint, and asks *Trust this certificate for &lt;site&gt; from now on?*, with *No* as the default. Say yes only if the server's owner can tell you the fingerprint is theirs: otherwise someone could be in the middle, reading the password.
 
+Whether a certificate has been revoked is looked up, for up to 5 seconds. One that was revoked is asked about as above; not being able to find out, such as offline, is not.
+
 - **Yes** saves the fingerprint with the site (`certificate`) and connects again. From then on the site accepts that certificate, as well as any certificate Windows trusts for the host.
 - **No** leaves it unconnected: *Not connected: the certificate isn't trusted.*
 - **A different untrusted certificate**, such as a renewed self-signed one, is asked about again. Saying yes replaces the saved fingerprint.
@@ -339,6 +341,7 @@ Messages show in the window's status line unless said otherwise.
 ## Limitations
 
 - **Passive mode only**, and **binary transfers only** (`TYPE I`): text files are copied byte for byte, without changing their line ends.
+- **Names with a slash** in a listing are left out, as they could lead out of the folder. Folders nested more than 200 deep, or holding over a million items, are refused.
 - **One thing at a time:** the window does one transfer or change at a time, over one connection.
 - **No resuming:** a transfer that stops starts again from the beginning.
 - **Links** on the server are listed, but not downloaded or followed when copying folders.

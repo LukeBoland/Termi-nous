@@ -25,7 +25,7 @@ If another program already holds one of the first three, Termi-nous takes it ove
 | `Ctrl+Shift+P` | Command palette (type to filter; Enter or a click runs a command, Esc or a click outside closes it). The command under the mouse is highlighted and the pointer becomes a hand |
 | `Ctrl+Shift+T` | Session launcher |
 | `Ctrl+Shift+N` | New session of the default shell |
-| `Ctrl+Shift+A` / `S` / `G` | New Command Prompt / Windows PowerShell / [Git Bash](plugins/gitbash.md) (plugin) as administrator |
+| `Ctrl+Shift+A` / `S` | New Command Prompt / Windows PowerShell as administrator |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous session |
 | `Ctrl+Shift+R` | Rename session |
 | `Ctrl+Shift+W` | Close pane or session |

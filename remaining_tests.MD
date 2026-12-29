@@ -14,9 +14,11 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 - [ ] **Audit fixes:** links a program prints (a folder opens, a file is only shown in its folder, a share is refused), the web consoles' *Certificate not checked* note, the TFTP firewall rule through Windows' approval, and installing an update with the held file.
 - [ ] **The AI Assistant's questions:** keys ask every time, and *Don't ask again in this chat* covers only commands that look at things: `live_assistant_commands_test.py`, `live_assistant_keys_test.py`, `live_assistant_keys_shells_test.py` and `live_assistant_keys_ssh_test.py`, changed for that but not run since.
 - [ ] **A password typed in a session with audit logging:** at `sudo` and `ssh` prompts it is written as `[REDACTED]` and isn't in the command history (a unit test covers PowerShell's hidden prompt).
+- [ ] **Audit fixes, part 3:** typing an emoji and deleting it with Backspace, links in the Output Inspector, closing the PR window and the files sidebar while they connect, unloading Network Map and Everything Search while in use, and a serial adapter unplugged during a session.
 
 ## Needs something not on the test machine
 
+- [ ] **The PowerToys Run plugin with PowerToys 0.103:** it needs .NET 11, so the plugin and its tests, made for .NET 10, no longer build here (`dotnet --list-sdks` has none newer). Needs the .NET 11 SDK and the project changed to it.
 - [ ] **Install WSL...** in the WSL menu: choosing it on a PC without WSL (the approval prompt, declining it, installing, and the distribution listed after *Reload settings.json*). Here the row was only looked at, with the WSL profiles hidden, and its command line run with `--version` instead.
 - [ ] **1Password** in the Password Managers plugin: listing logins through `op`, the app's unlock prompt, and typing a password. Needs the 1Password CLI with the app's CLI integration.
 - [ ] **Bitwarden** in the Password Managers plugin: a locked vault, *Unlock...* with the master password, listing, typing a password, and *Lock the Password Managers Again*. Needs the Bitwarden CLI, logged in.

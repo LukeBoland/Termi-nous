@@ -123,7 +123,7 @@ Press `Ctrl+Shift+L` in an SSH session, or choose *Toggle Remote Files Sidebar (
 
 ### Diff PR & Upload Changed Files
 
-Choose *Diff PR & Upload Changed Files...* in the SSH menu (or *SSH: Diff PR with Host & Upload Changed Files...* in the command palette, or *PR Diff & Upload...* on the plugin's Settings page). This compares the files a pull request or branch changes with the same files in a folder on an SSH host, and uploads only those that differ.
+Choose *Diff PR & Upload Changed Files...* in the SSH menu (or *SSH: Diff PR with Host & Upload Changed Files...* in the command palette, or *PR Diff & Upload...* on the plugin's Settings page). This compares the files a pull request or branch changes with the same files in a folder on an SSH host, and uploads only those that differ. If one is a link to a file outside the repository's folder, nothing is compared, and the window names it.
 
 1. **Pick the host.** *SSH Host* lists saved hosts, then `~/.ssh/config` hosts. If an SSH session is in use, its host is chosen, and *Remote dir* is filled with the folder its shell is in (otherwise `.`, the login's folder).
 2. **Pick the local repository.** *Local repo* starts as the folder of the session in use, if it isn't SSH; otherwise Termi-nous's own folder. *Browse...* chooses another.

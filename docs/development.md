@@ -146,9 +146,9 @@ python tests\live_folding_test.py
 
 | Area | Tests (`tests/live_<name>_test.py`) |
 |---|---|
-| Panel, tabs and windows | `bar_scroll`, `current_marker`, `cursor_focus`, `detach`, `drag_reorder`, `embedded_focus`, `focus_banner`, `lists_click`, `loading`, `notification`, `palette_hover`, `workspaces`, `window_leaks` |
+| Panel, tabs and windows | `bar_scroll`, `current_marker`, `cursor_focus`, `detach`, `drag_reorder`, `embedded_focus`, `focus_banner`, `lists_click`, `loading`, `long_menu`, `notification`, `palette_hover`, `workspaces`, `window_leaks` |
 | Text and shells | `blocks`, `compare`, `findall`, `fold_select`, `folding`, `images`, `images_more`, `programs_drops`, `ps_prompt`, `redact`, `reflow`, `selections`, `visual`, `wsl` (needs Ubuntu in WSL) |
-| Settings, looks and Windows | `accessibility`, `autostart`, `connection_book`, `icon_pack`, `powertoys_run`, `settings_keys`, `shell`, `theme`, `themes`, `timezones` |
+| Settings, looks and Windows | `accessibility`, `autostart`, `connection_book`, `icon_pack`, `powertoys_run`, `settings_github`, `settings_keys`, `settings_more`, `settings_repository`, `settings_shortcuts`, `shell`, `theme`, `themes`, `timezones` |
 | Errors, logs and help | `audit_recording`, `errors`, `help`, `help_scaling` |
 | Updates | `update`, `update_check_fail`, `update_failures`, `update_install` (these last three change the installed copy or the firewall: read them first) |
 | Passwords | `askpass_saved`, `keepass`, `keeper`, `manager_passwords`, `password_chooser`, `saved_passwords`, `secret_vault`, `vault` |
