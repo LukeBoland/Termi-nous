@@ -15,6 +15,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(TERMINOUS_TESTS_ONLY "Build only portable core unit tests" OFF)
 option(TERMINOUS_SANITIZE "Build everything with AddressSanitizer (out-of-bounds access, use after free)" OFF)
+option(TERMINOUS_TEST_HOOKS "Let the live tests read AI agents' codes and answer for the user: never in a build given out" OFF)
 option(TERMINOUS_FUZZ "Build the libFuzzer target (tests/fuzz_main.cpp); needs TERMINOUS_SANITIZE" OFF)
 
 if(TERMINOUS_SANITIZE AND MSVC)
@@ -253,7 +254,10 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     )
     terminous_warnings(Termi-nous)
     target_compile_definitions(Termi-nous PRIVATE TERMINOUS_VERSION="${TERMINOUS_DISPLAY_VERSION}")
-    if(TERMINOUS_SANITIZE)
+    if(TERMINOUS_TEST_HOOKS)
+        if(NOT TERMINOUS_SANITIZE)
+            message(FATAL_ERROR "TERMINOUS_TEST_HOOKS is for test builds (TERMINOUS_SANITIZE) only")
+        endif()
         # Lets tests/live_agent_access_test.py read codes and answer questions. Never in a build that is given out: it
         # lets a program in without the user.
         target_compile_definitions(Termi-nous PRIVATE TERMINOUS_TEST_HOOKS)

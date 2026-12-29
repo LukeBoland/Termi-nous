@@ -1213,8 +1213,8 @@ static void TestUpdates() {
     CHECK(!FileSha256(file, sha, error) && !error.empty());
     CHECK(!InstalledByInstaller());
     // A path cmd.exe would read something into is refused before anything runs.
-    CHECK(!StartInstaller(L"C:\\a%PATH%.msi", L"C:\\T\\Termi-nous.exe", error) &&
-          !StartInstaller(L"C:\\a.msi", L"C:\\\"T\\Termi-nous.exe", error));
+    CHECK(!StartInstaller(L"C:\\a%PATH%.msi", L"C:\\T\\Termi-nous.exe", nullptr, error) &&
+          !StartInstaller(L"C:\\a.msi", L"C:\\\"T\\Termi-nous.exe", nullptr, error));
 
     // Where the release is asked for: GitHub's API, unless a test points it elsewhere. An address that isn't HTTPS is
     // refused before anything is sent.
@@ -2608,7 +2608,7 @@ static void TestTunnels() {
     CHECK(ValidateTunnel(t, hosts).empty());
     const std::string common =
         "ssh.exe -N -T -v -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 "
-        "-o ServerAliveCountMax=3 -o ConnectTimeout=20 -p 2222 -l me -o RemoteCommand=none ";
+        "-o ServerAliveCountMax=3 -o ConnectTimeout=20 -p 2222 -l me -o RemoteCommand=none -o ForwardAgent=no ";
     CHECK(TunnelCommandLine(t, web) == common + "-L 15432:db:5432 -- web.example.com");
     CHECK(DescribeTunnel(t) == "localhost:15432 \xE2\x86\x92 db:5432");
     Tunnel r = t;
@@ -3506,7 +3506,8 @@ static void TestHostSshOptions(const Host& base) {
                           "MACs=a\"b", "MACs=a\tb", "MACs=a\nb", "MACs=a\rb", "MACs=a\x7F", "MACs=\"",
                           "ProxyCommand=calc", "proxycommand=calc", "PROXYCOMMAND=nc %h %p", "LocalCommand=calc",
                           "PermitLocalCommand=yes", "KnownHostsCommand=calc", "PKCS11Provider=C:/x.dll",
-                          "SecurityKeyProvider=C:/x.dll", "Include=C:/evil", "Match=exec", "Host=x"})
+                          "SecurityKeyProvider=C:/x.dll", "SmartcardDevice=C:/x.dll", "RemoteForward=8080",
+                          "LocalForward=1:a:2", "DynamicForward=1080", "ForwardAgent=yes", "Include=C:/evil", "Match=exec", "Host=x"})
         CHECK(!ValidateSshOption(v).empty());
     CHECK(ValidateSshOption("ProxyCommand=calc").find("~/.ssh/config") != std::string::npos);
     CHECK(!ValidateSshOption("Ciphers=" + std::string(600, 'a')).empty());  // too long
@@ -4167,7 +4168,10 @@ static void TestAgents() {
     CHECK(WindowsFolder("/mnt/c", "") == "C:\\");
     CHECK(WindowsFolder("/home/me/proj", "Ubuntu") == "\\\\wsl.localhost\\Ubuntu\\home\\me\\proj");
     CHECK(WindowsFolder("/home/me/proj", "").empty());
-    CHECK(WindowsFolder("\\\\server\\share", "") == "\\\\server\\share");
+    // Not a share on another computer, which only looking at would sign in to.
+    CHECK(WindowsFolder("\\\\server\\share", "").empty() && WindowsFolder("%5C%5Cserver\\share", "Ubuntu").empty());
+    CHECK(WindowsFolder("\\\\wsl.localhost\\Ubuntu\\home", "") == "\\\\wsl.localhost\\Ubuntu\\home");
+    CHECK(WindowsFolder("C:\\a%0Ab", "").empty() && WindowsFolder("C:\\a%00b", "").empty());
     CHECK(WindowsFolder("", "Ubuntu").empty() && WindowsFolder("relative", "").empty());
     CHECK(DistroOf("wsl.exe -d Ubuntu-24.04 --cd ~") == "Ubuntu-24.04");
     CHECK(DistroOf("wsl.exe --distribution \"Fedora\"") == "Fedora" && DistroOf("cmd.exe").empty());
@@ -6854,7 +6858,24 @@ static void TestShellPaths() {
     CHECK(DroppedPath("C:\\two.txt", ShellKind::Cmd) == "\"C:\\two.txt\"" && DroppedPath("C:\\two.txt", ShellKind::Other) == "\"C:\\two.txt\"");
     CHECK(CdCommand("D:\\src", ShellKind::Cmd) == "cd /d D:\\src");
     CHECK(CdCommand("D:\\my src", ShellKind::Wsl) == "cd '/mnt/d/my src'");
-    CHECK(CdCommand("D:\\src", ShellKind::PowerShell) == "cd D:\\src");
+    CHECK(CdCommand("D:\\src", ShellKind::PowerShell) == "cd -LiteralPath D:\\src");
+    // A file: link: a full path on a drive of this computer, and nothing on another computer however it is written.
+    CHECK(LocalPathFromFileUri("file:///C:/my%20docs/a.txt") == "C:\\my docs\\a.txt");
+    CHECK(LocalPathFromFileUri("FILE://localhost/D:/x") == "D:\\x" && LocalPathFromFileUri("file:///C:/") == "C:\\");
+    for (const char* bad : {"file://server/share/x.exe", "file://///server/share/x.exe", "file:///\\\\server\\share\\x.exe",
+                            "file:///%5C%5Cserver/share", "file:///", "file:///C:", "file:///C:x", "file:///etc/passwd",
+                            "file:///C:/a.txt:hidden", "file:///C:/a%00.txt", "file:///%5C%5C%3F%5CC:/a", "http://C:/x", ""})
+        CHECK(LocalPathFromFileUri(bad).empty());
+    // What is typed into a session can't end bracketed paste's marks, or press keys it doesn't show.
+    CHECK(PasteBytes("ls -l", true) == "\x1b[200~ls -l\x1b[201~" && PasteBytes("ls -l", false) == "ls -l");
+    CHECK(PasteBytes("a\x1b[201~\rcalc", true) == "\x1b[200~a[201~\rcalc\x1b[201~");
+    CHECK(PasteBytes("a\xC2\x9B" "201~b\xC2\xA9", true) == "\x1b[200~a201~b\xC2\xA9\x1b[201~");
+    // Launch arguments go a line each: a line break in one can't start another.
+    CHECK(ParseLaunchArgs({"x", "--dir", "C:\\a\nProduction", "--profile", "P"}).dir.empty());
+    // A remote path that any server's shell takes as only itself.
+    CHECK(prsync::PlainRemotePath("/srv/my app/src/a-b_c.d+1.ts") && prsync::PlainRemotePath("~/x"));
+    for (const char* bad : {"", "a&calc", "a|b", "%PATH%", "a'b", "a\"b", "a;b", "a$(x)", "a`b", "a\nb", "a\\b", "a\xE2\x80\x99" "b"})
+        CHECK(!prsync::PlainRemotePath(bad));
 }
 
 static void TestFallbackSearch() {
@@ -8302,8 +8323,10 @@ static void TestWebConsoles() {
     // when the page allows it, refused otherwise.
     using CD = CertificateDecision;
     WebConsole plain{"Router", "https://router.example.com/", false, "", false};
-    CHECK(DecideUntrustedCertificate(plain, "https://192.168.1.1/cgi-bin/luci") == CD::LocalNetwork);
-    CHECK(DecideUntrustedCertificate(plain, "https://nas.lan:5001/") == CD::LocalNetwork);
+    // A page on the internet can't use the local network rule for what it asks for from here.
+    CHECK(DecideUntrustedCertificate(plain, "https://192.168.1.1/cgi-bin/luci") == CD::Refuse);
+    CHECK(DecideUntrustedCertificate(page, "https://192.168.1.1/cgi-bin/luci") == CD::LocalNetwork);
+    CHECK(DecideUntrustedCertificate(page, "https://nas.lan:5001/") == CD::LocalNetwork);
     CHECK(DecideUntrustedCertificate(plain, "https://router.example.com/") == CD::Refuse);
     CHECK(DecideUntrustedCertificate(plain, "http://192.168.1.1/") == CD::Refuse);  // no certificate over http
     CHECK(DecideUntrustedCertificate(plain, "not an address") == CD::Refuse);
@@ -8313,7 +8336,7 @@ static void TestWebConsoles() {
     CHECK(DecideUntrustedCertificate(allowing, "https://console.example.com/") == CD::Refuse);  // another port
     CHECK(DecideUntrustedCertificate(allowing, "https://console.example.com.evil.com:8443/") == CD::Refuse);
     CHECK(DecideUntrustedCertificate(allowing, "https://cdn.example.com/lib.js") == CD::Refuse);
-    CHECK(DecideUntrustedCertificate(allowing, "https://10.1.2.3/") == CD::LocalNetwork);
+    CHECK(DecideUntrustedCertificate(allowing, "https://10.1.2.3/") == CD::Refuse);
     CHECK(DecideUntrustedCertificate(page, "https://pve.lan:8006/") == CD::LocalNetwork);  // local wins: no warning
 
     // With local network acceptance turned off, only a page's own opt-in is left.

@@ -75,6 +75,8 @@ private:
     bool webViewReady_ = false;
     bool webViewFailed_ = false;
     bool certificateAccepted_ = false;
+    bool localCertificate_ = false;  // one of the local network was accepted: noted in the toolbar
+    std::string shownUrl_;           // where the page is now, which its links and redirects can change
     std::string statusText_;
 
     std::shared_ptr<std::atomic<bool>> alive_;

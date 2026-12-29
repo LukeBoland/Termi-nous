@@ -2,6 +2,19 @@
 
 namespace tn {
 
+std::string PasteBytes(const std::string& text, bool bracketed) {
+    std::string clean;
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\x1b') continue;
+        if (text[i] == '\xC2' && i + 1 < text.size() && text[i + 1] == '\x9B') {
+            ++i;
+            continue;
+        }
+        clean += text[i];
+    }
+    return bracketed ? "\x1b[200~" + clean + "\x1b[201~" : clean;
+}
+
 std::wstring TrimPastedLine(const std::wstring& text) {
     size_t end = text.size();
     while (end > 0 && (text[end - 1] == L'\n' || text[end - 1] == L'\r')) --end;

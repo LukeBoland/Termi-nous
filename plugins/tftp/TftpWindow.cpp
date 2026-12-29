@@ -295,8 +295,14 @@ void TftpWindow::Browse() {
     dialog->Release();
 }
 
+// By its full path: this one also runs as administrator.
+std::wstring Netsh() {
+    wchar_t system[MAX_PATH] = {};
+    return GetSystemDirectoryW(system, MAX_PATH) ? std::wstring(system) + L"\\netsh.exe" : std::wstring();
+}
+
 bool TftpWindow::HasRule(const std::wstring& name) const {
-    return RunHidden(L"netsh.exe advfirewall firewall show rule name=\"" + name + L"\"") == 0;
+    return RunHidden(L"\"" + Netsh() + L"\" advfirewall firewall show rule name=\"" + name + L"\"") == 0;
 }
 
 bool TftpWindow::FirewallAllows() const {
@@ -322,23 +328,25 @@ void TftpWindow::AllowThroughFirewall() {
                    L" only, on private and work (domain) networks, not on public ones such as cafés. Windows asks for "
                    L"administrator approval.\n\nAdd the rule?";
     if (MessageBoxW(hwnd_, question.c_str(), L"TFTP Server", MB_ICONQUESTION | MB_YESNO) != IDYES) return;
-    // One approval for all of it: through cmd, the earlier versions' broader rule is removed as well, if it is there.
-    std::wstring commands = L"netsh.exe " + (removing ? tftp::FirewallDeleteArguments(tftp::FirewallRuleName(port))
-                                                      : tftp::FirewallAddArguments(port, self));
-    if (HasRule(tftp::kOldFirewallRule))
-        commands += L" & netsh.exe " + tftp::FirewallDeleteArguments(tftp::kOldFirewallRule);
-    const std::wstring args = L"/d /s /c \"" + commands + L"\"";
-    SHELLEXECUTEINFOW sei{sizeof(sei)};
-    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
-    sei.hwnd = hwnd_;
-    sei.lpVerb = L"runas";
-    sei.lpFile = L"cmd.exe";
-    sei.lpParameters = args.c_str();
-    sei.nShow = SW_HIDE;
-    if (ShellExecuteExW(&sei) && sei.hProcess) {
+    // Run on its own, not through cmd, which would give parts of the program's path a meaning.
+    const std::wstring netsh = Netsh();
+    auto run = [&](const std::wstring& args) {
+        SHELLEXECUTEINFOW sei{sizeof(sei)};
+        sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+        sei.hwnd = hwnd_;
+        sei.lpVerb = L"runas";
+        sei.lpFile = netsh.c_str();
+        sei.lpParameters = args.c_str();
+        sei.nShow = SW_HIDE;
+        if (!ShellExecuteExW(&sei) || !sei.hProcess) return false;
         WaitForSingleObject(sei.hProcess, 30000);
         CloseHandle(sei.hProcess);
-    }
+        return true;
+    };
+    // The earlier versions' broader rule is removed as well, if it is there (Windows then asks twice).
+    if (run(removing ? tftp::FirewallDeleteArguments(tftp::FirewallRuleName(port)) : tftp::FirewallAddArguments(port, self)) &&
+        HasRule(tftp::kOldFirewallRule))
+        run(tftp::FirewallDeleteArguments(tftp::kOldFirewallRule));
     firewall_ = FirewallAllows();
     if (firewall_ == removing)
         ErrorBox(hwnd_, removing ? L"The rule wasn't removed. Windows may not have given approval."

@@ -37,6 +37,23 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         LocalFree(argv);
     }
 
+    // Windows looks for a program named without its folder (cmd.exe, wsl.exe, docker) in the current folder before the
+    // PATH: one planted in the folder Termi-nous was started in would run instead. So it moves out of that folder.
+    {
+        std::wstring folder(32768, L'\0');
+        const DWORD n = GetCurrentDirectoryW(static_cast<DWORD>(folder.size()), folder.data());
+        folder.resize(n < folder.size() ? n : 0);
+        tn::LaunchFolder() = folder;
+        if (!request.dir.empty() && request.dir[0] != '/') {  // given relative to it
+            std::wstring full(32768, L'\0');
+            const DWORD m = GetFullPathNameW(tn::Utf8ToWide(request.dir).c_str(), static_cast<DWORD>(full.size()), full.data(), nullptr);
+            if (m > 0 && m < full.size()) request.dir = tn::WideToUtf8(full.substr(0, m));
+        }
+        wchar_t system[MAX_PATH] = {};
+        if (GetSystemDirectoryW(system, MAX_PATH)) SetCurrentDirectoryW(system);
+        SetSearchPathMode(BASE_SEARCH_PATH_ENABLE_SAFE_SEARCHMODE | BASE_SEARCH_PATH_PERMANENT);
+    }
+
     // Not in the elevated helper above, which must not write where a program without its rights could have put a link.
     tn::LogCrashes();
 

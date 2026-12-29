@@ -33,10 +33,11 @@ std::string Backslashes(std::string s) {
 
 std::string WindowsFolder(const std::string& terminalPath, const std::string& distro) {
     const std::string p = PercentDecode(terminalPath);
-    if (p.empty()) return {};
-    // Already a Windows path: C:\work, or \\server\share.
+    if (p.empty() || std::any_of(p.begin(), p.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20; })) return {};
+    // Already a Windows path: C:\work. Of the \\server\share kind only WSL's own: any program in the terminal (one on
+    // another computer too) can say it is in a folder, and only looking at a share signs in to its server.
     if (p.size() >= 2 && IsDriveLetter(p[0]) && p[1] == ':') return Backslashes(p);
-    if (p.rfind("\\\\", 0) == 0) return p;
+    if (p.rfind("\\\\wsl.localhost\\", 0) == 0 || p.rfind("\\\\wsl$\\", 0) == 0) return p;
     if (p[0] != '/') return {};
     // A Windows path in OSC 7's form: /C:/work.
     if (p.size() >= 3 && IsDriveLetter(p[1]) && p[2] == ':') return Backslashes(p.substr(1));

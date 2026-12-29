@@ -70,9 +70,8 @@ std::wstring Expand(const wchar_t* s) {
 }
 
 std::wstring FindTool(const wchar_t* name, std::initializer_list<const wchar_t*> usual) {
-    wchar_t found[MAX_PATH];
-    if (SearchPathW(nullptr, name, L".exe", MAX_PATH, found, nullptr)) return found;
-    if (SearchPathW(nullptr, name, L".cmd", MAX_PATH, found, nullptr)) return found;
+    for (const wchar_t* extension : {L".exe", L".cmd"})
+        if (std::wstring found = FindOnPath(name, extension); !found.empty()) return found;
     for (const wchar_t* u : usual) {
         const std::wstring p = Expand(u);
         const DWORD a = GetFileAttributesW(p.c_str());
@@ -134,6 +133,13 @@ std::wstring KeePassArgs(const std::string& command, const KeePassDb& db) {
 // collects what it prints.
 bool RunTool(const std::wstring& tool, const std::wstring& args, const std::vector<std::pair<std::wstring, std::string>>& env,
              std::string& output, unsigned long timeoutMs = 60000, const std::string* input = nullptr) {
+    // A .cmd, as npm installs bw and dcli, runs through cmd, where these characters could end the command and start
+    // another. The ids can come from a shared vault or shared settings.
+    const bool script = tool.size() > 4 && _wcsicmp(tool.c_str() + tool.size() - 4, L".cmd") == 0;
+    if (script && (tool + args).find_first_of(L"\"%^&|<>!\r\n") != std::wstring::npos) {
+        LogError("Running a password manager's tool", "its arguments have characters that can't be passed to a .cmd file");
+        return false;
+    }
     std::wstring block;
     if (wchar_t* current = GetEnvironmentStringsW()) {
         for (const wchar_t* p = current; *p; p += wcslen(p) + 1) {
@@ -169,8 +175,6 @@ bool RunTool(const std::wstring& tool, const std::wstring& args, const std::vect
     si.hStdOutput = writeEnd;
     si.hStdError = nul;
     PROCESS_INFORMATION pi{};
-    // A .cmd, as npm installs bw, runs through cmd.
-    const bool script = tool.size() > 4 && _wcsicmp(tool.c_str() + tool.size() - 4, L".cmd") == 0;
     std::wstring cmd = script ? L"cmd.exe /d /s /c \"\"" + tool + L"\" " + args + L"\"" : L"\"" + tool + L"\" " + args;
     const BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE,
                                    CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, block.data(),

@@ -80,8 +80,7 @@ bool IsFile(const std::wstring& p) {
 
 // The program on the PATH, or where its installer puts it.
 std::wstring FindProgram(const wchar_t* name, std::initializer_list<const wchar_t*> usual) {
-    wchar_t found[MAX_PATH];
-    if (SearchPathW(nullptr, name, L".exe", MAX_PATH, found, nullptr)) return found;
+    if (std::wstring found = FindOnPath(name, L".exe"); !found.empty()) return found;
     for (const wchar_t* u : usual) {
         const std::wstring p = Expand(u);
         if (IsFile(p)) return p;

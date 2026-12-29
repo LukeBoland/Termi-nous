@@ -20,4 +20,8 @@ std::string DroppedPath(const std::string& windowsPath, ShellKind shell);
 // The command that changes to `windowsFolder` in that shell.
 std::string CdCommand(const std::string& windowsFolder, ShellKind shell);
 
+// The file or folder on this computer that a file: link names ("file:///C:/a%20b"), or "" for any other: one on another
+// computer (a share, however it is written), a device, or anything but a full path.
+std::string LocalPathFromFileUri(const std::string& uri);
+
 }  // namespace tn::filesearch

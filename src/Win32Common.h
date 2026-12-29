@@ -54,6 +54,26 @@ constexpr UINT_PTR kTimerCursorBlink = 2;
 constexpr UINT_PTR kTimerStatus = 3;
 constexpr UINT_PTR kTimerUpdateCheck = 4;
 
+// The folder Termi-nous was started in: where a session without a folder of its own starts. The process itself moves to
+// Windows' system folder at start (main.cpp), as Windows looks for programs in the current folder before the PATH.
+inline std::wstring& LaunchFolder() {
+    static std::wstring folder;
+    return folder;
+}
+
+// A program's full path, looked for on the PATH alone (not in the current folder); empty if it isn't there.
+inline std::wstring FindOnPath(const wchar_t* name, const wchar_t* extension) {
+    std::wstring path(32768, L'\0');
+    const DWORD size = GetEnvironmentVariableW(L"PATH", path.data(), static_cast<DWORD>(path.size()));
+    if (size == 0 || size >= path.size()) return {};
+    path.resize(size);
+    std::wstring found(32768, L'\0');
+    const DWORD n = SearchPathW(path.c_str(), name, extension, static_cast<DWORD>(found.size()), found.data(), nullptr);
+    if (n == 0 || n >= found.size()) return {};
+    found.resize(n);
+    return found;
+}
+
 inline std::wstring LastErrorMessage(DWORD err = GetLastError()) {
     wchar_t* buf = nullptr;
     FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr,

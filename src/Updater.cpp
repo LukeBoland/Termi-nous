@@ -339,6 +339,11 @@ bool HttpsGet(const std::string& url, const std::wstring& headers, const std::fu
         error = NetError(GetLastError());
         return false;
     }
+    // A revoked certificate is refused; one whose authority can't be asked just now isn't.
+    DWORD revocation = WINHTTP_ENABLE_SSL_REVOCATION;
+    BOOL ignoreOffline = TRUE;
+    if (WinHttpSetOption(request.h, WINHTTP_OPTION_IGNORE_CERT_REVOCATION_OFFLINE, &ignoreOffline, sizeof(ignoreOffline)))
+        WinHttpSetOption(request.h, WINHTTP_OPTION_ENABLE_FEATURE, &revocation, sizeof(revocation));
     DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
     WinHttpSetOption(request.h, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
     if (!WinHttpSendRequest(request.h, headers.c_str(), static_cast<DWORD>(headers.size()), WINHTTP_NO_REQUEST_DATA, 0, 0,
@@ -490,6 +495,10 @@ bool DownloadInstaller(const Release& release, const std::wstring& path,
         error = "The release's installer can't be checked, so it isn't downloaded.";
         return false;
     }
+    if (!std::filesystem::path(path).is_absolute()) {
+        error = "Windows' folder for temporary files wasn't found, so there is nowhere to download to.";
+        return false;
+    }
     const std::wstring partial = path + L".part";
     HANDLE file = CreateFileW(partial.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
@@ -545,7 +554,8 @@ bool DownloadInstaller(const Release& release, const std::wstring& path,
 std::wstring DownloadFolder() {
     wchar_t temp[MAX_PATH + 1] = {};
     const DWORD n = GetTempPathW(MAX_PATH + 1, temp);
-    std::wstring folder = (n ? std::wstring(temp, n) : std::wstring(L".\\")) + L"Termi-nous Update";
+    if (n == 0 || n > MAX_PATH) return {};  // the download then fails, rather than going to whatever folder this is
+    std::wstring folder = std::wstring(temp, n) + L"Termi-nous Update";
     CreateDirectoryW(folder.c_str(), nullptr);
     return folder;
 }
@@ -570,7 +580,7 @@ bool InstalledByInstaller() {
     return false;
 }
 
-bool StartInstaller(const std::wstring& msi, const std::wstring& relaunch, std::string& error) {
+bool StartInstaller(const std::wstring& msi, const std::wstring& relaunch, void* held, std::string& error) {
     // Through cmd.exe, which waits for the installer and then starts Termi-nous again. Nothing in these paths may
     // mean something to it.
     for (const std::wstring* p : {&msi, &relaunch})
@@ -588,11 +598,29 @@ bool StartInstaller(const std::wstring& msi, const std::wstring& relaunch, std::
     std::wstring command = L"\"" + sys + L"\\cmd.exe\" /d /c start \"\" /wait \"" + sys + L"\\msiexec.exe\" /i \"" + msi +
                            L"\" /passive /norestart /log \"" + log + L"\" & start \"\" \"" + relaunch + L"\"";
     const std::wstring folder = std::filesystem::path(relaunch).parent_path().wstring();
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
+    // It inherits that one handle and no other.
+    STARTUPINFOEXW si{};
+    si.StartupInfo.cb = sizeof(si);
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    std::vector<char> list(size);
+    si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(list.data());
+    HANDLE inherit = held;
+    if (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size) ||
+        !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &inherit, sizeof(inherit), nullptr,
+                                   nullptr)) {
+        error = "The installer couldn't be started: " + WideToUtf8(LastErrorMessage(GetLastError()));
+        return false;
+    }
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
-                        nullptr, folder.empty() ? nullptr : folder.c_str(), &si, &pi)) {
+    const BOOL started =
+        CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE,
+                       CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+                       folder.empty() ? nullptr : folder.c_str(), &si.StartupInfo, &pi);
+    const DWORD failed = GetLastError();
+    DeleteProcThreadAttributeList(si.lpAttributeList);
+    SetLastError(failed);
+    if (!started) {
         error = "The installer couldn't be started: " + WideToUtf8(LastErrorMessage(GetLastError()));
         return false;
     }

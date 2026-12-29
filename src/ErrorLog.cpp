@@ -76,7 +76,8 @@ std::string CurrentExceptionText() noexcept {
 std::wstring ErrorLogPath() {
     wchar_t path[1024];
     const DWORD n = GetEnvironmentVariableW(L"TN_ERROR_LOG", path, static_cast<DWORD>(std::size(path)));
-    if (n > 0 && n < std::size(path)) return path;
+    // A .log (or NUL) only: Open Error Log opens it, which must not be able to run a program.
+    if (n > 0 && n < std::size(path) && ((n > 4 && _wcsicmp(path + n - 4, L".log") == 0) || _wcsicmp(path, L"NUL") == 0)) return path;
     return SettingsDirectory() + L"\\errors.log";
 }
 

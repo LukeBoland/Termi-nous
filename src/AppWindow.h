@@ -93,6 +93,7 @@ private:
     void CopySelectionToClipboard();
     void SetClipboardText(const std::wstring& text);
     void PasteFromClipboard();
+    void PasteText(std::wstring text);
     bool CheckPasteSafety(const std::wstring& text) const;
 
     // Mouse & smart links.

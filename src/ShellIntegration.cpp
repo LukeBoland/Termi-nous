@@ -34,6 +34,9 @@ LaunchRequest ParseLaunchArgs(const std::vector<std::string>& args) {
             r.workspace = args[++i];
         }
     }
+    // They go to the running Termi-nous a line each: a line break in one would start another.
+    for (std::string* s : {&r.dir, &r.profile, &r.workspace})
+        if (s->find_first_of("\r\n") != std::string::npos) s->clear();
     return r;
 }
 

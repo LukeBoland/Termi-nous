@@ -69,11 +69,18 @@ std::string ValidateSshOption(const std::string& option) {
     // Settings that run a program or load a library on this computer, or read more settings from elsewhere.
     static const char* const kRefused[] = {"proxycommand",   "localcommand",       "permitlocalcommand",
                                            "knownhostscommand", "pkcs11provider",  "securitykeyprovider",
+                                           "smartcarddevice",  // an older name of PKCS11Provider
                                            "include",        "match",              "host"};
     for (const char* refused : kRefused)
         if (lower == refused)
             return "The SSH option " + key + " can't be used here: it runs a program on this computer, or reads settings "
                    "from elsewhere. Put it in ~/.ssh/config if you need it.";
+    // Ways into this computer or its network, which would go unseen here.
+    for (const char* refused : {"remoteforward", "localforward", "dynamicforward", "forwardagent"})
+        if (lower == refused)
+            return "The SSH option " + key + " can't be used here: " +
+                   (lower == "forwardagent" ? "tick the host's own box for agent forwarding instead."
+                                            : "make a tunnel (Tunnels...) instead, which shows that it is open.");
     return {};
 }
 
@@ -363,7 +370,7 @@ std::string TunnelCommandLine(const Tunnel& t, const Host& h) {
     if (!h.jumpHost.empty()) cmd += " -J " + h.jumpHost;  // not -A: a tunnel runs nothing there to use it
     // The host's own options after the tunnel's, which ssh keeps over later ones: a RemoteCommand meant for the
     // terminal is not run by the tunnel.
-    cmd += " -o RemoteCommand=none";
+    cmd += " -o RemoteCommand=none -o ForwardAgent=no";
     for (const std::string& option : h.options) cmd += " -o " + option;
     std::string spec = t.bindAddress.empty() ? "" : ForwardAddress(t.bindAddress) + ":";
     spec += std::to_string(t.listenPort);

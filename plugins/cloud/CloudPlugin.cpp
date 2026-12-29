@@ -88,10 +88,8 @@ bool PathExists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) !=
 // Looks for a program on PATH (trying each extension) or in usual installer folders.
 std::wstring FindProgram(const wchar_t* name, std::initializer_list<const wchar_t*> exts,
                          std::initializer_list<const wchar_t*> usual) {
-    wchar_t found[MAX_PATH];
-    for (const wchar_t* ext : exts) {
-        if (SearchPathW(nullptr, name, ext, MAX_PATH, found, nullptr)) return found;
-    }
+    for (const wchar_t* ext : exts)
+        if (std::wstring found = FindOnPath(name, ext); !found.empty()) return found;
     for (const wchar_t* u : usual) {
         const std::wstring p = Expand(u);
         if (IsFile(p)) return p;

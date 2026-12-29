@@ -81,6 +81,7 @@ bool InstalledByInstaller();
 // Runs the installer (Windows asks for permission; it shows only its progress), and when it has finished, whether it
 // installed or not, starts `relaunch`. The caller then closes Termi-nous at once, so that its files are free to be
 // replaced; the installer's log is kept next to it, as <msi>.log.
-bool StartInstaller(const std::wstring& msi, const std::wstring& relaunch, std::string& error);
+// `held` is an open, inheritable handle to the file: the process that waits for the installer keeps it open.
+bool StartInstaller(const std::wstring& msi, const std::wstring& relaunch, void* held, std::string& error);
 
 }  // namespace tn::update

@@ -289,10 +289,12 @@ CertificateDecision DecideUntrustedCertificate(const WebConsole& page, const std
                                                bool acceptLocalNetwork) {
     UrlParts request;
     if (!ParseUrl(requestUri, request) || !request.https) return CertificateDecision::Refuse;
-    if (acceptLocalNetwork && IsLocalNetworkHost(request.host)) return CertificateDecision::LocalNetwork;
-    if (!page.acceptUntrustedCertificate) return CertificateDecision::Refuse;
     UrlParts own;
-    if (!ParseUrl(page.url, own) || !own.https) return CertificateDecision::Refuse;
+    if (!ParseUrl(page.url, own)) return CertificateDecision::Refuse;
+    // For a page on the local network itself, not for one on the internet that asks for something from here.
+    if (acceptLocalNetwork && IsLocalNetworkHost(request.host) && IsLocalNetworkHost(own.host))
+        return CertificateDecision::LocalNetwork;
+    if (!page.acceptUntrustedCertificate || !own.https) return CertificateDecision::Refuse;
     return own.host == request.host && own.port == request.port ? CertificateDecision::AllowedByPage
                                                                  : CertificateDecision::Refuse;
 }

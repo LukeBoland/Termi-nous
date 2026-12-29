@@ -664,6 +664,10 @@ void WebConsoleView::WatchCertificateErrors() {
             certificateAccepted_ = true;
             SetStatusText("Accepted the untrusted certificate of " + address);
         }
+        if (decision == CertificateDecision::LocalNetwork && !localCertificate_) {
+            localCertificate_ = true;
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
         return decision != CertificateDecision::Refuse;
     });
     const HRESULT hr = Slot<AddCertificateHandlerFn>(webview14, kSlotAddServerCertificateErrorDetected)(
@@ -702,6 +706,11 @@ void WebConsoleView::WatchNavigation() {
         [this, opened = false](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs* args) mutable {
             BOOL ok = FALSE;
             int status = 0;
+            if (LPWSTR at = nullptr; SUCCEEDED(wv_->webview->get_Source(&at)) && at) {
+                shownUrl_ = WideToUtf8(at);
+                CoTaskMemFree(at);
+                InvalidateRect(hwnd_, nullptr, FALSE);
+            }
             if (!args || FAILED(args->get_IsSuccess(&ok))) return;
             if (!ok && SUCCEEDED(args->get_WebErrorStatus(&status))) {
                 if (const char* why = NavigationProblem(status)) {
@@ -985,7 +994,8 @@ void WebConsoleView::Paint(HDC hdc) {
             txtRc.left = std::min(txtRc.right, measure.right + MulDiv(12, static_cast<int>(dpi), 96));
         }
         SetTextColor(hdc, kMutedColor);
-        const std::wstring urlText = Utf8ToWide(homeUrl_);
+        const std::wstring urlText = (localCertificate_ && !certificateAccepted_ ? L"Certificate not checked (local network)   " : L"") +
+                                     Utf8ToWide(shownUrl_.empty() ? homeUrl_ : shownUrl_);
         DrawTextW(hdc, urlText.c_str(), -1, &txtRc, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
         if (oldFont) SelectObject(hdc, oldFont);
     }

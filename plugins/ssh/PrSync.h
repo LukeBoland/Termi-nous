@@ -91,6 +91,10 @@ bool ComputeFileSha256Hex(const std::filesystem::path& file, std::string& hexOut
 std::map<std::string, std::string> ParseSha256SumOutput(const std::string& output, const std::string& remoteBase = {});
 
 // Safely joins a remote base folder and a normalized relative path using POSIX '/'.
+// Whether a remote path means only itself to any server's shell. The quoting is a POSIX shell's, but a Windows server's
+// shell is cmd or PowerShell: a path with anything else in it isn't put on a command line.
+bool PlainRemotePath(const std::string& path);
+
 std::string JoinRemotePath(const std::string& remoteBase, const std::string& relPath);
 
 // Returns all intermediate remote parent directories (shallowest first) needed for `relPath` under `remoteBase`.

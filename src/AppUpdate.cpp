@@ -243,16 +243,27 @@ void AppWindow::OfferInstall(const update::Release& release, const std::wstring&
         ShowStatusBanner("The update is downloaded. Check for Updates... installs it.", 6000);
         return;
     }
-    // Checked again just before it is used, as it has sat in a folder of the user's since.
+    // Checked again just before it is used, as it has sat in a folder of the user's since. It is held open from before
+    // the check until the installer has ended, so that it can't be changed or replaced in between.
     std::string hash, error;
-    if (!update::FileSha256(file, hash, error) || hash != release.sha256) {
+    SECURITY_ATTRIBUTES inherited{sizeof(inherited), nullptr, TRUE};
+    const HANDLE held = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, &inherited, OPEN_EXISTING, 0, nullptr);
+    struct Close {
+        HANDLE h;
+        ~Close() {
+            if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        }
+    } close{held};
+    if (held == INVALID_HANDLE_VALUE) error = WideToUtf8(LastErrorMessage());
+    if (held == INVALID_HANDLE_VALUE || !update::FileSha256(file, hash, error) || hash != release.sha256) {
+        if (held != INVALID_HANDLE_VALUE) CloseHandle(held), close.h = INVALID_HANDLE_VALUE;
         DeleteFileW(file.c_str());
         ShowErrorBanner(error.empty() ? "The downloaded installer has changed since it was checked, so it was deleted."
                                        : "The downloaded installer couldn't be checked: " + error,
                          8000, HelpAt{"Updates"});
         return;
     }
-    if (!update::StartInstaller(file, SelfPath(), error)) {
+    if (!update::StartInstaller(file, SelfPath(), held, error)) {
         ShowErrorBanner(error, 8000, HelpAt{"Updates"});
         return;
     }

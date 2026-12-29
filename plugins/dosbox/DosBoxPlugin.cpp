@@ -107,9 +107,8 @@ void FindEmulators() {
         }
     }
     // And on the PATH, if it is nowhere else.
-    wchar_t found[MAX_PATH];
-    if (SearchPathW(nullptr, L"dosbox-x", L".exe", MAX_PATH, found, nullptr)) add("x", "DOSBox-X", found);
-    if (SearchPathW(nullptr, L"dosbox", L".exe", MAX_PATH, found, nullptr)) add("dosbox", "DOSBox", found);
+    if (const std::wstring found = FindOnPath(L"dosbox-x", L".exe"); !found.empty()) add("x", "DOSBox-X", found);
+    if (const std::wstring found = FindOnPath(L"dosbox", L".exe"); !found.empty()) add("dosbox", "DOSBox", found);
 }
 
 const Emulator* EmulatorFor(const std::string& id) {

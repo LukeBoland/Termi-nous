@@ -129,7 +129,10 @@ std::wstring ShellPath(const ShellInfo& info, const std::string& target) {
     if (where == "dotnet") return home + L"\\.dotnet\\tools\\pwsh.exe";
     std::wstring scoop(32768, L'\0');
     scoop.resize(GetEnvironmentVariableW(L"SCOOP", scoop.data(), static_cast<DWORD>(scoop.size())));
-    if (scoop.empty() || scoop.size() >= 32768) scoop = home + L"\\scoop";
+    // From the environment, which any program of the user's can change: only a plain folder on a drive.
+    if (scoop.size() < 3 || scoop.size() >= 32768 || !iswalpha(scoop[0]) || scoop[1] != L':' || scoop[2] != L'\\' ||
+        scoop.find_first_of(L"\"%\r\n") != std::wstring::npos)
+        scoop = home + L"\\scoop";
     return scoop + L"\\apps\\" + wname + L"\\current\\pwsh.exe";
 }
 

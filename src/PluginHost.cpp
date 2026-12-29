@@ -7,6 +7,7 @@
 #include "AppWindow.h"
 #include "ErrorLog.h"
 #include "FindFiles.h"
+#include "Paste.h"
 #include "Theme.h"
 #include "Timezone.h"
 #include "Utf.h"
@@ -32,8 +33,8 @@ std::vector<SessionSection> AppWindow::PluginSections() const {
 
 bool AppWindow::TypeIntoActiveSession(const std::string& text, bool pressEnter) {
     PaneSession* pane = ActivePane();
-    if (!pane) return false;
-    std::string bytes = pane->terminal().bracketedPaste() ? "\x1b[200~" + text + "\x1b[201~" : text;
+    if (!pane || !pane->isAlive()) return false;
+    std::string bytes = PasteBytes(text, pane->terminal().bracketedPaste());
     if (pressEnter) bytes += "\r";
     pane->SendInput(bytes);  // only the pane in use, even while typing into all panes
     SummonPanel();
@@ -482,11 +483,7 @@ bool AppWindow::SessionStateForPlugins(uint64_t sessionId, SessionState& out) {
 bool AppWindow::TypeIntoSession(uint64_t sessionId, const std::string& text, bool pressEnter) {
     PaneSession* pane = FindPaneById(sessionId);
     if (!pane || !pane->isAlive()) return false;
-    // No ESC: it could end a bracketed paste early, or type keys the text doesn't show.
-    std::string clean;
-    for (char c : text)
-        if (c != '\x1b') clean += c;
-    std::string bytes = pane->terminal().bracketedPaste() ? "\x1b[200~" + clean + "\x1b[201~" : clean;
+    std::string bytes = PasteBytes(text, pane->terminal().bracketedPaste());
     if (pressEnter) bytes += "\r";
     pane->SendInput(bytes);  // that pane alone, even while typing goes to all of its tab's panes
     return true;

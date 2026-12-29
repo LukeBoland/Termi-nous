@@ -131,6 +131,8 @@ public:
             std::wstring raw = Utf8ToWide(profile_.startingDirectory);
             DWORD n = ExpandEnvironmentStringsW(raw.c_str(), expanded, static_cast<DWORD>(std::size(expanded)));
             cwd = (n > 0 && n <= std::size(expanded)) ? expanded : raw;
+        } else if (GetFileAttributesW(LaunchFolder().c_str()) != INVALID_FILE_ATTRIBUTES) {
+            cwd = LaunchFolder();
         }
 
         // The environment: Termi-nous's own, with what every session gets from its terminal (that it has true colour,

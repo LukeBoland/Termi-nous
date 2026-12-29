@@ -1926,7 +1926,13 @@ void SendCommand(std::string command) {
     size_t lines = 1;
     for (size_t at = 0; at <= command.size();) {
         const size_t end = std::min(command.find('\n', at), command.size());
-        if (risk.empty()) risk = RiskyCommand(command.substr(at, end - at));
+        const std::string line = command.substr(at, end - at);
+        // A carriage return would run it at once, and an escape could do anything: neither shows in the chat.
+        if (!PlainCommand(line)) {
+            plugin::ErrorBanner("Not typed: the command has control or invisible characters in it.", 5000);
+            return;
+        }
+        if (risk.empty()) risk = RiskyCommand(line);
         if (end < command.size()) ++lines;
         at = end + 1;
     }

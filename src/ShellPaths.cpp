@@ -70,7 +70,7 @@ std::string PathForShell(const std::string& windowsPath, ShellKind shell) {
         }
         default: {
             // cmd, and anything else: double quotes when there is a space or something cmd would act on.
-            const bool plain = windowsPath.find_first_of(" &()[]{}^=;!'+,`~%") == std::string::npos;
+            const bool plain = windowsPath.find_first_of(" &()[]{}^=;!'+,`~%<>|") == std::string::npos;
             return plain ? windowsPath : "\"" + windowsPath + "\"";
         }
     }
@@ -83,7 +83,32 @@ std::string DroppedPath(const std::string& windowsPath, ShellKind shell) {
 }
 
 std::string CdCommand(const std::string& windowsFolder, ShellKind shell) {
-    return (shell == ShellKind::Cmd ? "cd /d " : "cd ") + PathForShell(windowsFolder, shell);
+    // PowerShell's cd takes [ and ] in a name for a pattern otherwise.
+    const char* cd = shell == ShellKind::Cmd ? "cd /d " : shell == ShellKind::PowerShell ? "cd -LiteralPath " : "cd ";
+    return cd + PathForShell(windowsFolder, shell);
+}
+
+std::string LocalPathFromFileUri(const std::string& uri) {
+    std::string rest;
+    const std::string lower = Lower(uri);
+    for (const char* start : {"file:///", "file://localhost/"})
+        if (lower.rfind(start, 0) == 0) rest = uri.substr(std::char_traits<char>::length(start));
+    std::string path;
+    for (size_t i = 0; i < rest.size(); ++i) {
+        const auto hex = [&](size_t at) { return at < rest.size() && std::isxdigit(static_cast<unsigned char>(rest[at])); };
+        if (rest[i] == '%' && hex(i + 1) && hex(i + 2)) {
+            path += static_cast<char>(std::stoi(rest.substr(i + 1, 2), nullptr, 16));
+            i += 2;
+        } else {
+            path += rest[i] == '/' ? '\\' : rest[i];
+        }
+    }
+    std::replace(path.begin(), path.end(), '/', '\\');
+    // C:\..., and nothing that can't be in a name there (a second colon would be a hidden stream of a file).
+    if (!HasDrive(path) || path.size() < 3 || path[2] != '\\' || path.find_first_of(":*?\"<>|", 2) != std::string::npos ||
+        std::any_of(path.begin(), path.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20; }))
+        return {};
+    return path;
 }
 
 }  // namespace tn::filesearch

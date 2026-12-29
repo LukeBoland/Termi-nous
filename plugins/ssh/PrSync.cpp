@@ -413,6 +413,13 @@ std::map<std::string, std::string> ParseSha256SumOutput(const std::string& outpu
     return out;
 }
 
+bool PlainRemotePath(const std::string& path) {
+    return !path.empty() && std::all_of(path.begin(), path.end(), [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) && static_cast<unsigned char>(c) < 0x80 ||
+               std::string("/._-+@~ ").find(c) != std::string::npos;
+    });
+}
+
 std::string JoinRemotePath(const std::string& remoteBase, const std::string& relPath) {
     const std::string norm = NormalizeRelativePath(relPath);
     if (norm.empty()) return {};

@@ -515,6 +515,12 @@ bool Client::Connect(const Site& site, const std::string& password, std::string&
                             "the network unprotected.",
                         error);
         }
+        // Anything sent along with that answer came unprotected: it must not count as said over TLS.
+        if (!pending_.empty()) {
+            Quit();
+            return Fail("The server sent more than its answer before TLS started, which may be an attempt to tamper with "
+                        "the connection", error);
+        }
         if (!secure()) {
             Quit();
             return false;

@@ -55,7 +55,7 @@ bool IsLocalNetworkHost(const std::string& host);
 
 enum class CertificateDecision {
     Refuse,           // the browser's usual refusal
-    LocalNetwork,     // accepted without a word: the server is on the local network (unless that is turned off)
+    LocalNetwork,     // accepted without a warning, only a note: page and server are on the local network (unless turned off)
     AllowedByPage,    // accepted because the page allows its own server's certificate; the toolbar says so
 };
 

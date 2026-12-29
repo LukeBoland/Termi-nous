@@ -655,8 +655,7 @@ std::wstring FindGit() {
         if (IsLocalAddress(WideToUtf8(p)) && IsFile(p + L"\\cmd\\git.exe")) return p + L"\\cmd\\git.exe";
     std::wstring path(GetEnvironmentVariableW(L"PATH", nullptr, 0), L'\0');
     path.resize(GetEnvironmentVariableW(L"PATH", path.data(), static_cast<DWORD>(path.size())));
-    std::error_code ec;
-    return GitOnPath(path, fs::current_path(ec).wstring());
+    return GitOnPath(path, LaunchFolder());
 }
 
 std::wstring QuoteForCommandLine(const std::wstring& argument) {

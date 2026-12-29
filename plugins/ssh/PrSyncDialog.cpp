@@ -201,7 +201,7 @@ bool PickTextFile(HWND owner, std::string& filePath) {
     ofn.lpstrFilter = L"PR File Lists (*.json;*.txt;*.diff)\0*.json;*.txt;*.diff\0All Files (*.*)\0*.*\0";
     ofn.lpstrFile = buf;
     ofn.nMaxFile = static_cast<DWORD>(std::size(buf));
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     if (!GetOpenFileNameW(&ofn)) return false;
     filePath = WideToUtf8(buf);
     return true;
@@ -237,7 +237,7 @@ std::map<std::string, std::string> FetchRemoteSha256(const TargetHost& target, c
         size_t count = 0;
         while (idx < existingRelPaths.size() && remoteCmd.size() < 4000) {
             const std::string full = JoinRemotePath(remoteBase, existingRelPaths[idx]);
-            if (!full.empty()) {
+            if (PlainRemotePath(full)) {
                 remoteCmd += " " + QuotePosixSingle(full);
                 ++count;
             }
@@ -251,7 +251,8 @@ std::map<std::string, std::string> FetchRemoteSha256(const TargetHost& target, c
         if (firstSpace == std::string::npos) return {};
         const std::string exe = sshArgs.substr(0, firstSpace);
         const std::string rest = sshArgs.substr(firstSpace + 1);
-        const std::string fullCmd = exe + " -o BatchMode=yes -T " + rest + " " + QuoteWinArg(remoteCmd);
+        const std::string fullCmd = exe + " -o BatchMode=yes -o ClearAllForwardings=yes -o RemoteCommand=none "
+                                          "-o ForwardAgent=no -T " + rest + " " + QuoteWinArg(remoteCmd);
 
         std::string out, err;
         DWORD code = 0;
@@ -399,9 +400,6 @@ struct PrSyncDialogState {
         SetText(hwnd, kIdRemoteDir, initial.activeRemoteDir.empty() ? "." : initial.activeRemoteDir);
         if (!initial.activeLocalDir.empty()) {
             SetText(hwnd, kIdLocalDir, initial.activeLocalDir);
-        } else {
-            wchar_t cwd[MAX_PATH] = {};
-            if (GetCurrentDirectoryW(MAX_PATH, cwd) > 0) SetDlgItemTextW(hwnd, kIdLocalDir, cwd);
         }
 
         SendDlgItemMessageW(hwnd, kIdSourceMode, CB_ADDSTRING, 0,

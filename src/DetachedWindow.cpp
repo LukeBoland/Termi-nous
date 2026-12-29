@@ -579,7 +579,7 @@ void DetachedWindow::PasteFromClipboard() {
     if (host_.checkPasteSafety && !host_.checkPasteSafety(text)) return;
     if (!IsWindow(me) || !activePane() || activePane()->id() != id) return;
     std::string utf8 = WideToUtf8(text);
-    if (p->terminal().bracketedPaste()) utf8 = "\x1b[200~" + utf8 + "\x1b[201~";
+    if (p->terminal().bracketedPaste()) utf8 = PasteBytes(utf8, true);
     p->ScrollToBottom();
     SendToActiveOrBroadcast(utf8);
     Repaint();

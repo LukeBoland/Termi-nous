@@ -1967,7 +1967,7 @@ void AppWindow::ActivateOverlaySelection() {
         }
     } else if (chosen.actionId == "pasteHistory") {
         if (chosen.indexPayload >= 0 && chosen.indexPayload < static_cast<int>(clipboardHistory_.size())) {
-            SendToActiveOrBroadcast(clipboardHistory_[static_cast<size_t>(chosen.indexPayload)]);
+            PasteText(Utf8ToWide(clipboardHistory_[static_cast<size_t>(chosen.indexPayload)]));
         }
     } else if (chosen.actionId.rfind("setIconPack:", 0) == 0) {
         const std::string packName = chosen.actionId.substr(12);
@@ -2403,7 +2403,8 @@ void AppWindow::SetClipboardText(const std::wstring& text) {
 bool AppWindow::CheckPasteSafety(const std::wstring& text) const {
     if (!settings_.pasteWarnings) return true;
     bool hasNewline = text.find(L'\n') != std::wstring::npos || text.find(L'\r') != std::wstring::npos;
-    bool hasEsc = text.find(L'\x1b') != std::wstring::npos;
+    // U+0080 to U+009F are escape sequences too, in one character each.
+    bool hasEsc = std::any_of(text.begin(), text.end(), [](wchar_t c) { return c == L'\x1b' || (c >= 0x80 && c <= 0x9F); });
     std::string lower = LowerStr(WideToUtf8(text));
     bool hasDangerCmd = lower.find("rm -rf") != std::string::npos || lower.find("sudo ") != std::string::npos ||
                         lower.find("format ") != std::string::npos || lower.find("del /s") != std::string::npos;
@@ -2432,13 +2433,17 @@ void AppWindow::PasteFromClipboard() {
         }
     }
     CloseClipboard();
+    PasteText(text);
+}
+
+void AppWindow::PasteText(std::wstring text) {
     text = TrimPastedLine(text);  // one line copied with a line break after it: without it
     if (text.empty() || !CheckPasteSafety(text)) return;
 
     std::string utf8 = WideToUtf8(text);
     PaneSession* p = ActivePane();
     if (p && p->terminal().bracketedPaste()) {
-        utf8 = "\x1b[200~" + utf8 + "\x1b[201~";
+        utf8 = PasteBytes(utf8, true);
     }
     SendToActiveOrBroadcast(utf8);
 }
@@ -2649,32 +2654,46 @@ void AppWindow::OnMouseUp(float x, float y) {
 }
 
 bool AppWindow::TryOpenSmartLink(PaneSession* pane, int64_t absLine, int col) {
+    using filesearch::LocalPathFromFileUri;
     // A link the program made (OSC 8): opened if it is to the web, mail or a local file, and nothing else.
     const Line& cells = pane->terminal().GetLine(absLine);
     if (col >= 0 && static_cast<size_t>(col) < cells.cells.size() && cells.cells[static_cast<size_t>(col)].link) {
         const std::string uri = pane->terminal().LinkTarget(cells.cells[static_cast<size_t>(col)].link);
         std::string scheme = uri.substr(0, uri.find(':'));
         std::transform(scheme.begin(), scheme.end(), scheme.begin(), [](char ch) { return static_cast<char>(std::tolower(static_cast<unsigned char>(ch))); });
-        const bool local = scheme == "file" && (uri.rfind("file:///", 0) == 0 || uri.rfind("file://localhost/", 0) == 0);
-        if (scheme == "http" || scheme == "https" || scheme == "mailto" || scheme == "ftp" || local) {
+        // What it says can be anything, so where it goes is shown.
+        const std::string shown = uri.size() > 200 ? uri.substr(0, 200) + "..." : uri;
+        if (scheme == "file") {
+            // A folder is opened; a file is only shown in its folder, as opening it could run it.
+            const std::wstring path = Utf8ToWide(LocalPathFromFileUri(uri));
+            const DWORD attributes = path.empty() ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(path.c_str());
+            if (path.empty()) {
+                ShowStatusBanner("Only links to files on this computer are opened, not " + shown, 5000);
+            } else if (attributes == INVALID_FILE_ATTRIBUTES) {
+                ShowStatusBanner("No such file: " + WideToUtf8(path), 5000);
+            } else if (attributes & FILE_ATTRIBUTE_DIRECTORY) {
+                ShellExecuteW(hwnd_, L"explore", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            } else if (PIDLIST_ABSOLUTE item = ILCreateFromPathW(path.c_str())) {
+                SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
+                ILFree(item);
+            }
+        } else if (scheme == "http" || scheme == "https" || scheme == "mailto" || scheme == "ftp") {
             ShellExecuteW(hwnd_, L"open", Utf8ToWide(uri).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            ShowStatusBanner("Opening " + shown, 4000);
         } else {
             ShowStatusBanner("Links of the kind \"" + scheme + ":\" aren't opened.", 4000);
         }
         return true;
     }
-    std::string line = WideToUtf8(U32ToWide(pane->terminal().LineText(absLine)));
+    const std::u32string line = pane->terminal().LineText(absLine);  // a character for each column
     if (col < 0 || static_cast<size_t>(col) >= line.size()) return false;
 
     // Extract token around `col`.
-    auto isTokenChar = [](char c) {
-        return !std::isspace(static_cast<unsigned char>(c)) && c != '"' && c != '\'' && c != '<' && c != '>' &&
-               c != '(' && c != ')' && c != '[' && c != ']';
-    };
+    auto isTokenChar = [](char32_t c) { return c > U' ' && std::u32string_view(U"\"'<>()[]").find(c) == std::u32string_view::npos; };
     size_t l = static_cast<size_t>(col), r = static_cast<size_t>(col);
     while (l > 0 && isTokenChar(line[l - 1])) --l;
     while (r < line.size() && isTokenChar(line[r])) ++r;
-    std::string token = line.substr(l, r - l);
+    const std::string token = WideToUtf8(U32ToWide(line.substr(l, r - l)));
     if (token.empty()) return false;
 
     if (token.rfind("http://", 0) == 0 || token.rfind("https://", 0) == 0) {
@@ -2683,7 +2702,8 @@ bool AppWindow::TryOpenSmartLink(PaneSession* pane, int64_t absLine, int col) {
     }
 
     // Match path:line (e.g. src/main.cpp:42).
-    static const std::regex kFileLineRe(R"(^([A-Za-z0-9_./\\:-]+\.[A-Za-z0-9]+):(\d+))");
+    // Not one that starts with - (an option for the editor) or with two slashes (a file on another computer).
+    static const std::regex kFileLineRe(R"(^((?!-|[/\\]{2})[A-Za-z0-9_./\\:-]+\.[A-Za-z0-9]+):(\d+))");
     std::smatch m;
     if (token.size() < 1024 && std::regex_search(token, m, kFileLineRe)) {  // a longer one can be too much for it
         std::string cmd = settings_.editorCommand;
