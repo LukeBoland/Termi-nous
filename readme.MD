@@ -1,6 +1,10 @@
 # Termi-nous
 
 [![Build](https://github.com/LukeBoland/Termi-nous/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/LukeBoland/Termi-nous/actions/workflows/build.yml?query=branch%3Amain)
+[![Wiki](https://github.com/LukeBoland/Termi-nous/actions/workflows/wiki.yml/badge.svg?branch=main)](https://github.com/LukeBoland/Termi-nous/actions/workflows/wiki.yml?query=branch%3Amain)
+[![Release](https://img.shields.io/github/v/release/LukeBoland/Termi-nous)](https://github.com/LukeBoland/Termi-nous/releases/latest)
+[![Windows 10 (1809 or later) and 11](https://img.shields.io/badge/Windows-10%20%281809%2B%29%20%7C%2011-blue)](#install)
+[![License: GPL-3.0](https://img.shields.io/github/license/LukeBoland/Termi-nous)](LICENSE)
 
 A drop-down terminal for Windows. A bar of tabs and a terminal slide down from the top of the screen when you need them, and back up when you don't.
 
