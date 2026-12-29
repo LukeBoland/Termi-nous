@@ -532,14 +532,14 @@ void TestPlugin(const std::filesystem::path& dll) {
     Check(after.threads <= before.threads, name + ": left threads running (" + std::to_string(before.threads) + " -> " +
                                                std::to_string(after.threads) + ":" + starts + ")");
     // Handles and GDI and USER objects may be kept by Windows once a DLL has used something (Winsock, a font, a theme,
-    // a COM class): what counts is growth over the rounds after the first two (two handles of slack for what Windows
-    // opens on its own time; one leaked in each round is four).
+    // a COM class): what counts is growth over the rounds after the first two (two handles and one USER object of slack
+    // for what Windows opens on its own time; one leaked in each round is four).
     constexpr DWORD kRounds = kCycles - 2;
     Check(after.handles <= settled.handles + 2, name + ": handles grew " + std::to_string(settled.handles) + " -> " +
                                                           std::to_string(after.handles) + " over " + std::to_string(kRounds) + " rounds");
     Check(after.gdi <= settled.gdi, name + ": GDI objects grew " + std::to_string(settled.gdi) + " -> " +
                                         std::to_string(after.gdi) + " over " + std::to_string(kRounds) + " rounds");
-    Check(after.user <= settled.user, name + ": USER objects grew " + std::to_string(settled.user) + " -> " +
+    Check(after.user <= settled.user + 1, name + ": USER objects grew " + std::to_string(settled.user) + " -> " +
                                           std::to_string(after.user) + " over " + std::to_string(kRounds) + " rounds");
 }
 
