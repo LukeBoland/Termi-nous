@@ -1,5 +1,5 @@
 // The AI servers running in sessions (llama.cpp's, Ollama's, OmniRoute, Foundry Local's), so that Termi-nous can stop
-// them cleanly before it exits: taking their console away ends them without a chance to clean up.
+// them cleanly before it closes their session or exits: taking their console away ends them without a chance to clean up.
 #pragma once
 
 #include <cstdint>

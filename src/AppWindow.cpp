@@ -452,11 +452,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                 bannerAction_ = nullptr;
                 InvalidateRect(hwnd_, nullptr, FALSE);
             } else if (wParam == kTimerStopServers) {
-                if (!stopping_ || stopping_->finishing || !ServersStopped()) return 0;
-                KillTimer(hwnd_, kTimerStopServers);
-                stopping_->finishing = true;
-                std::exchange(stopping_->then, nullptr)();
-                stopping_.reset();
+                TickStoppingServers();
             } else if (wParam == kTimerUpdateCheck) {
                 SetTimer(hwnd_, kTimerUpdateCheck, kNextUpdateCheckMs, nullptr);
                 if (settings_.checkForUpdates && update::CheckDue(settings_.lastUpdateCheck, std::time(nullptr)))
@@ -694,7 +690,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             // Signing out or shutting down: Windows ends the program once this returns, so it waits here.
             if (const bool already = stopping_ != nullptr; wParam && (already || InterruptServers())) {
                 ShutdownBlockReasonCreate(hwnd_, L"Stopping AI servers");
-                while (!ServersStopped()) Sleep(50);
+                while (!ServersStopped(stopping_->servers)) Sleep(50);
                 if (!already) stopping_.reset();
                 ShutdownBlockReasonDestroy(hwnd_);
             }
@@ -721,6 +717,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                 auto closingTabs = std::move(tabs_);
                 detached_.clear();
                 tabs_.clear();
+                closedPanes_.clear();
                 closingWindows.clear();
                 closingTabs.clear();
             }
@@ -840,36 +837,86 @@ void AppWindow::ForgetLayout() {
     if (GetCapture() == hwnd_) ReleaseCapture();  // WM_CAPTURECHANGED
 }
 
+namespace {
+
+constexpr ULONGLONG kServerStopMs = 20000;
+
+// Ctrl+C to the pane's session, which is how AI servers are told to stop, if there are any in it: those there are.
+std::vector<AiServer> InterruptServersIn(PaneSession& pane) {
+    std::vector<AiServer> servers = AiServersIn(pane.processId());
+    if (!servers.empty()) pane.SendReport("\x03");
+    return servers;
+}
+
+}  // namespace
+
 bool AppWindow::InterruptServers() {
     auto stopping = std::make_unique<StoppingServers>();
     std::vector<PaneSession*> panes;
     for (auto& tab : tabs_) CollectPanes(tab->root.get(), panes);
     for (auto& win : detached_) win->CollectAllPanes(panes);
-    for (PaneSession* p : panes) {
-        std::vector<AiServer> here = AiServersIn(p->processId());
-        if (here.empty()) continue;
-        p->SendReport("\x03");  // Ctrl+C: how these are told to stop
-        stopping->servers.insert(stopping->servers.end(), here.begin(), here.end());
+    for (PaneSession* p : panes)
+        for (AiServer& s : InterruptServersIn(*p)) stopping->servers.push_back({std::move(s), GetTickCount64() + kServerStopMs});
+    // Those in closed panes have had theirs; the panes stay until all is done.
+    for (ClosedPane& c : closedPanes_) {
+        std::move(c.servers.begin(), c.servers.end(), std::back_inserter(stopping->servers));
+        c.servers.clear();
     }
     if (stopping->servers.empty()) return false;
-    stopping->deadline = GetTickCount64() + 20000;
     stopping_ = std::move(stopping);
     return true;
 }
 
-bool AppWindow::ServersStopped() {
-    const bool late = GetTickCount64() >= stopping_->deadline;
-    std::erase_if(stopping_->servers, [&](const AiServer& s) {
-        if (WaitForSingleObject(s.process, 0) == WAIT_TIMEOUT) {
-            if (!late) return false;
-            LogError("Stopping an AI server before closing", "it hadn't stopped 20 seconds after Ctrl+C, so it was ended: " + RedactSecrets(s.commandLine));
-            TerminateProcess(s.process, 1);
-            WaitForSingleObject(s.process, 1000);
+bool AppWindow::ServersStopped(std::vector<StoppingServer>& servers) {
+    std::erase_if(servers, [](const StoppingServer& s) {
+        if (WaitForSingleObject(s.server.process, 0) == WAIT_TIMEOUT) {
+            if (GetTickCount64() < s.deadline) return false;
+            LogError("Stopping an AI server before closing", "it hadn't stopped 20 seconds after Ctrl+C, so it was ended: " + RedactSecrets(s.server.commandLine));
+            TerminateProcess(s.server.process, 1);
+            WaitForSingleObject(s.server.process, 1000);
         }
-        CloseHandle(s.process);
+        CloseHandle(s.server.process);
         return true;
     });
-    return stopping_->servers.empty();
+    return servers.empty();
+}
+
+void AppWindow::StopServersIn(const std::shared_ptr<PaneSession>& pane) {
+    if (stopping_ && !stopping_->finishing) {  // told to stop already, as Termi-nous is closing
+        closedPanes_.push_back({pane, {}});
+        return;
+    }
+    std::vector<StoppingServer> servers;
+    for (AiServer& s : InterruptServersIn(*pane)) servers.push_back({std::move(s), GetTickCount64() + kServerStopMs});
+    if (servers.empty()) return;
+    closedPanes_.push_back({pane, std::move(servers)});
+    ShowStatusBanner("Closed. Its AI server is stopping...", 21000);
+    SetTimer(hwnd_, kTimerStopServers, 50, nullptr);
+}
+
+void AppWindow::StopServersIn(const SplitNode* node) {
+    if (!node) return;
+    if (node->isLeaf()) return StopServersIn(node->pane);
+    StopServersIn(node->first.get());
+    StopServersIn(node->second.get());
+}
+
+void AppWindow::TickStoppingServers() {
+    // Nothing else reads what these print, and a server can't stop while it waits for that.
+    for (ClosedPane& c : closedPanes_) c.pane->DrainOutput(false);
+    if (stopping_) {
+        if (stopping_->finishing || !ServersStopped(stopping_->servers)) return;
+        stopping_->finishing = true;
+        std::exchange(stopping_->then, nullptr)();
+        stopping_.reset();
+    }
+    const auto done = std::stable_partition(closedPanes_.begin(), closedPanes_.end(), [](ClosedPane& c) { return !ServersStopped(c.servers); });
+    if (done != closedPanes_.end()) {
+        const std::vector<ClosedPane> gone(std::make_move_iterator(done), std::make_move_iterator(closedPanes_.end()));
+        closedPanes_.erase(done, closedPanes_.end());
+        if (closedPanes_.empty()) ShowStatusBanner("The closed session's AI server has stopped.", 3000);
+    }
+    if (closedPanes_.empty()) KillTimer(hwnd_, kTimerStopServers);
 }
 
 bool AppWindow::StopServersFirst(std::function<void()> then) {
@@ -890,6 +937,7 @@ void AppWindow::CloseTab(size_t index) {
     // Out of the list before it goes, as closing it can send this window messages that walk tabs_.
     std::unique_ptr<Tab> closingTab = std::move(tabs_[index]);
     tabs_.erase(tabs_.begin() + static_cast<ptrdiff_t>(index));
+    StopServersIn(closingTab->root.get());
     closingTab.reset();
     if (tabs_.empty()) {
         if (detached_.empty()) {
@@ -938,6 +986,7 @@ void AppWindow::ClosePane(size_t tabIndex, PaneSession* closing) {
         std::vector<PaneSession*> remaining;
         CollectPanes(tab->root.get(), remaining);
         if (tab->activePane == closing) tab->activePane = remaining.empty() ? nullptr : remaining.front();
+        StopServersIn(gone);
         gone.reset();
         ResizeAllPanesToLayout();
         InvalidateRect(hwnd_, nullptr, FALSE);
@@ -1010,6 +1059,7 @@ void AppWindow::SwapActivePaneNext() {
 DetachedHost AppWindow::MakeDetachedHost() {
     DetachedHost h;
     h.mainHwnd = hwnd_;
+    h.closingPane = [this](const std::shared_ptr<PaneSession>& pane) { StopServersIn(pane); };
     h.settings = &settings_;
     h.createPane = [this](const Profile& prof, const std::string& cwd) { return CreatePaneSession(prof, cwd); };
     h.translateKey = [this](UINT vk, uint8_t mods, bool appCursor) { return TranslateKeyToVt(vk, mods, appCursor); };
@@ -1135,6 +1185,7 @@ void AppWindow::OnDetachedWindowClosed(DetachedWindow* win) {
         // Out of the list before it goes, as closing its sessions can send this window messages that walk it.
         std::unique_ptr<DetachedWindow> closingWindow = std::move(*it);
         detached_.erase(it);
+        if (closingWindow->tab()) StopServersIn(closingWindow->tab()->root.get());
         closingWindow.reset();
     }
     if (tabs_.empty() && detached_.empty()) {

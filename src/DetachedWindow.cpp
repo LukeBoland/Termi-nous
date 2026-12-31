@@ -631,6 +631,7 @@ void DetachedWindow::CloseActivePane() {
         std::vector<PaneSession*> remaining;
         CollectPanes(t->root.get(), remaining);
         t->activePane = remaining.empty() ? nullptr : remaining.front();
+        if (host_.closingPane) host_.closingPane(gone);
         gone.reset();
         ResizePanesToLayout();
         UpdateTitle();

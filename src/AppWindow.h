@@ -237,7 +237,10 @@ private:
     // left after 20 seconds are ended). False if there are none: `then` isn't kept, and the caller goes on itself.
     bool StopServersFirst(std::function<void()> then);
     bool InterruptServers();  // the first part: Ctrl+C sent, and stopping_ filled in; false if there are none
-    bool ServersStopped();    // whether all have ended, after ending those that are out of time
+    // Before a pane goes: if it has an AI server in it, Ctrl+C to it, and the pane kept, out of sight, until it has ended.
+    void StopServersIn(const std::shared_ptr<PaneSession>& pane);
+    void StopServersIn(const SplitNode* node);  // every pane of a tab
+    void TickStoppingServers();
     void ShowAgentAccess();   // what is connected, turning it on and off, and disconnecting
     void ShowAgentMarks();    // the marks in the tab bar and the notification area, if who is connected has changed
     void AddAgentMarks();
@@ -321,9 +324,18 @@ private:
     std::map<uint64_t, std::unique_ptr<HostClockWindow>> embeddedClocks_;
     std::vector<Profile> baseProfiles_;  // from settings and discovery, before plugins add theirs
     bool applyingPlugins_ = false;
+    struct StoppingServer {
+        AiServer server;
+        ULONGLONG deadline = 0;  // ended if it is still running then
+    };
+    struct ClosedPane {
+        std::shared_ptr<PaneSession> pane;
+        std::vector<StoppingServer> servers;
+    };
+    std::vector<ClosedPane> closedPanes_;  // closed, and kept until the AI servers in them have ended
+    static bool ServersStopped(std::vector<StoppingServer>& servers);  // whether all have ended, after ending the late ones
     struct StoppingServers {
-        std::vector<AiServer> servers;
-        ULONGLONG deadline = 0;
+        std::vector<StoppingServer> servers;
         std::function<void()> then;
         bool finishing = false;  // `then` is running: what is left, if anything, couldn't be stopped
     };

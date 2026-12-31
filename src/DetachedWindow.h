@@ -20,6 +20,7 @@ struct DetachedHost {
     HWND mainHwnd = nullptr;
     const Settings* settings = nullptr;
     std::function<std::shared_ptr<PaneSession>(const Profile&, const std::string&)> createPane;
+    std::function<void(const std::shared_ptr<PaneSession>&)> closingPane;  // told of one before it goes
     std::function<std::string(UINT, uint8_t, bool)> translateKey;
     std::function<void(const std::wstring&)> setClipboard;
     std::function<bool(const std::wstring&)> checkPasteSafety;
