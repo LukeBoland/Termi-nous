@@ -7,19 +7,23 @@
 #   - Check for Updates... again: the kept download is used, so Install now? comes straight away;
 #   - Install now: Termi-nous closes, the installer runs (msiexec /passive, logged next to the download) and
 #     Termi-nous starts again from Program Files, with its tabs back.
+# With --server, a stand-in AI server (fake_ai_server.exe as llama-server.exe) that takes 5 seconds to stop runs in a
+# tab meanwhile: it gets Ctrl+C and stops by itself before the installer starts.
 # Run from an elevated terminal the installer doesn't ask for permission; from an ordinary one, Windows asks and the
 # prompt must be answered by hand.
 #
-#   python tests\live_update_install_test.py --yes [--real]
+#   python tests\live_update_install_test.py --yes [--real] [--server]
 import ctypes
 import glob
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
-from live_harness import Live, VK_CONTROL, VK_RETURN, VK_SHIFT, pane, user32 as hu32
+from live_harness import HERE, Live, VK_CONTROL, VK_RETURN, VK_SHIFT, pane, user32 as hu32
 from live_dialogs import (children, class_of, click_button, close_dialog, dialogs_of, open_settings, show_page,
                           shot_window, text_of, wait_until, user32)
 
@@ -107,6 +111,11 @@ def main():
         os.environ['TN_UPDATE_AS_VERSION'] = '0.1.0'
     settings = {'checkForUpdates': False, 'notifications': False}
     relaunched = None
+    work = tempfile.mkdtemp(prefix='tn_live_update_server_')
+    server, server_log = os.path.join(work, 'llama-server.exe'), os.path.join(work, 'server.log')
+    if '--server' in sys.argv:
+        shutil.copyfile(os.path.join(HERE, '..', 'out', 'build', 'windows-x64-release', 'fake_ai_server.exe'), server)
+        os.environ['TN_FAKE_SERVER_LOG'] = server_log
     try:
         with Live(tabs=[pane('Command Prompt'), pane('Command Prompt')], exe=INSTALLED, start_wait=4,
                   settings=settings) as t:
@@ -130,6 +139,9 @@ def main():
             t.check(bool(dialog) and time.time() - started < 8, 'Install now? came without downloading again')
             # 3. Install now: Termi-nous closes, the installer runs, Termi-nous starts again.
             old_pid = t.proc.pid
+            if '--server' in sys.argv:
+                t.send_text('"%s" 5000\r' % server)
+                t.check(wait_until(lambda: os.path.exists(server_log), 6), 'a stand-in AI server started')
             if not press(t, 'Install now', 'install-now', 10):
                 return 1
             try:
@@ -137,6 +149,12 @@ def main():
                 t.check(True, 'Termi-nous closed')
             except subprocess.TimeoutExpired:
                 t.check(False, 'Termi-nous closed')
+            if '--server' in sys.argv:
+                said = open(server_log).read()
+                t.check('stopped cleanly' in said, 'the AI server had stopped by itself', said)
+                log = glob.glob(os.path.join(folder, '*.msi.log'))
+                t.check(not log or os.path.getctime(log[0]) >= os.path.getmtime(server_log) - 0.5,
+                        'the installer started only after that')
             started = time.time()
             window = wait_until(lambda: hu32.FindWindowW('TermiNousWindowClass', None), 180, 0.5)
             t.check(bool(window), 'Termi-nous started again (%.0f s after closing)' % (time.time() - started))
@@ -170,6 +188,7 @@ def main():
         return 1 if t.failures else 0
     finally:
         os.environ.pop('TN_UPDATE_AS_VERSION', None)
+        shutil.rmtree(work, ignore_errors=True)
         if relaunched and running_copies():
             user32.PostMessageW(relaunched, WM_CLOSE, 0, 0)
 
