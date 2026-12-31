@@ -1181,7 +1181,7 @@ std::string ServedModelAt(const Server& server) {
 std::string NoLocalServer(bool searched, const Server& server, const std::string& error) {
     if (searched)
         return "None of Ollama (127.0.0.1:11434), LM Studio (127.0.0.1:1234), Foundry Local (127.0.0.1:5272) and "
-               "llama.cpp (127.0.0.1:8080) answered. Start one of them (in LM Studio, turn on its server under "
+               "llama.cpp (127.0.0.1:9931 or 8080) answered. Start one of them (in LM Studio, turn on its server under "
                "Developer; for Foundry Local, run tools/foundry_local_server.py; for llama.cpp, a model's server in the "
                "AI Agents tab, or llama-server), or enter the server's address in Settings.";
     return "Nothing answered at " + ServerText(server) + ": is the local model's server running? (" + error + ")";

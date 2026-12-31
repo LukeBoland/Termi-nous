@@ -33,13 +33,15 @@ struct Install {
     const char* icon = "\xE2\x9C\xA8";
     std::string group;       // whose flags it takes: an agent's id (all its copies'), else its own: the profile id
     std::string head, tail;  // its command line on either side of the flags (ComposeCommandLine)
+    std::string model;       // a local model: how its command line names it (FlagsAfterModel); empty for an agent
 };
 
-// Your own changes to the command lines, under aiAgents in settings.json: flags ("flags", by group: an
-// agent's copies share theirs, and each model has only its own), and whole command lines of entries' own
-// ("commandLines", by profile id).
+// Your flags, under aiAgents in settings.json ("flags", by group: an agent's copies share theirs, and each model has
+// only its own).
 std::map<std::string, std::string> g_flags;
-std::map<std::string, std::string> g_commandLines;
+// Whole command lines saved up to 0.1.31 ("commandLines", by profile id), not used any more: a model's becomes its
+// flags when it is found, and the rest are left in settings.json.
+std::map<std::string, std::string> g_oldLines;
 // Agents you added (aiAgents.custom): in the tab as "custom:" + id, taking flags as "custom:" + id.
 std::vector<CustomAgent> g_custom;
 std::vector<Json> g_customLeftOut;  // entries in settings.json that couldn't be read: kept as they are, and shown
@@ -52,17 +54,6 @@ std::string Lookup(const std::map<std::string, std::string>& map, const std::str
     return it == map.end() ? std::string() : CleanFlags(it->second);
 }
 
-// What an entry runs without a command line of its own: its default, with its flags.
-std::string DefaultCommandLine(const Install& i, const std::map<std::string, std::string>& flags) {
-    return ComposeCommandLine(i.head, Lookup(flags, i.group), i.tail);
-}
-
-std::string EffectiveCommandLine(const Install& i, const std::map<std::string, std::string>& flags,
-                                 const std::map<std::string, std::string>& lines) {
-    const std::string own = Lookup(lines, i.profileId);
-    return own.empty() ? DefaultCommandLine(i, flags) : own;
-}
-
 // Whose flags an entry takes, as shown: "Claude Code" for each of its copies, or the entry's own name.
 std::string GroupName(const Install& i) {
     const Agent* a = FindAgent(i.group);
@@ -73,7 +64,6 @@ std::string GroupName(const Install& i) {
 constexpr unsigned kOllamaColor = 0xE5E7EB;
 constexpr unsigned kLlamaCppColor = 0x84CC16;
 constexpr char kLlamaIcon[] = "\xF0\x9F\xA6\x99";  // a llama
-constexpr char kLlamaServerPort[] = "8080";        // llama-server's own, which the AI Assistant tries
 bool g_ollamaInstalled = false, g_llamaCppInstalled = false;
 int g_ollamaModels = 0, g_llamaCppModels = 0;
 
@@ -165,9 +155,15 @@ void NativeParts(const std::wstring& file, std::string& head, std::string& tail)
     tail = script ? "\"" : "";
 }
 
-// An entry found: its command line made from its parts and your changes.
+// An entry found: its command line made from its parts and your flags.
 void Add(Install i) {
-    i.commandLine = EffectiveCommandLine(i, g_flags, g_commandLines);
+    const auto old = g_oldLines.find(i.profileId);
+    std::string flags;
+    if (old != g_oldLines.end() && FlagsAfterModel(old->second, i.model, flags)) {
+        g_flags[i.group] = flags;  // the line ran instead of the flags there were
+        g_oldLines.erase(old);
+    }
+    i.commandLine = ComposeCommandLine(i.head, Lookup(g_flags, i.group), i.tail);
     g_installs.push_back(std::move(i));
 }
 
@@ -242,7 +238,7 @@ void DiscoverOllama() {
     std::sort(names.begin(), names.end());
     for (const std::string& name : names) {
         Install i{"ollama:" + name, name + " (Ollama)", name + " (Ollama)", "", "local", kOllamaColor, false, kLlamaIcon,
-                  "ollama:" + name, Quoted(ollama) + " run " + name, ""};
+                  "ollama:" + name, Quoted(ollama) + " run " + name, "", "run " + name};
         Add(std::move(i));
     }
     g_ollamaModels = static_cast<int>(names.size());
@@ -292,14 +288,13 @@ void DiscoverLlamaCpp() {
             if (std::find(seen.begin(), seen.end(), key) != seen.end()) continue;
             seen.push_back(key);
             const std::wstring path = Join(root, f);
-            // Your flags go after the defaults: llama.cpp takes the last of an option given twice.
             if (!cli.empty())
                 Add({"llamacpp:" + key, name + " (llama.cpp)", name + " (llama.cpp)", "", "local", kLlamaCppColor, false,
-                     kLlamaIcon, "llamacpp:" + key, Quoted(cli) + " -m " + Quoted(path), ""});
+                     kLlamaIcon, "llamacpp:" + key, Quoted(cli) + " -m " + Quoted(path), "", WideToUtf8(path)});
             if (!server.empty())
                 Add({"llamacpp-server:" + key, name + " (llama.cpp server)", name + " (llama.cpp server)", "", "local",
                      kLlamaCppColor, false, kLlamaIcon, "llamacpp-server:" + key,
-                     Quoted(server) + " -m " + Quoted(path) + " --host 127.0.0.1 --port " + kLlamaServerPort, ""});
+                     Quoted(server) + " -m " + Quoted(path), "", WideToUtf8(path)});
         }
     }
     g_llamaCppModels = static_cast<int>(seen.size());
@@ -311,9 +306,9 @@ void ReadSettings() {
     for (size_t i = 0; j["recentFolders"].isArray() && i < j["recentFolders"].size(); ++i)
         if (j["recentFolders"].at(i).isString()) g_recent.push_back(j["recentFolders"].at(i).asString());
     g_flags.clear();
-    g_commandLines.clear();
+    g_oldLines.clear();
     for (const auto& [key, map] : {std::pair<const char*, std::map<std::string, std::string>*>{"flags", &g_flags},
-                                   {"commandLines", &g_commandLines}}) {
+                                   {"commandLines", &g_oldLines}}) {
         const Json& o = j[key];
         for (size_t i = 0; o.isObject() && i < o.objectSize(); ++i)
             if (o[o.keyAt(i)].isString() && !CleanFlags(o[o.keyAt(i)].asString()).empty())
@@ -388,7 +383,7 @@ void SaveSettings() {
         j.set("custom", custom);
     }
     for (const auto& [key, map] : {std::pair<const char*, const std::map<std::string, std::string>*>{"flags", &g_flags},
-                                   {"commandLines", &g_commandLines}}) {
+                                   {"commandLines", &g_oldLines}}) {
         Json o = Json::MakeObject();
         for (const auto& [k, v] : *map)
             if (!CleanFlags(v).empty()) o.set(k, CleanFlags(v));
@@ -578,16 +573,15 @@ void ScanFinished() {
     plugin::Host()->ContributionsChanged(plugin::Host()->host, "agents");
 }
 
-// The Command Lines window, over `owner`: your flags and command lines saved, and the entries made again with them.
+// The Command Lines window, over `owner`: your flags saved, and the entries made again with them.
 void EditCommandLines(HWND owner) {
     Discover();  // what is installed now
     std::vector<CommandLineEntry> entries;
     for (const Install& i : g_installs)
         entries.push_back({i.profileId, i.name, i.group, GroupName(i), i.head, i.tail});
-    std::map<std::string, std::string> flags = g_flags, lines = g_commandLines;
-    if (!tn::agents::EditCommandLines(owner ? owner : plugin::MainWindow(), entries, flags, lines)) return;
+    std::map<std::string, std::string> flags = g_flags;
+    if (!tn::agents::EditCommandLines(owner ? owner : plugin::MainWindow(), entries, flags)) return;
     g_flags = flags;
-    g_commandLines = lines;
     SaveSettings();
     Discover();
     plugin::Host()->ContributionsChanged(plugin::Host()->host, "agents");
@@ -623,7 +617,7 @@ void ManageAgents(HWND owner) {
     for (const CustomAgent& old : g_custom) {
         if (std::any_of(agents.begin(), agents.end(), [&](const CustomAgent& a) { return a.id == old.id; })) continue;
         g_flags.erase("custom:" + old.id);
-        g_commandLines.erase("custom:" + old.id);
+        g_oldLines.erase("custom:" + old.id);
     }
     g_custom = agents;
     CustomAgentsChanged();
@@ -853,7 +847,7 @@ void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*))
     std::vector<std::pair<std::string, std::string>> items;
     // Agents, not local models (an agent you added may start without asking for a folder).
     items.push_back({"Detected agents", std::to_string(std::count_if(g_installs.begin(), g_installs.end(), [](const Install& i) {
-                         return i.icon != kLlamaIcon;
+                         return i.model.empty();
                      }))});
     for (const Install& inst : g_installs) items.push_back({"Agent: " + inst.name, inst.commandLine});
     for (const BrokenInstall& b : g_broken) items.push_back({"Broken: " + b.name, b.path + " — " + b.reason});
@@ -874,7 +868,7 @@ void GetSettingsTab(void* context, void (*provide)(void*, const TnSettingsTab*))
         "Auto-discovered terminal AI coding agents (Claude Code, Codex, Gemini, Copilot, Antigravity, Aider, etc.) in Windows and "
         "WSL, and chats with local models (Ollama, llama.cpp).",
         "Recent folders are saved automatically when launching agents from the AI Agents tab. Command Lines and Flags... "
-        "gives an agent or a model flags of its own, or changes its whole command line. "
+        "shows what each agent and model runs, and gives it flags. "
         "Add an Agent... puts one it doesn't know in the tab: its name, program and options.",
         items, actions);
 }

@@ -257,6 +257,21 @@ std::string CleanFlags(const std::string& flags) {
     return out.substr(first, out.find_last_not_of(' ') - first + 1);
 }
 
+bool FlagsAfterModel(const std::string& line, const std::string& model, std::string& flags) {
+    size_t at = line.find(model);
+    if (model.empty() || at == std::string::npos) return false;
+    const size_t option = line.find(" -");
+    if (option < at) {
+        const std::string before = line.substr(option, at - option);
+        if (before != " -m " && before != " -m \"") return false;
+    }
+    at += model.size();
+    if (at < line.size() && line[at] == '"') ++at;
+    if (at < line.size() && line[at] != ' ') return false;  // a longer name
+    flags = CleanFlags(line.substr(at));
+    return true;
+}
+
 std::string ComposeCommandLine(const std::string& head, const std::string& flags, const std::string& tail) {
     std::string clean = CleanFlags(flags);
     // Inside the quotation marks of WSL's bash -lic "...", those in the flags must not end them.

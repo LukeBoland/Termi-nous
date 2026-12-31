@@ -66,6 +66,10 @@ std::string CleanFlags(const std::string& flags);
 // `tail` (the end of a quoting around them, such as cmd's or bash's), with a space before them.
 std::string ComposeCommandLine(const std::string& head, const std::string& flags, const std::string& tail);
 
+// The flags in a model's whole command line, as those could be saved up to 0.1.31: what follows `model` (its file, or
+// "run " and its name). False if it isn't there, or something else was put before it.
+bool FlagsAfterModel(const std::string& line, const std::string& model, std::string& flags);
+
 // --- Agents you add yourself
 
 // An agent added by hand: its program run with its options (then its flags), from the AI Agents tab.

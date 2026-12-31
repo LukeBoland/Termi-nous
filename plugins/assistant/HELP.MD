@@ -42,7 +42,7 @@ Read each command before you approve it. *Don't ask again in this chat* skips th
 | *Server* / `localServer` | `http://127.0.0.1:11434`, `localhost:1234`, `https://host/ollama`, `[::1]:1234` | `ftp://host`, `http://me:pw@host`, `http://host?x=1`, `::1:1234` | An `http` or `https` address, with no user name or query. IPv6 goes in brackets. |
 | *API key* | pasted in the box | in `settings.json` | The box keeps it in Windows Credential Manager. A key in `settings.json` isn't read, and anyone with the file could use it. |
 
-The usual local addresses are 11434 for Ollama, 1234 for LM Studio, 5272 for Foundry Local and 8080 for llama.cpp. Leave *Server* empty and the assistant looks at these.
+The usual local addresses are 11434 for Ollama, 1234 for LM Studio, 5272 for Foundry Local and 9931 for llama.cpp (8080 in older versions). Leave *Server* empty and the assistant looks at these.
 
 ```json
 "assistant": { "provider": "local", "localServer": "http://127.0.0.1:11434", "localModel": "llama3.2:latest" }

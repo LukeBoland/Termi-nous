@@ -1,5 +1,5 @@
-// The AI Agents tab's "Command Lines" window: flags for an agent (shared by its copies in Windows and WSL) or for one
-// model, and a whole command line of its own for any one entry.
+// The AI Agents tab's "Command Lines" window: what each entry runs, and the flags of an agent (shared by its copies in
+// Windows and WSL) or of one model.
 #pragma once
 
 #include <map>
@@ -16,9 +16,8 @@ struct CommandLineEntry {
     std::string head, tail;        // its command line either side of the flags
 };
 
-// Shows the window over `owner`, the flags (by group) and command lines (by profile id) changed in place. True if OK
-// was chosen; otherwise they are as they were.
-bool EditCommandLines(HWND owner, const std::vector<CommandLineEntry>& entries, std::map<std::string, std::string>& flags,
-                      std::map<std::string, std::string>& lines);
+// Shows the window over `owner`, the flags (by group) changed in place. True if OK was chosen; otherwise they are as
+// they were.
+bool EditCommandLines(HWND owner, const std::vector<CommandLineEntry>& entries, std::map<std::string, std::string>& flags);
 
 }  // namespace tn::agents

@@ -4073,6 +4073,17 @@ static void TestLocalModelNames() {
     CHECK(ComposeCommandLine("wsl.exe -d Ubuntu -- bash -lic \"exec claude", " --continue ", "\"") ==
           "wsl.exe -d Ubuntu -- bash -lic \"exec claude --continue\"");
     CHECK(ComposeCommandLine("\"ollama.exe\" run qwen2.5:0.5b", "", "") == "\"ollama.exe\" run qwen2.5:0.5b");
+    // A model's whole command line, saved before models had only flags: what follows the model becomes its flags.
+    const std::string gguf = "C:\\m\\a.gguf";
+    std::string kept = "?";
+    CHECK(FlagsAfterModel("C:\\l\\llama-server.exe -m \"C:\\m\\a.gguf\"", gguf, kept) && kept.empty());
+    CHECK(FlagsAfterModel("\"C:\\l\\llama-server.exe\" -m \"C:\\m\\a.gguf\" --port 8080  --jinja ", gguf, kept) && kept == "--port 8080  --jinja");
+    CHECK(FlagsAfterModel("llama-cli -m C:\\m\\a.gguf -c 4096", gguf, kept) && kept == "-c 4096");
+    CHECK(FlagsAfterModel("\"C:\\x\\ollama.exe\" run qwen2.5:0.5b --verbose", "run qwen2.5:0.5b", kept) && kept == "--verbose");
+    kept = "?";
+    CHECK(!FlagsAfterModel("llama-cli -c 4096 -m C:\\m\\a.gguf", gguf, kept));             // flags before it
+    CHECK(!FlagsAfterModel("ollama run qwen2.5:0.5b-fp16", "run qwen2.5:0.5b", kept));    // another model
+    CHECK(!FlagsAfterModel("something else", gguf, kept) && !FlagsAfterModel("x", "", kept) && kept == "?");
     CHECK(ComposeCommandLine("x", "\n\n", "\"") == "x\"");  // only line breaks: no flags, no stray space
 }
 
@@ -6260,9 +6271,10 @@ static void TestAssistantCore() {
         }
         why.clear();
     }
-    CHECK(LocalServers().size() == 4 && LocalServers()[0] == "http://127.0.0.1:11434" &&
+    CHECK(LocalServers().size() == 5 && LocalServers()[0] == "http://127.0.0.1:11434" &&
           LocalServers()[1] == "http://127.0.0.1:1234" && LocalServers()[2] == "http://127.0.0.1:5272" &&
-          LocalServers()[3] == "http://127.0.0.1:8080");  // llama.cpp's last: other web servers use its port
+          LocalServers()[3] == "http://127.0.0.1:9931" &&
+          LocalServers()[4] == "http://127.0.0.1:8080");  // llama.cpp's old port last: other web servers use it
     // What counts as a model server's answer when looking for one: a list of models, even an empty one.
     CHECK(IsModelList(R"({"object":"list","data":[{"id":"m"}]})") && IsModelList(R"({"data":[]})"));
     CHECK(IsModelList(R"({"object":"list","data":[{"id":"Qwen.gguf"}],"models":[{"name":"Qwen.gguf"}]})"));  // llama.cpp

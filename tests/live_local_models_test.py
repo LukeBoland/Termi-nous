@@ -3,12 +3,12 @@
 #   ollama     a stand-in Ollama (fake_ollama.exe as ollama.exe, first on the PATH) with three models in a manifests
 #              folder (OLLAMA_MODELS): the AI Agents page in Settings lists each, and opening one runs `ollama run
 #              <model>` in a terminal, which takes what is typed. In the Command Lines and Flags window, flags for
-#              a model go on its command line and no other's, one model's own command line replaces its own, and "Use
-#              default" puts it back; what is saved is used when a model is opened.
+#              a model go on its command line and no other's, "Runs" shows the whole line, and a whole line saved up
+#              to 0.1.31 becomes the model's flags; what is saved is used when a model is opened.
 #   webpage    an ordinary web server on llama.cpp's port (8080), and no model server: the AI Assistant, looking for a
 #              local server, says none answered rather than taking the web page for one.
 #   server     llama.cpp's server for a real model (the first .gguf found, or the one whose name has TN_LLAMA_MODEL in
-#              it), opened from the AI Agents tab: it starts on 127.0.0.1:8080, and the AI Assistant, with no server
+#              it), opened from the AI Agents tab: it starts on 127.0.0.1:9931, or 8080 in older versions, and the AI Assistant, with no server
 #              address set, finds it and gets an answer.
 #   chat       llama.cpp's chat (llama-cli) for the same model in a terminal: a question typed is answered (read from the
 #              session's recording).
@@ -47,10 +47,8 @@ MANIFESTS = ['registry.ollama.ai/library/qwen2.5/0.5b', 'registry.ollama.ai/some
 EXPECTED = ['qwen2.5:0.5b', 'someone/coder:7b', 'hf.co/org/Model-GGUF:Q4_K_M']
 
 ID_PLUG_LIST = 222
-ID_CL_LIST, ID_CL_FLAGS_LABEL, ID_CL_FLAGS, ID_CL_OWN_LABEL, ID_CL_OWN, ID_CL_DEFAULT = 400, 401, 402, 403, 404, 405
-ID_CL_STATUS = 406
+ID_CL_LIST, ID_CL_FLAGS_LABEL, ID_CL_FLAGS, ID_CL_RUNS_LABEL, ID_CL_RUNS = 400, 401, 402, 403, 404
 CL_TITLE = 'AI Agents: Command Lines'
-OWN_CODER = '"C:\\x\\ollama.exe" run someone/coder:7b --keepalive 5m'
 SETTINGS = os.path.join(os.environ['APPDATA'], 'Termi-nous', 'settings.json')
 ID_TRANSCRIPT, ID_INPUT, ID_SEND = 100, 101, 102
 VK_X, VK_P = 0x58, 0x50
@@ -188,6 +186,14 @@ def test_ollama():
                 'with flags saved for it, it runs `ollama run qwen2.5:0.5b --verbose`', read(OLLAMA_LOG))
         t.check('--shared' not in read(OLLAMA_LOG), 'and none that all of Ollama\'s models shared', read(OLLAMA_LOG))
     failures += t.failures
+    # A whole command line saved up to 0.1.31: what follows the model becomes its flags, and they come before older ones.
+    open(OLLAMA_LOG, 'w').close()
+    old = {'aiAgents': {'flags': {'ollama:qwen2.5:0.5b': '--older'},
+                        'commandLines': {'ollama:qwen2.5:0.5b': '"C:\\x\\ollama.exe" run qwen2.5:0.5b --keepalive 5m'}}}
+    with Live(tabs=[pane('plugin:agents:ollama:qwen2.5:0.5b')], start_wait=6, settings=old) as t:
+        t.check(wait_until(lambda: 'fake-ollama: run qwen2.5:0.5b --keepalive 5m' in read(OLLAMA_LOG), 10.0) and
+                '--older' not in read(OLLAMA_LOG), 'a whole command line saved before becomes its flags', read(OLLAMA_LOG))
+    failures += t.failures
     return failures
 
 
@@ -221,7 +227,6 @@ def own_box_test(t, dialog, box, line):
 
 def command_lines_test(t):
     """The Command Lines and Flags window, opened from the command palette."""
-    before = json.loads(read(SETTINGS)).get('aiAgents', {})  # with your own, which stay
     t.press(VK_P, [VK_CONTROL, VK_SHIFT], 0.5)
     t.send_text('AI Agents: Command Lines')
     time.sleep(0.5)
@@ -250,50 +255,27 @@ def command_lines_test(t):
     time.sleep(0.4)
     t.check(text_of(item(ID_CL_FLAGS_LABEL)) == '&Flags for qwen2.5:0.5b (Ollama):', 'choosing one shows its flags, and only its',
             text_of(item(ID_CL_FLAGS_LABEL)))
-    own_box_test(t, dialog, item(ID_CL_OWN), line_of('qwen2.5:0.5b (Ollama)'))
+    own_box_test(t, dialog, item(ID_CL_RUNS), line_of('qwen2.5:0.5b (Ollama)'))
     llama = [i for i, n in enumerate(names) if n.endswith('(llama.cpp server)')]
     if llama:  # the longest command lines there are: a model's whole path
         listview_select(lv, t.proc.pid, llama[0])
         time.sleep(0.4)
-        own_box_test(t, dialog, item(ID_CL_OWN), line_of(names[llama[0]]))
+        own_box_test(t, dialog, item(ID_CL_RUNS), line_of(names[llama[0]]))
         listview_select(lv, t.proc.pid, qwen)
         time.sleep(0.4)
     t.check(bool(user32.GetWindowLongW(item(ID_CL_FLAGS), GWL_STYLE) & ES_MULTILINE),
             'the flags box has several lines, so pasted line breaks don\'t cut the flags short')
-    t.check(not user32.IsWindowEnabled(item(ID_CL_DEFAULT)), '"Use default" is disabled while using the default')
     edit(ID_CL_FLAGS, '  --verbose\n--nowordwrap ')  # multi-line paste must not truncate at newline
     t.check(line_of('qwen2.5:0.5b (Ollama)').endswith('run qwen2.5:0.5b --verbose --nowordwrap'),
             'flags typed (including pasted newlines) go on its command line, tidied', line_of('qwen2.5:0.5b (Ollama)'))
-    t.check(text_of(item(ID_CL_OWN)) == line_of('qwen2.5:0.5b (Ollama)'),
-            'the command line box follows the flags', text_of(item(ID_CL_OWN)))
+    t.check(text_of(item(ID_CL_RUNS)) == line_of('qwen2.5:0.5b (Ollama)'),
+            'the command line box follows the flags', text_of(item(ID_CL_RUNS)))
     t.check(not any('--nowordwrap' in line_of(n) for n in names if n != 'qwen2.5:0.5b (Ollama)'),
             'and on no other model\'s or agent\'s')
     listview_select(lv, t.proc.pid, coder)
     time.sleep(0.4)
     t.check(text_of(item(ID_CL_FLAGS)) == '' and 'someone/coder:7b' in text_of(item(ID_CL_FLAGS_LABEL)),
             'another of Ollama\'s models has no flags', text_of(item(ID_CL_FLAGS)))
-    edit(ID_CL_OWN, OWN_CODER)
-    t.check(line_of('someone/coder:7b (Ollama)') == OWN_CODER, 'a command line of its own replaces that one\'s',
-            line_of('someone/coder:7b (Ollama)'))
-    t.check(not user32.IsWindowEnabled(item(ID_CL_FLAGS)) and
-            bool(user32.IsWindowEnabled(item(ID_CL_DEFAULT))),
-            'a custom command line disables the flags box and enables "Use default"')
-    t.check('ignored' in text_of(item(ID_CL_FLAGS_LABEL)).lower() and
-            'ignored' in text_of(item(ID_CL_STATUS)).lower(),
-            'labels and status warn that flags are ignored when a custom command line is active',
-            text_of(item(ID_CL_STATUS)))
-    # Another's own line, then "Use default": back to the default with the flags.
-    hf = names.index('hf.co/org/Model-GGUF:Q4_K_M (Ollama)')
-    listview_select(lv, t.proc.pid, hf)
-    time.sleep(0.4)
-    edit(ID_CL_OWN, 'something else')
-    user32.SendMessageW(item(ID_CL_DEFAULT), BM_CLICK, 0, None)
-    time.sleep(0.4)
-    t.check(line_of('hf.co/org/Model-GGUF:Q4_K_M (Ollama)').endswith('run hf.co/org/Model-GGUF:Q4_K_M'),
-            '"Use default" puts the default back', line_of('hf.co/org/Model-GGUF:Q4_K_M (Ollama)'))
-    t.check(bool(user32.IsWindowEnabled(item(ID_CL_FLAGS))) and
-            not user32.IsWindowEnabled(item(ID_CL_DEFAULT)),
-            '"Use default" re-enables the flags box and disables "Use default"')
     t.shot('local-models-command-lines')
     user32.PostMessageW(item(1), BM_CLICK, 0, 0)  # OK
     t.check(wait_until(lambda: not user32.IsWindow(dialog), 5.0), 'OK closed it')
@@ -306,11 +288,8 @@ def command_lines_test(t):
             json.dumps(saved.get('flags')))
     t.check(not {'ollama', 'llamacpp', 'llamacpp-server'} & set(saved.get('flags', {})),
             'and none that models share', json.dumps(saved.get('flags')))
-    t.check(saved.get('commandLines', {}) == {**before.get('commandLines', {}), 'ollama:someone/coder:7b': OWN_CODER},
-            'the one command line of its own was saved, and not the one put back to the default',
-            json.dumps(saved.get('commandLines')))
     rows = agents_rows(t)
-    t.check(rows.get('Agent: someone/coder:7b (Ollama)') == OWN_CODER and
+    t.check(rows.get('Agent: someone/coder:7b (Ollama)', '').endswith('run someone/coder:7b') and
             rows.get('Agent: qwen2.5:0.5b (Ollama)', '').endswith('--verbose --nowordwrap'),
             'the AI Agents page in Settings shows them')
 
@@ -337,7 +316,7 @@ def port_free(port):
 
 
 def test_webpage():
-    for port in (11434, 1234, 5272, 8080):
+    for port in (11434, 1234, 5272, 9931, 8080):
         if not port_free(port):
             print('skip   webpage: something answers on %d' % port)
             return 0
@@ -348,7 +327,7 @@ def test_webpage():
         with Live(tabs=[pane('Command Prompt')], start_wait=5, settings=settings) as t:
             answer = ask(t, 'Is anyone there?', 30.0) or ''
             print('       answer: %r' % answer[:300], flush=True)
-            t.check('None of Ollama' in answer and 'llama.cpp (127.0.0.1:8080)' in answer,
+            t.check('None of Ollama' in answer and 'llama.cpp (127.0.0.1:9931 or 8080)' in answer,
                     'with a web page on 8080 and no model server, the assistant says none answered')
             t.check('Some other web server' not in answer, 'the web page isn\'t shown as an error')
             t.shot('local-models-webpage')
@@ -376,23 +355,29 @@ def llama_profiles():
     return None
 
 
+LLAMA_PORTS = (9931, 8080)  # llama-server's own, now and in older versions
+
+
 def health():
-    try:
-        with urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3) as r:
-            return r.status == 200 and b'ok' in r.read()
-    except Exception:
-        return False
+    for port in LLAMA_PORTS:
+        try:
+            with urllib.request.urlopen('http://127.0.0.1:%d/health' % port, timeout=3) as r:
+                if r.status == 200 and b'ok' in r.read():
+                    return True
+        except Exception:
+            pass
+    return False
 
 
 def test_server(profiles):
-    if not port_free(8080):
-        print('skip   server: something already answers on 8080')
+    if not all(port_free(p) for p in LLAMA_PORTS):
+        print('skip   server: something already answers on 9931 or 8080')
         return 0
     _, server_id, name = profiles
     settings = {'assistant': {'provider': 'local', 'localServer': '', 'localModel': ''}}
     with Live(tabs=[pane(server_id)], start_wait=6, settings=settings) as t:
         up = wait_until(health, 600.0, 2.0)
-        t.check(up, 'llama-server started from the AI Agents tab answers on 127.0.0.1:8080 (%s)' % name)
+        t.check(up, 'llama-server started from the AI Agents tab answers on its own port (%s)' % name)
         if up:
             answer = ask(t, 'Reply with just the word pong, in lower case.', 300.0) or ''
             print('       answer: %r' % answer[:300], flush=True)

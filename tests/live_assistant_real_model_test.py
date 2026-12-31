@@ -18,7 +18,7 @@ import live_dialogs as dlg
 from live_assistant_commands_test import LOG, RUN, SKIP, answer, grant, idle
 from live_assistant_keys_shells_test import send, transcript
 from live_harness import Live, pane
-from live_local_models_test import health, llama_profiles, port_free, wait_until
+from live_local_models_test import LLAMA_PORTS, health, llama_profiles, port_free, wait_until
 
 WORD = 'zebra-4417'
 
@@ -48,8 +48,8 @@ def converse(t, panel, message, allowed, seconds=420.0):
 
 
 def main():
-    if not port_free(8080):
-        raise SystemExit('Something already answers on port 8080.')
+    if not all(port_free(p) for p in LLAMA_PORTS):
+        raise SystemExit('Something already answers on port 9931 or 8080.')
     profiles = llama_profiles()
     if not profiles:
         return 1

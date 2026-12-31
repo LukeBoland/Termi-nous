@@ -405,9 +405,10 @@ std::string ServerText(const Server& s) {
 
 std::vector<std::string> LocalServers() {
     // Ollama's, then LM Studio's, then Foundry Local's (ONNX Runtime models) as tools/foundry_local_server.py starts
-    // it, then llama.cpp's llama-server last, as other web servers use its port too. 127.0.0.1 rather than localhost:
+    // it, then llama.cpp's llama-server: on its port now, and last on 8080, its port before, which other web servers use too. 127.0.0.1 rather than localhost:
     // they listen on IPv4 only unless told otherwise.
-    return {"http://127.0.0.1:11434", "http://127.0.0.1:1234", "http://127.0.0.1:5272", "http://127.0.0.1:8080"};
+    return {"http://127.0.0.1:11434", "http://127.0.0.1:1234", "http://127.0.0.1:5272", "http://127.0.0.1:9931",
+            "http://127.0.0.1:8080"};
 }
 
 bool IsModelList(const std::string& body) {

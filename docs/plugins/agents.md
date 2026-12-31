@@ -105,7 +105,7 @@ A folder is offered only once, and only if it still exists. The folder you choos
 It looks up to six folders down, doesn't follow links to folders, and looks at no more than 20,000 entries in each place. A model split in parts (`name-00001-of-00003.gguf`) is offered once, by its first part; vision projectors (any file with `mmproj` in its name) are left out; and a model found in several places (or snapshots) is offered once. Each model gets:
 
 - ***<model> (llama.cpp)***, a chat: `llama-cli -m "<file>"`, if `llama-cli.exe` was found;
-- ***<model> (llama.cpp server)***: `llama-server -m "<file>" --host 127.0.0.1 --port 8080`, if `llama-server.exe` was found. The AI Assistant tries port 8080 by itself.
+- ***<model> (llama.cpp server)***: `llama-server -m "<file>"`, if `llama-server.exe` was found. It listens where llama.cpp does without a `--port`: 9931 now, 8080 in older versions. The AI Assistant tries both by itself.
 
 llama.cpp sizes the model's context, and how much of the model goes on the GPU, to fit the memory free. To set them yourself, add flags in [Command lines and flags](#command-lines-and-flags), such as `-c 16384`.
 
@@ -115,14 +115,14 @@ Models don't ask for a folder: they open at once.
 
 ### Command lines and flags
 
-*Command lines and flags...* (in the tab's menu, the command palette and the Settings page) shows what each entry runs and lets you change it. See [the window](#command-lines-and-flags-window) below. You can:
+*Command lines and flags...* (in the tab's menu, the command palette and the Settings page) shows what each entry runs and lets you give it flags. See [the window](#command-lines-and-flags-window) below.
 
-- **Give a model flags of its own:** each of Ollama's models, and each llama.cpp chat and server, has only its own flags. Models share none, so flags for one never reach another.
-- **Give an agent flags:** they go to all its copies, in Windows and in each WSL distribution. An agent you added has its own.
-- **Where flags go:** at the end of the command line, inside the quotes of the `cmd` or `bash` that starts an agent from a `.cmd` launcher or in WSL. llama.cpp takes the last of an option given twice, so `--port 9000` in a server's flags overrides `--port 8080` (the AI Assistant then needs `http://127.0.0.1:9000` as its server's address).
-- **Give one entry a command line of its own,** which replaces its default and its flags.
+- **A model** (each of Ollama's models, and each llama.cpp chat and server) has only its own flags. Termi-nous adds none, and models share none, so flags for one never reach another.
+- **An agent's** flags go to all its copies, in Windows and in each WSL distribution. An agent you added has its own.
+- **Where flags go:** at the end of the command line, inside the quotes of the `cmd` or `bash` that starts an agent from a `.cmd` launcher or in WSL. With `--port 9000` in a llama.cpp server's flags, the AI Assistant needs `http://127.0.0.1:9000` as its server's address.
+- **To run something else altogether,** [add an agent of your own](#agents-you-add) with that program and its options.
 
-What each entry runs by default, with `<flags>` where the flags go:
+What each entry runs, with `<flags>` where yours go:
 
 | Entry | Command line |
 |---|---|
@@ -131,7 +131,7 @@ What each entry runs by default, with `<flags>` where the flags go:
 | An agent in WSL | `wsl.exe -d Ubuntu -- bash -lic "exec claude <flags>"` |
 | An Ollama model | `"C:\...\ollama.exe" run qwen2.5:0.5b <flags>` |
 | A llama.cpp chat | `"C:\...\llama-cli.exe" -m "C:\...\model.gguf" <flags>` |
-| A llama.cpp server | `"C:\...\llama-server.exe" -m "C:\...\model.gguf" --host 127.0.0.1 --port 8080 <flags>` |
+| A llama.cpp server | `"C:\...\llama-server.exe" -m "C:\...\model.gguf" <flags>` |
 | An agent you added | `"C:\...\mytool.exe" <options> <flags>` (a script through `cmd.exe /d /s /c` as above) |
 
 Line breaks and tabs in flags become spaces, and spaces at either end are dropped. Changes apply to sessions opened from then on.
@@ -147,7 +147,7 @@ Line breaks and tabs in flags become spaces, and spaces at either end are droppe
 
 It is listed in the tab with a wrench icon. If its program can't be found, it is still kept, and the menu shows *<name> (program not found)* with a *fix* badge until the program is there. Choosing that row shows a banner such as *My Tool can't start: It isn't on the PATH: mytool. Change its program in Your agents...*.
 
-*Your agents...* (in the tab's menu once you have added one, and always in the command palette and on the Settings page) lists the agents you added, to add, change or remove. Removing one also removes its flags and its own command line.
+*Your agents...* (in the tab's menu once you have added one, and always in the command palette and on the Settings page) lists the agents you added, to add, change or remove. Removing one also removes its flags.
 
 ## Windows and dialogs
 
@@ -157,10 +157,9 @@ Title: *AI Agents: Command Lines*. Before it opens, the plugin looks for what is
 
 - **List** (*Name*, *Command line*): every agent and model found, with the command line it runs now. Agents with broken installs and agents you added whose program is missing aren't listed. The first row is chosen when the window opens. With nothing installed, the window says *No agents or models are installed.* and its boxes are disabled.
 - ***Flags for <name>:*** (`Alt+F`): the flags for the chosen model or agent you added, or, as *Flags for every Claude Code:*, for all copies of a known agent. The box wraps and scrolls; pasted line breaks become spaces. The list follows as you type.
-- ***Command line for <name> (edit only to replace the whole command line):*** (`Alt+C`): the command line the chosen entry runs. The box wraps and scrolls, so you can read a long command line to its end, and select and copy any part of it. Change it only to give the entry a static command line of its own; while a custom command line is active, the flags box is disabled, and its label and the line below say that the flags are ignored. If you empty it, or make it the same as the default, the entry has no command line of its own and follows its flags again.
-- ***Use default*** (`Alt+D`): enabled when the chosen entry has a custom command line; drops it and restores the default command line with its flags.
-- A note: changes apply to sessions opened from now on, and a llama.cpp server on another port than 8080 needs its address in the AI Assistant's settings.
-- ***OK*** saves to `settings.json` and updates the tab. `Enter` presses *OK*, even in the command line box (a line break pasted there becomes a space). ***Cancel*** (or `Esc`) leaves everything as it was.
+- ***Runs:*** (`Alt+R`): the whole command line the chosen entry runs, with its flags. It can't be changed here, but it wraps and scrolls, and you can select and copy any part of it.
+- A note: changes apply to sessions opened from now on, and a llama.cpp server on another port than 9931 or 8080 needs its address in the AI Assistant's settings.
+- ***OK*** saves to `settings.json` and updates the tab. `Enter` presses *OK*, even in the flags box. ***Cancel*** (or `Esc`) leaves everything as it was.
 
 ### Add an agent and change an agent
 
@@ -216,8 +215,8 @@ The plugin writes this key itself when you choose a folder, finish looking in WS
 |---|---|---|---|
 | `recentFolders` | array of strings | `[]` | Folders agents were started in, latest first, at most 8. Offered as *recent*. |
 | `wsl` | object | `{}` | By WSL distribution name, the ids of the agents found there (such as `"Ubuntu": ["claude"]`). Ids that aren't [known agents](#the-agents-it-knows) are ignored. Written by *Look for agents in WSL*. |
-| `flags` | object | absent | Flags added to the default command line, by key: an agent's id (such as `claude`), a model's entry id (as in `commandLines`, such as `ollama:qwen2.5:0.5b`), or `custom:` and an added agent's id. Empty values are ignored. The keys `ollama`, `llamacpp` and `llamacpp-server`, which gave flags to all models of a kind up to 0.1.31, are ignored and go at the next save. |
-| `commandLines` | object | absent | Whole command lines of entries' own, by entry id: `native:<agent id>`, `wsl:<distribution>:<agent id>`, `custom:<id>`, `ollama:<model>`, `llamacpp:<model, lower case>` or `llamacpp-server:<model, lower case>`. Replaces the default and its flags. Empty values are ignored. |
+| `flags` | object | absent | Flags added at the end of the command line, by key: an agent's id (such as `claude`), a model's entry id (`ollama:<model>`, `llamacpp:<model, lower case>` for a chat or `llamacpp-server:<model, lower case>` for a server), or `custom:` and an added agent's id. Empty values are ignored. The keys `ollama`, `llamacpp` and `llamacpp-server`, which gave flags to all models of a kind up to 0.1.31, are ignored and go at the next save. |
+| `commandLines` | object | absent | Not used any more. Up to 0.1.31 it held whole command lines of entries' own. A model's is turned into its flags (what follows the model on the line). Others are left here and ignored. |
 | `custom` | array of objects | absent | The agents you added (below). |
 
 Each object in `custom`:
@@ -242,9 +241,6 @@ Example (made-up paths):
     "claude": "--model opus",
     "llamacpp-server:qwen3-0.6b-q8_0": "-c 16384 --jinja",
     "custom:my-tool": "--verbose"
-  },
-  "commandLines": {
-    "ollama:qwen2.5:0.5b": "\"C:\\Users\\me\\AppData\\Local\\Programs\\Ollama\\ollama.exe\" run qwen2.5:0.5b --verbose"
   },
   "custom": [
     { "id": "my-tool", "name": "My Tool", "path": "C:\\Tools\\mytool.exe", "options": "--alpha 1" },
@@ -295,7 +291,7 @@ Buttons: *Rescan Windows Agents* (looks in Windows again and updates the tab), *
 - **Quoting.** Program and model paths are put in quotes. WSL distribution names (from Windows' list or `aiAgents.wsl`) are used only if they consist of letters, digits, `.`, `_` and `-`. Ollama model names are taken only if they consist of letters, digits, `.`, `_` and `-` (and don't start with `.` or `-`), so a file name can't add anything to the command line. Quotes in the flags of an agent in WSL are kept, as in `--name "a b"`. Scripts run through `cmd.exe /d`, which skips cmd's AutoRun commands.
 - **WSL results.** Only known agent ids are taken from what WSL prints and from `aiAgents.wsl`, and a Windows program seen through `/mnt` isn't counted.
 - **Agents you add** are checked: no quotes or control characters in the path, only `.exe`, `.com`, `.cmd` or `.bat`, no control characters in the name or options, and length limits.
-- **Your command lines are run as you wrote them.** `commandLines`, `flags` and `options` are put on the command line without changes, and the WSL distribution names in `aiAgents.wsl` aren't quoted. Treat `settings.json` like a script: anyone who can change it can change what runs when you open an entry.
+- **Your command lines are run as you wrote them.** `flags` and `options` are put on the command line without changes, and the WSL distribution names in `aiAgents.wsl` aren't quoted. Treat `settings.json` like a script: anyone who can change it can change what runs when you open an entry.
 - The plugin doesn't run anything when it loads or when the menu opens except to look at files; WSL is only started when you ask.
 
 ## Unloading
@@ -331,7 +327,7 @@ The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: 
 | *The options are too long.* / *The options can't have control characters.* | Over 4096 characters, or control characters. | |
 | *Couldn't unload AI Agents. It is still looking for agents in WSL...* | Unloading was asked for during a WSL look. | Wait for it to finish. |
 | An agent you just installed isn't listed | It is in a folder the plugin doesn't look in. | Put its folder on your `PATH` (the plugin reads the registry's `PATH`, so a restart isn't needed), or add it with *Add an agent...*. |
-| A llama.cpp server starts but the AI Assistant doesn't find it | Its port isn't 8080. | Put `http://127.0.0.1:<port>` as the server's address in the AI Assistant's settings. |
+| A llama.cpp server starts but the AI Assistant doesn't find it | Its port isn't 9931 or 8080. | Put `http://127.0.0.1:<port>` as the server's address in the AI Assistant's settings. |
 
 ## Limitations
 
@@ -339,7 +335,7 @@ The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: 
 - Agents inside WSL are found only when you ask, and only in `bash` login shells. Ollama and llama.cpp inside WSL aren't looked for.
 - A `.cmd` launcher whose target `.exe` is missing is offered as a working agent, because a missing target is taken to be another branch of the launcher (seen with Hermes). Starting it then fails in the terminal.
 - On the Settings page, *Broken:* rows put the path before the reason, so the reason is cut off unless the column is widened.
-- llama.cpp's server is always given port 8080 unless you change its flags or command line. Two servers at once on the default port will clash.
+- Two llama.cpp servers at once want the same port, unless one has a `--port` in its flags.
 - *Remove* in *Your agents...* doesn't ask first (*Cancel* undoes it).
 - Model folders are looked through up to a limit (5,000 entries for Ollama's manifests, 20,000 per place for `.gguf` files), so a model in a very large folder may be missed.
 
@@ -350,7 +346,7 @@ The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: 
 - A WSL session's folder offered through `\\wsl.localhost`, and a Windows agent starting there.
 - Antigravity CLI's sign-in and a prompt, installed by its own installer (`%LOCALAPPDATA%\agy\bin`) rather than winget, and in WSL.
 - The real Ollama: its models listed and `ollama run` from the real `ollama.exe` (tested with a stand-in, [tests/fake_ollama.cpp](../../tests/fake_ollama.cpp)); Ollama inside WSL.
-- In *Command lines and flags*: flags for a WSL agent, and a command line of its own for a llama.cpp chat or server (unit-tested; live only for Ollama's models).
+- In *Command lines and flags*: flags for a WSL agent (unit-tested).
 - Agents you add: *Browse...* in the file box; one that asks for a project folder, opened from the tab and started in the folder chosen; `wsl.exe` as the program; the *(program not found)* row and its banner.
 - The input box of Claude Code, Gemini CLI and Codex through the text sizes (a stand-in agent passed).
 
@@ -361,7 +357,7 @@ The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: 
 | File | Its job |
 |---|---|
 | [AgentsPlugin.cpp](../../plugins/agents/AgentsPlugin.cpp) | The plugin: `TnGetPlugin`, finding agents in Windows (`SearchFolders`, `Discover`), WSL (`Distros`, `ScanWsl` on a thread, `ScanFinished` back on the window's thread through a `plugin::Mailbox`), Ollama (`DiscoverOllama`) and llama.cpp (`DiscoverLlamaCpp`), agents you added (`ResolveCustomAgent`, `CustomParts`), settings (`ReadSettings`, `SaveSettings`), the tab's profiles, menu rows, folder variants, palette commands, Settings page and unloading. |
-| [Agents.h](../../plugins/agents/Agents.h), [Agents.cpp](../../plugins/agents/Agents.cpp) | The parts that don't need Windows, so tests can call them: the known agents (`KnownAgents`, `FindAgent`), the WSL check command and parsing what it prints (`WslProbeCommand`, `ParseProbe`), PE header checks (`IsValidWindowsPe`), placeholder text (`StubHint`), launcher targets (`ExtractCmdTargetExes`), model names (`OllamaModelName`, `IsChatGguf`, `GgufModelName`), flags and command lines (`CleanFlags`, `ComposeCommandLine`), and agents you add (`CustomAgent`, `CheckCustomAgent`, `NewCustomAgentId`, `IsCustomAgentId`, `IsRunnableFile`). |
+| [Agents.h](../../plugins/agents/Agents.h), [Agents.cpp](../../plugins/agents/Agents.cpp) | The parts that don't need Windows, so tests can call them: the known agents (`KnownAgents`, `FindAgent`), the WSL check command and parsing what it prints (`WslProbeCommand`, `ParseProbe`), PE header checks (`IsValidWindowsPe`), placeholder text (`StubHint`), launcher targets (`ExtractCmdTargetExes`), model names (`OllamaModelName`, `IsChatGguf`, `GgufModelName`), flags and command lines (`CleanFlags`, `ComposeCommandLine`, `FlagsAfterModel`), and agents you add (`CustomAgent`, `CheckCustomAgent`, `NewCustomAgentId`, `IsCustomAgentId`, `IsRunnableFile`). |
 | [AgentFiles.cpp](../../plugins/agents/AgentFiles.cpp) | Checking files on disk: `CheckPeExecutable` (App Execution Aliases, large DOS stubs) and `ValidateAgentCandidate` (an `.exe`, or a `.cmd`/`.bat` launcher's targets). |
 | [CommandLinesDialog.h](../../plugins/agents/CommandLinesDialog.h), [CommandLinesDialog.cpp](../../plugins/agents/CommandLinesDialog.cpp) | The *AI Agents: Command Lines* window (`EditCommandLines`). |
 | [CustomAgentsDialog.h](../../plugins/agents/CustomAgentsDialog.h), [CustomAgentsDialog.cpp](../../plugins/agents/CustomAgentsDialog.cpp) | The add/change window (`EditCustomAgent`) and *AI Agents: Your Agents* (`ManageCustomAgents`). |

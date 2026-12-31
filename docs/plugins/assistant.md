@@ -15,7 +15,7 @@ It can also turn a description into one command and type it at the prompt for yo
   - **Ollama:** listens on `http://127.0.0.1:11434`. `ollama pull llama3.2` (or another name) fetches a model.
   - **LM Studio:** turn on its server under *Developer*; it listens on `http://127.0.0.1:1234`.
   - **Foundry Local** (Microsoft's runtime for ONNX Runtime models): run `python tools\foundry_local_server.py` from the Termi-nous source (Python 3.11 or later, and `pip install foundry-local-sdk`). It listens on `http://127.0.0.1:5272`. Give it a model's alias (default `qwen2.5-0.5b`), `--gpu` for a GPU or NPU variant, `--list` to see the catalog, or `--url` to listen elsewhere. See [The Foundry Local server script](#the-foundry-local-server-script).
-  - **llama.cpp:** a model's server started from the [AI Agents](agents.md#local-models) tab, or `llama-server` yourself; it listens on `http://127.0.0.1:8080` by default.
+  - **llama.cpp:** a model's server started from the [AI Agents](agents.md#local-models) tab, or `llama-server` yourself; it listens on `http://127.0.0.1:9931` by default (`8080` in older versions).
 - **Network access** to `api.anthropic.com` or `generativelanguage.googleapis.com` over HTTPS for Claude and Gemini. Windows' proxy settings are used for these.
 - **Running commands** works best in a shell that marks its prompts (shell integration); without it, the assistant goes by the screen instead (see [Commands the assistant runs](#commands-the-assistant-runs)).
 
@@ -137,7 +137,7 @@ Click *Settings* in the panel (see [Windows and dialogs](#windows-and-dialogs)).
 
 - **Claude:** with no model chosen, `claude-opus-5-5`. Answers use medium effort (low for suggested commands) with models that take it. With models that support Anthropic's server-side fallbacks, a request the model's safety classifiers decline is answered by another Claude model chosen by Anthropic; the answer shows *[model continued]* where it took over, and the status line adds *(another model answered after a refusal)*.
 - **Gemini:** with no model chosen, the first request asks Google for the models the key can use and picks `gemini-flash-latest` (else `gemini-pro-latest`, else the newest `gemini-N-pro`), then keeps that choice in the settings.
-- **Local model:** with no server address set, the assistant tries Ollama's (`http://127.0.0.1:11434`), LM Studio's (`http://127.0.0.1:1234`), Foundry Local's (`http://127.0.0.1:5272`) and llama.cpp's (`http://127.0.0.1:8080`), in that order, and uses the first that answers with a list of models; another web server on one of those ports isn't taken for one. With no model chosen, it uses the model Foundry Local's script says it has loaded (when that server is the one found and the model is in its list), or else the server's first model, and keeps that choice in the settings. Embedding models are left out of the list. A model that writes its reasoning between `<think>` and `</think>` at the start of its answer has that part left out.
+- **Local model:** with no server address set, the assistant tries Ollama's (`http://127.0.0.1:11434`), LM Studio's (`http://127.0.0.1:1234`), Foundry Local's (`http://127.0.0.1:5272`) and llama.cpp's (`http://127.0.0.1:9931`, then `http://127.0.0.1:8080`, where older versions listen), in that order, and uses the first that answers with a list of models; another web server on one of those ports isn't taken for one. With no model chosen, it uses the model Foundry Local's script says it has loaded (when that server is the one found and the model is in its list), or else the server's first model, and keeps that choice in the settings. Embedding models are left out of the list. A model that writes its reasoning between `<think>` and `</think>` at the start of its answer has that part left out.
 
 ## Windows and dialogs
 
@@ -337,7 +337,7 @@ Notes appear in the chat in grey italics; message boxes are titled *Termi-nous*.
 | *The answer reached its length limit and was cut off.* | The answer hit the model's token limit. Ask for less, or for the rest. |
 | *No more to say.* | The model ended its turn with nothing to add (Claude can, after a command's result). |
 | *The answer wasn't a command: ...* | *Suggest a Command...* got something other than a command back. Try again or reword it. |
-| *None of Ollama (127.0.0.1:11434), LM Studio (127.0.0.1:1234), Foundry Local (127.0.0.1:5272) and llama.cpp (127.0.0.1:8080) answered. ...* | No local server is running on the usual ports, or none answered with a list of models. Start one, or enter its address in Settings. |
+| *None of Ollama (127.0.0.1:11434), LM Studio (127.0.0.1:1234), Foundry Local (127.0.0.1:5272) and llama.cpp (127.0.0.1:9931 or 8080) answered. ...* | No local server is running on the usual ports, or none answered with a list of models. Start one, or enter its address in Settings. |
 | *Nothing answered at http://...: is the local model's server running? (...)* | The address set in Settings didn't answer. |
 | *The local server's address in Settings can't be used: ...* | `localServer` in `settings.json` isn't a usable address; the reason follows. |
 | *The local server at ... has no models yet. ...* / *The server has no models yet. ...* | Fetch one: `ollama pull` and a name for Ollama; download and load one in LM Studio; start llama.cpp's server with a model. |
