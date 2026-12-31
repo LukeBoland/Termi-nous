@@ -6,9 +6,12 @@
 #   last_tab   the same when closing the last tab is what exits;
 #   sign_out   the same when Windows says it is signing out;
 #   never      a server that doesn't stop is ended after 20 seconds, and the error log says so;
-#   none       with no server, it exits at once.
+#   none       with no server, it exits at once;
+#   real       llama.cpp's own server, with the first model found (skipped without one; a big model takes minutes to
+#              load), stops by itself with exit code 0.
 #
 #   python tests\live_ai_servers_exit_test.py [part...]
+import ctypes
 import json
 import os
 import shutil
@@ -17,7 +20,8 @@ import sys
 import tempfile
 import time
 
-from live_harness import DEFAULT_EXE, ERROR_LOG, VK_CONTROL, VK_SHIFT, WM_CLOSE, Live, pane, user32
+from live_harness import DEFAULT_EXE, ERROR_LOG, VK_CONTROL, VK_SHIFT, WM_CLOSE, Live, kernel32, pane, user32
+from live_local_models_test import health, llama_profiles, wait_until
 
 WORK = os.path.join(tempfile.gettempdir(), 'tn_live_ai_servers')
 SERVER = os.path.join(WORK, 'llama-server.exe')
@@ -61,8 +65,9 @@ def start_servers(t, takes):
 
 def part(name, takes, leave, least, most, clean):
     print('--- %s' % name, flush=True)
-    if os.path.exists(LOG):
-        os.remove(LOG)
+    for old in (LOG, ERROR_LOG):
+        if os.path.exists(old):
+            os.remove(old)
     before = running()
     with Live(tabs=[pane('Command Prompt') for _ in takes or [0]], start_wait=5, settings={'restoreSession': True}) as t:
         if not start_servers(t, takes):
@@ -96,12 +101,37 @@ def sign_out(t):
     close(t)
 
 
+def real():
+    print('--- real', flush=True)
+    profiles = llama_profiles()
+    if not profiles or running():
+        print('skip   real: no llama.cpp server and model, or one is running already')
+        return 0
+    with Live(tabs=[pane(profiles[1])], start_wait=5) as t:
+        if not t.check(wait_until(health, 600.0, 1.0), 'llama-server is up with %s' % profiles[2]):
+            return t.failures
+        row = subprocess.run(['tasklist', '/fi', 'imagename eq llama-server.exe', '/fo', 'csv', '/nh'], capture_output=True, text=True).stdout
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        server = ctypes.c_void_p(kernel32.OpenProcess(0x101000, False, int(row.split('","')[1])))  # to wait, and ask how it ended
+        close(t)
+        took = exited(t, 25)
+        code = ctypes.c_ulong(259)
+        ended = kernel32.WaitForSingleObject(server, 0) == 0
+        kernel32.GetExitCodeProcess(server, ctypes.byref(code))
+        kernel32.CloseHandle(server)
+        t.check(took is not None and took < 20, 'Termi-nous exited after %s s' % ('%.1f' % took if took is not None else 'more than 25'))
+        t.check(ended and code.value == 0, 'llama-server had ended by itself, with exit code 0', '%s, code %d' % (ended, code.value))
+        t.check('20 seconds after Ctrl+C' not in read(ERROR_LOG), 'and nothing was logged about it')
+        return t.failures
+
+
 PARTS = {
     'close': lambda: part('close', ['2000', '4000'], close, 3.5, 8, 2),
     'last_tab': lambda: part('last_tab', ['2000'], lambda t: t.press(0x57, [VK_CONTROL, VK_SHIFT], 0), 1.5, 6, 1),
     'sign_out': lambda: part('sign_out', ['2000'], sign_out, 0, 4, 1),
     'never': lambda: part('never', ['never'], close, 19, 24, 0),
     'none': lambda: part('none', [], close, 0, 4, 0),
+    'real': real,
 }
 
 
