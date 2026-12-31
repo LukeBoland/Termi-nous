@@ -10,7 +10,7 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 
 ## Next live run
 
-- [ ] **AI Agents' *Command Lines* window:** at 150% scaling, and a model's own flags with a real llama.cpp server. Since models stopped sharing flags, `live_local_models_test.py ollama` and `live_custom_agents_test.py` haven't been run: Termi-nous was open.
+- [ ] **AI Agents' *Command Lines* window:** at 150% scaling, and a model's own flags with a real llama.cpp server.
 - [ ] **Long names in menus:** the AI Agents and DOSBox folder menus and the launcher, and any menu in a narrow window. (The Telnet menu shows a 78-character path in full.)
 - [ ] **Audit fixes:** links a program prints (a folder opens, a file is only shown in its folder, a share is refused), the web consoles' *Certificate not checked* note, and the TFTP firewall rule through Windows' approval.
 - [ ] **The AI Assistant pressing keys over SSH:** `live_assistant_keys_ssh_test.py`, changed for the questions it now asks. It needs Docker Desktop running.
