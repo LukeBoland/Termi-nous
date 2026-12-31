@@ -60,6 +60,8 @@ If loading the plugins takes more than a moment, as it can on the first start af
 | Find any command | `Ctrl+Shift+P` |
 | Exit | Right-click the notification area icon, or press `Alt+F4` in the panel |
 
+Exiting can take up to 20 seconds while AI servers in your sessions [stop cleanly](plugins/agents.md#stopping-ai-servers-when-termi-nous-exits).
+
 With auto-hide on, the panel also slides down when the pointer rests at the top edge of the screen above the tabs. It slides up when you switch to another program. With auto-hide off it stays on top, and `Ctrl+Alt+~` hides just the terminal.
 
 Two switches at the end of the tab bar change how the panel behaves, and are saved straight away:

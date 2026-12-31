@@ -133,6 +133,7 @@
     <ClCompile Include="src\PaneGrid.cpp" />
     <ClCompile Include="src\FileSearch.cpp" />
     <ClCompile Include="src\ShellPaths.cpp" />
+    <ClCompile Include="src\AiServers.cpp" />
     <ClCompile Include="src\Timezone.cpp" />
     <ClCompile Include="src\FindFiles.cpp" />
     <ClCompile Include="src\HostClockWindow.cpp" />
@@ -187,6 +188,7 @@
     <ClInclude Include="src\PaneGrid.h" />
     <ClInclude Include="src\FileSearch.h" />
     <ClInclude Include="src\ShellPaths.h" />
+    <ClInclude Include="src\AiServers.h" />
     <ClInclude Include="src\Timezone.h" />
     <ClInclude Include="src\FindFiles.h" />
   </ItemGroup>

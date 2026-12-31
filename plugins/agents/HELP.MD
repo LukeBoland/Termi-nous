@@ -62,6 +62,7 @@ Changes apply to sessions opened from then on.
 | *There is no such program* or *It isn't on the PATH* | Correct the path, or use *Browse...*. |
 | *(not read from settings.json)* | An entry under `custom` breaks a rule above. Choose the row to see which. |
 | *Ollama: no models yet* | Fetch one, such as `ollama pull llama3.2`. |
+| Termi-nous takes a while to exit | It is waiting for an AI server to stop cleanly, for up to 20 seconds. *Open Error Log* names one that had to be ended. |
 | A second llama.cpp server won't start | Both want the same port. Add `--port 8081` to one's flags, and give that address to the AI Assistant if it uses it. |
 
 *Open Error Log* in the command palette shows the reasons for recent failures, with their times.

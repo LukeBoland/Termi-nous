@@ -113,6 +113,14 @@ With llama.cpp installed and no models found, the menu shows *llama.cpp: no mode
 
 Models don't ask for a folder: they open at once.
 
+### Stopping AI servers when Termi-nous exits
+
+Before Termi-nous exits, it stops the AI servers running in its sessions cleanly. It presses `Ctrl+C` in each one's session and waits for the server to end by itself. Any still running after 20 seconds are ended, and the [error log](../passwords-and-logs.md) says which. The panel says *Stopping the AI server before closing...* meanwhile.
+
+- **Which servers:** llama.cpp's `llama-server`, `ollama serve`, OmniRoute, and `tools/foundry_local_server.py`. It doesn't matter whether one was started from this tab or typed in a shell.
+- **When:** on *Exit*, on closing the last session, before an update is installed, and when you sign out or shut down (Windows may cut that short).
+- **Not covered:** closing one tab while others stay open ends its server at once, so press `Ctrl+C` there first. Servers in an administrator session, typed inside a WSL shell, on another computer over SSH, or in a window of their own aren't waited for.
+
 ### Command lines and flags
 
 *Command lines and flags...* (in the tab's menu, the command palette and the Settings page) shows what each entry runs and lets you give it flags. See [the window](#command-lines-and-flags-window) below.
@@ -331,6 +339,7 @@ The reasons for failures are also written to `%APPDATA%\Termi-nous\errors.log`: 
 
 ## Limitations
 
+- Only exiting Termi-nous stops an AI server cleanly; closing just its tab ends it at once. See [Stopping AI servers](#stopping-ai-servers-when-termi-nous-exits).
 - Agents are found in Windows by the program names in the table above only; for anything else use *Add an agent...*.
 - Agents inside WSL are found only when you ask, and only in `bash` login shells. Ollama and llama.cpp inside WSL aren't looked for.
 - A `.cmd` launcher whose target `.exe` is missing is offered as a working agent, because a missing target is taken to be another branch of the launcher (seen with Hermes). Starting it then fails in the terminal.
@@ -387,6 +396,7 @@ Live tests, run against the program (see [../../tests/live_harness.py](../../tes
 - [../../tests/live_agents_broken_test.py](../../tests/live_agents_broken_test.py): broken installs in the menu, their banners, and the rows going once fixed.
 - [../../tests/live_custom_agents_test.py](../../tests/live_custom_agents_test.py): `add`, `manage` and `run`, with stand-ins (a program in a folder with a space, and a `.cmd` on the `PATH`).
 - [../../tests/live_local_models_test.py](../../tests/live_local_models_test.py): `ollama` (a stand-in [fake_ollama.cpp](../../tests/fake_ollama.cpp) with made-up manifests, and the *Command lines and flags* window), `webpage`, `server` and `chat` with a real llama.cpp model.
+- [../../tests/live_ai_servers_exit_test.py](../../tests/live_ai_servers_exit_test.py): AI servers stopped cleanly when Termi-nous exits, with a stand-in ([fake_ai_server.cpp](../../tests/fake_ai_server.cpp)).
 - [../../tests/live_omniroute_test.py](../../tests/live_omniroute_test.py): the real OmniRoute, its server started with the flags `serve --no-open`, and stopped when its session closes.
 - [../../tests/live_plugins_reload_test.py](../../tests/live_plugins_reload_test.py): the plugin unloaded and loaded again, and refused while looking in WSL.
 - [../../tests/live_cursor_focus_test.py](../../tests/live_cursor_focus_test.py) and [../../tests/live_visual_test.py](../../tests/live_visual_test.py): how Termi-nous draws agents' own cursors and input boxes (with [fake_agent.ps1](../../tests/fake_agent.ps1)); these test the terminal, not the plugin.

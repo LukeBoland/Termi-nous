@@ -243,6 +243,11 @@ void AppWindow::OfferInstall(const update::Release& release, const std::wstring&
         ShowStatusBanner("The update is downloaded. Check for Updates... installs it.", 6000);
         return;
     }
+    // The installer would find Termi-nous still open while it waits for them.
+    if (!StopServersFirst([this, release, file] { InstallUpdate(release, file); })) InstallUpdate(release, file);
+}
+
+void AppWindow::InstallUpdate(const update::Release& release, const std::wstring& file) {
     // Checked again just before it is used, as it has sat in a folder of the user's since. It is held open from before
     // the check until the installer has ended, so that it can't be changed or replaced in between.
     std::string hash, error;

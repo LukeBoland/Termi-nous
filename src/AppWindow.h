@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "AiServers.h"
 #include "Accessibility.h"
 #include "AgentAccess.h"
 #include "Config.h"
@@ -222,6 +223,7 @@ private:
     void OfferUpdate(const update::Release& release);
     void DownloadUpdate(const update::Release& release);
     void OfferInstall(const update::Release& release, const std::wstring& file);
+    void InstallUpdate(const update::Release& release, const std::wstring& file);
     HWND UpdateDialogOwner() const;
     bool updateBusy_ = false;          // checking or downloading
     std::string updateAnnounced_;      // the version the automatic check last told of
@@ -231,6 +233,11 @@ private:
     std::shared_ptr<AgentState> agents_;
     void ApplyAgentAccess();  // on or off, as the settings say
     void StopAgents();
+    // Before Termi-nous exits: Ctrl+C to each session with an AI server in it, then `then` once they have all ended (any
+    // left after 20 seconds are ended). False if there are none: `then` isn't kept, and the caller goes on itself.
+    bool StopServersFirst(std::function<void()> then);
+    bool InterruptServers();  // the first part: Ctrl+C sent, and stopping_ filled in; false if there are none
+    bool ServersStopped();    // whether all have ended, after ending those that are out of time
     void ShowAgentAccess();   // what is connected, turning it on and off, and disconnecting
     void ShowAgentMarks();    // the marks in the tab bar and the notification area, if who is connected has changed
     void AddAgentMarks();
@@ -314,6 +321,13 @@ private:
     std::map<uint64_t, std::unique_ptr<HostClockWindow>> embeddedClocks_;
     std::vector<Profile> baseProfiles_;  // from settings and discovery, before plugins add theirs
     bool applyingPlugins_ = false;
+    struct StoppingServers {
+        std::vector<AiServer> servers;
+        ULONGLONG deadline = 0;
+        std::function<void()> then;
+        bool finishing = false;  // `then` is running: what is left, if anything, couldn't be stopped
+    };
+    std::unique_ptr<StoppingServers> stopping_;  // while AI servers are being stopped
     bool keepWorkspaceFile_ = false;  // workspace.json was restored for the next start: not written over by this one
     std::vector<std::string> workspaceNames_;  // for the command palette, read as it opens
     std::map<std::string, KeyChord> baseKeybindings_;  // from settings, before plugins add their defaults

@@ -59,6 +59,7 @@
 #include "../plugins/everything/EverythingIpc.h"
 #include "../src/FileSearch.h"
 #include "../src/ShellPaths.h"
+#include "../src/AiServers.h"
 #include "../src/Timezone.h"
 #include "../plugins/vault/VaultParse.h"
 #include "../plugins/ftp/FtpCore.h"
@@ -5980,6 +5981,22 @@ static void TestAssistantKeys() {
         CHECK(ParseKeyName(name, k));
         CHECK(KeysShown({k}) == std::string("[") + name + "]");
     }
+}
+
+// Which processes are AI servers, for Termi-nous to stop cleanly before it exits.
+static void TestIsAiServer() {
+    CHECK(IsAiServer("\"C:\\my llama\\llama-server.exe\" -m \"C:\\m\\a.gguf\" --port 8080"));
+    CHECK(IsAiServer("llama-server -m a.gguf") && IsAiServer("  C:\\l\\LLAMA-SERVER.EXE"));
+    CHECK(IsAiServer("\"C:\\x\\ollama.exe\" serve") && IsAiServer("ollama  serve"));
+    CHECK(IsAiServer("\"node\"  \"C:\\Users\\a b\\npm\\\\node_modules\\omniroute\\bin\\omniroute.mjs\" serve"));
+    CHECK(IsAiServer("node C:\\npm\\node_modules\\omniroute\\app\\server.js"));
+    CHECK(IsAiServer("python tools\\foundry_local_server.py phi-4-mini --gpu"));
+    CHECK(IsAiServer("wsl.exe -d Ubuntu -- bash -lic \"exec omniroute\"") && IsAiServer("wsl ollama serve"));
+    // A chat, another program, and the shells and scripts a server is run from, which don't end with it.
+    CHECK(!IsAiServer("ollama run qwen2.5:0.5b") && !IsAiServer("ollama run serve") && !IsAiServer("llama-cli.exe -m a.gguf"));
+    CHECK(!IsAiServer("cmd.exe /d /s /c \"\"C:\\npm\\omniroute.cmd\"\"") && !IsAiServer("powershell.exe -Command llama-server"));
+    CHECK(!IsAiServer("notepad.exe llama-server.log") && !IsAiServer("node server.js") && !IsAiServer("wsl.exe -d Ubuntu"));
+    CHECK(!IsAiServer("") && !IsAiServer("  ") && !IsAiServer("\"") && !IsAiServer("ollama"));
 }
 
 static void TestAssistantCore() {
@@ -11921,6 +11938,7 @@ int main() {
     TestRdp();
     TestVnc();
     TestInflateAndZrle();
+    TestIsAiServer();
     TestAssistantCore();
     TestAssistantKeys();
     TestBannerLayout();

@@ -92,6 +92,7 @@ add_library(terminous_core STATIC
     src/PaneGrid.cpp
     src/FileSearch.cpp
     src/ShellPaths.cpp
+    src/AiServers.cpp
     src/Timezone.cpp
     src/Paste.cpp
     src/Updater.cpp
@@ -348,6 +349,8 @@ if(WIN32 AND NOT TERMINOUS_TESTS_ONLY)
     # A stand-in for Ollama's command line, for the AI Agents tab's live test of local models.
     add_executable(fake_ollama tests/fake_ollama.cpp)
     terminous_warnings(fake_ollama)
+    add_executable(fake_ai_server tests/fake_ai_server.cpp)
+    terminous_warnings(fake_ai_server)
     # A telnet peer that sends and receives files, for the file transfer live tests.
     add_executable(xfer_peer tests/xfer_peer.cpp)
     target_link_libraries(xfer_peer PRIVATE tn_transfer ws2_32)

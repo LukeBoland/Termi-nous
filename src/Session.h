@@ -39,6 +39,7 @@ public:
     virtual void Terminate() = 0;
     virtual bool IsAlive() const = 0;
     virtual int ExitCode() const { return 0; }
+    virtual uint32_t ProcessId() const { return 0; }  // the program in its pseudoconsole while it runs; 0: it has none
     virtual bool IsElevated() const { return false; }  // confirmed to be running with administrator rights
     virtual void* EmbeddedWindow() const { return nullptr; }  // another program's window shown in place of the terminal
     virtual void* PluginContext() const { return nullptr; }   // a plugin session's TnSessionIo context
@@ -131,6 +132,7 @@ public:
     const Terminal& terminal() const { return term_; }
 
     bool isAlive() const { return session_ && session_->IsAlive(); }
+    uint32_t processId() const { return session_ ? session_->ProcessId() : 0; }
     bool isElevated() const { return session_ && session_->IsElevated(); }
     void SetCellSize(float width, float height) { term_.SetCellSize(width, height); }
     void* embeddedWindow() const { return session_ ? session_->EmbeddedWindow() : nullptr; }

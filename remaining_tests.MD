@@ -10,6 +10,7 @@ Live tests may use every monitor and the real keyboard, mouse and clipboard (all
 
 ## Next live run
 
+- [ ] **AI servers stopped when Termi-nous exits:** a real sign-out or shutdown, OmniRoute, Foundry Local's and one in WSL, and installing an update while a server runs.
 - [ ] **AI Agents' *Command Lines* window:** at 150% scaling, and a model's own flags with a real llama.cpp server.
 - [ ] **Long names in menus:** the AI Agents and DOSBox folder menus and the launcher, and any menu in a narrow window. (The Telnet menu shows a 78-character path in full.)
 - [ ] **Audit fixes:** links a program prints (a folder opens, a file is only shown in its folder, a share is refused), the web consoles' *Certificate not checked* note, and the TFTP firewall rule through Windows' approval.

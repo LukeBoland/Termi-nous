@@ -395,7 +395,7 @@ class Live:
             user32.PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
         if self.proc:
             try:
-                self.proc.wait(5)
+                self.proc.wait(25)  # it waits up to 20 s for AI servers to stop
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait(5)

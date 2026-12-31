@@ -276,6 +276,7 @@ public:
 
     bool IsAlive() const override { return alive_; }
     int ExitCode() const override { return exitCode_; }
+    uint32_t ProcessId() const override { return alive_ ? pi_.dwProcessId : 0; }
 
 private:
     // Closes the pseudoconsole once, whichever thread gets here first. The close itself runs outside the lock

@@ -53,6 +53,7 @@ constexpr UINT_PTR kTimerTabBar = 1;
 constexpr UINT_PTR kTimerCursorBlink = 2;
 constexpr UINT_PTR kTimerStatus = 3;
 constexpr UINT_PTR kTimerUpdateCheck = 4;
+constexpr UINT_PTR kTimerStopServers = 5;
 
 // The folder Termi-nous was started in: where a session without a folder of its own starts. The process itself moves to
 // Windows' system folder at start (main.cpp), as Windows looks for programs in the current folder before the PATH.

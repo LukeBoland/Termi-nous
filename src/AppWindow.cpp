@@ -451,6 +451,12 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                 renderState_.statusBanner.clear();
                 bannerAction_ = nullptr;
                 InvalidateRect(hwnd_, nullptr, FALSE);
+            } else if (wParam == kTimerStopServers) {
+                if (!stopping_ || stopping_->finishing || !ServersStopped()) return 0;
+                KillTimer(hwnd_, kTimerStopServers);
+                stopping_->finishing = true;
+                std::exchange(stopping_->then, nullptr)();
+                stopping_.reset();
             } else if (wParam == kTimerUpdateCheck) {
                 SetTimer(hwnd_, kTimerUpdateCheck, kNextUpdateCheckMs, nullptr);
                 if (settings_.checkForUpdates && update::CheckDue(settings_.lastUpdateCheck, std::time(nullptr)))
@@ -492,7 +498,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                         p->DrainOutput(p == ActivePane());
                         std::string exitText = "\r\n\x1b[90m[Process exited with code " + std::to_string(code) + "]\x1b[0m\r\n";
                         p->terminal().Feed(exitText);
-                        if (settings_.notifications && !IsPanelFocused()) {
+                        if (settings_.notifications && !stopping_ && !IsPanelFocused()) {
                             ShowToastNotification("Session Finished", p->DisplayTitle() + " exited (" + std::to_string(code) + ")");
                         }
                         TellOfFailedSession(*p, code);
@@ -506,7 +512,7 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                     p->DrainOutput(focused);
                     std::string exitText = "\r\n\x1b[90m[Process exited with code " + std::to_string(code) + "]\x1b[0m\r\n";
                     p->terminal().Feed(exitText);
-                    if (settings_.notifications && !focused) {
+                    if (settings_.notifications && !stopping_ && !focused) {
                         ShowToastNotification("Session Finished", p->DisplayTitle() + " exited (" + std::to_string(code) + ")");
                     }
                     TellOfFailedSession(*p, code);
@@ -679,8 +685,19 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_CLOSE:
+            if (stopping_ && !stopping_->finishing) return 0;  // closing already
             if (settings_.restoreSession) SaveWorkspaceState();
-            DestroyWindow(hwnd_);
+            if (!StopServersFirst([this] { DestroyWindow(hwnd_); })) DestroyWindow(hwnd_);
+            return 0;
+
+        case WM_ENDSESSION:
+            // Signing out or shutting down: Windows ends the program once this returns, so it waits here.
+            if (const bool already = stopping_ != nullptr; wParam && (already || InterruptServers())) {
+                ShutdownBlockReasonCreate(hwnd_, L"Stopping AI servers");
+                while (!ServersStopped()) Sleep(50);
+                if (!already) stopping_.reset();
+                ShutdownBlockReasonDestroy(hwnd_);
+            }
             return 0;
 
         case WM_GETOBJECT: {
@@ -823,8 +840,51 @@ void AppWindow::ForgetLayout() {
     if (GetCapture() == hwnd_) ReleaseCapture();  // WM_CAPTURECHANGED
 }
 
+bool AppWindow::InterruptServers() {
+    auto stopping = std::make_unique<StoppingServers>();
+    std::vector<PaneSession*> panes;
+    for (auto& tab : tabs_) CollectPanes(tab->root.get(), panes);
+    for (auto& win : detached_) win->CollectAllPanes(panes);
+    for (PaneSession* p : panes) {
+        std::vector<AiServer> here = AiServersIn(p->processId());
+        if (here.empty()) continue;
+        p->SendReport("\x03");  // Ctrl+C: how these are told to stop
+        stopping->servers.insert(stopping->servers.end(), here.begin(), here.end());
+    }
+    if (stopping->servers.empty()) return false;
+    stopping->deadline = GetTickCount64() + 20000;
+    stopping_ = std::move(stopping);
+    return true;
+}
+
+bool AppWindow::ServersStopped() {
+    const bool late = GetTickCount64() >= stopping_->deadline;
+    std::erase_if(stopping_->servers, [&](const AiServer& s) {
+        if (WaitForSingleObject(s.process, 0) == WAIT_TIMEOUT) {
+            if (!late) return false;
+            LogError("Stopping an AI server before closing", "it hadn't stopped 20 seconds after Ctrl+C, so it was ended: " + RedactSecrets(s.commandLine));
+            TerminateProcess(s.process, 1);
+            WaitForSingleObject(s.process, 1000);
+        }
+        CloseHandle(s.process);
+        return true;
+    });
+    return stopping_->servers.empty();
+}
+
+bool AppWindow::StopServersFirst(std::function<void()> then) {
+    if (stopping_) return !stopping_->finishing;  // being stopped already, for an exit asked for before
+    if (!InterruptServers()) return false;
+    stopping_->then = std::move(then);
+    ShowStatusBanner(stopping_->servers.size() == 1 ? "Stopping the AI server before closing..." : "Stopping the AI servers before closing...", 21000);
+    SetTimer(hwnd_, kTimerStopServers, 50, nullptr);
+    return true;
+}
+
 void AppWindow::CloseTab(size_t index) {
     if (index >= tabs_.size()) return;
+    // The last one closes Termi-nous.
+    if (tabs_.size() == 1 && detached_.empty() && StopServersFirst([this] { CloseTab(0); })) return;
     ForgetLayout();
     const std::string section = tabs_[index]->section;
     // Out of the list before it goes, as closing it can send this window messages that walk tabs_.
@@ -1070,6 +1130,7 @@ void AppWindow::OnDetachedWindowClosed(DetachedWindow* win) {
     auto it = std::find_if(detached_.begin(), detached_.end(),
                            [win](const std::unique_ptr<DetachedWindow>& w) { return w.get() == win; });
     if (it != detached_.end()) {
+        if (tabs_.empty() && detached_.size() == 1 && StopServersFirst([this, win] { OnDetachedWindowClosed(win); })) return;
         (*it)->DestroySilently();
         // Out of the list before it goes, as closing its sessions can send this window messages that walk it.
         std::unique_ptr<DetachedWindow> closingWindow = std::move(*it);

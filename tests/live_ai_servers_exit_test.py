@@ -1,0 +1,125 @@
+# Live test that Termi-nous stops AI servers cleanly before it exits (see live_harness.py), with a stand-in,
+# fake_ai_server.exe as llama-server.exe, run from Command Prompt:
+#
+#   close      closed with two servers running, which take 2 and 4 seconds to stop: both get Ctrl+C and stop by
+#              themselves, Termi-nous exits after the slower one, and the tabs are saved;
+#   last_tab   the same when closing the last tab is what exits;
+#   sign_out   the same when Windows says it is signing out;
+#   never      a server that doesn't stop is ended after 20 seconds, and the error log says so;
+#   none       with no server, it exits at once.
+#
+#   python tests\live_ai_servers_exit_test.py [part...]
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+from live_harness import DEFAULT_EXE, ERROR_LOG, VK_CONTROL, VK_SHIFT, WM_CLOSE, Live, pane, user32
+
+WORK = os.path.join(tempfile.gettempdir(), 'tn_live_ai_servers')
+SERVER = os.path.join(WORK, 'llama-server.exe')
+LOG = os.path.join(WORK, 'server.log')
+WM_ENDSESSION = 0x0016
+
+
+def read(path):
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            return f.read()
+    except OSError:
+        return ''
+
+
+def running():
+    out = subprocess.run(['tasklist', '/fi', 'imagename eq llama-server.exe', '/fo', 'csv', '/nh'], capture_output=True, text=True).stdout
+    return out.count('llama-server.exe')
+
+
+def exited(t, seconds):
+    """How long Termi-nous took to exit, or None."""
+    start = time.time()
+    try:
+        t.proc.wait(seconds)
+    except subprocess.TimeoutExpired:
+        return None
+    return time.time() - start
+
+
+def start_servers(t, takes):
+    """One in each tab, the last tab last."""
+    for i, ms in enumerate(takes):
+        if i:
+            t.press(0x09, [VK_CONTROL], 1.0)  # Ctrl+Tab: the next session
+        t.send_text('"%s" %s\r' % (SERVER, ms))
+        time.sleep(1.5)
+    ok = read(LOG).count('started') == len(takes)
+    return t.check(ok, '%d stand-in server(s) started' % len(takes), read(LOG))
+
+
+def part(name, takes, leave, least, most, clean):
+    print('--- %s' % name, flush=True)
+    if os.path.exists(LOG):
+        os.remove(LOG)
+    before = running()
+    with Live(tabs=[pane('Command Prompt') for _ in takes or [0]], start_wait=5, settings={'restoreSession': True}) as t:
+        if not start_servers(t, takes):
+            return t.failures
+        leave(t)
+        took = exited(t, most + 5)
+        t.check(took is not None and least <= took <= most, 'Termi-nous exited after %s s (%s to %s expected)' %
+                ('%.1f' % took if took is not None else 'more than %d' % (most + 5), least, most))
+        log = read(LOG)
+        t.check(log.count('Ctrl+C') == len(takes) and log.count('stopped cleanly') == clean,
+                '%d got Ctrl+C and %d stopped by themselves' % (len(takes), clean), log)
+        t.check(running() == before, 'none is left running')
+        errors = read(ERROR_LOG)
+        t.check(('20 seconds after Ctrl+C' in errors) == (clean < len(takes)), 'the error log says so only of one that had to be ended', errors[-400:])
+        if name == 'close':
+            saved = json.loads(read(t.workspace_path))
+            t.check(len(saved.get('tabs', [])) == len(takes), 'the open tabs were saved', str(len(saved.get('tabs', []))))
+        return t.failures
+
+
+def close(t):
+    user32.PostMessageW(t.hwnd, WM_CLOSE, 0, 0)
+
+
+def sign_out(t):
+    # As Windows does; it would then end the program, which here is closed.
+    start = time.time()
+    user32.SendMessageW(t.hwnd, WM_ENDSESSION, 1, 0)
+    took = time.time() - start
+    t.check(took >= 1.9 and read(LOG).count('stopped cleanly') == 1, 'signing out waited for it (%.1f s)' % took, read(LOG))
+    close(t)
+
+
+PARTS = {
+    'close': lambda: part('close', ['2000', '4000'], close, 3.5, 8, 2),
+    'last_tab': lambda: part('last_tab', ['2000'], lambda t: t.press(0x57, [VK_CONTROL, VK_SHIFT], 0), 1.5, 6, 1),
+    'sign_out': lambda: part('sign_out', ['2000'], sign_out, 0, 4, 1),
+    'never': lambda: part('never', ['never'], close, 19, 24, 0),
+    'none': lambda: part('none', [], close, 0, 4, 0),
+}
+
+
+def main():
+    build = os.path.dirname(os.path.abspath(DEFAULT_EXE))
+    shutil.rmtree(WORK, ignore_errors=True)
+    os.makedirs(WORK)
+    shutil.copyfile(os.path.join(build, 'fake_ai_server.exe'), SERVER)
+    os.environ['TN_FAKE_SERVER_LOG'] = LOG
+    failures = 0
+    try:
+        for name in sys.argv[1:] or PARTS:
+            failures += PARTS[name]()
+    finally:
+        shutil.rmtree(WORK, ignore_errors=True)
+    print('AI servers on exit: %d failed' % failures)
+    return 1 if failures else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
