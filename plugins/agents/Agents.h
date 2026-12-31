@@ -62,8 +62,6 @@ std::string GgufModelName(const std::string& fileName);
 
 // Flags as typed, made one line: tabs and line breaks become spaces, and spaces at either end go.
 std::string CleanFlags(const std::string& flags);
-// Two flag strings (such as a group's and one entry's own), cleaned and joined with a space when both are set.
-std::string JoinFlags(const std::string& first, const std::string& second);
 // A command line with flags put where they go: after `head` (the program and what it is always given) and before
 // `tail` (the end of a quoting around them, such as cmd's or bash's), with a space before them.
 std::string ComposeCommandLine(const std::string& head, const std::string& flags, const std::string& tail);

@@ -3,8 +3,8 @@
 #   ollama     a stand-in Ollama (fake_ollama.exe as ollama.exe, first on the PATH) with three models in a manifests
 #              folder (OLLAMA_MODELS): the AI Agents page in Settings lists each, and opening one runs `ollama run
 #              <model>` in a terminal, which takes what is typed. In the Command Lines and Flags window, flags for
-#              Ollama's models go on each of their command lines, one model's own command line replaces its own, and
-#              "Use default" puts it back; what is saved is used when a model is opened.
+#              a model go on its command line and no other's, one model's own command line replaces its own, and "Use
+#              default" puts it back; what is saved is used when a model is opened.
 #   webpage    an ordinary web server on llama.cpp's port (8080), and no model server: the AI Assistant, looking for a
 #              local server, says none answered rather than taking the web page for one.
 #   server     llama.cpp's server for a real model (the first .gguf found, or the one whose name has TN_LLAMA_MODEL in
@@ -48,7 +48,7 @@ EXPECTED = ['qwen2.5:0.5b', 'someone/coder:7b', 'hf.co/org/Model-GGUF:Q4_K_M']
 
 ID_PLUG_LIST = 222
 ID_CL_LIST, ID_CL_FLAGS_LABEL, ID_CL_FLAGS, ID_CL_OWN_LABEL, ID_CL_OWN, ID_CL_DEFAULT = 400, 401, 402, 403, 404, 405
-ID_CL_ENTRY_FLAGS_LABEL, ID_CL_ENTRY_FLAGS, ID_CL_STATUS = 406, 407, 408
+ID_CL_STATUS = 406
 CL_TITLE = 'AI Agents: Command Lines'
 OWN_CODER = '"C:\\x\\ollama.exe" run someone/coder:7b --keepalive 5m'
 SETTINGS = os.path.join(os.environ['APPDATA'], 'Termi-nous', 'settings.json')
@@ -180,12 +180,13 @@ def test_ollama():
                 'what is typed reaches it', read(OLLAMA_LOG))
         t.shot('local-models-ollama')
     failures += t.failures
-    # Flags saved for Ollama's models: given to the one opened.
+    # Flags saved for a model: given to it. Those all models shared before 0.1.32 aren't.
     open(OLLAMA_LOG, 'w').close()
-    flags = {'aiAgents': {'flags': {'ollama': '--verbose'}}}
+    flags = {'aiAgents': {'flags': {'ollama': '--shared', 'ollama:qwen2.5:0.5b': '--verbose'}}}
     with Live(tabs=[pane('plugin:agents:ollama:qwen2.5:0.5b')], start_wait=6, settings=flags) as t:
         t.check(wait_until(lambda: 'fake-ollama: run qwen2.5:0.5b --verbose' in read(OLLAMA_LOG), 10.0),
-                'with flags saved for Ollama\'s models, it runs `ollama run qwen2.5:0.5b --verbose`', read(OLLAMA_LOG))
+                'with flags saved for it, it runs `ollama run qwen2.5:0.5b --verbose`', read(OLLAMA_LOG))
+        t.check('--shared' not in read(OLLAMA_LOG), 'and none that all of Ollama\'s models shared', read(OLLAMA_LOG))
     failures += t.failures
     return failures
 
@@ -247,7 +248,7 @@ def command_lines_test(t):
     qwen, coder = names.index('qwen2.5:0.5b (Ollama)'), names.index('someone/coder:7b (Ollama)')
     listview_select(lv, t.proc.pid, qwen)
     time.sleep(0.4)
-    t.check('Ollama models' in text_of(item(ID_CL_FLAGS_LABEL)), 'choosing one shows the flags for Ollama\'s models',
+    t.check(text_of(item(ID_CL_FLAGS_LABEL)) == '&Flags for qwen2.5:0.5b (Ollama):', 'choosing one shows its flags, and only its',
             text_of(item(ID_CL_FLAGS_LABEL)))
     own_box_test(t, dialog, item(ID_CL_OWN), line_of('qwen2.5:0.5b (Ollama)'))
     llama = [i for i, n in enumerate(names) if n.endswith('(llama.cpp server)')]
@@ -257,39 +258,26 @@ def command_lines_test(t):
         own_box_test(t, dialog, item(ID_CL_OWN), line_of(names[llama[0]]))
         listview_select(lv, t.proc.pid, qwen)
         time.sleep(0.4)
-    t.check(bool(user32.GetWindowLongW(item(ID_CL_FLAGS), GWL_STYLE) & ES_MULTILINE) and
-            bool(user32.GetWindowLongW(item(ID_CL_ENTRY_FLAGS), GWL_STYLE) & ES_MULTILINE),
-            'the group and per-entry flags boxes are multi-line so pasted line breaks are not truncated')
+    t.check(bool(user32.GetWindowLongW(item(ID_CL_FLAGS), GWL_STYLE) & ES_MULTILINE),
+            'the flags box has several lines, so pasted line breaks don\'t cut the flags short')
     t.check(not user32.IsWindowEnabled(item(ID_CL_DEFAULT)), '"Use default" is disabled while using the default')
     edit(ID_CL_FLAGS, '  --verbose\n--nowordwrap ')  # multi-line paste must not truncate at newline
-    t.check(line_of('qwen2.5:0.5b (Ollama)').endswith('run qwen2.5:0.5b --verbose --nowordwrap') and
-            line_of('someone/coder:7b (Ollama)').endswith('run someone/coder:7b --verbose --nowordwrap'),
-            'flags typed (including pasted newlines) go on each of Ollama\'s models\' command lines, tidied',
-            line_of('qwen2.5:0.5b (Ollama)'))
+    t.check(line_of('qwen2.5:0.5b (Ollama)').endswith('run qwen2.5:0.5b --verbose --nowordwrap'),
+            'flags typed (including pasted newlines) go on its command line, tidied', line_of('qwen2.5:0.5b (Ollama)'))
     t.check(text_of(item(ID_CL_OWN)) == line_of('qwen2.5:0.5b (Ollama)'),
             'the command line box follows the flags', text_of(item(ID_CL_OWN)))
-    t.check(not any(line_of(n).endswith('--nowordwrap') for n in names if not n.endswith('(Ollama)')),
-            'and on no other entry\'s')
-    # Per-entry extra flags: added after group flags for this entry alone.
-    edit(ID_CL_ENTRY_FLAGS, '--format\njson')
-    t.check(line_of('qwen2.5:0.5b (Ollama)').endswith('run qwen2.5:0.5b --verbose --nowordwrap --format json'),
-            'per-entry flags are added after the group flags for the chosen entry',
-            line_of('qwen2.5:0.5b (Ollama)'))
-    t.check('--format' not in line_of('someone/coder:7b (Ollama)'),
-            'per-entry flags do not apply to other entries in the same group',
-            line_of('someone/coder:7b (Ollama)'))
+    t.check(not any('--nowordwrap' in line_of(n) for n in names if n != 'qwen2.5:0.5b (Ollama)'),
+            'and on no other model\'s or agent\'s')
     listview_select(lv, t.proc.pid, coder)
     time.sleep(0.4)
-    t.check('--verbose' in text_of(item(ID_CL_FLAGS)) and '--nowordwrap' in text_of(item(ID_CL_FLAGS)),
-            'another of the same kind shows the same group flags')
-    t.check(text_of(item(ID_CL_ENTRY_FLAGS)) == '', 'and does not show the first entry\'s per-entry flags')
+    t.check(text_of(item(ID_CL_FLAGS)) == '' and 'someone/coder:7b' in text_of(item(ID_CL_FLAGS_LABEL)),
+            'another of Ollama\'s models has no flags', text_of(item(ID_CL_FLAGS)))
     edit(ID_CL_OWN, OWN_CODER)
     t.check(line_of('someone/coder:7b (Ollama)') == OWN_CODER, 'a command line of its own replaces that one\'s',
             line_of('someone/coder:7b (Ollama)'))
     t.check(not user32.IsWindowEnabled(item(ID_CL_FLAGS)) and
-            not user32.IsWindowEnabled(item(ID_CL_ENTRY_FLAGS)) and
             bool(user32.IsWindowEnabled(item(ID_CL_DEFAULT))),
-            'a custom command line disables the flags boxes and enables "Use default"')
+            'a custom command line disables the flags box and enables "Use default"')
     t.check('ignored' in text_of(item(ID_CL_FLAGS_LABEL)).lower() and
             'ignored' in text_of(item(ID_CL_STATUS)).lower(),
             'labels and status warn that flags are ignored when a custom command line is active',
@@ -301,12 +289,11 @@ def command_lines_test(t):
     edit(ID_CL_OWN, 'something else')
     user32.SendMessageW(item(ID_CL_DEFAULT), BM_CLICK, 0, None)
     time.sleep(0.4)
-    t.check(line_of('hf.co/org/Model-GGUF:Q4_K_M (Ollama)').endswith('run hf.co/org/Model-GGUF:Q4_K_M --verbose --nowordwrap'),
+    t.check(line_of('hf.co/org/Model-GGUF:Q4_K_M (Ollama)').endswith('run hf.co/org/Model-GGUF:Q4_K_M'),
             '"Use default" puts the default back', line_of('hf.co/org/Model-GGUF:Q4_K_M (Ollama)'))
     t.check(bool(user32.IsWindowEnabled(item(ID_CL_FLAGS))) and
-            bool(user32.IsWindowEnabled(item(ID_CL_ENTRY_FLAGS))) and
             not user32.IsWindowEnabled(item(ID_CL_DEFAULT)),
-            '"Use default" re-enables the flags boxes and disables "Use default"')
+            '"Use default" re-enables the flags box and disables "Use default"')
     t.shot('local-models-command-lines')
     user32.PostMessageW(item(1), BM_CLICK, 0, 0)  # OK
     t.check(wait_until(lambda: not user32.IsWindow(dialog), 5.0), 'OK closed it')
@@ -315,16 +302,16 @@ def command_lines_test(t):
         saved = json.loads(read(SETTINGS)).get('aiAgents', {})
     except ValueError:
         pass
-    t.check(saved.get('flags', {}).get('ollama') == '--verbose --nowordwrap', 'the flags were saved, tidied',
+    t.check(saved.get('flags', {}).get('ollama:qwen2.5:0.5b') == '--verbose --nowordwrap', 'the flags were saved, tidied',
             json.dumps(saved.get('flags')))
-    t.check(saved.get('entryFlags', {}) == {**before.get('entryFlags', {}), 'ollama:qwen2.5:0.5b': '--format json'},
-            'the per-entry flags were saved, tidied', json.dumps(saved.get('entryFlags')))
+    t.check(not {'ollama', 'llamacpp', 'llamacpp-server'} & set(saved.get('flags', {})),
+            'and none that models share', json.dumps(saved.get('flags')))
     t.check(saved.get('commandLines', {}) == {**before.get('commandLines', {}), 'ollama:someone/coder:7b': OWN_CODER},
             'the one command line of its own was saved, and not the one put back to the default',
             json.dumps(saved.get('commandLines')))
     rows = agents_rows(t)
     t.check(rows.get('Agent: someone/coder:7b (Ollama)') == OWN_CODER and
-            rows.get('Agent: qwen2.5:0.5b (Ollama)', '').endswith('--verbose --nowordwrap --format json'),
+            rows.get('Agent: qwen2.5:0.5b (Ollama)', '').endswith('--verbose --nowordwrap'),
             'the AI Agents page in Settings shows them')
 
 

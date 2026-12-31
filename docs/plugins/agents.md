@@ -117,9 +117,10 @@ Models don't ask for a folder: they open at once.
 
 *Command lines and flags...* (in the tab's menu, the command palette and the Settings page) shows what each entry runs and lets you change it. See [the window](#command-lines-and-flags-window) below. You can:
 
-- **Add flags to every entry of a kind:** one agent (all its copies, in Windows and in each WSL distribution), all of Ollama's models, all of llama.cpp's chats, all of llama.cpp's servers, or one agent you added. Flags go at the end of each command line, inside the quotes of the `cmd` or `bash` that starts an agent from a `.cmd` launcher or in WSL. llama.cpp takes the last of an option given twice, so `--port 9000` in the servers' flags overrides `--port 8080` (the AI Assistant then needs `http://127.0.0.1:9000` as its server's address).
-- **Add extra flags to one entry alone:** added after its kind's flags, so model-specific flags (such as `--chat-template-file` or a different `--port`) apply only to that model while keeping Termi-nous's default command line and any group flags.
-- **Give one entry a command line of its own,** which replaces its default and all flags above.
+- **Give a model flags of its own:** each of Ollama's models, and each llama.cpp chat and server, has only its own flags. Models share none, so flags for one never reach another.
+- **Give an agent flags:** they go to all its copies, in Windows and in each WSL distribution. An agent you added has its own.
+- **Where flags go:** at the end of the command line, inside the quotes of the `cmd` or `bash` that starts an agent from a `.cmd` launcher or in WSL. llama.cpp takes the last of an option given twice, so `--port 9000` in a server's flags overrides `--port 8080` (the AI Assistant then needs `http://127.0.0.1:9000` as its server's address).
+- **Give one entry a command line of its own,** which replaces its default and its flags.
 
 What each entry runs by default, with `<flags>` where the flags go:
 
@@ -155,9 +156,8 @@ It is listed in the tab with a wrench icon. If its program can't be found, it is
 Title: *AI Agents: Command Lines*. Before it opens, the plugin looks for what is installed again.
 
 - **List** (*Name*, *Command line*): every agent and model found, with the command line it runs now. Agents with broken installs and agents you added whose program is missing aren't listed. The first row is chosen when the window opens. With nothing installed, the window says *No agents or models are installed.* and its boxes are disabled.
-- ***Flags for every one of <kind>, added to each command line:*** (`Alt+F`): the flags for the chosen entry's kind, such as *Claude Code*, *Ollama models*, *llama.cpp chats*, *llama.cpp servers*, or an added agent's name. Wraps and scrolls; pasted line breaks become spaces. Changing them updates every row of that kind in the list as you type.
-- ***Extra flags for <name> only, added after the group's flags:*** (`Alt+E`): flags added only to the chosen entry, after its kind's flags (so they can override a group flag without detaching the entry from its default command line). Also wraps and scrolls, with pasted line breaks turned into spaces. Disabled for custom agents (which already have their own group box above).
-- ***Command line for <name> (edit only to replace the whole command line):*** (`Alt+C`): the command line the chosen entry runs. The box wraps and scrolls, so you can read a long command line to its end, and select and copy any part of it. Change it only to give the entry a static command line of its own; while a custom command line is active, both flags boxes above are disabled and the labels and status line warn that flags are ignored for this entry. If you empty it, or make it the same as the default, the entry has no command line of its own and follows its flags again.
+- ***Flags for <name>:*** (`Alt+F`): the flags for the chosen model or agent you added, or, as *Flags for every Claude Code:*, for all copies of a known agent. The box wraps and scrolls; pasted line breaks become spaces. The list follows as you type.
+- ***Command line for <name> (edit only to replace the whole command line):*** (`Alt+C`): the command line the chosen entry runs. The box wraps and scrolls, so you can read a long command line to its end, and select and copy any part of it. Change it only to give the entry a static command line of its own; while a custom command line is active, the flags box is disabled, and its label and the line below say that the flags are ignored. If you empty it, or make it the same as the default, the entry has no command line of its own and follows its flags again.
 - ***Use default*** (`Alt+D`): enabled when the chosen entry has a custom command line; drops it and restores the default command line with its flags.
 - A note: changes apply to sessions opened from now on, and a llama.cpp server on another port than 8080 needs its address in the AI Assistant's settings.
 - ***OK*** saves to `settings.json` and updates the tab. `Enter` presses *OK*, even in the command line box (a line break pasted there becomes a space). ***Cancel*** (or `Esc`) leaves everything as it was.
@@ -216,9 +216,8 @@ The plugin writes this key itself when you choose a folder, finish looking in WS
 |---|---|---|---|
 | `recentFolders` | array of strings | `[]` | Folders agents were started in, latest first, at most 8. Offered as *recent*. |
 | `wsl` | object | `{}` | By WSL distribution name, the ids of the agents found there (such as `"Ubuntu": ["claude"]`). Ids that aren't [known agents](#the-agents-it-knows) are ignored. Written by *Look for agents in WSL*. |
-| `flags` | object | absent | Flags added to each command line of a kind, by key: an agent's id (such as `claude`), `ollama`, `llamacpp` (chats), `llamacpp-server`, or `custom:` and an added agent's id. Empty values are ignored. |
-| `entryFlags` | object | absent | Extra flags added to one entry alone, after its kind's flags, by entry id (same keys as `commandLines`). Empty values are ignored. |
-| `commandLines` | object | absent | Whole command lines of entries' own, by entry id: `native:<agent id>`, `wsl:<distribution>:<agent id>`, `custom:<id>`, `ollama:<model>`, `llamacpp:<model, lower case>` or `llamacpp-server:<model, lower case>`. Replaces the default and all flags. Empty values are ignored. |
+| `flags` | object | absent | Flags added to the default command line, by key: an agent's id (such as `claude`), a model's entry id (as in `commandLines`, such as `ollama:qwen2.5:0.5b`), or `custom:` and an added agent's id. Empty values are ignored. The keys `ollama`, `llamacpp` and `llamacpp-server`, which gave flags to all models of a kind up to 0.1.31, are ignored and go at the next save. |
+| `commandLines` | object | absent | Whole command lines of entries' own, by entry id: `native:<agent id>`, `wsl:<distribution>:<agent id>`, `custom:<id>`, `ollama:<model>`, `llamacpp:<model, lower case>` or `llamacpp-server:<model, lower case>`. Replaces the default and its flags. Empty values are ignored. |
 | `custom` | array of objects | absent | The agents you added (below). |
 
 Each object in `custom`:
@@ -241,7 +240,7 @@ Example (made-up paths):
   "wsl": { "Ubuntu": ["claude", "codex"] },
   "flags": {
     "claude": "--model opus",
-    "llamacpp-server": "-c 16384 --jinja",
+    "llamacpp-server:qwen3-0.6b-q8_0": "-c 16384 --jinja",
     "custom:my-tool": "--verbose"
   },
   "commandLines": {

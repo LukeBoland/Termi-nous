@@ -4064,17 +4064,6 @@ static void TestLocalModelNames() {
 
     // Flags of your own, put where they go: after a program's default arguments, inside cmd's or bash's quotes.
     CHECK(CleanFlags("  -c 16384\t--jinja\r\n") == "-c 16384 --jinja" && CleanFlags(" \t\r\n").empty() && CleanFlags("").empty());
-    CHECK(JoinFlags("-c 16384", "--chat-template-file a.jinja") == "-c 16384 --chat-template-file a.jinja");
-    CHECK(JoinFlags("", " --port 8081 ") == "--port 8081" && JoinFlags(" --jinja ", " \r\n ") == "--jinja");
-    CHECK(JoinFlags(" \t ", "\r\n").empty());
-    CHECK(JoinFlags("--chat-template-file\n\"C:\\t\\a.jinja\"", "--port 8081\n--jinja") ==
-          "--chat-template-file \"C:\\t\\a.jinja\" --port 8081 --jinja");
-    CHECK(ComposeCommandLine("\"C:\\l\\llama-server.exe\" -m \"m.gguf\" --host 127.0.0.1 --port 8080",
-                             JoinFlags("-c 16384 --jinja", "--chat-template-file a.jinja --port 8081"), "") ==
-          "\"C:\\l\\llama-server.exe\" -m \"m.gguf\" --host 127.0.0.1 --port 8080 -c 16384 --jinja --chat-template-file a.jinja --port 8081");
-    CHECK(ComposeCommandLine("wsl.exe -d Ubuntu -- bash -lic \"exec claude",
-                             JoinFlags("--model opus", "--name \"a b\""), "\"") ==
-          "wsl.exe -d Ubuntu -- bash -lic \"exec claude --model opus --name \\\"a b\\\"\"");
     CHECK(ComposeCommandLine("wsl.exe -d Ubuntu -- bash -lic \"exec claude", "--name \"a b\"", "\"") ==
           "wsl.exe -d Ubuntu -- bash -lic \"exec claude --name \\\"a b\\\"\"");
     CHECK(ComposeCommandLine("\"C:\\l\\llama-server.exe\" -m \"m.gguf\" --port 8080", "--port 9000 -c 8192", "") ==

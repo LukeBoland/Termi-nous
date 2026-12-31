@@ -20,14 +20,12 @@ enum : WORD {
     kIdOwnLabel,
     kIdOwn,
     kIdDefault,
-    kIdEntryFlagsLabel,
-    kIdEntryFlags,
     kIdStatus
 };
 
 struct Window {
     const std::vector<CommandLineEntry>& entries;
-    std::map<std::string, std::string> flags, entryFlags, lines;  // being edited; given back on OK
+    std::map<std::string, std::string> flags, lines;  // being edited; given back on OK
     HWND hwnd = nullptr;
     int row = -1;          // the entry being edited
     bool loading = false;  // putting an entry's text in the boxes: not an edit
@@ -42,7 +40,7 @@ struct Window {
     bool HasOwnLine(const CommandLineEntry& e) const { return !CleanFlags(Find(lines, e.profileId)).empty(); }
 
     std::string DefaultLine(const CommandLineEntry& e) const {
-        return ComposeCommandLine(e.head, JoinFlags(Find(flags, e.group), Find(entryFlags, e.profileId)), e.tail);
+        return ComposeCommandLine(e.head, Find(flags, e.group), e.tail);
     }
 
     std::string Line(const CommandLineEntry& e) const {
@@ -62,7 +60,7 @@ struct Window {
     }
 
     // The command line box holds the line the entry runs, as text to select and scroll through: its own if it
-    // has one, else the default with its kind's flags and its own extra flags.
+    // has one, else the default with its flags.
     void ShowLine() {
         if (row < 0) return;
         loading = true;
@@ -70,40 +68,24 @@ struct Window {
         loading = false;
     }
 
-    // Labels, status note and enabled states: when an entry has a custom command line of its own, the flags boxes
-    // above are disabled and clearly marked ignored so edits can't silently have no effect on the selected entry.
+    // Labels, status note and enabled states: when an entry has a command line of its own, the flags box is disabled
+    // and marked ignored, so that nothing is typed there to no effect.
     void UpdateState() {
         if (row < 0) return;
         const CommandLineEntry& e = entries[static_cast<size_t>(row)];
         const bool hasOwn = HasOwnLine(e);
-        const bool sameAsGroup = e.profileId == e.group;
-        const bool hasEntryFlags = !CleanFlags(Find(entryFlags, e.profileId)).empty();
-        if (hasOwn) {
-            SetText(hwnd, kIdFlagsLabel,
-                    "&Flags for every one of " + e.groupName + " (ignored — this entry uses a custom command line):");
-            SetText(hwnd, kIdEntryFlagsLabel,
-                    "&Extra flags (ignored — this entry uses a custom command line):");
-            SetText(hwnd, kIdOwnLabel,
-                    "&Command line (custom override — ignores flags above) for " + e.name + ":");
-            SetText(hwnd, kIdStatus,
-                    "Custom command line active — flags above are ignored for this entry. Click Use default to restore.");
-        } else {
-            SetText(hwnd, kIdFlagsLabel, "&Flags for every one of " + e.groupName + ", added to each command line:");
-            SetText(hwnd, kIdEntryFlagsLabel,
-                    sameAsGroup && !hasEntryFlags
-                        ? "&Extra flags for " + e.name + " only (uses the group flags box above):"
-                        : "&Extra flags for " + e.name + " only, added after the group's flags:");
-            SetText(hwnd, kIdOwnLabel,
-                    "&Command line for " + e.name + " (edit only to replace the whole command line):");
-            SetText(hwnd, kIdStatus, "Using the default command line with any flags above.");
-        }
+        // An agent's copies (in Windows and in WSL) share its flags; a model or an agent you added has only its own.
+        const std::string whose = "&Flags for " + (e.group == e.profileId ? e.name : "every " + e.groupName);
+        SetText(hwnd, kIdFlagsLabel, whose + (hasOwn ? " (ignored: this entry has a command line of its own):" : ":"));
+        SetText(hwnd, kIdOwnLabel, "&Command line for " + e.name + (hasOwn ? " (its own):" : " (edit only to replace the whole command line):"));
+        SetText(hwnd, kIdStatus, hasOwn ? "This entry has a command line of its own, so its flags are ignored. Use default goes back to them."
+                                        : "Using the default command line, with any flags above.");
         auto setEnabled = [&](WORD id, bool on) {
             HWND ctrl = GetDlgItem(hwnd, id);
             if (!on && GetFocus() == ctrl) SetFocus(GetDlgItem(hwnd, kIdOwn));
             EnableWindow(ctrl, on);
         };
         setEnabled(kIdFlags, !hasOwn);
-        setEnabled(kIdEntryFlags, !hasOwn && (!sameAsGroup || hasEntryFlags));
         setEnabled(kIdDefault, hasOwn);
     }
 
@@ -113,7 +95,6 @@ struct Window {
         const CommandLineEntry& e = entries[static_cast<size_t>(r)];
         loading = true;
         SetText(hwnd, kIdFlags, Find(flags, e.group));
-        SetText(hwnd, kIdEntryFlags, Find(entryFlags, e.profileId));
         loading = false;
         ShowLine();
         UpdateState();
@@ -126,7 +107,7 @@ struct Window {
         for (size_t i = 0; i < entries.size(); ++i)
             SetRow(List(), static_cast<int>(i), {Utf8ToWide(entries[i].name), Utf8ToWide(Line(entries[i]))});
         const bool any = !entries.empty();
-        for (const WORD id : {kIdFlags, kIdEntryFlags, kIdOwn, kIdDefault}) EnableWindow(GetDlgItem(hwnd, id), any);
+        for (const WORD id : {kIdFlags, kIdOwn, kIdDefault}) EnableWindow(GetDlgItem(hwnd, id), any);
         if (any) {
             SelectRow(List(), 0, static_cast<int>(entries.size()));
             Load(0);
@@ -138,7 +119,7 @@ struct Window {
     void OnEdit(WORD id) {
         if (loading || row < 0) return;
         const CommandLineEntry& e = entries[static_cast<size_t>(row)];
-        std::map<std::string, std::string>& map = id == kIdFlags ? flags : id == kIdEntryFlags ? entryFlags : lines;
+        std::map<std::string, std::string>& map = id == kIdFlags ? flags : lines;
         const std::string& key = id == kIdFlags ? e.group : e.profileId;
         const std::string text = GetText(hwnd, id);
         // A command line that is the default, or none, is no line of its own: the default follows the flags.
@@ -170,7 +151,7 @@ struct Window {
         }
         if (msg != WM_COMMAND) return FALSE;
         const WORD id = LOWORD(wParam);
-        if ((id == kIdFlags || id == kIdEntryFlags || id == kIdOwn) && HIWORD(wParam) == EN_CHANGE) {
+        if ((id == kIdFlags || id == kIdOwn) && HIWORD(wParam) == EN_CHANGE) {
             self->OnEdit(id);
             return TRUE;
         }
@@ -192,10 +173,10 @@ struct Window {
 }  // namespace
 
 bool EditCommandLines(HWND owner, const std::vector<CommandLineEntry>& entries, std::map<std::string, std::string>& flags,
-                      std::map<std::string, std::string>& entryFlags, std::map<std::string, std::string>& lines) {
-    Window w{entries, flags, entryFlags, lines};
+                      std::map<std::string, std::string>& lines) {
+    Window w{entries, flags, lines};
     TemplateBuilder t(L"AI Agents: Command Lines", WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER, 0, 0,
-                      440, 336);
+                      440, 293);
     t.Add(kStatic, L"What each agent and model runs. Choose one to change its flags or its command line.", kNoId,
           SS_LEFT, 10, 8, 420, 9);
     t.Add(WC_LISTVIEWW, L"", kIdList, WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS, 10, 20,
@@ -205,21 +186,18 @@ bool EditCommandLines(HWND owner, const std::vector<CommandLineEntry>& entries, 
     // into spaces), and Enter still presses OK.
     t.Add(kEditBox, L"", kIdFlags, WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL, 10, 149, 420, 24,
           WS_EX_CLIENTEDGE);
-    t.Add(kStatic, L"", kIdEntryFlagsLabel, SS_LEFT | SS_ENDELLIPSIS, 10, 181, 420, 9);
-    t.Add(kEditBox, L"", kIdEntryFlags, WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL, 10, 192, 420, 24,
-          WS_EX_CLIENTEDGE);
-    t.Add(kStatic, L"", kIdOwnLabel, SS_LEFT | SS_ENDELLIPSIS, 10, 224, 420, 9);
+    t.Add(kStatic, L"", kIdOwnLabel, SS_LEFT | SS_ENDELLIPSIS, 10, 181, 420, 9);
     // Several lines, wrapped, with a scroll bar: a long command line can be read to its end and any part selected.
     // (Enter still presses OK; line breaks pasted in become spaces.)
-    t.Add(kEditBox, L"", kIdOwn, WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL, 10, 235, 360, 34,
+    t.Add(kEditBox, L"", kIdOwn, WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL, 10, 192, 360, 34,
           WS_EX_CLIENTEDGE);
-    t.Add(kButton, L"Use &default", kIdDefault, WS_TABSTOP | BS_PUSHBUTTON, 376, 235, 54, 15);
-    t.Add(kStatic, L"", kIdStatus, SS_LEFT | SS_ENDELLIPSIS, 10, 275, 420, 9);
+    t.Add(kButton, L"Use &default", kIdDefault, WS_TABSTOP | BS_PUSHBUTTON, 376, 192, 54, 15);
+    t.Add(kStatic, L"", kIdStatus, SS_LEFT | SS_ENDELLIPSIS, 10, 232, 420, 9);
     t.Add(kStatic, L"Changes apply to sessions opened from now on. A llama.cpp server on another port than 8080 needs its "
                    L"address in the AI Assistant's settings.",
-          kNoId, SS_LEFT, 10, 289, 420, 18);
-    t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 318, 314, 54, 15);
-    t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 376, 314, 54, 15);
+          kNoId, SS_LEFT, 10, 246, 420, 18);
+    t.Add(kButton, L"OK", IDOK, WS_TABSTOP | BS_DEFPUSHBUTTON, 318, 271, 54, 15);
+    t.Add(kButton, L"Cancel", IDCANCEL, WS_TABSTOP | BS_PUSHBUTTON, 376, 271, 54, 15);
     HMODULE module = nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                        reinterpret_cast<LPCWSTR>(&EditCommandLines), &module);
@@ -231,7 +209,6 @@ bool EditCommandLines(HWND owner, const std::vector<CommandLineEntry>& entries, 
         return out;
     };
     flags = cleanMap(w.flags);
-    entryFlags = cleanMap(w.entryFlags);
     lines = cleanMap(w.lines);
     return true;
 }
