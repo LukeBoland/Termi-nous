@@ -36,8 +36,10 @@ struct Install {
 };
 
 // Your own changes to the command lines, under aiAgents in settings.json: flags added to each of a group's ("flags"),
-// and whole command lines of entries' own ("commandLines", by profile id).
+// extra flags added to one entry alone ("entryFlags", by profile id), and whole command lines of entries' own
+// ("commandLines", by profile id).
 std::map<std::string, std::string> g_flags;
+std::map<std::string, std::string> g_entryFlags;
 std::map<std::string, std::string> g_commandLines;
 // Agents you added (aiAgents.custom): in the tab as "custom:" + id, taking flags as "custom:" + id.
 std::vector<CustomAgent> g_custom;
@@ -51,15 +53,17 @@ std::string Lookup(const std::map<std::string, std::string>& map, const std::str
     return it == map.end() ? std::string() : CleanFlags(it->second);
 }
 
-// What an entry runs without a command line of its own: its default, with its group's flags.
-std::string DefaultCommandLine(const Install& i, const std::map<std::string, std::string>& flags) {
-    return ComposeCommandLine(i.head, Lookup(flags, i.group), i.tail);
+// What an entry runs without a command line of its own: its default, with its group's flags and its own extra flags.
+std::string DefaultCommandLine(const Install& i, const std::map<std::string, std::string>& flags,
+                               const std::map<std::string, std::string>& entryFlags) {
+    return ComposeCommandLine(i.head, JoinFlags(Lookup(flags, i.group), Lookup(entryFlags, i.profileId)), i.tail);
 }
 
 std::string EffectiveCommandLine(const Install& i, const std::map<std::string, std::string>& flags,
+                                 const std::map<std::string, std::string>& entryFlags,
                                  const std::map<std::string, std::string>& lines) {
     const std::string own = Lookup(lines, i.profileId);
-    return own.empty() ? DefaultCommandLine(i, flags) : own;
+    return own.empty() ? DefaultCommandLine(i, flags, entryFlags) : own;
 }
 
 // The flags' group as shown: "Claude Code", "Ollama models", "llama.cpp chats", "llama.cpp servers".
@@ -172,7 +176,7 @@ void NativeParts(const std::wstring& file, std::string& head, std::string& tail)
 
 // An entry found: its command line made from its parts and your changes.
 void Add(Install i) {
-    i.commandLine = EffectiveCommandLine(i, g_flags, g_commandLines);
+    i.commandLine = EffectiveCommandLine(i, g_flags, g_entryFlags, g_commandLines);
     g_installs.push_back(std::move(i));
 }
 
@@ -316,8 +320,10 @@ void ReadSettings() {
     for (size_t i = 0; j["recentFolders"].isArray() && i < j["recentFolders"].size(); ++i)
         if (j["recentFolders"].at(i).isString()) g_recent.push_back(j["recentFolders"].at(i).asString());
     g_flags.clear();
+    g_entryFlags.clear();
     g_commandLines.clear();
     for (const auto& [key, map] : {std::pair<const char*, std::map<std::string, std::string>*>{"flags", &g_flags},
+                                   {"entryFlags", &g_entryFlags},
                                    {"commandLines", &g_commandLines}}) {
         const Json& o = j[key];
         for (size_t i = 0; o.isObject() && i < o.objectSize(); ++i)
@@ -365,7 +371,8 @@ void SaveSettings() {
     const Json before = plugin::Setting("aiAgents");
     for (size_t i = 0; before.isObject() && i < before.objectSize(); ++i) {
         const std::string& key = before.keyAt(i);
-        if (key != "recentFolders" && key != "wsl" && key != "flags" && key != "commandLines" && key != "custom")
+        if (key != "recentFolders" && key != "wsl" && key != "flags" && key != "entryFlags" && key != "commandLines" &&
+            key != "custom")
             j.set(key, before[key]);
     }
     for (const std::string& f : g_recent) recent.push(f);
@@ -391,6 +398,7 @@ void SaveSettings() {
         j.set("custom", custom);
     }
     for (const auto& [key, map] : {std::pair<const char*, const std::map<std::string, std::string>*>{"flags", &g_flags},
+                                   {"entryFlags", &g_entryFlags},
                                    {"commandLines", &g_commandLines}}) {
         Json o = Json::MakeObject();
         for (const auto& [k, v] : *map)
@@ -443,7 +451,8 @@ bool CustomParts(const CustomAgent& a, std::string& head, std::string& tail, std
 std::string PreviewCustomAgent(const CustomAgent& a) {
     std::string head, tail, why;
     if (!CustomParts(a, head, tail, why)) return why + ": " + a.path;
-    return ComposeCommandLine(head, Lookup(g_flags, "custom:" + a.id), tail);
+    return ComposeCommandLine(head, JoinFlags(Lookup(g_flags, "custom:" + a.id), Lookup(g_entryFlags, "custom:" + a.id)),
+                              tail);
 }
 
 void Discover() {
@@ -587,9 +596,10 @@ void EditCommandLines(HWND owner) {
     std::vector<CommandLineEntry> entries;
     for (const Install& i : g_installs)
         entries.push_back({i.profileId, i.name, i.group, GroupName(i.group), i.head, i.tail});
-    std::map<std::string, std::string> flags = g_flags, lines = g_commandLines;
-    if (!tn::agents::EditCommandLines(owner ? owner : plugin::MainWindow(), entries, flags, lines)) return;
+    std::map<std::string, std::string> flags = g_flags, entryFlags = g_entryFlags, lines = g_commandLines;
+    if (!tn::agents::EditCommandLines(owner ? owner : plugin::MainWindow(), entries, flags, entryFlags, lines)) return;
     g_flags = flags;
+    g_entryFlags = entryFlags;
     g_commandLines = lines;
     SaveSettings();
     Discover();
@@ -626,6 +636,7 @@ void ManageAgents(HWND owner) {
     for (const CustomAgent& old : g_custom) {
         if (std::any_of(agents.begin(), agents.end(), [&](const CustomAgent& a) { return a.id == old.id; })) continue;
         g_flags.erase("custom:" + old.id);
+        g_entryFlags.erase("custom:" + old.id);
         g_commandLines.erase("custom:" + old.id);
     }
     g_custom = agents;

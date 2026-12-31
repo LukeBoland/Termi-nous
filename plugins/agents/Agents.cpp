@@ -257,6 +257,13 @@ std::string CleanFlags(const std::string& flags) {
     return out.substr(first, out.find_last_not_of(' ') - first + 1);
 }
 
+std::string JoinFlags(const std::string& first, const std::string& second) {
+    const std::string a = CleanFlags(first), b = CleanFlags(second);
+    if (a.empty()) return b;
+    if (b.empty()) return a;
+    return a + " " + b;
+}
+
 std::string ComposeCommandLine(const std::string& head, const std::string& flags, const std::string& tail) {
     std::string clean = CleanFlags(flags);
     // Inside the quotation marks of WSL's bash -lic "...", those in the flags must not end them.

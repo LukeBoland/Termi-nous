@@ -17,8 +17,9 @@ How to use each part of the AI Agents plugin, what to type in its settings, and 
 | Start an agent | Open the *AI Agents* tab's menu, choose it, then choose a folder: *current*, *recent*, *home* or *Choose a folder...*. |
 | Chat with a local model | Choose the model in the menu, such as *qwen2.5:0.5b (Ollama)*. Ollama's and llama.cpp's downloaded models are listed. |
 | Find agents inside WSL | *Look for AI Agents in WSL* in the command palette. It starts each distribution, so it can take a minute. What it finds is remembered. |
-| Give every session of an agent the same flags | *AI Agents: Command Lines and Flags...*, choose the agent, type them in the *Flags* box. |
-| Change one entry's whole command line | In the same window, edit *Command line for ...*. *Use default* puts it back. |
+| Give every session of an agent or kind of model the same flags | *AI Agents: Command Lines and Flags...*, choose the entry, type them in the *Flags* box. |
+| Give one model or entry extra flags of its own | In the same window, type them in *Extra flags for ... only*. They go after the group's flags and keep the default command line. |
+| Change one entry's whole command line | In the same window, edit *Command line for ...* (flags above are then ignored for that entry). *Use default* puts it back. |
 | Add an agent it doesn't know | *AI Agents: Add an Agent...*: a name, the program, and any options. *It runs* shows the result as you type. |
 | Change or remove one you added | *AI Agents: Your Agents...*. *Remove* doesn't ask first; *Cancel* undoes it. |
 | Mend an agent marked *fix* | Choose it to see what is wrong with its program, and reinstall it. |
@@ -37,14 +38,16 @@ Changes apply to sessions opened from then on.
 | *Ask for a project folder* / `projectFolder` | `true`, `false` | `"no"` | Turn it off for a tool that doesn't care where it starts. |
 | `id` | left out | `My Tool!` | Made from the name. Only `a` to `z`, `0` to `9` and `-`. |
 
-### Flags and command lines (`aiAgents.flags`, `aiAgents.commandLines`)
+### Flags and command lines (`aiAgents.flags`, `aiAgents.entryFlags`, `aiAgents.commandLines`)
 
 | Setting | Correct | Incorrect | Why |
 |---|---|---|---|
-| `flags`: the key | `"claude"`, `"ollama"`, `"llamacpp-server"`, `"custom:my-tool"` | `"Claude Code"` | The agent's id, not its name. |
+| `flags`: the key | `"claude"`, `"ollama"`, `"llamacpp-server"`, `"custom:my-tool"` | `"Claude Code"` | The agent's or group's id, not its name. |
 | `flags`: the value | `"--model opus"` | `"claude --model opus"` | Only the flags: the program is already there. |
+| `entryFlags`: the key | `"llamacpp-server:qwen3-0.6b-q8_0"`, `"native:claude"` | `"claude"` | The kind, then the id (same keys as `commandLines`). |
+| `entryFlags`: the value | `"--chat-template-file C:\\t\\qwen.jinja"` | the whole command line | Extra flags for that one entry, added after its group's flags. |
 | `commandLines`: the key | `"native:claude"`, `"ollama:qwen2.5:0.5b"` | `"claude"` | The kind, then the id. |
-| `commandLines`: the value | the whole command line, a path with spaces in quotes | only the flags | It replaces everything, the flags included. |
+| `commandLines`: the value | the whole command line, a path with spaces in quotes | only the flags | It replaces everything, all flags included. |
 
 `recentFolders` and `wsl` are written for you. Leave them alone.
 
