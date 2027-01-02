@@ -745,7 +745,7 @@ void DetachedWindow::OnMouseDown(float x, float y, bool rightButton) {
         int64_t absLine = 0;
         int col = 0;
         if (ScreenToCell(pl.pane, pl.bounds, x, y, absLine, col)) {
-            const std::string uri = LinkTargetAt(*pl.pane, absLine, col);
+            const std::string uri = LinkTargetAt(pl.pane->terminal(), absLine, col);
             if ((DetachedModifiers() & kModCtrl) && !uri.empty() && IsWebTarget(uri)) {
                 ShellExecuteW(hwnd_, L"open", Utf8ToWide(uri).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
                 return;
@@ -855,7 +855,7 @@ bool DetachedWindow::LinkHoverAt(float x, float y) {
         int64_t absLine = 0;
         int col = 0;
         if (!ScreenToCell(pl.pane, pl.bounds, x, y, absLine, col)) return false;
-        const std::string uri = LinkTargetAt(*pl.pane, absLine, col);
+        const std::string uri = LinkTargetAt(pl.pane->terminal(), absLine, col);
         return !uri.empty() && IsWebTarget(uri);  // only what a Ctrl+Click here opens
     }
     return false;

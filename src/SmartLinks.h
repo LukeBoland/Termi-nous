@@ -8,14 +8,13 @@
 #include <string>
 #include <string_view>
 
-#include "Session.h"
+#include "Terminal.h"
 #include "Utf.h"
 
 namespace tn {
 
-// The target of a link covering (absLine, col) in `pane`, or "" if the cell isn't part of one.
-inline std::string LinkTargetAt(const PaneSession& pane, int64_t absLine, int col) {
-    const Terminal& term = pane.terminal();
+// The target of a link covering (absLine, col) in `term`, or "" if the cell isn't part of one.
+inline std::string LinkTargetAt(const Terminal& term, int64_t absLine, int col) {
     const Line& line = term.GetLine(absLine);
     if (col >= 0 && static_cast<size_t>(col) < line.cells.size()) {
         const uint16_t link = line.cells[static_cast<size_t>(col)].link;

@@ -27,9 +27,11 @@
 #include "../src/MoreSettings.h"
 #ifdef _WIN32
 #include "../src/AgentBox.h"
+#include "../src/DialogKit.h"
 #endif
 #include "../src/Json.h"
 #include "../src/Session.h"
+#include "../src/SmartLinks.h"
 #include "../plugins/ssh/Sftp.h"
 #include "../plugins/ssh/SftpDrag.h"
 #include "../plugins/serial/SerialConfig.h"
@@ -133,6 +135,56 @@ static void TestBasicPrint() {
     CHECK(Row(t, 0) == "hello");
     CHECK(Row(t, 1) == "world");
     CHECK(t.cursorX() == 5 && t.cursorY() == 1);
+}
+
+// OSC 8 hyperlinks and plain http(s):// addresses are recognised for Ctrl+Click (SmartLinks.h).
+static void TestSmartLinks() {
+    // IsWebTarget: the schemes a Ctrl+Click opens in the browser (or the mail/FTP program).
+    CHECK(IsWebTarget("http://example.com"));
+    CHECK(IsWebTarget("https://example.com/path"));
+    CHECK(IsWebTarget("mailto:a@b.c"));
+    CHECK(IsWebTarget("ftp://example.com/file"));
+    CHECK(IsWebTarget("HTTP://example.com"));   // the scheme is matched in any case
+    CHECK(!IsWebTarget("file:///C:/x"));
+    CHECK(!IsWebTarget("ssh://host"));
+    CHECK(!IsWebTarget("x-custom:value"));
+    CHECK(!IsWebTarget(""));
+
+    // An OSC 8 hyperlink: every cell of the link leads to its target, and only those cells.
+    {
+        Terminal t(20, 2);
+        t.Feed("\x1b]8;;https://example.com\x07link\x1b]8;;\x07 rest");
+        const Line& l = t.GetLine(t.screenTop());
+        CHECK(l.cells[0].link != 0 && l.cells[3].link == l.cells[0].link);
+        CHECK(l.cells[4].link == 0 && l.cells[5].link == 0);  // the space and what follows are outside the link
+        CHECK(LinkTargetAt(t, t.screenTop(), 0) == "https://example.com");
+        CHECK(LinkTargetAt(t, t.screenTop(), 3) == "https://example.com");
+        CHECK(LinkTargetAt(t, t.screenTop(), 4).empty());
+        CHECK(LinkTargetAt(t, t.screenTop(), 5).empty());
+    }
+
+    // A plain http(s):// address, wherever it sits on the line, and not just any token.
+    {
+        Terminal t(60, 2);
+        t.Feed("see http://example.com/x and https://foo.org");
+        // "see " = 4 columns, "http://example.com/x" = 20, " and " = 5, "https://foo.org" = 14.
+        CHECK(LinkTargetAt(t, t.screenTop(), 4) == "http://example.com/x");
+        CHECK(LinkTargetAt(t, t.screenTop(), 23) == "http://example.com/x");
+        CHECK(LinkTargetAt(t, t.screenTop(), 29) == "https://foo.org");
+        CHECK(LinkTargetAt(t, t.screenTop(), 42) == "https://foo.org");
+        CHECK(LinkTargetAt(t, t.screenTop(), 0).empty());   // "see" is not a link
+        CHECK(LinkTargetAt(t, t.screenTop(), 25).empty());  // "and" is not a link
+        CHECK(LinkTargetAt(t, t.screenTop(), 999).empty()); // past the end
+        CHECK(LinkTargetAt(t, t.screenTop(), -1).empty());
+    }
+
+    // A web address wrapped in punctuation: the brackets are not part of the link.
+    {
+        Terminal t(30, 2);
+        t.Feed("(https://example.org/x)");
+        CHECK(LinkTargetAt(t, t.screenTop(), 1) == "https://example.org/x");
+        CHECK(LinkTargetAt(t, t.screenTop(), 0).empty());  // the "("
+    }
 }
 
 // Trigger highlights are found in a line's UTF-8 and drawn in cells: each byte maps to the cells of its character.
@@ -9549,6 +9601,77 @@ void TestAgentWindows() {
 }
 #endif
 
+// Filter-as-you-type comboboxes (DialogKit.h): an editable combo narrows its list as the user
+// types, without regard to case, and a whole entry restores the full list; a fixed-list combo is
+// left alone.
+#ifdef _WIN32
+void TestComboFilter() {
+    HWND parent = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPED, 0, 0, 100, 100, nullptr, nullptr, nullptr, nullptr);
+    CHECK(parent != nullptr);
+    auto makeCombo = [&](DWORD type) {
+        return CreateWindowExW(0, L"ComboBox", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | type, 0, 0, 120, 200, parent,
+                               nullptr, GetModuleHandleW(nullptr), nullptr);
+    };
+    auto addItems = [](HWND combo) {
+        for (const wchar_t* s : {L"Apple", L"Banana", L"Cherry", L"Date"})
+            SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(s));
+    };
+    auto count = [](HWND combo) { return static_cast<int>(SendMessageW(combo, CB_GETCOUNT, 0, 0)); };
+    auto item = [](HWND combo, int i) {
+        const LRESULT len = SendMessageW(combo, CB_GETLBTEXTLEN, i, 0);
+        if (len <= 0) return std::wstring();
+        std::wstring s(static_cast<size_t>(len) + 1, L'\0');
+        SendMessageW(combo, CB_GETLBTEXT, i, reinterpret_cast<LPARAM>(s.data()));
+        s.resize(static_cast<size_t>(len));
+        return s;
+    };
+    auto contains = [&](HWND combo, const wchar_t* text) {
+        for (int i = 0; i < count(combo); ++i)
+            if (item(combo, i) == text) return true;
+        return false;
+    };
+    // Type what the user would: set the text and raise EN_CHANGE, as the combo's edit box does.
+    auto type = [](HWND combo, const wchar_t* text) {
+        SetWindowTextW(combo, text);
+        SendMessageW(combo, WM_COMMAND, static_cast<WPARAM>(EN_CHANGE << 16), 0);
+    };
+
+    {
+        HWND combo = makeCombo(CBS_DROPDOWN);
+        CHECK(combo != nullptr);
+        addItems(combo);
+        CHECK(count(combo) == 4);
+        EnableComboFilter(combo);
+
+        type(combo, L"a");  // narrows to the entries containing an "a": Apple, Banana, Date
+        CHECK(count(combo) == 3 && contains(combo, L"Apple") && contains(combo, L"Banana") && contains(combo, L"Date") &&
+              !contains(combo, L"Cherry"));
+
+        type(combo, L"ch");  // narrows further, from the whole list it keeps
+        CHECK(count(combo) == 1 && item(combo, 0) == L"Cherry");
+
+        type(combo, L"Date");  // a whole entry: the full list comes back
+        CHECK(count(combo) == 4 && contains(combo, L"Cherry"));
+
+        type(combo, L"APPLE");  // matched without regard to case
+        CHECK(count(combo) == 1 && item(combo, 0) == L"Apple");
+
+        DestroyWindow(combo);
+    }
+
+    {
+        HWND combo = makeCombo(CBS_DROPDOWNLIST);
+        CHECK(combo != nullptr);
+        addItems(combo);
+        EnableComboFilter(combo);
+        CHECK(count(combo) == 4);  // nothing subclassed it
+        DestroyWindow(combo);
+    }
+
+    DestroyWindow(parent);
+}
+#endif
+
 void TestHelpButtons() {
     namespace fs = std::filesystem;
     const fs::path root = fs::path(TN_SOURCE_DIR);
@@ -11809,6 +11932,7 @@ int main() {
     TestTriggerProblems();
     TestBarScroll();
     TestBasicPrint();
+    TestSmartLinks();
     TestLineUtf8Cells();
     TestWrapAndScroll();
     TestCursorAndErase();
@@ -11918,6 +12042,7 @@ int main() {
     TestAgentPipeAbuse();
     TestAgentCommand();
     TestAgentWindows();
+    TestComboFilter();
 #if defined(_DEBUG) && !defined(__SANITIZE_ADDRESS__)
     // Again, now that what is kept for good is made: the debug heap must be whole, and nothing more allocated afterwards.
     const std::pair<const char*, void (*)()> again[] = {{"wrong codes", TestAgentWrongCodes}, {"pairing", TestAgentPairing}, {"serving", TestAgentServing},

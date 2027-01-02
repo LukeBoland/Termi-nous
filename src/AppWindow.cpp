@@ -2619,7 +2619,7 @@ bool AppWindow::LinkHoverAt(float x, float y) {
         int64_t absLine = 0;
         int col = 0;
         if (!ScreenToCell(pl.pane, pl.bounds, x, y, absLine, col)) return false;
-        return !LinkTargetAt(*pl.pane, absLine, col).empty();
+        return !LinkTargetAt(pl.pane->terminal(), absLine, col).empty();
     }
     return false;
 }
