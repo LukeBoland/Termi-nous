@@ -463,6 +463,7 @@ void Renderer::Render(RenderState& state) {
     if (state.focusMode) DrawFocusBanner(state, RectF{0.0f, 0.0f, width - state.reservedRight, height});
     if (!state.statusBanner.empty()) DrawStatusBanner(state, RectF{0.0f, 0.0f, width - state.reservedRight, height});
     else bannerRect_ = bannerHelpRect_ = RectF{};
+    if (state.overlay == OverlayMode::None) DrawLinkHint(state, RectF{0.0f, 0.0f, width - state.reservedRight, height});
 
     if (rt_->EndDraw() == D2DERR_RECREATE_TARGET) {
         DiscardDeviceResources();
@@ -1607,6 +1608,44 @@ void Renderer::DrawFocusBanner(const RenderState& state, const RectF& area) {
     rt_->DrawTextLayout(D2D1::Point2F(r.left + padX, r.top + padY), layout.Get(), brush_.Get());
     rt_->SetTransform(saved);
     focusBannerRect_ = r;
+}
+
+void Renderer::DrawLinkHint(const RenderState& state, const RectF& area) {
+    if (!state.linkHover || !(state.mouseX >= 0.0f) || !(state.mouseY >= 0.0f)) return;
+    if (!uiSmallFormat_ || !dwFactory_) return;
+    static const std::wstring text = L"Ctrl+Click to follow";
+    ComPtr<IDWriteTextLayout> layout;
+    if (FAILED(dwFactory_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), uiSmallFormat_.Get(),
+                                            10000.0f, 10000.0f, layout.GetAddressOf())))
+        return;
+    DWRITE_TEXT_METRICS m{};
+    layout->GetMetrics(&m);
+    const float padX = 8.0f, padY = 4.0f;
+    const float w = m.widthIncludingTrailingWhitespace + 2.0f * padX;
+    const float h = m.height + 2.0f * padY;
+    // Beside the pointer, a little below and to the right; flipped to stay inside the terminal area.
+    const float gap = 14.0f;
+    float left = state.mouseX + gap;
+    float top = state.mouseY + gap;
+    if (left + w > area.right) left = state.mouseX - gap - w;
+    if (top + h > area.bottom) top = state.mouseY - gap - h;
+    left = std::max(area.left, std::min(left, area.right - w));
+    top = std::max(area.top, std::min(top, area.bottom - h));
+    const RectF r{left, top, left + w, top + h};
+    const UiPalette ui = UiPaletteFor(state.settings->theme);
+    D2D1_MATRIX_3X2_F saved{};
+    rt_->GetTransform(&saved);
+    rt_->SetTransform(D2D1::Matrix3x2F::Identity());
+    const D2D1_ROUNDED_RECT box = D2D1::RoundedRect(D2D1::RectF(r.left, r.top, r.right, r.bottom), 4.0f, 4.0f);
+    brush_->SetColor(RgbToD2D(ui.bannerBg, ui.isHighContrast ? 1.0f : 0.95f));
+    rt_->FillRoundedRectangle(box, brush_.Get());
+    if (ui.bannerBorderWidth > 0.0f) {
+        brush_->SetColor(RgbToD2D(ui.bannerBorder));
+        rt_->DrawRoundedRectangle(box, brush_.Get(), ui.bannerBorderWidth);
+    }
+    brush_->SetColor(RgbToD2D(ui.bannerText));
+    rt_->DrawTextLayout(D2D1::Point2F(r.left + padX, r.top + padY), layout.Get(), brush_.Get());
+    rt_->SetTransform(saved);
 }
 
 }  // namespace tn

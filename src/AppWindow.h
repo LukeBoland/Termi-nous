@@ -103,6 +103,8 @@ private:
     void OnMouseMove(float x, float y);
     void OnMouseUp(float x, float y);
     bool TryOpenSmartLink(PaneSession* pane, int64_t absLine, int col);
+    // Whether the mouse is over a link that Ctrl+Click follows (for the hand cursor and the hint).
+    bool LinkHoverAt(float x, float y);
     bool ScreenToCell(PaneSession* pane, const RectF& paneBounds, float x, float y, int64_t& absLineOut,
                       int& colOut) const;
     // The command whose folded output is shown on the row at y, or -1.

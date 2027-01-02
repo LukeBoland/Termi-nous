@@ -10,6 +10,7 @@
 #include "KittyKeys.h"
 #include "PaneGrid.h"
 #include "ShellPaths.h"
+#include "SmartLinks.h"
 #include "Utf.h"
 #include "GuardedProc.h"
 
@@ -367,7 +368,23 @@ LRESULT DetachedWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_MOUSELEAVE:
             mouseTracked_ = false;
             TrackClockHover(-1.0f, -1.0f);
+            if (renderState_.linkHover) {
+                renderState_.linkHover = false;
+                Repaint();
+            }
             return 0;
+        case WM_SETCURSOR:
+            if (LOWORD(lParam) == HTCLIENT) {
+                POINT pt{};
+                GetCursorPos(&pt);
+                ScreenToClient(hwnd_, &pt);
+                if (LinkHoverAt(static_cast<float>(pt.x) / renderer_.dpiScale(),
+                                static_cast<float>(pt.y) / renderer_.dpiScale())) {
+                    SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                    return TRUE;
+                }
+            }
+            break;
         case WM_LBUTTONUP: {
             const float x = static_cast<float>(GET_X_LPARAM(lParam)) / renderer_.dpiScale();
             const float y = static_cast<float>(GET_Y_LPARAM(lParam)) / renderer_.dpiScale();
@@ -724,8 +741,16 @@ void DetachedWindow::OnMouseDown(float x, float y, bool rightButton) {
             Repaint();
             return;
         }
+        // Ctrl+Click on a link follows it in the browser, as in the main window.
         int64_t absLine = 0;
         int col = 0;
+        if (ScreenToCell(pl.pane, pl.bounds, x, y, absLine, col)) {
+            const std::string uri = LinkTargetAt(*pl.pane, absLine, col);
+            if ((DetachedModifiers() & kModCtrl) && !uri.empty() && IsWebTarget(uri)) {
+                ShellExecuteW(hwnd_, L"open", Utf8ToWide(uri).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                return;
+            }
+        }
         ScreenToBoundary(pl.pane, pl.bounds, x, y, absLine, col);
         const bool block = (DetachedModifiers() & kModAlt) != 0;
         pl.pane->BeginSelection(absLine, col, block);
@@ -739,6 +764,12 @@ void DetachedWindow::OnMouseDown(float x, float y, bool rightButton) {
 }
 
 void DetachedWindow::OnMouseMove(float x, float y) {
+    // A link under the mouse shows a hand (WM_SETCURSOR) and "Ctrl+Click to follow" (the renderer).
+    const bool link = !draggingPane_ && !draggingDivider_ && !selecting_ && LinkHoverAt(x, y);
+    if (link != renderState_.linkHover) {
+        renderState_.linkHover = link;
+        Repaint();
+    }
     if (draggingPane_) {
         if (!draggingPaneMoved_ && std::hypot(x - draggingPaneStartX_, y - draggingPaneStartY_) >= 8.0f) {
             draggingPaneMoved_ = true;
@@ -815,6 +846,19 @@ bool DetachedWindow::ScreenToCell(PaneSession* pane, const RectF& paneBounds, fl
     absLineOut = view[row].line;
     colOut = std::clamp(col, 0, pane->terminal().cols() - 1);
     return true;
+}
+
+bool DetachedWindow::LinkHoverAt(float x, float y) {
+    if (!host_.settings) return false;
+    for (const auto& pl : renderState_.paneLayouts) {
+        if (!pl.bounds.contains(x, y)) continue;
+        int64_t absLine = 0;
+        int col = 0;
+        if (!ScreenToCell(pl.pane, pl.bounds, x, y, absLine, col)) return false;
+        const std::string uri = LinkTargetAt(*pl.pane, absLine, col);
+        return !uri.empty() && IsWebTarget(uri);  // only what a Ctrl+Click here opens
+    }
+    return false;
 }
 
 void DetachedWindow::ScreenToBoundary(PaneSession* pane, const RectF& paneBounds, float x, float y,

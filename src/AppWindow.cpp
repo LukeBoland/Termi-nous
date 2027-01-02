@@ -7,6 +7,7 @@
 #include "AllHostsDialog.h"
 #include "SettingsRepositoryDialog.h"
 #include "KittyKeys.h"
+#include "SmartLinks.h"
 
 #include <algorithm>
 #include <cctype>
@@ -579,6 +580,10 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                 renderState_.overlayHover = -1;
                 InvalidateRect(hwnd_, nullptr, FALSE);
             }
+            if (renderState_.linkHover) {
+                renderState_.linkHover = false;
+                InvalidateRect(hwnd_, nullptr, FALSE);
+            }
             return 0;
 
         case WM_SETCURSOR:
@@ -603,6 +608,17 @@ LRESULT AppWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                                                      static_cast<float>(pt.y) / renderer_.dpiScale());
                 if (hit != Renderer::kOverlayOutside) {
                     SetCursor(LoadCursorW(nullptr, hit >= 0 ? IDC_HAND : IDC_ARROW));
+                    return TRUE;
+                }
+            }
+            // Over a link: a hand, showing that Ctrl+Click will follow it.
+            if (LOWORD(lParam) == HTCLIENT && renderState_.overlay == OverlayMode::None) {
+                POINT pt{};
+                GetCursorPos(&pt);
+                ScreenToClient(hwnd_, &pt);
+                if (LinkHoverAt(static_cast<float>(pt.x) / renderer_.dpiScale(),
+                                static_cast<float>(pt.y) / renderer_.dpiScale())) {
+                    SetCursor(LoadCursorW(nullptr, IDC_HAND));
                     return TRUE;
                 }
             }
@@ -2594,6 +2610,20 @@ bool AppWindow::ScreenToCell(PaneSession* pane, const RectF& paneBounds, float x
     return true;
 }
 
+bool AppWindow::LinkHoverAt(float x, float y) {
+    if (renderState_.overlay != OverlayMode::None) return false;
+    Tab* tab = ActiveTab();
+    if (!tab) return false;
+    for (const auto& pl : renderState_.paneLayouts) {
+        if (!pl.bounds.contains(x, y)) continue;
+        int64_t absLine = 0;
+        int col = 0;
+        if (!ScreenToCell(pl.pane, pl.bounds, x, y, absLine, col)) return false;
+        return !LinkTargetAt(*pl.pane, absLine, col).empty();
+    }
+    return false;
+}
+
 int64_t AppWindow::FoldAt(PaneSession* pane, const RectF& paneBounds, float y) const {
     RectF content = renderer_.PaneContentRect(paneBounds, static_cast<float>(settings_.padding));
     if (y < content.top) return -1;
@@ -2688,6 +2718,14 @@ void AppWindow::OnMouseDown(float x, float y, bool rightButton) {
 }
 
 void AppWindow::OnMouseMove(float x, float y) {
+    // A link under the mouse shows a hand (WM_SETCURSOR) and "Ctrl+Click to follow" (the renderer).
+    if (renderState_.overlay == OverlayMode::None) {
+        const bool link = !draggingPane_ && !draggingDivider_ && !selecting_ && LinkHoverAt(x, y);
+        if (link != renderState_.linkHover) {
+            renderState_.linkHover = link;
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+    }
     if (renderState_.overlay != OverlayMode::None && renderState_.overlay != OverlayMode::SectionMenu) {
         // The palette and the other lists over the terminal: the item under the mouse is highlighted (WM_SETCURSOR
         // shows the hand over it).

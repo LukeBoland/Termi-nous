@@ -97,6 +97,9 @@ struct RenderState {
     bool statusBannerHelp = false;  // with a Help button
     // Where the mouse is over the terminals' window (DIPs), or -1 when it isn't: the status message fades under it.
     float mouseX = -1.0f, mouseY = -1.0f;
+    // A hyperlink is under the mouse: "Ctrl+Click to follow" is drawn beside the pointer and the
+    // pointer is a hand. Set by the window as the mouse moves.
+    bool linkHover = false;
 
     // Marks at the end of the tab bar, from plugins, such as a server that is running. LayoutBar sets their rects.
     struct BarMark {
@@ -237,6 +240,8 @@ private:
     // The status message in `area` (the terminals' part of the window), out of the way of the active cursor's line.
     void DrawStatusBanner(const RenderState& state, const RectF& area);
     RectF bannerRect_{}, bannerHelpRect_{};
+    // "Ctrl+Click to follow", beside the pointer while it is over a link, in `area` (the terminals' part).
+    void DrawLinkHint(const RenderState& state, const RectF& area);
     // "Click here to leave Focus Mode", at the top centre of `area`, while focus mode is on.
     void DrawFocusBanner(const RenderState& state, const RectF& area);
     RectF focusBannerRect_{};

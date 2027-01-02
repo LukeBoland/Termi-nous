@@ -88,6 +88,8 @@ private:
     // The mouse's place for the hosts' clocks to hide near it (negative x when it has left the window).
     void TrackClockHover(float x, float y);
     bool mouseTracked_ = false;
+    // Whether the mouse is over a link that Ctrl+Click follows (for the hand cursor and the hint).
+    bool LinkHoverAt(float x, float y);
     void OnMouseUp(float x, float y);
     bool ScreenToCell(PaneSession* pane, const RectF& paneBounds, float x, float y, int64_t& absLineOut,
                       int& colOut) const;
