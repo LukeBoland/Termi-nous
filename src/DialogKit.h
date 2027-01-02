@@ -192,6 +192,7 @@ inline LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, 
             return DefSubclassProc(hwnd, msg, wParam, lParam);
         }
         int matches = 0;
+        const LRESULT sel = SendMessageW(hwnd, CB_GETEDITSEL, 0, 0);  // the caret, to put back
         s->busy = true;
         SendMessageW(hwnd, CB_RESETCONTENT, 0, 0);
         if (exact) {  // a whole entry, chosen or typed in full: show everything again
@@ -209,8 +210,12 @@ inline LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, 
             }
         }
         SetWindowTextW(hwnd, typed.c_str());  // CB_RESETCONTENT emptied the edit box too
+        if (!exact && matches > 0) {
+            SendMessageW(hwnd, CB_SHOWDROPDOWN, TRUE, 0);
+            SetWindowTextW(hwnd, typed.c_str());  // the dropdown auto-appended a match: put the text back
+        }
+        SendMessageW(hwnd, CB_SETEDITSEL, 0, sel);  // ...and leave the caret where the user had it
         s->busy = false;
-        if (!exact && matches > 0) SendMessageW(hwnd, CB_SHOWDROPDOWN, TRUE, 0);
     }
     return DefSubclassProc(hwnd, msg, wParam, lParam);
 }

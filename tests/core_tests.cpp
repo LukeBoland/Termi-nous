@@ -9630,10 +9630,19 @@ void TestComboFilter() {
             if (item(combo, i) == text) return true;
         return false;
     };
-    // Type what the user would: set the text and raise EN_CHANGE, as the combo's edit box does.
+    // Type what the user would: set the text, leave the caret after it, and raise EN_CHANGE, as
+    // the combo's edit box does. The filter is not to move the caret.
     auto type = [](HWND combo, const wchar_t* text) {
         SetWindowTextW(combo, text);
+        const WORD end = static_cast<WORD>(GetWindowTextLengthW(combo));
+        SendMessageW(combo, CB_SETEDITSEL, 0, MAKELPARAM(end, end));
         SendMessageW(combo, WM_COMMAND, static_cast<WPARAM>(EN_CHANGE << 16), 0);
+    };
+    auto caret = [](HWND combo) { return static_cast<int>(SendMessageW(combo, CB_GETEDITSEL, 0, 0) & 0xffff); };
+    auto text = [](HWND combo) {
+        std::wstring t(static_cast<size_t>(GetWindowTextLengthW(combo)) + 1, L'\0');
+        t.resize(static_cast<size_t>(GetWindowTextW(combo, &t[0], static_cast<int>(t.size()))));
+        return t;
     };
 
     {
@@ -9646,15 +9655,19 @@ void TestComboFilter() {
         type(combo, L"a");  // narrows to the entries containing an "a": Apple, Banana, Date
         CHECK(count(combo) == 3 && contains(combo, L"Apple") && contains(combo, L"Banana") && contains(combo, L"Date") &&
               !contains(combo, L"Cherry"));
+        CHECK(text(combo) == L"a" && caret(combo) == 1);  // the text and caret stay as the user left them
 
         type(combo, L"ch");  // narrows further, from the whole list it keeps
         CHECK(count(combo) == 1 && item(combo, 0) == L"Cherry");
+        CHECK(text(combo) == L"ch" && caret(combo) == 2);
 
         type(combo, L"Date");  // a whole entry: the full list comes back
         CHECK(count(combo) == 4 && contains(combo, L"Cherry"));
+        CHECK(text(combo) == L"Date" && caret(combo) == 4);
 
         type(combo, L"APPLE");  // matched without regard to case
         CHECK(count(combo) == 1 && item(combo, 0) == L"Apple");
+        CHECK(text(combo) == L"APPLE" && caret(combo) == 5);
 
         DestroyWindow(combo);
     }
