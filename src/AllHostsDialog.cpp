@@ -128,6 +128,7 @@ struct EditBox {
         SetText(hwnd, kIdAddress, host.host);
         for (const std::string& tz : CommonTimezones()) SendMessageW(Item(kIdTimezone), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(tz).c_str()));
         SetText(hwnd, kIdTimezone, host.timezone);
+        EnableComboFilter(Item(kIdTimezone));
         CheckDlgButton(hwnd, kIdProduction, host.productionDiffers ? BST_INDETERMINATE : host.production ? BST_CHECKED : BST_UNCHECKED);
         for (size_t i = 0; i < HostTypes().size(); ++i) {
             SendMessageW(Item(kIdType), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(HostTypes()[i].label).c_str()));

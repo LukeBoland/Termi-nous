@@ -143,5 +143,83 @@ inline void SetColumns(HWND list, std::initializer_list<std::pair<const wchar_t*
     }
 }
 
+// --- Filter-as-you-type combobox -------------------------------------------------------------
+// An editable combobox (CBS_DROPDOWN) narrows its list, as the user types, to the entries that
+// contain what was typed (case-insensitive), and keeps the list open. A fixed-list combobox
+// (CBS_DROPDOWNLIST) already jumps to what is typed, so it is left alone.
+namespace ComboFilter {
+struct State {
+    std::vector<std::wstring> items;  // the whole list, to narrow from
+    bool active = false;              // the list is narrowed now
+    bool busy = false;                // our own edits, not to be read back
+};
+inline LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR ref) {
+    auto* s = reinterpret_cast<State*>(ref);
+    if (msg == WM_NCDESTROY) {
+        RemoveWindowSubclass(hwnd, Proc, id);
+        delete s;
+        return DefSubclassProc(hwnd, msg, wParam, lParam);
+    }
+    if (msg == CB_RESETCONTENT && !s->busy) {  // emptied from elsewhere: start over next time
+        s->items.clear();
+        s->active = false;
+    } else if (msg == WM_COMMAND && HIWORD(wParam) == EN_CHANGE && !s->busy) {
+        std::wstring typed(static_cast<size_t>(GetWindowTextLengthW(hwnd)) + 1, L'\0');
+        typed.resize(static_cast<size_t>(GetWindowTextW(hwnd, typed.data(), static_cast<int>(typed.size()))));
+        const bool wasNarrowed = s->active;
+        if (!s->active) {  // the list it has now is the whole list
+            s->items.clear();
+            const LRESULT count = SendMessageW(hwnd, CB_GETCOUNT, 0, 0);
+            for (LRESULT i = 0; i < count; ++i) {
+                const LRESULT length = SendMessageW(hwnd, CB_GETLBTEXTLEN, i, 0);
+                if (length <= 0) continue;
+                std::wstring item(static_cast<size_t>(length) + 1, L'\0');
+                SendMessageW(hwnd, CB_GETLBTEXT, i, reinterpret_cast<LPARAM>(item.data()));
+                item.resize(static_cast<size_t>(length));
+                s->items.push_back(std::move(item));
+            }
+            s->active = true;
+        }
+        if (s->items.empty()) {  // nothing to narrow: leave the box as it is
+            s->active = false;
+            return DefSubclassProc(hwnd, msg, wParam, lParam);
+        }
+        std::wstring needle = typed;
+        if (!needle.empty()) CharLowerBuffW(needle.data(), static_cast<DWORD>(needle.size()));
+        const bool exact = std::find(s->items.begin(), s->items.end(), typed) != s->items.end();
+        if (exact && !wasNarrowed) {  // a whole entry while the full list is on show: nothing to do
+            s->active = false;
+            return DefSubclassProc(hwnd, msg, wParam, lParam);
+        }
+        int matches = 0;
+        s->busy = true;
+        SendMessageW(hwnd, CB_RESETCONTENT, 0, 0);
+        if (exact) {  // a whole entry, chosen or typed in full: show everything again
+            for (const auto& item : s->items) SendMessageW(hwnd, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item.c_str()));
+            s->active = false;
+        } else {
+            for (const auto& item : s->items) {
+                if (!needle.empty()) {
+                    std::wstring lowered = item;
+                    CharLowerBuffW(lowered.data(), static_cast<DWORD>(lowered.size()));
+                    if (lowered.find(needle) == std::wstring::npos) continue;
+                }
+                SendMessageW(hwnd, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item.c_str()));
+                ++matches;
+            }
+        }
+        SetWindowTextW(hwnd, typed.c_str());  // CB_RESETCONTENT emptied the edit box too
+        s->busy = false;
+        if (!exact && matches > 0) SendMessageW(hwnd, CB_SHOWDROPDOWN, TRUE, 0);
+    }
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+}  // namespace ComboFilter
+
+// Turns on filter-as-you-type for one editable combobox. Call after the list is filled.
+inline void EnableComboFilter(HWND combo) {
+    if (!combo || (GetWindowLongW(combo, GWL_STYLE) & CBS_DROPDOWNLIST) != CBS_DROPDOWN) return;
+    SetWindowSubclass(combo, ComboFilter::Proc, 0, reinterpret_cast<DWORD_PTR>(new ComboFilter::State{}));
+}
 
 }  // namespace tn

@@ -113,10 +113,12 @@ struct HostEditor {
         for (const std::string& ref : ListCredentialRefs())
             SendDlgItemMessageW(hwnd, kIdPasswordFrom, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(ref).c_str()));
         SetText(hwnd, kIdPasswordFrom, host.passwordFrom);
+        EnableComboFilter(GetDlgItem(hwnd, kIdPasswordFrom));
         CheckDlgButton(hwnd, kIdProduction, host.production ? BST_CHECKED : BST_UNCHECKED);
         for (const std::string& tz : CommonTimezones())
             SendDlgItemMessageW(hwnd, kIdTimezone, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(tz).c_str()));
         SetText(hwnd, kIdTimezone, host.timezone);
+        EnableComboFilter(GetDlgItem(hwnd, kIdTimezone));
     }
 
     void OnBrowse() {

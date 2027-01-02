@@ -697,6 +697,7 @@ bool EditSite(int index) {
                     SendDlgItemMessageW(hwnd, kIdPasswordFrom, CB_ADDSTRING, 0,
                                         reinterpret_cast<LPARAM>(Utf8ToWide(ref).c_str()));
                 SetText(hwnd, kIdPasswordFrom, s.passwordFrom);
+                EnableComboFilter(GetDlgItem(hwnd, kIdPasswordFrom));
                 HWND sec = GetDlgItem(hwnd, kIdSecurity);
                 for (const wchar_t* label : {L"FTP over TLS, required (explicit)", L"FTP over TLS from the start (implicit)",
                                              L"Plain FTP: password and files unprotected"})
@@ -707,6 +708,7 @@ bool EditSite(int index) {
                     SendDlgItemMessageW(hwnd, kIdTimezone, CB_ADDSTRING, 0,
                                         reinterpret_cast<LPARAM>(Utf8ToWide(tz).c_str()));
                 SetText(hwnd, kIdTimezone, s.timezone);
+                EnableComboFilter(GetDlgItem(hwnd, kIdTimezone));
                 CenterOnOwner(hwnd);
                 SetFocus(GetDlgItem(hwnd, s.host.empty() ? kIdHost : kIdName));
                 return FALSE;

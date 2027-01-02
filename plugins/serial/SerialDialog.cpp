@@ -118,10 +118,12 @@ struct SerialEditor {
             if (port.name == s.port) current = text;
         }
         SetDlgItemTextW(hwnd, kIdPortName, current.c_str());
+        EnableComboFilter(GetDlgItem(hwnd, kIdPortName));
         for (const wchar_t* baud : {L"300", L"1200", L"2400", L"4800", L"9600", L"19200", L"38400", L"57600", L"115200",
                                     L"230400", L"460800", L"921600"})
             SendDlgItemMessageW(hwnd, kIdBaud, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(baud));
         SetText(hwnd, kIdBaud, std::to_string(s.baudRate));
+        EnableComboFilter(GetDlgItem(hwnd, kIdBaud));
         FillChoices(hwnd, kIdDataBits, kDataBitsChoices, std::to_string(s.dataBits));
         FillChoices(hwnd, kIdParity, kParityChoices, s.parity);
         FillChoices(hwnd, kIdStopBits, kStopBitsChoices, s.stopBits);

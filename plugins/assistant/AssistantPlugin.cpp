@@ -2168,6 +2168,7 @@ struct SettingsDialog {
             SendDlgItemMessageW(hwnd, kIdServer, EM_SETCUEBANNER, TRUE,
                                 reinterpret_cast<LPARAM>(L"Ollama's, LM Studio's, Foundry Local's or llama.cpp's"));
             self->ShowProvider();
+            EnableComboFilter(GetDlgItem(hwnd, kIdModelBox));
             return TRUE;
         }
         auto* self = reinterpret_cast<SettingsDialog*>(GetWindowLongPtrW(hwnd, DWLP_USER));

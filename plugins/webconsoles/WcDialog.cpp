@@ -85,6 +85,7 @@ struct PageEditor {
         for (const std::string& tz : CommonTimezones())
             SendDlgItemMessageW(hwnd, kIdTimezone, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(tz).c_str()));
         SetText(hwnd, kIdTimezone, page.timezone);
+        EnableComboFilter(GetDlgItem(hwnd, kIdTimezone));
         CheckDlgButton(hwnd, kIdProduction, page.production ? BST_CHECKED : BST_UNCHECKED);
     }
 

@@ -192,9 +192,11 @@ struct ServerEditor {
         for (const std::string& ref : ListCredentialRefs())
             SendDlgItemMessageW(hwnd, kIdPasswordFrom, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(ref).c_str()));
         SetText(hwnd, kIdPasswordFrom, server.passwordFrom);
+        EnableComboFilter(GetDlgItem(hwnd, kIdPasswordFrom));
         for (const std::string& tz : CommonTimezones())
             SendDlgItemMessageW(hwnd, kIdTimezone, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(tz).c_str()));
         SetText(hwnd, kIdTimezone, server.timezone);
+        EnableComboFilter(GetDlgItem(hwnd, kIdTimezone));
         CheckDlgButton(hwnd, kIdProduction, server.production ? BST_CHECKED : BST_UNCHECKED);
     }
 

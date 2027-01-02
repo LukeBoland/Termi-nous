@@ -145,6 +145,7 @@ struct HostEditor {
         for (const std::string& tz : CommonTimezones())
             SendDlgItemMessageW(hwnd, kIdTimezone, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(tz).c_str()));
         SetText(hwnd, kIdTimezone, host.timezone);
+        EnableComboFilter(GetDlgItem(hwnd, kIdTimezone));
         CheckDlgButton(hwnd, kIdProduction, host.production ? BST_CHECKED : BST_UNCHECKED);
         UpdateProviderLabels();
     }
@@ -260,6 +261,7 @@ struct ScopeEditor {
         for (const std::string& tz : CommonTimezones())
             SendDlgItemMessageW(hwnd, kIdTimezone, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(tz).c_str()));
         SetText(hwnd, kIdTimezone, scope.timezone);
+        EnableComboFilter(GetDlgItem(hwnd, kIdTimezone));
         CheckDlgButton(hwnd, kIdProduction, scope.production ? BST_CHECKED : BST_UNCHECKED);
         UpdateLabels();
     }

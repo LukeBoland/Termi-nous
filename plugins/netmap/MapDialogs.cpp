@@ -87,6 +87,7 @@ struct Dialog {
     void OfferSaved(int id, const std::string& ref) const {
         for (const std::string& r : ListCredentialRefs()) SendMessageW(Item(id), CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(r).c_str()));
         SetText(hwnd, id, ref);
+        EnableComboFilter(Item(id));
     }
     void ChooseSaved(int id) const {
         std::string ref = GetText(hwnd, id);
